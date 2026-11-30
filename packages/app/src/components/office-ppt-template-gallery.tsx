@@ -2,11 +2,8 @@ import { createMemo, For, Show } from "solid-js"
 import { Dialog } from "@novaway/ui/dialog"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { Icon } from "@novaway/ui/icon"
-import {
-  officePptTemplates,
-  type OfficePptTemplateChoice,
-  type OfficePptTemplateID,
-} from "@/pages/session/office-export"
+import { officePptTemplates } from "@/pages/session/office-ppt-template-catalog"
+import type { OfficePptTemplateChoice, OfficePptTemplateID } from "@/pages/session/office-export"
 import { OfficePptTemplatePreview } from "./office-ppt-template-preview"
 
 /**

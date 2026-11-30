@@ -573,6 +573,27 @@ export function Markdown(
     previousPlainRender = render
     return render
   })
+  let streamParseFrame: number | undefined
+  let cancelQueuedStreamParse: ((value: string) => void) | undefined
+  const cancelStreamParse = () => {
+    if (streamParseFrame !== undefined) cancelAnimationFrame(streamParseFrame)
+    streamParseFrame = undefined
+    cancelQueuedStreamParse?.("")
+    cancelQueuedStreamParse = undefined
+  }
+  const scheduleStreamParse = (parse: () => Promise<string>) =>
+    new Promise<string>((resolve) => {
+      cancelStreamParse()
+      cancelQueuedStreamParse = resolve
+      streamParseFrame = requestAnimationFrame(() => {
+        streamParseFrame = undefined
+        cancelQueuedStreamParse = undefined
+        void parse().then(resolve, () => resolve(""))
+      })
+    })
+  createEffect(() => {
+    if (plainRender()) cancelStreamParse()
+  })
   const [html] = createResource(
     () => {
       if (plainRender()) return false
@@ -584,30 +605,40 @@ export function Markdown(
     },
     (src) => {
       if (isServer) return fallback(src.text)
-      if (!src.text) return ""
+      if (!src.text) {
+        cancelStreamParse()
+        return ""
+      }
 
-      const base = src.key ?? checksum(src.text)
-      return Promise.all(
-        stream(src.text, src.streaming).map(async (block, index) => {
-          const hash = checksum(block.raw)
-          const key = base ? `${base}:${index}:${block.mode}` : hash
+      const parse = () => {
+        const base = src.key ?? checksum(src.text)
+        return Promise.all(
+          stream(src.text, src.streaming).map(async (block, index) => {
+            const hash = checksum(block.raw)
+            const key = base ? `${base}:${index}:${block.mode}` : hash
 
-          if (key && hash) {
-            const cached = cache.get(key)
-            if (cached && cached.hash === hash) {
-              touch(key, cached)
-              return cached.html
+            if (key && hash) {
+              const cached = cache.get(key)
+              if (cached && cached.hash === hash) {
+                touch(key, cached)
+                return cached.html
+              }
             }
-          }
 
-          const next = await Promise.resolve(marked.parse(block.src))
-          const safe = sanitize(next)
-          if (key && hash) touch(key, { hash, html: safe })
-          return safe
-        }),
-      )
-        .then((list) => list.join(""))
-        .catch(() => fallback(src.text))
+            const next = await Promise.resolve(marked.parse(block.src))
+            const safe = sanitize(next)
+            if (key && hash) touch(key, { hash, html: safe })
+            return safe
+          }),
+        )
+          .then((list) => list.join(""))
+          .catch(() => fallback(src.text))
+      }
+      if (!src.streaming) {
+        cancelStreamParse()
+        return parse()
+      }
+      return scheduleStreamParse(parse)
     },
     { initialValue: fallback(local.text) },
   )
@@ -631,6 +662,7 @@ export function Markdown(
   let taskCleanup: (() => void) | undefined
   let previousPlainParagraphCount = 0
   let previousPlainPrefix = ""
+  let previousPlainTail = ""
 
   createEffect(() => {
     const container = root()
@@ -643,6 +675,7 @@ export function Markdown(
       container.innerHTML = ""
       previousPlainParagraphCount = 0
       previousPlainPrefix = ""
+      previousPlainTail = ""
       return
     }
 
@@ -653,7 +686,18 @@ export function Markdown(
       content.startsWith(previousPlainPrefix) &&
       container.lastElementChild instanceof HTMLParagraphElement
     ) {
-      container.lastElementChild.textContent = plain.tailText
+      const paragraph = container.lastElementChild as HTMLParagraphElement
+      const textNode = paragraph.firstChild
+      if (
+        plain.tailText.length >= 8_192 &&
+        textNode instanceof Text &&
+        plain.tailText.startsWith(previousPlainTail)
+      ) {
+        textNode.appendData(plain.tailText.slice(previousPlainTail.length))
+      } else {
+        paragraph.textContent = plain.tailText
+      }
+      previousPlainTail = plain.tailText
       return
     }
 
@@ -685,6 +729,7 @@ export function Markdown(
       },
     })
     previousPlainParagraphCount = plain?.paragraphCount ?? 0
+    previousPlainTail = plain?.tailText ?? ""
     const lastParagraphStart = plain ? content.lastIndexOf("<p>") : -1
     previousPlainPrefix = lastParagraphStart >= 0 ? content.slice(0, lastParagraphStart) : ""
 
@@ -705,6 +750,7 @@ export function Markdown(
   })
 
   onCleanup(() => {
+    cancelStreamParse()
     if (copyCleanup) copyCleanup()
     if (imagePreviewCleanup) imagePreviewCleanup()
     if (fileOpenCleanup) fileOpenCleanup()

@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { Virtualizer } from "virtua/solid"
 import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon } from "@novaway/ui/icon"
@@ -62,6 +62,7 @@ export function WorkspaceFileTree(props: {
   const [searchFailed, setSearchFailed] = createSignal(false)
   const [changedOnly, setChangedOnly] = createSignal(false)
   const [selectedPath, setSelectedPath] = createSignal<string>()
+  const [pendingRevealPath, setPendingRevealPath] = createSignal<string>()
   const [rowElements, setRowElements] = createSignal<Record<number, HTMLElement>>({})
   const [scrollOffset, setScrollOffset] = createSignal(0)
   const [refreshing, setRefreshing] = createSignal(false)
@@ -80,7 +81,6 @@ export function WorkspaceFileTree(props: {
   let searchVersion = 0
   let scrollElement: HTMLDivElement | undefined
   let pendingFocusIndex: number | undefined
-  let pendingRevealPath: string | undefined
   let lastRootError: string | undefined
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
@@ -157,9 +157,12 @@ export function WorkspaceFileTree(props: {
     const target = path.replaceAll("\\", "/")
     const dirs = workspaceDirectoryAncestors(target)
     if (includeSelf) dirs.push(target)
-    for (const dir of dirs) files.loadDir(dir)
+    const expanded = untrack(files.openDirs)
+    for (const dir of dirs) {
+      if (!expanded[dir]) files.loadDir(dir)
+    }
     setSelectedPath(target)
-    pendingRevealPath = target
+    setPendingRevealPath(target)
   }
 
   createEffect(() => {
@@ -172,30 +175,39 @@ export function WorkspaceFileTree(props: {
     setSearchFailed(false)
     setChangedOnly(false)
     setSelectedPath(undefined)
-    pendingRevealPath = undefined
+    setPendingRevealPath()
   })
 
   createEffect(() => {
     if (!files.gitStatusAvailable()) setChangedOnly(false)
   })
 
-  // 打开/切换文件时把树同步到该文件：展开父链并滚动到对应行。
+  // 从编辑区切换到别的文件时才定位；从树中打开的行已选中，不打断当前浏览位置。
   createEffect(() => {
     if (props.active && !props.active()) return
     const active = sessionTabs.active()
     const path = active ? file.pathFromTab(active) : undefined
-    if (!path || query().trim() || changedOnly()) return
+    if (!path || query().trim() || changedOnly() || untrack(selectedPath) === path.replaceAll("\\", "/")) return
     revealPath(path)
   })
 
   // 行集合重建后再滚动，避免目标行还没进入虚拟列表时 scrollToIndex 落空。
   createEffect(() => {
-    const target = pendingRevealPath
+    const target = pendingRevealPath()
     if (!target) return
     const index = findRevealRowIndex(visibleRows(), target)
     if (index < 0) return
-    pendingRevealPath = undefined
-    queueMicrotask(() => virtualizer?.scrollToIndex(index, { align: "center" }))
+    setPendingRevealPath()
+    queueMicrotask(() => {
+      // 已经在视口内的行不调用虚拟列表定位；它的测量值可能还没追上实际滚动位置。
+      const row = rowElements()[index]
+      if (scrollElement?.contains(row)) {
+        const viewport = scrollElement.getBoundingClientRect()
+        const bounds = row.getBoundingClientRect()
+        if (bounds.top >= viewport.top && bounds.bottom <= viewport.bottom) return
+      }
+      virtualizer?.scrollToIndex(index, { align: "nearest" })
+    })
   })
 
   // 根目录已有缓存时刷新失败只提示，不把整棵树换成错误页。

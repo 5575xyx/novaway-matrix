@@ -139,6 +139,7 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
     return fulfill([])
   })
 
+  const startupScreen = page.locator('main[data-app-startup-screen="ready"]')
   const called = (path: string, directory?: string) =>
     calls.filter((call) => call.path === path && (!directory || call.directory === directory)).length
   const firstRow = page
@@ -161,10 +162,12 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
 
     list.release()
     await expect(firstRow).toBeVisible()
+    await expect(startupScreen).toHaveCount(0)
     expect(called("/provider")).toBe(0)
     expect(called("/agent")).toBe(0)
     messages.release()
     await expect(page.getByText("First message page is ready", { exact: true })).toBeVisible({ timeout: 25_000 })
+    await expect(startupScreen).toBeVisible()
     await expect.poll(() => called("/provider"), { timeout: 20_000 }).toBe(1)
     await expect.poll(() => called("/api/fs/find", active), { timeout: 20_000 }).toBe(1)
     const sidebar = page.locator('[data-component="sidebar-nav-desktop"]')
@@ -185,6 +188,7 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
     await expect(firstRow).toHaveCount(0)
     // One session's metadata and messages do not make a cold workspace list usable.
     await expect(page.getByRole("heading", { name: "Startup second task", exact: true })).toBeVisible()
+    await expect(startupScreen).toHaveCount(0)
     expect(called("/provider")).toBe(1)
     librarySwitch.release()
 
@@ -192,8 +196,10 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
     await page.reload({ waitUntil: "domcontentloaded" })
     await expect.poll(() => called("/session", active)).toBe(3)
     await expect(firstRow).toBeVisible()
+    await expect(startupScreen).toHaveCount(0) // Cached rows do not finish the startup list request.
     refresh.release()
     await expect(firstRow).toHaveCount(0)
+    await expect(startupScreen).toBeVisible()
   } finally {
     list.release()
     messages.release()
@@ -201,5 +207,43 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
     refresh.release()
     librarySwitch.release()
     sessionModule.release()
+  }
+})
+
+test("a clean profile opens global chat before background warmup completes", async ({ page }) => {
+  const warmup = barrier()
+  await page.addInitScript((mockServer) => {
+    localStorage.setItem("novaway.settings.dat:defaultServerUrl", mockServer)
+  }, mockServer)
+  await page.route(`${mockServer}/**`, async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "*",
+    }
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers })
+    if (url.pathname === "/global/event") {
+      return route.fulfill({ headers, contentType: "text/event-stream", body: ": mock\n\n" })
+    }
+    if (url.pathname === "/global/health") {
+      return route.fulfill({ headers, json: { healthy: true, version: "0.0.0-test", sessionLibrary: "clean-start" } })
+    }
+    if (url.pathname === "/agent") await warmup.wait
+    if (url.pathname === "/provider") {
+      return route.fulfill({ headers, json: { all: [], connected: [], default: {} } })
+    }
+    if (["/config", "/global/config", "/mcp", "/session/status"].includes(url.pathname)) {
+      return route.fulfill({ headers, json: {} })
+    }
+    return route.fulfill({ headers, json: [] })
+  })
+
+  try {
+    await page.goto("/", { waitUntil: "domcontentloaded" })
+    await expect(page).toHaveURL(/\/global-chat\/session$/)
+    await expect(page.locator('main[data-app-startup-screen="ready"] [data-component="conv-frame"]')).toBeVisible({ timeout: 30_000 })
+  } finally {
+    warmup.release()
   }
 })

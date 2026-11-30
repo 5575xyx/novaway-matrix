@@ -68,7 +68,7 @@ export const TeamModelPicker: Component<{
     <Kobalte open={open()} onOpenChange={setOpen} modal={false} placement="bottom-start" gutter={4}>
       <Kobalte.Trigger
         type="button"
-        class={`flex min-w-0 max-w-48 items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-ui-xs text-foreground-subtle transition-colors hover:bg-hover disabled:opacity-50 ${props.class ?? ""}`}
+        class={`flex w-full min-w-0 max-w-full items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-ui-xs text-foreground-subtle transition-colors hover:bg-hover disabled:opacity-50 ${props.class ?? ""}`}
         disabled={props.disabled}
         aria-label={props.label}
         title={props.value ?? props.inheritLabel}

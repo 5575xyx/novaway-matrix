@@ -63,6 +63,7 @@ async function openFixture(
   longChat = false,
   listFiles?: (path: string) => Promise<unknown>,
   history = messages,
+  previews?: Record<string, () => Promise<string>>,
 ) {
   let archiveCalls = 0
   await page.addInitScript(({ mock, directory }) => {
@@ -117,7 +118,11 @@ async function openFixture(
       case "/vcs": return json({})
       case "/git": return route.fulfill({ status: 404, headers, json: { message: "Not a git repository" } })
       case "/file": return json(listFiles ? await listFiles(url.searchParams.get("path") ?? "") : [])
-      case "/api/fs/find": return json({ data: [] })
+      case "/api/fs/find": return json({ data: Object.keys(previews ?? {}).map((path) => ({ path, type: "file" })) })
+      case "/file/content": {
+        const read = previews?.[url.searchParams.get("path") ?? ""]
+        return read ? json({ type: "text", content: await read() }) : json([])
+      }
       default: return json([])
     }
   })
@@ -268,6 +273,58 @@ test("streaming follows new content, quiet tool work stays idle, and scrolling u
 })
 
 
+test("opening a file preview keeps chat readable without another scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const pendingFile = Promise.withResolvers<string>()
+  const fileRequested = Promise.withResolvers<void>()
+  await openFixture(page, true, undefined, messages, {
+    "first.json": async () => '{"first": true}',
+    "second.json": () => {
+      fileRequested.resolve()
+      return pendingFile.promise
+    },
+  })
+  const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
+  const latestReply = viewport.getByText("An answer in progress", { exact: true })
+  await expect(latestReply).toBeInViewport({ timeout: 40_000 })
+  const pane = page.locator('[data-component="side-pane-frame"]')
+  await expect(pane).toHaveAttribute("data-open", "true")
+  await pane.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  const tree = pane.locator('[data-component="side-pane-file-tree"]')
+  await tree.getByRole("treeitem", { name: "first.json", exact: true }).click()
+  await expect(pane.locator('[data-component="file-preview-header"]')).toContainText("first.json")
+  const bottomGap = () => viewport.evaluate((root) => root.scrollHeight - root.clientHeight - root.scrollTop)
+  await expect(latestReply).toBeInViewport()
+  await expect.poll(bottomGap).toBeLessThanOrEqual(7)
+
+  try {
+    await tree.getByRole("treeitem", { name: "second.json", exact: true }).click()
+    await fileRequested.promise
+    await expect(latestReply).toBeInViewport()
+    // Keep this read pending beyond the panel's one-shot resize recovery checks.
+    await page.waitForTimeout(1200)
+
+    // Simulate the layout clamp arriving without a native scroll notification. The virtual list
+    // is still rendering the old, offscreen range; file completion must recover without a wheel.
+    const clamped = await viewport.evaluate((root) => new Promise<boolean>((resolve) => {
+      root.addEventListener("scroll", (event) => {
+        event.stopImmediatePropagation()
+        const bounds = root.getBoundingClientRect()
+        const mounted = root.querySelector('[data-timeline-row="AssistantPart"]')
+        resolve(root.scrollTop === 0 && !!mounted && mounted.getBoundingClientRect().top >= bounds.bottom)
+      }, { capture: true, once: true })
+      root.scrollTop = 0
+    }))
+    expect(clamped).toBe(true)
+    pendingFile.resolve('{"second": true}')
+    await expect(pane.locator('[data-component="file-preview-header"]')).toContainText("second.json")
+    await expect(latestReply).toBeInViewport()
+    await expect.poll(bottomGap).toBeLessThanOrEqual(7)
+  } finally {
+    pendingFile.resolve('{"second": true}')
+  }
+})
+
 test("completing a turn does not rescan old artifacts or clone the composer DOM while typing", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => {
@@ -416,6 +473,7 @@ test("an SSE burst preserves the authoritative snapshot and its entire tail with
 
 const cpuThrottleRate = Number(process.env.PERF_CPU_RATE ?? 4)
 const streamPaceMs = Number(process.env.PERF_STREAM_PACE_MS ?? 12)
+const streamChunkSize = Math.max(0, Number(process.env.PERF_STREAM_CHUNK_SIZE ?? 0))
 
 test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU throttling with 400 turns loaded`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -482,7 +540,7 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
   const cpu = await page.context().newCDPSession(page)
   await cpu.send("Emulation.setCPUThrottlingRate", { rate: cpuThrottleRate })
 
-  const sample = await page.evaluate(async ({ sessionID, latestAssistant, latestPart, streamPaceMs }) => {
+  const sample = await page.evaluate(async ({ sessionID, latestAssistant, latestPart, streamPaceMs, streamChunkSize }) => {
     const longTasks: Array<{ startTime: number; duration: number; attribution: Array<{ name: string; containerType: string; containerName: string }> }> = []
     const longFrames: Array<{ startTime: number; duration: number; blockingDuration?: number; scripts: Array<{ invoker: string; functionName: string; sourceURL: string; duration: number }> }> = []
     const observer = new PerformanceObserver((entries) => {
@@ -528,8 +586,9 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
     let frames = 0
     let maxFrameGapMs = 0
     let maxFrameGapAtMs = 0
-    const chunks = Array.from({ length: 80 }, (_, index) => ` streamed-${index};`)
-    const expectedTail = chunks.join("")
+    const chunks = Array.from({ length: streamChunkSize >= 1_024 ? 64 : 80 }, (_, index) => ` streamed-${index};${"x".repeat(streamChunkSize)}`)
+    const finalTail = streamChunkSize >= 1_024 ? "z".repeat(32_768) : ""
+    const expectedTail = chunks.join("") + finalTail
     const injectionStarted = performance.now()
     let lastDeltaSentAt = injectionStarted
     const tailRendered = new Promise<{ time: number; finalDeltaToPaintMs: number }>((resolve) => {
@@ -563,13 +622,21 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
       }
       requestAnimationFrame(tick)
     })
-    for (const [index, delta] of chunks.entries()) {
-      if (index === chunks.length - 1) lastDeltaSentAt = performance.now()
+    for (const delta of chunks) {
       window.interactionFixture!.push({
         type: "message.part.delta",
         properties: { messageID: latestAssistant, sessionID, partID: latestPart, field: "text", delta },
       })
       if (streamPaceMs > 0) await new Promise((resolve) => setTimeout(resolve, streamPaceMs))
+    }
+    if (finalTail) {
+      lastDeltaSentAt = performance.now()
+      window.interactionFixture!.push({
+        type: "message.part.delta",
+        properties: { messageID: latestAssistant, sessionID, partID: latestPart, field: "text", delta: finalTail },
+      })
+    } else {
+      lastDeltaSentAt = performance.now()
     }
     const injectionMs = performance.now() - injectionStarted
     const tail = await tailRendered
@@ -591,9 +658,12 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
       streamToTailMs,
       finalDeltaToPaintMs: tail.finalDeltaToPaintMs,
       expectedTail,
+      renderedLength: document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)?.textContent?.length ?? 0,
+      renderedTail: document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)?.textContent?.slice(-64) ?? "",
     }
-  }, { sessionID, latestAssistant, latestPart, streamPaceMs })
+  }, { sessionID, latestAssistant, latestPart, streamPaceMs, streamChunkSize })
 
+  console.info("render-debug", { expectedLength: sample.expectedTail.length, renderedLength: sample.renderedLength, renderedTail: sample.renderedTail })
   await expect(page.locator(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`))
     .toContainText(sample.expectedTail, { timeout: 15_000 })
   const streamToTailMs = sample.streamToTailMs

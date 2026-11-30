@@ -5,6 +5,7 @@ import type {
   Project,
   ProviderAuthResponse,
   ProviderListResponse,
+  Session,
   Todo,
 } from "@novaway/sdk/v2/client"
 import { showToast } from "@novaway/ui/toast"
@@ -42,6 +43,7 @@ import { applyDirectoryEvent, applyGlobalEvent, cleanupDroppedSessionCaches } fr
 import { invalidateMemoryEvolutionQueries } from "./global-sync/memory-evolution-events"
 import { clearSessionPrefetchDirectory } from "./global-sync/session-prefetch"
 import { estimateRootSessionTotal, loadRootSessionsWithFallback, SessionListError } from "./global-sync/session-load"
+import { loadWorkspaceHistory, type WorkspaceHistoryProgress } from "./global-sync/startup-history"
 import { trimSessions } from "./global-sync/session-trim"
 import type { ProjectMeta } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
@@ -49,7 +51,6 @@ import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from 
 import { createRefreshQueue } from "./global-sync/queue"
 import { directoryKey } from "./global-sync/utils"
 import { PathKey } from "@/utils/path-key"
-import { createFrameBatch } from "@/utils/frame-batch"
 import { sessionLibraryOf } from "@/utils/server-health"
 
 type GlobalStore = {
@@ -101,6 +102,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   const owner = getOwner()
   if (!owner) throw new Error("GlobalSync must be created within owner")
 
+  let startupHistory: Awaited<ReturnType<typeof loadWorkspaceHistory>>["history"] | undefined
   const sdkCache = new Map<string, NovawayClient>()
   const booting = new Map<string, Promise<void>>()
   const sessionLoads = new Map<string, Promise<void>>()
@@ -340,6 +342,20 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     setStore("provider_project", reconcile(data))
   }
 
+  function applySessionList(directory: string, rows: Session[], total: number, loadedLimit: number) {
+    const [store, setStore] = children.ensureChild(directory)
+    const sessions = trimSessions(rows, { limit: store.limit, permission: store.permission })
+    sessionMeta.set(directoryKey(directory), { limit: loadedLimit, loadedAt: Date.now() })
+    batch(() => {
+      setStore("sessionList", "ready")
+      setStore("sessionListAvailable", true)
+      setStore("sessionTotal", total)
+      setStore("session", reconcile(sessions, { key: "id" }))
+      cleanupDroppedSessionCaches(store, setStore, sessions, setSessionTodo, pinnedSessions)
+    })
+    children.setSessions(directory, sessions)
+  }
+
   function loadSessions(directory: string) {
     const key = directoryKey(directory)
     if (!key) return Promise.resolve()
@@ -386,23 +402,11 @@ function createGlobalSync(sessionCacheIdentity?: string) {
           .filter((s) => s?.id && !s.time?.archived)
           .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         const childSessions = store.session.filter((s) => !!s.parentID)
-        const sessions = trimSessions([...nonArchived, ...childSessions], {
-          limit: store.limit,
-          permission: store.permission,
-        })
-        sessionMeta.set(key, { limit: visibleLimit, loadedAt: Date.now() })
-        batch(() => {
-          setStore("sessionList", "ready")
-          setStore("sessionListAvailable", true)
-          setStore("sessionTotal", estimateRootSessionTotal({
-            count: nonArchived.length,
-            limit: result.limit,
-            limited: result.limited,
-          }))
-          setStore("session", reconcile(sessions, { key: "id" }))
-          cleanupDroppedSessionCaches(store, setStore, sessions, setSessionTodo, pinnedSessions)
-        })
-        children.setSessions(directory, sessions)
+        applySessionList(directory, [...nonArchived, ...childSessions], estimateRootSessionTotal({
+          count: nonArchived.length,
+          limit: result.limit,
+          limited: result.limited,
+        }), visibleLimit)
       } catch (error) {
         setStore("sessionList", "error")
         console.warn("Failed to refresh sessions", directory, error)
@@ -517,6 +521,9 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       if (!cache) return
       const sdk = sdkFor(directory)
       if (directory === "global-chat") {
+        // The first screen opens the background queue. Do not gate that screen
+        // on agent/activity warmup queued behind it.
+        if (child[0].status === "loading") child[1]("status", "partial")
         await loadSessions(directory)
         success = (await background.run(async () => {
           const data = await queryClient.ensureQueryData(loadAgentsQuery(directory, sdk))
@@ -559,6 +566,13 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   const processEvent = (directory: string, event: { type: string; properties?: unknown }) => {
     const key = directoryKey(directory)
     const recent = bootingRoot || Date.now() - bootedAt < 1500
+
+    // Do not seed an unopened session from the startup snapshot after a live edit or deletion.
+    if (startupHistory?.size && (event.type.startsWith("message.") || event.type === "session.deleted")) {
+      const props = event.properties as { sessionID?: string; info?: { id?: string; sessionID?: string }; part?: { sessionID?: string } }
+      const id = event.type === "session.deleted" ? props.info?.id : props.sessionID ?? props.info?.sessionID ?? props.part?.sessionID
+      if (id) startupHistory.delete(id)
+    }
 
     invalidateMemoryEvolutionQueries(queryClient, event)
 
@@ -697,17 +711,10 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     })
   }
 
-  // Keep event bursts frame-batched while preserving event order.
-  const eventBatch = createFrameBatch<{ directory: string; event: { type: string; properties?: unknown } }>((items) => {
-    batch(() => {
-      for (const item of items) processEvent(item.directory, item.event)
-    })
-  })
-  const unsub = globalSDK.event.listen((event) => {
-    eventBatch.push({ directory: event.name, event: event.details })
-  })
+  // global-sdk already coalesces SSE bursts and emits them in order inside one Solid batch.
+  // Apply that batch directly instead of adding a second animation-frame of latency.
+  const unsub = globalSDK.event.listen((event) => processEvent(event.name, event.details))
 
-  onCleanup(eventBatch.cancel)
   onCleanup(unsub)
   onCleanup(() => {
     queue.dispose()
@@ -837,6 +844,45 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     updateConfig: updateConfigMutation.mutateAsync,
     project: projectApi,
     session: {
+      async preloadWorkspaceHistory(
+        directories: readonly string[],
+        signal: AbortSignal,
+        onProgress?: (progress: WorkspaceHistoryProgress) => void,
+      ) {
+        const { history, lists } = await loadWorkspaceHistory({
+          client: globalSDK.client.session,
+          directories,
+          signal,
+          onProgress,
+        })
+        signal.throwIfAborted()
+
+        // The ordinary foreground request runs alongside this full enumeration. Let it
+        // settle first, then publish the verified full workspace snapshot once while the
+        // startup screen is still up; otherwise a late response visibly replaces the list.
+        const pending = directories
+          .map((directory) => sessionLoads.get(directoryKey(directory)))
+          .filter((request): request is Promise<void> => !!request)
+        await Promise.all(pending)
+        signal.throwIfAborted()
+        onProgress?.({ phase: "sessions", completed: history.size, total: history.size })
+
+        startupHistory = history
+        batch(() => {
+          for (const [directory, rows] of lists) {
+            const [store] = children.ensureChild(directory)
+            applySessionList(directory, rows, rows.filter((row) => !row.parentID).length, store.limit)
+          }
+        })
+      },
+      hasStartupHistory(id: string) {
+        return startupHistory?.has(id) ?? false
+      },
+      takeStartupHistory(id: string) {
+        const history = startupHistory?.get(id)
+        startupHistory?.delete(id)
+        return history
+      },
       pin(id: string) {
         if (id) pinnedSessions.add(id)
       },

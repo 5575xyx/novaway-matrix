@@ -243,7 +243,11 @@ export function registerIpcHandlers(deps: Deps) {
   )
   ipcMain.handle("kill-sidecar", () => deps.killSidecar())
   ipcMain.handle("await-initialization", (event: IpcMainInvokeEvent) => {
-    const send = (step: InitStep) => event.sender.send("init-step", step)
+    const frame = event.senderFrame
+    const send = (step: InitStep) => {
+      // Initialization can outlive the page that requested it (e.g. a startup reload).
+      if (frame && !frame.detached && !event.sender.isDestroyed()) frame.send("init-step", step)
+    }
     return deps.awaitInitialization(send)
   })
   ipcMain.handle("get-window-config", () => deps.getWindowConfig())

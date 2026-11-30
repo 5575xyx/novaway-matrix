@@ -5258,6 +5258,18 @@ ${text}
               error: new NamedError.Unknown({ message }).toObject(),
             })
           })
+        const waitForGoalResume = (goalId: string) =>
+          Effect.gen(function* () {
+            while (true) {
+              const current = yield* goalService
+                .get({ goalId, sessionId: input.sessionID })
+                .pipe(Effect.catch(() => Effect.succeed(undefined)))
+              if (!current || current.status === "completed" || current.status === "cancelled") return false
+              if (current.status === "in_progress") return true
+              if (current.executionConfig?.pauseRequested !== true) return false
+              yield* Effect.sleep("250 millis")
+            }
+          })
         while (iterations < iterationLimit) {
           if (
             yield* state.assertNotBusy(input.sessionID).pipe(
@@ -5266,6 +5278,7 @@ ${text}
             )
           )
             break
+          if (goalExecution && !(yield* waitForGoalResume(goalExecution.goalId))) break
           const goals = yield* goalService.list(input.sessionID).pipe(Effect.catch(() => Effect.succeed([] as any[])))
           const active = goals
             .filter((g: any) =>
@@ -5480,10 +5493,7 @@ ${text}
             yield* pauseGoals(active, "目标裁判没有返回下一步行动，目标已暂停，请重新提交或补充验收标准。")
             break
           }
-          if (goalExecution) {
-            const currentGoal = yield* goalService.get({ goalId: goalExecution.goalId, sessionId: input.sessionID })
-            if (!currentGoal || currentGoal.status !== "in_progress") break
-          }
+          if (goalExecution && !(yield* waitForGoalResume(goalExecution.goalId))) break
           if (
             yield* state.assertNotBusy(input.sessionID).pipe(
               Effect.as(false),
@@ -5491,10 +5501,7 @@ ${text}
             )
           )
             break
-          if (goalExecution) {
-            const currentGoal = yield* goalService.get({ goalId: goalExecution.goalId, sessionId: input.sessionID })
-            if (!currentGoal || currentGoal.status !== "in_progress") break
-          }
+          if (goalExecution && !(yield* waitForGoalResume(goalExecution.goalId))) break
 
           for (const goalId of verdict.completedGoalIds) {
             if (!active.some((goal: any) => goal.id === goalId)) continue
@@ -5514,10 +5521,7 @@ ${text}
             iterations++
             continue
           }
-          if (goalExecution) {
-            const currentGoal = yield* goalService.get({ goalId: goalExecution.goalId, sessionId: input.sessionID })
-            if (!currentGoal || currentGoal.status !== "in_progress") break
-          }
+          if (goalExecution && !(yield* waitForGoalResume(goalExecution.goalId))) break
 
           iterations++
           const nextText = verdict.nextAction?.trim() || "继续完成当前目标,并核验其成功标准。"
@@ -5538,10 +5542,7 @@ ${text}
               .chargeBudget({ goalId: budgetOwner.id, sessionId: input.sessionID, tokens: spent })
               .pipe(Effect.catch(() => Effect.void))
           }
-          if (goalExecution) {
-            const currentGoal = yield* goalService.get({ goalId: goalExecution.goalId, sessionId: input.sessionID })
-            if (!currentGoal || currentGoal.status !== "in_progress") break
-          }
+          if (goalExecution && !(yield* waitForGoalResume(goalExecution.goalId))) break
         }
 
         if (automaticByRounds && iterations >= iterationLimit) {

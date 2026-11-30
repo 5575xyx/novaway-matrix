@@ -1,11 +1,19 @@
 import { marked } from "marked"
-import markedKatex from "marked-katex-extension"
 import markedShiki from "marked-shiki"
-import katex from "katex"
 import { bundledLanguages, type BundledLanguage } from "shiki"
 import { createSimpleContext } from "./helper"
 import { markdownNotes, markdownWikiLinks } from "./marked-notes"
 import { getSharedHighlighter, registerCustomTheme, ThemeRegistrationResolved } from "@pierre/diffs"
+
+type KatexRenderer = typeof import("katex")
+
+let katexModule: Promise<KatexRenderer> | undefined
+const loadKatex = () => (katexModule ??= import("katex"))
+let markedKatexPlugin: Promise<void> | undefined
+const enableMarkedKatex = () =>
+  (markedKatexPlugin ??= import("marked-katex-extension").then(({ default: markedKatex }) => {
+    marked.use(markedKatex({ throwOnError: false, nonStandard: true }))
+  }))
 
 registerCustomTheme("NovaWay", () => {
   return Promise.resolve({
@@ -353,7 +361,7 @@ registerCustomTheme("NovaWay", () => {
   } as unknown as ThemeRegistrationResolved)
 })
 
-function renderMathInText(text: string): string {
+function renderMathInText(text: string, katex: KatexRenderer): string {
   let result = text
 
   // Display math: $$...$$
@@ -385,7 +393,7 @@ function renderMathInText(text: string): string {
   return result
 }
 
-function renderMathExpressions(html: string): string {
+function renderMathExpressions(html: string, katex: KatexRenderer): string {
   // Split on code/pre/kbd tags to avoid processing their contents
   const codeBlockPattern = /(<(?:pre|code|kbd)[^>]*>[\s\S]*?<\/(?:pre|code|kbd)>)/gi
   const parts = html.split(codeBlockPattern)
@@ -395,7 +403,7 @@ function renderMathExpressions(html: string): string {
       // Odd indices are the captured code blocks - leave them alone
       if (i % 2 === 1) return part
       // Process math only in non-code parts
-      return renderMathInText(part)
+      return renderMathInText(part, katex)
     })
     .join("")
 }
@@ -456,10 +464,6 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
       },
       markdownNotes(),
       markdownWikiLinks(),
-      markedKatex({
-        throwOnError: false,
-        nonStandard: true,
-      }),
       markedShiki({
         async highlight(code, lang) {
           const highlighter = await getSharedHighlighter({
@@ -487,12 +491,17 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
       return {
         async parse(markdown: string): Promise<string> {
           const html = await nativeParser(markdown)
-          const withMath = renderMathExpressions(html)
+          const withMath = html.includes("$") ? renderMathExpressions(html, await loadKatex()) : html
           return highlightCodeBlocks(withMath)
         },
       }
     }
 
-    return jsParser
+    return {
+      async parse(markdown: string) {
+        if (markdown.includes("$")) await enableMarkedKatex()
+        return jsParser.parse(markdown)
+      },
+    }
   },
 })

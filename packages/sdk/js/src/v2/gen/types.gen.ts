@@ -4119,6 +4119,7 @@ export type ExpertCardView = {
   category?: string
   description?: string
   available: boolean
+  autoEligible: boolean
 }
 
 export type ExpertCenterOverview = {
@@ -15763,6 +15764,7 @@ export type SessionCreateData = {
     permissionMode?: PermissionMode
     teamMode?: "off" | "auto" | "selected"
     teamIDs?: Array<string>
+    employeeID?: string
     workspaceID?: string
     expertID?: string
   }
@@ -16234,6 +16236,7 @@ export type SessionGlobalCreateData = {
     permissionMode?: PermissionMode
     teamMode?: "off" | "auto" | "selected"
     teamIDs?: Array<string>
+    employeeID?: string
     workspaceID?: string
   }
   path?: never

@@ -7,7 +7,7 @@ import { authTokenFromCredentials, createSdkForServer } from "@/utils/server"
 import { useLanguage } from "./language"
 import { usePlatform } from "./platform"
 import { useServer } from "./server"
-import { createStreamEventQueue, createStreamHeartbeat } from "./stream-events"
+import { createStreamEventDrainer, createStreamEventQueue, createStreamHeartbeat } from "./stream-events"
 
 const isAbortError = (error: unknown) =>
   error !== null && typeof error === "object" && "name" in error && error.name === "AbortError"
@@ -48,6 +48,12 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
     const STREAM_YIELD_MS = 64
     const RECONNECT_DELAY_MS = 250
     const queue = createStreamEventQueue()
+    const drainer = createStreamEventDrainer({
+      emit: ({ directory, payload }: { directory: string; payload: Event }) => emitter.emit(directory, payload),
+      batch,
+      maxItems: 32,
+      maxDurationMs: 4,
+    })
     let timer: ReturnType<typeof setTimeout> | undefined
     let last = 0
 
@@ -57,9 +63,7 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
       const events = queue.take()
       if (!events.length) return
       last = Date.now()
-      batch(() => {
-        for (const { directory, payload } of events) emitter.emit(directory, payload)
-      })
+      drainer.push(events)
     }
 
     const schedule = () => {
@@ -166,6 +170,7 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
       stop()
       abort.abort()
       flush()
+      drainer.dispose()
     })
 
     const sdk = createSdkForServer({

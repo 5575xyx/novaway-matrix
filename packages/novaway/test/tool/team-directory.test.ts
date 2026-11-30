@@ -10,6 +10,7 @@ import { SessionUsage } from "@/session/usage"
 import { MessageID, SessionID } from "@/session/schema"
 import { TeamListTool } from "@/tool/team"
 import { TeamRunTool } from "@/tool/team-run"
+import * as TeamDispatchDirectory from "@/team/dispatch-directory"
 import { Truncate } from "@/tool/truncate"
 import { Agent } from "@/agent/agent"
 import { defaultLayer as PlanApprovalLayer } from "@/session/plan-approval"
@@ -134,6 +135,12 @@ it.instance(
       })
       yield* profiles.update({ profileID: first.id, autoEligible: true })
       yield* profiles.update({ profileID: second.id, autoEligible: true })
+      const expertOnly = yield* profiles.createEmployee({ name: "Auto-only expert", job: "general" })
+      const expertOnlyProfile = yield* profiles.create({
+        name: "Manual team with auto member",
+        captain: expertOnly.id,
+        members: [{ employeeID: expertOnly.id, role: "captain", canAutoDispatch: true }],
+      })
 
       const list = yield* TeamListTool
       const listed = yield* (yield* list.init()).execute({}, ctx(session.id, directory))
@@ -141,6 +148,8 @@ it.instance(
       expect(listed.output).toContain(`${second.id} Same team name [profile]`)
       expect(listed.output).toContain(`${firstEmployee.id} Same expert name [plan]`)
       expect(listed.output).toContain(`${secondEmployee.id} Same expert name [build]`)
+      expect(listed.output).toContain(`${expertOnly.id} Auto-only expert [general]`)
+      expect(listed.output).not.toContain(`${expertOnlyProfile.id} Manual team with auto member [profile]`)
 
       const runTool = yield* TeamRunTool
       const definition = yield* runTool.init()
@@ -162,6 +171,36 @@ it.instance(
       }
 
       const dispatched = yield* definition.execute({ team: second.id, goal: "review" }, ctx(session.id, directory))
+      expect((yield* runs.get(dispatched.metadata.runID!))?.state).toBe("running")
+    }),
+  { timeout: 30_000 },
+)
+
+it.instance(
+  "team_list and team_run accept an explicitly selected standalone expert",
+  () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const profiles = yield* ProfileService
+      const runs = yield* TeamRunService
+      const directory = yield* tmpdirScoped({ git: true })
+      const employee = yield* profiles.createEmployee({ name: "Independent expert", job: "plan" })
+      const session = yield* sessions.create({
+        title: "standalone expert",
+        teamMode: "selected",
+        employeeID: employee.id,
+        directory,
+      })
+
+      const list = yield* TeamListTool
+      const listed = yield* (yield* list.init()).execute({}, ctx(session.id, directory))
+      expect(listed.output).toContain(`${employee.id} Independent expert [plan]`)
+
+      const run = yield* TeamRunTool
+      const dispatched = yield* (yield* run.init()).execute(
+        { expert: employee.id, goal: "Review a standalone expert task" },
+        ctx(session.id, directory),
+      )
       expect((yield* runs.get(dispatched.metadata.runID!))?.state).toBe("running")
     }),
   { timeout: 30_000 },
@@ -368,6 +407,20 @@ it.instance(
       })
       yield* profiles.update({ profileID: archivedProfile.id, autoEligible: true })
       yield* profiles.updateEmployee({ employeeID: archivedEmployee.id, archived: true })
+
+      const selectable = yield* TeamDispatchDirectory.resolve({
+        teams,
+        profiles,
+        sessions,
+        session: { teamIDs: [] },
+        directory,
+        mode: "available",
+      })
+      expect(selectable.teams.map((candidate) => candidate.id)).toContain(profile.id)
+      expect(selectable.teams.map((candidate) => candidate.id)).not.toContain(incompleteProfile.id)
+      expect(selectable.teams.map((candidate) => candidate.id)).not.toContain(archivedProfile.id)
+      expect(selectable.experts.map((candidate) => candidate.id)).toContain(employee.id)
+      expect(selectable.experts.map((candidate) => candidate.id)).not.toContain(archivedEmployee.id)
 
       const list = yield* TeamListTool
       const listed = yield* (yield* list.init()).execute({}, ctx(session.id, directory))

@@ -58,7 +58,7 @@ import {
   setUpdateStatusPublisher,
   setupAutoUpdater,
 } from "./updater"
-import { Deferred, Effect, Fiber } from "effect"
+import { Deferred, Effect, Exit, Fiber } from "effect"
 
 const TEST_ONBOARDING = process.env.NOVAWAY_TEST_ONBOARDING === "1"
 
@@ -76,7 +76,7 @@ const SIDECAR_RESTART_DELAYS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000]
 let isQuitting = false
 
 const initEmitter = new EventEmitter()
-let initStep: InitStep = { phase: "server_waiting" }
+let initStep: InitStep = { phase: "server_waiting", stage: "starting" }
 
 const pendingDeepLinks: string[] = []
 /**
@@ -554,6 +554,47 @@ const main = Effect.gen(function* () {
   })()
   let overlay: BrowserWindow | null = null
 
+  const openMainWindow = () => {
+    const win = createMainWindow()
+    mainWindow = win
+    setMainWindow(win)
+    createMenu({
+      trigger: (id) => mainWindow && sendMenuCommand(mainWindow, id),
+      checkForUpdates: () => {
+        void checkForUpdates(true, killSidecar, notifyRendererUpdateReady, { download: false })
+      },
+      reload: () => mainWindow?.reload(),
+      relaunch: () => {
+        void killSidecar().finally(() => {
+          app.relaunch()
+          app.exit(0)
+        })
+      },
+    })
+
+    win.on("closed", () => {
+      mainWindow = null
+      setMainWindow(null)
+    })
+
+    win.on("close", (event) => {
+      if (isQuitting) return
+      event.preventDefault()
+      hideMainWindow()
+    })
+
+    // Keep the migration window up until the main window can show its first paint.
+    const migrationWindow = overlay
+    if (migrationWindow) {
+      win.once("show", () => {
+        if (!migrationWindow.isDestroyed()) migrationWindow.close()
+      })
+    }
+  }
+
+  // Ordinary starts show the real window while the sidecar initializes.
+  if (!needsMigration) openMainWindow()
+
   const port = yield* Effect.gen(function* () {
     const fromEnv = process.env.NOVAWAY_PORT
     if (fromEnv) {
@@ -588,9 +629,8 @@ const main = Effect.gen(function* () {
     logger.log("sidecar connection started", { url })
 
     initEmitter.on("sqlite", (progress: SqliteMigrationProgress) => {
-      setInitStep({ phase: "sqlite_waiting" })
-      if (overlay) sendSqliteMigrationProgress(overlay, progress)
-      if (mainWindow) sendSqliteMigrationProgress(mainWindow, progress)
+      setInitStep({ phase: "sqlite_waiting", progress: progress.type === "Done" ? 100 : progress.value })
+      if (overlay && !overlay.isDestroyed()) sendSqliteMigrationProgress(overlay, progress)
     })
 
     ensureLoopbackNoProxy()
@@ -639,6 +679,7 @@ const main = Effect.gen(function* () {
         needsMigration,
         userDataPath: app.getPath("userData"),
         onSqliteProgress: (progress) => initEmitter.emit("sqlite", progress),
+        onInitStage: (stage) => setInitStep({ phase: "server_waiting", stage }),
         onStdout: (message) => logger.log("sidecar stdout", { message }),
         onStderr: (message) => {
           // Windows ConPTY 的 console-list agent 在 AttachConsole 失败时会把整个栈打到
@@ -674,13 +715,7 @@ const main = Effect.gen(function* () {
       server = next.listener
       void next.health.wait.catch(() => undefined)
     }
-    yield* Deferred.succeed(serverReady, {
-      url,
-      username: "NovaWay",
-      password,
-    })
-
-    yield* Effect.promise(() => health.wait).pipe(
+    yield* Effect.tryPromise(() => health.wait).pipe(
       Effect.timeout("30 seconds"),
       Effect.catch((e) =>
         Effect.sync(() => {
@@ -701,11 +736,15 @@ const main = Effect.gen(function* () {
     )
     if (show) {
       overlay = createLoadingWindow()
-      yield* Effect.sleep("1 second")
+      overlay.once("closed", () => Deferred.doneUnsafe(loadingComplete, Effect.void))
     }
   }
 
-  yield* Effect.timeout("120 seconds")(Fiber.await(loadingTask)).pipe(
+  yield* Fiber.await(loadingTask).pipe(
+    Effect.tap((exit) => Effect.sync(() => {
+      if (Exit.isFailure(exit)) logger.error("Sidecar initialization failed", exit.cause)
+    })),
+    Effect.timeout("120 seconds"),
     Effect.catch(() => {
       logger.error("Initialization timeout after 120 seconds")
       return Effect.void
@@ -713,38 +752,17 @@ const main = Effect.gen(function* () {
   )
   setInitStep({ phase: "done" })
 
-  if (overlay) yield* Deferred.await(loadingComplete)
+  // Settle even on failure so the renderer can show its connection error and retry.
+  // Waiting for native startup also avoids starting the renderer's shorter health timeout prematurely.
+  yield* Deferred.succeed(serverReady, { url, username: "NovaWay", password })
 
-  mainWindow = createMainWindow()
-  setMainWindow(mainWindow)
-  if (mainWindow) {
-    createMenu({
-      trigger: (id) => mainWindow && sendMenuCommand(mainWindow, id),
-      checkForUpdates: () => {
-        void checkForUpdates(true, killSidecar, notifyRendererUpdateReady, { download: false })
-      },
-      reload: () => mainWindow?.reload(),
-      relaunch: () => {
-        void killSidecar().finally(() => {
-          app.relaunch()
-          app.exit(0)
-        })
-      },
-    })
-
-    mainWindow.on("closed", () => {
-      mainWindow = null
-      setMainWindow(null)
-    })
-
-    mainWindow.on("close", (event) => {
-      if (isQuitting) return
-      event.preventDefault()
-      hideMainWindow()
-    })
+  if (overlay) {
+    yield* Deferred.await(loadingComplete).pipe(
+      Effect.timeoutOrElse({ duration: "3 seconds", orElse: () => Effect.void }),
+    )
   }
 
-  overlay?.close()
+  if (needsMigration && !isQuitting) openMainWindow()
 
   // 不阻塞首屏加载;启动检查会立刻把「有新版本」推给渲染进程（侧栏按钮随即可见），
   // 安装包在后台下完再推「已下载」，用户点「安装并重启」才真正安装

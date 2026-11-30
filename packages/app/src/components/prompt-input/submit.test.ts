@@ -430,6 +430,44 @@ describe("prompt submit worktree selection", () => {
     })
   })
 
+  test("passes the newly created session and selected directory to goal creation", async () => {
+    const createdGoals: Array<{ text: string; durable?: boolean; sessionID?: string; directory?: string }> = []
+    const submit = createPromptSubmit({
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      permissionMode: () => "default",
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => selected,
+      goalMode: () => true,
+      longTask: () => ({ enabled: false }),
+      createGoal: async (text, durable, sessionID, targetDirectory) => {
+        createdGoals.push({ text, durable, sessionID, directory: targetDirectory })
+        return { goalId: "new-goal", title: "new goal" }
+      },
+    })
+
+    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(createdGoals).toEqual([
+      { text: "ls", durable: false, sessionID: "session-1", directory: "/repo/worktree-a" },
+    ])
+    expect(prompted[0]).toMatchObject({
+      sessionID: "session-1",
+      goalExecution: { goalId: "new-goal", title: "new goal" },
+    })
+  })
+
   test("passes durable goal execution to the session prompt after launch", async () => {
     params = { id: "session-current" }
     const submit = createPromptSubmit({

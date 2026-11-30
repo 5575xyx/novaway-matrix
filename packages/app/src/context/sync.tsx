@@ -12,7 +12,7 @@ import {
 } from "./global-sync/session-prefetch"
 import { useGlobalSync } from "./global-sync"
 import { useSDK } from "./sdk"
-import type { Message, Part } from "@novaway/sdk/v2/client"
+import type { Message, Part, SessionMessagesResponse } from "@novaway/sdk/v2/client"
 import { SESSION_CACHE_LIMIT, dropSessionCaches, pickSessionCacheEvictions } from "./global-sync/session-cache"
 import { diffs as list, message as clean } from "@/utils/diffs"
 
@@ -45,6 +45,8 @@ function merge<T extends { id: string }>(a: readonly T[], b: readonly T[]) {
 type OptimisticStore = {
   message: Record<string, Message[] | undefined>
   part: Record<string, Part[] | undefined>
+  part_text_accum_delta?: Record<string, string>
+  part_text_accum_chunks?: Record<string, { baseText: string; chunks: string[]; length: number }>
 }
 
 type OptimisticAddInput = {
@@ -68,6 +70,16 @@ type MessagePage = {
   part: { id: string; part: Part[] }[]
   cursor?: string
   complete: boolean
+}
+
+function messagePage(data: SessionMessagesResponse, cursor?: string): MessagePage {
+  const items = data.filter((item) => !!item?.info?.id)
+  return {
+    session: items.map((item) => clean(item.info)).sort((a, b) => cmp(a.id, b.id)),
+    part: items.map((item) => ({ id: item.info.id, part: sortParts(item.parts) })),
+    cursor,
+    complete: !cursor,
+  }
 }
 
 const hasParts = (parts: Part[] | undefined, want: Part[]) => {
@@ -136,6 +148,10 @@ export function applyOptimisticRemove(draft: OptimisticStore, input: OptimisticR
     const result = Binary.search(messages, input.messageID, (m) => m.id)
     if (result.found) messages.splice(result.index, 1)
   }
+  for (const part of draft.part[input.messageID] ?? []) {
+    if (draft.part_text_accum_delta) delete draft.part_text_accum_delta[part.id]
+    if (draft.part_text_accum_chunks) delete draft.part_text_accum_chunks[part.id]
+  }
   delete draft.part[input.messageID]
 }
 
@@ -150,7 +166,24 @@ function setOptimisticAdd(setStore: (...args: unknown[]) => void, input: Optimis
   setStore("part", input.message.id, sortParts(input.parts))
 }
 
-function setOptimisticRemove(setStore: (...args: unknown[]) => void, input: OptimisticRemoveInput) {
+function setOptimisticRemove(
+  store: {
+    part: Record<string, Part[] | undefined>
+    part_text_accum_delta: Record<string, string>
+    part_text_accum_chunks: Record<string, { baseText: string; chunks: string[]; length: number }>
+  },
+  setStore: (...args: unknown[]) => void,
+  input: OptimisticRemoveInput,
+) {
+  const partIDs = store.part[input.messageID]?.map((part) => part.id) ?? []
+  if (partIDs.length) {
+    setStore("part_text_accum_delta", produce((draft: Record<string, string>) => {
+      for (const id of partIDs) delete draft[id]
+    }))
+    setStore("part_text_accum_chunks", produce((draft: Record<string, { baseText: string; chunks: string[]; length: number }>) => {
+      for (const id of partIDs) delete draft[id]
+    }))
+  }
   setStore("message", input.sessionID, (messages: Message[] | undefined) => {
     if (!messages) return messages
     const result = Binary.search(messages, input.messageID, (m) => m.id)
@@ -302,19 +335,52 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           signal: AbortSignal.timeout(20_000),
         }),
       )
-      const items = (messages.data ?? []).filter((x) => !!x?.info?.id)
-      const session = items.map((x) => clean(x.info)).sort((a, b) => cmp(a.id, b.id))
-      const part = items.map((message) => ({ id: message.info.id, part: sortParts(message.parts) }))
-      const cursor = messages.response.headers.get("x-next-cursor") ?? undefined
-      return {
-        session,
-        part,
-        cursor,
-        complete: !cursor,
-      }
+      return messagePage(messages.data ?? [], messages.response.headers.get("x-next-cursor") ?? undefined)
     }
 
     const tracked = (directory: string, sessionID: string) => seen.get(directory)?.has(sessionID) ?? false
+
+    const applyMessagePage = (input: {
+      directory: string
+      setStore: Setter
+      sessionID: string
+      mode?: "replace" | "prepend"
+    }, page: MessagePage) => {
+      const key = keyFor(input.directory, input.sessionID)
+      const next = mergeOptimisticPage(page, getOptimistic(input.directory, input.sessionID))
+      for (const messageID of next.confirmed) {
+        clearOptimistic(input.directory, input.sessionID, messageID)
+      }
+      const [store] = globalSync.child(input.directory, { bootstrap: false })
+      const cached = input.mode === "prepend" ? (store.message[input.sessionID] ?? []) : []
+      const message = input.mode === "prepend" ? merge(cached, next.session) : next.session
+      batch(() => {
+        input.setStore("message", input.sessionID, reconcile(message, { key: "id" }))
+        const authoritativePartIDs = next.part.flatMap((item) => item.part.map((part) => part.id))
+        if (authoritativePartIDs.length) {
+          input.setStore("part_text_accum_delta", produce((draft) => {
+            for (const id of authoritativePartIDs) delete draft[id]
+          }))
+          input.setStore("part_text_accum_chunks", produce((draft) => {
+            for (const id of authoritativePartIDs) delete draft[id]
+          }))
+        }
+        for (const p of next.part) {
+          const filtered = p.part.filter((x) => !SKIP_PARTS.has(x.type))
+          if (filtered.length) input.setStore("part", p.id, filtered)
+        }
+        setMeta("limit", key, message.length)
+        setMeta("cursor", key, next.cursor)
+        setMeta("complete", key, next.complete)
+        setSessionPrefetch({
+          directory: input.directory,
+          sessionID: input.sessionID,
+          limit: message.length,
+          cursor: next.cursor,
+          complete: next.complete,
+        })
+      })
+    }
 
     const loadMessages = async (input: {
       directory: string
@@ -333,30 +399,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       await fetchMessages(input)
         .then((page) => {
           if (!tracked(input.directory, input.sessionID)) return
-          const next = mergeOptimisticPage(page, getOptimistic(input.directory, input.sessionID))
-          for (const messageID of next.confirmed) {
-            clearOptimistic(input.directory, input.sessionID, messageID)
-          }
-          const [store] = globalSync.child(input.directory, { bootstrap: false })
-          const cached = input.mode === "prepend" ? (store.message[input.sessionID] ?? []) : []
-          const message = input.mode === "prepend" ? merge(cached, next.session) : next.session
-          batch(() => {
-            input.setStore("message", input.sessionID, reconcile(message, { key: "id" }))
-            for (const p of next.part) {
-              const filtered = p.part.filter((x) => !SKIP_PARTS.has(x.type))
-              if (filtered.length) input.setStore("part", p.id, filtered)
-            }
-            setMeta("limit", key, message.length)
-            setMeta("cursor", key, next.cursor)
-            setMeta("complete", key, next.complete)
-            setSessionPrefetch({
-              directory: input.directory,
-              sessionID: input.sessionID,
-              limit: message.length,
-              cursor: next.cursor,
-              complete: next.complete,
-            })
-          })
+          applyMessagePage(input, page)
         })
         .catch((error) => {
           if (!input.before && tracked(input.directory, input.sessionID)) {
@@ -407,9 +450,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           },
           remove(input: { directory?: string; sessionID: string; messageID: string }) {
             const directory = input.directory ?? sdk.directory
-            const [, setStore] = target(input.directory)
+            const [store, setStore] = target(input.directory)
             clearOptimistic(directory, input.sessionID, input.messageID)
-            setOptimisticRemove(setStore as (...args: unknown[]) => void, input)
+            setOptimisticRemove(store, setStore as (...args: unknown[]) => void, input)
           },
         },
         /**
@@ -471,6 +514,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           const key = keyFor(directory, sessionID)
 
           touch(directory, setStore, sessionID)
+
+          const startup = globalSync.session.takeStartupHistory(sessionID)
+          if (startup) applyMessagePage({ directory, setStore, sessionID }, messagePage(startup))
 
           const seeded = getSessionPrefetch(directory, sessionID)
           if (seeded && store.message[sessionID] !== undefined && meta.limit[key] === undefined) {

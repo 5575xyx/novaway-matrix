@@ -84,6 +84,9 @@ export type State = {
   part: {
     [messageID: string]: Part[]
   }
+  /** Live text deltas are kept separate from the full part array to limit reactive invalidation. */
+  part_text_accum_delta: Record<string, string>
+  part_text_accum_chunks: Record<string, { baseText: string; chunks: string[]; length: number }>
 }
 
 export type VcsCache = {

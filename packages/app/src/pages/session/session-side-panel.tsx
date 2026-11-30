@@ -300,17 +300,7 @@ export function SessionSidePanel(props: {
   })
 
   const openFilesFromPicker = openNewFile
-  /**
-   * 关掉最后一个文件标签后,「文件」区就没有内容了。只切到**已经开着**的标签
-   * (比如浏览器本来就开着,就聚焦它);绝不凭空新开一个浏览器标签 ——
-   * 之前 `add("browser")` 会凭空造出新标签,用户看着就像"关个文件怎么把浏览器打开了"。
-   * 没有别的标签就把「文件」区从面板里摘掉:reducer 会激活邻居标签,
-   * 面板里没别的标签时整个收起。只在「从有到无」时触发。
-   *
-   * 只在数量**减少**（关标签）时裁决：打开文件（数量增加）绝不能触发 ——
-   * 否则从只有文件树的「工作区文件」宿主打开第一个 Office 文件时，
-   * preview 宿主会因"没有普通文件"被误删，工作区文件标签整个消失。
-   */
+  /** 最后一个编辑器关闭时，只收起没有其他内容的宿主；展开的文件树不是空态。 */
   createEffect(
     on(
       () => openedTabs().length,
@@ -324,11 +314,10 @@ export function SessionSidePanel(props: {
           workspaceFileCount: workspaceFileTabs().length,
           officeFileCount: officeFileTabs().length,
           hasBrowserTab: layout.sidePane.tabs().includes("browser"),
+          treeOpen: layout.sidePane.tree(),
         })
-        if (decision.action === "none") return
-        // 宿主关闭后不能把上一次工作区文件树的打开状态带回来。
-        if (decision.clearTree) layout.sidePane.setTree(false)
-        if (decision.action === "switch-browser") {
+        if (decision === "none") return
+        if (decision === "switch-browser") {
           layout.sidePane.setActive("browser")
           return
         }
@@ -406,6 +395,12 @@ export function SessionSidePanel(props: {
     return tab()
   }
 
+  const activeHostFileTabs = createMemo(() => {
+    if (tab() === "preview") return workspaceFileTabs()
+    if (tab() === "office") return officeFileTabs()
+    return []
+  })
+
   // 工作区文件与 Office 各自保留最后一个活动文件，切换顶层宿主时恢复对应标签。
   createEffect(() => {
     const host = tab()
@@ -420,22 +415,20 @@ export function SessionSidePanel(props: {
   const renderSessionTab = (session: SidePaneSessionTab) =>
     session.kind === "background" ? <SidePaneBackgroundOutput tab={session} /> : <SidePaneSessionPanel tab={session} />
 
-  /**
-   * 「工作区文件」面板左侧的文件树：与内容并排，点树里的文件只换内容、
-   * 不切走标签；中间的分割线可拖动调宽（宽度写回持久化）。树本身常驻在 DOM，
-   * 只过渡宽度、透明度和位移，展开/折叠才会有抽屉式动画。
-   */
+  const treeVisible = createMemo(() => tab() === "preview" && layout.sidePane.tree())
+
+  /** 文件树独立于编辑区挂载；切换文件、显示空态或改变编辑器分屏都不替换它。 */
   const fileTreePane = () => (
     <div
       data-component="side-pane-file-tree"
-      aria-hidden={!layout.sidePane.tree()}
-      inert={!layout.sidePane.tree()}
+      aria-hidden={!treeVisible()}
+      inert={!treeVisible()}
       class="relative flex min-h-0 shrink-0 overflow-hidden border-border transition-[width,opacity,transform,border-width] duration-300 ease-out motion-reduce:transition-none"
       classList={{
-        "translate-x-0 opacity-100 border-r": layout.sidePane.tree(),
-        "-translate-x-3 opacity-0 border-r-0": !layout.sidePane.tree(),
+        "translate-x-0 opacity-100 border-r": treeVisible(),
+        "-translate-x-3 opacity-0 border-r-0": !treeVisible(),
       }}
-      style={{ width: `${layout.sidePane.tree() ? layout.sidePane.treeWidth() : 0}px` }}
+      style={{ width: `${treeVisible() ? layout.sidePane.treeWidth() : 0}px` }}
     >
       <div class="relative flex h-full min-h-0 w-full min-w-0 flex-col">
         <Show
@@ -448,10 +441,10 @@ export function SessionSidePanel(props: {
             directory={sdk.directory}
             sessionKey={sessionKey}
             onOpenGit={() => setFileTreeView("git")}
-            active={() => layout.sidePane.tree()}
+            active={treeVisible}
           />
         </Show>
-        <Show when={layout.sidePane.tree()}>
+        <Show when={treeVisible()}>
           <ResizeHandle
             direction="horizontal"
             edge="end"
@@ -466,59 +459,40 @@ export function SessionSidePanel(props: {
   )
 
   const emptyPane = () => (
-    <div class="flex h-full min-h-0">
-      {fileTreePane()}
-      <Show
-        when={layout.sidePane.tree() && layout.sidePane.activeTab() === "preview"}
-        fallback={
-          <SidePaneEmptyState
-            workspaceAvailable={props.workspaceAvailable}
-            onOpenFiles={openFilesFromPicker}
-            onToggleTree={() => {
-              layout.sidePane.setTree(true)
-              layout.sidePane.add("preview")
-              layout.sidePane.open()
-            }}
-          />
-        }
-      >
-        {emptyPreviewPane()}
-      </Show>
-    </div>
-  )
-
-  const emptyPreviewPane = () => (
-    <div class="flex h-full min-h-0 flex-1 items-center justify-center px-6 text-center">
-      <div class="flex max-w-sm flex-col gap-2">
-        <div class="text-ui-xl font-semibold text-foreground">{language.t("sidePane.preview.emptyTitle")}</div>
-        <div class="text-ui-sm leading-5 text-foreground-subtle">{language.t("sidePane.preview.emptyDescription")}</div>
+    <Show
+      when={treeVisible()}
+      fallback={
+        <SidePaneEmptyState
+          workspaceAvailable={props.workspaceAvailable}
+          onOpenFiles={openFilesFromPicker}
+          onToggleTree={() => {
+            layout.sidePane.setTree(true)
+            layout.sidePane.add("preview")
+            layout.sidePane.open()
+          }}
+        />
+      }
+    >
+      <div class="flex h-full min-h-0 flex-1 items-center justify-center px-6 text-center">
+        <div class="flex max-w-sm flex-col gap-2">
+          <div class="text-ui-xl font-semibold text-foreground">{language.t("sidePane.preview.emptyTitle")}</div>
+          <div class="text-ui-sm leading-5 text-foreground-subtle">{language.t("sidePane.preview.emptyDescription")}</div>
+        </div>
       </div>
-    </div>
+    </Show>
   )
 
   /** 一个窗格的内容：文件、内置面板、会话标签共用同一条渲染路径。 */
-  const renderPane = (id: string | null | undefined, withTree = true): JSX.Element => {
-    if (!id) {
-      // 没开文件时保留隐藏的树容器，首次展开也能播放抽屉动画；
-      // 工作区树入口与空预览/空态由 emptyPane 统一切换。
-      return emptyPane()
-    }
-    // 文件本身已是顶层标签，这里只渲染内容，没有第二层标签条。
-    // FileTabContent 内部是 Tabs.Content，必须包一层 Tabs 提供上下文（不带标签条）。
+  const renderPane = (id: string | null | undefined): JSX.Element => {
+    if (!id) return emptyPane()
     if (file.pathFromTab(id)) {
       return (
-        <div class="flex h-full min-h-0">
-          {withTree && !isOfficeFileTab(id) && fileTreePane()}
-          <div class="min-w-0 flex-1">
-            <Tabs value={id} onChange={(value) => tabs().setActive(value)} class="h-full min-h-0 flex flex-col">
-              {/* 文件预览里的资源（office base64/文本读取）挂起时就地兜住，
-                  否则会被会话页外层的 Suspense 接住，把整个聊天区一起闪成空白。 */}
-              <Suspense fallback={null}>
-                <FileTabContent tab={id} />
-              </Suspense>
-            </Tabs>
-          </div>
-        </div>
+        <Tabs value={id} onChange={(value) => tabs().setActive(value)} class="flex min-h-0 flex-1 flex-col">
+          {/* 文件资源挂起时仅替换编辑器内容，文件树和文件标签仍然显示。 */}
+          <Suspense fallback={null}>
+            <FileTabContent tab={id} />
+          </Suspense>
+        </Tabs>
       )
     }
     if (id === "browser") {
@@ -690,78 +664,51 @@ export function SessionSidePanel(props: {
           <WindowControls />
         </Show>
       </div>
-      <Show
-        when={
-          (tab() === "preview" && workspaceFileTabs().length > 0) || (tab() === "office" && officeFileTabs().length > 0)
-        }
+      <div
+        class="side-pane-body flex min-h-0 flex-1 overflow-hidden"
+        data-action="side-pane-drop-target"
+        onDragOver={previewDragOver}
+        onDrop={previewDrop}
       >
-        <div class="side-pane-body flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-1.5">
-          <For each={tab() === "office" ? officeFileTabs() : workspaceFileTabs()}>{renderFileTab}</For>
-        </div>
-      </Show>
-      <Show
-        when={builtinStripTabs().length > 0}
-        fallback={
-          <div class="flex min-h-0 flex-1">
-            <Show when={props.workspaceAvailable}>{fileTreePane()}</Show>
-            <SidePaneEmptyState
-              workspaceAvailable={props.workspaceAvailable}
-              onOpenFiles={openFilesFromPicker}
-              onToggleTree={() => {
-                layout.sidePane.setTree(true)
-                layout.sidePane.add("preview")
-                layout.sidePane.open()
-              }}
-            />
-          </div>
-        }
-      >
-        <div
-          class="side-pane-body flex flex-1 min-h-0 overflow-hidden"
-          classList={{
-            "flex-col": secondary()?.axis === "below",
-            "flex-row": secondary()?.axis === "right",
-          }}
-          data-action="side-pane-drop-target"
-          onDragOver={previewDragOver}
-          onDrop={previewDrop}
-        >
-          {/* 切换标签/文件时给内容一个淡入 + 轻微位移。
-              面板宽度本身有 320ms 过渡，但"面板已经开着、只是换内容"（比如从聊天里
-              点开一个办公产物）时宽度不变，内容如果直接替换就是"啪一下"，看不出过渡。
-              用 keyed Show 让每个内容键单独挂载一次，动画才会重新播放。 */}
-          <Show when={contentKey()} keyed>
-            {(_key) => (
-              <div
-                class="side-pane-content min-h-0 min-w-0 flex flex-col"
-                classList={{ "flex-1": !secondary() }}
-                style={secondary() ? { flex: `${1 - secondary()!.ratio} 1 0%` } : undefined}
-              >
-                {renderPane(primaryTab())}
-              </div>
-            )}
+        <Show when={props.workspaceAvailable}>{fileTreePane()}</Show>
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+          <Show when={activeHostFileTabs().length > 0}>
+            <div class="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-1.5">
+              <For each={activeHostFileTabs()}>{renderFileTab}</For>
+            </div>
           </Show>
-          {/* 分屏：次要窗格。
-              主窗格与次要窗格是两个真窗格：各自独立选标签、独立滚动，
-              中间的 5px 分割线可拖动改比例，双击收起分屏。 */}
-          <Show when={secondary()}>
-            {(pane) => (
-              <>
-                <SidePaneDivider
-                  axis={pane().axis}
-                  onRatio={(ratio) => layout.sidePane.setSecondaryRatio(ratio)}
-                  onClose={() => layout.sidePane.closeSecondary()}
-                />
-                <div class="side-pane-content min-h-0 min-w-0 flex flex-col" style={{ flex: `${pane().ratio} 1 0%` }}>
-                  <Show when={`secondary:${pane().tab}`} keyed>
-                    {(id) => renderPane(id.slice("secondary:".length), false)}
-                  </Show>
-                </div>
-              </>
-            )}
+          <Show when={builtinStripTabs().length > 0} fallback={emptyPane()}>
+            <div class="flex min-h-0 flex-1 overflow-hidden" classList={{ "flex-col": secondary()?.axis === "below" }}>
+              {/* 只重挂内容以重播淡入；文件树和标签条都在内容键之外。 */}
+              <Show when={contentKey()} keyed>
+                {(_key) => (
+                  <div
+                    class="side-pane-content min-h-0 min-w-0 flex flex-col"
+                    classList={{ "flex-1": !secondary() }}
+                    style={secondary() ? { flex: `${1 - secondary()!.ratio} 1 0%` } : undefined}
+                  >
+                    {renderPane(primaryTab())}
+                  </div>
+                )}
+              </Show>
+              <Show when={secondary()}>
+                {(pane) => (
+                  <>
+                    <SidePaneDivider
+                      axis={pane().axis}
+                      onRatio={(ratio) => layout.sidePane.setSecondaryRatio(ratio)}
+                      onClose={() => layout.sidePane.closeSecondary()}
+                    />
+                    <div class="side-pane-content min-h-0 min-w-0 flex flex-col" style={{ flex: `${pane().ratio} 1 0%` }}>
+                      <Show when={pane().tab} keyed>{renderPane}</Show>
+                    </div>
+                  </>
+                )}
+              </Show>
+            </div>
           </Show>
         </div>
-      </Show>
+      </div>
     </aside>
   )
 }

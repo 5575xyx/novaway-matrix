@@ -9,12 +9,8 @@ import {
   type OfficeLaunchConfig,
 } from "@/pages/home/office-home"
 import { zenActions, type HomeActionId } from "@/pages/home/zen-office"
-import {
-  officePptTemplates,
-  type OfficePptCustomTemplate,
-  type OfficePptTemplateChoice,
-  type OfficePptTemplateID,
-} from "./office-export"
+import { officePptTemplates, type OfficePptTemplateID } from "./office-ppt-template-catalog"
+import type { OfficePptCustomTemplate, OfficePptTemplateChoice } from "./office-export"
 
 const defaultOfficeActionID: HomeActionId = "document"
 

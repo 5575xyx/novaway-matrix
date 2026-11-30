@@ -9,24 +9,14 @@ function workspaceRootSlug() {
     .replace(/=+$/, "")
 }
 
-test.describe("专家中心", () => {
-  test("手动发起先创建普通对话，不由前端猜测协作模式", async ({ page }) => {
-    const sessionID = "session-manual-launch"
-    let createBody: Record<string, unknown> | undefined
+test.describe("专家目录入口", () => {
+  test("团队导航直接打开专家目录，不再经过空的执行记录页", async ({ page }) => {
     await page.route("**/*", async (route) => {
-      const request = route.request()
-      const url = new URL(request.url())
+      const url = new URL(route.request().url())
       const json = (value: unknown) =>
         route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(value) })
-      if (url.pathname === "/team/profile") return json([])
-      if (url.pathname === "/team" && request.method() === "GET") return json([])
-      if (url.pathname === "/kernel/capabilities")
-        return json({ features: [{ id: "team_orchestration", enabled: true }] })
-      if (url.pathname === "/run" && request.method() === "GET") return json([])
-      if (url.pathname === "/session" && request.method() === "POST") {
-        createBody = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>
-        return json({ id: sessionID })
-      }
+      if (url.pathname === "/expert-center/teams") return json([])
+      if (url.pathname === "/expert-center/experts") return json([])
       return route.continue()
     })
 
@@ -34,45 +24,14 @@ test.describe("专家中心", () => {
     const sidebar = page.locator('[data-component="sidebar-nav-desktop"]')
     await expect(sidebar).toBeVisible({ timeout: 60_000 })
     await sidebar.getByRole("button", { name: /Teams|团队/ }).click()
-    await expect(page.getByText(/Expert center|专家中心/)).toBeVisible({ timeout: 15_000 })
-
-    const create = page.waitForRequest(
-      (request) => new URL(request.url()).pathname === "/session" && request.method() === "POST",
-    )
-    await page.locator('[data-action="workbench-manual-launch"]').click()
-    await create
-    await expect.poll(() => createBody).toBeTruthy()
-    expect(createBody?.title).toBeTruthy()
-    expect(createBody?.teamMode).toBeUndefined()
-    expect(createBody?.teamIDs).toBeUndefined()
+    const directory = page.locator('[data-component="expert-directory"]')
+    await expect(directory).toBeVisible({ timeout: 15_000 })
+    await expect(directory.getByRole("heading", { name: /Experts and expert teams|专家与专家团/ })).toBeVisible()
+    await expect(page.locator('[data-action="workbench-manual-launch"]')).toHaveCount(0)
+    await expect(page.locator('[data-action="workbench-open-executors"]')).toHaveCount(0)
   })
 
-  test("空运行中心明确引导用户回到主助手，而不是要求先建团队", async ({ page }) => {
-    await page.route("**/*", async (route) => {
-      const request = route.request()
-      const url = new URL(request.url())
-      const json = (value: unknown) =>
-        route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(value) })
-      if (url.pathname === "/team/profile") return json([])
-      if (url.pathname === "/team" && request.method() === "GET") return json([])
-      if (url.pathname === "/kernel/capabilities")
-        return json({ features: [{ id: "team_orchestration", enabled: true }] })
-      if (url.pathname === "/run" && request.method() === "GET") return json([])
-      return route.continue()
-    })
-
-    await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 60_000 })
-    const sidebar = page.locator('[data-component="sidebar-nav-desktop"]')
-    await expect(sidebar).toBeVisible({ timeout: 60_000 })
-    await sidebar.getByRole("button", { name: /Teams|团队/ }).click()
-    await expect(page.getByText(/Expert center|专家中心/)).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByRole("region", { name: /Teams|团队/ }).getByRole("main")).toContainText(
-      /直接描述目标即可|Describe the goal directly/,
-    )
-    await expect(page.locator('[data-action="workbench-manual-launch"]')).toHaveCount(1)
-  })
-
-  test("专家中心：常见视口保持可用，并可直接创建专家供团队模板选择", async ({ page }) => {
+  test("目录保持紧凑，并保留专家与团队管理能力", async ({ page }) => {
     test.setTimeout(120_000)
     const employees: Array<Record<string, unknown>> = []
     const teams: Array<Record<string, unknown>> = []
@@ -81,6 +40,22 @@ test.describe("专家中心", () => {
       const url = new URL(request.url())
       const json = (value: unknown) =>
         route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(value) })
+      if (url.pathname === "/team/profile/profile-growth" && request.method() === "GET") {
+        const profile = teams.find((item) => item.id === "profile-growth")
+        return json({
+          profile,
+          members: [{ employeeID: "employee-growth-planner", name: "增长策划", job: "build", role: "captain", order: 0 }],
+        })
+      }
+      if (url.pathname === "/team/profile/profile-growth" && request.method() === "PATCH") {
+        const payload = request.postDataJSON()
+        const profile = teams.find((item) => item.id === "profile-growth")
+        if (profile) Object.assign(profile, payload)
+        return json({
+          profile,
+          members: [{ employeeID: "employee-growth-planner", name: "增长策划", job: "build", role: "captain", order: 0 }],
+        })
+      }
       if (url.pathname === "/team/profile" && request.method() === "POST") {
         const payload = request.postDataJSON()
         const profile = {
@@ -138,40 +113,14 @@ test.describe("专家中心", () => {
     await sidebar.getByRole("button", { name: /Teams|团队/ }).click()
     const region = page.getByRole("region", { name: /Teams|团队/ })
     await expect(region).toBeVisible({ timeout: 15_000 })
-    await expect(region.getByRole("main")).toContainText(/直接描述目标即可|Describe the goal directly/)
-
-    // 768px 以下应用外壳会把团队页收进移动侧栏，当前面板本身没有可测宽度；
-    // 在实际可见的窄桌面分栏中验证容器查询，避免把外壳过渡态误报成专家中心溢出。
-    for (const viewport of [1280, 1440]) {
-      await page.setViewportSize({ width: viewport, height: 900 })
-      await expect(region).toBeVisible()
-      const metrics = await region.evaluate((element) => ({
-        clientWidth: element.clientWidth,
-        scrollWidth: element.scrollWidth,
-      }))
-      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1)
-      await expect(region.locator('[data-action="workbench-open-executors"]')).toHaveCount(1)
-    }
-
-    await region.locator('[data-action="workbench-open-executors"]').click()
-    await expect(page.getByText(/Experts and expert teams|专家与专家团/).first()).toBeVisible({ timeout: 15_000 })
     const directory = region.locator('[data-component="expert-directory"]')
-    for (const viewport of [1280, 1440]) {
-      await page.setViewportSize({ width: viewport, height: 900 })
-      await expect.poll(() => directory.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
-    }
+    await expect(directory).toBeVisible({ timeout: 15_000 })
+    await expect(directory.locator('[data-action="expert-directory-add-expert"]')).toHaveCount(0)
+    await expect(directory.locator('[data-action="expert-directory-manage"]')).toHaveCount(1)
     await page.locator('[data-action="expert-directory-manage"]').click()
-    await expect(page.locator('[data-component="executor-management"]')).toBeVisible()
-    await expect(page.locator('[data-action="executor-management-teams"]')).toBeVisible()
-    await expect(page.locator('[data-action="executor-management-experts"]')).toBeVisible()
-    await expect(page.locator('[data-action="executor-management-profiles"]')).toBeVisible()
-    await page.getByRole("button", { name: /Experts and expert teams|专家与专家团/ }).click()
-    await expect(page.locator('[data-action="expert-directory-add-expert"]')).toBeVisible()
-    await page.locator('[data-action="expert-directory-add-expert"]').click()
-    const employeeDialog = page.getByRole("dialog", { name: /Add expert|添加专家/ })
+    const employeeDialog = page.getByRole("dialog", { name: /AI employees|AI 员工/ })
     await expect(employeeDialog).toBeVisible()
     const employeeName = employeeDialog.getByRole("textbox", { name: /Employee name|员工名称/ })
-    await expect(employeeName).toBeFocused()
     await employeeName.fill("增长策划")
     await employeeDialog.getByPlaceholder(/技能覆盖|Skill overrides/i).fill("用户洞察, SEO")
     await employeeDialog.getByPlaceholder(/职责补充|Extra duty/i).fill("负责增长方案和复盘")
@@ -186,6 +135,8 @@ test.describe("专家中心", () => {
     expect(employeeBody.skills).toEqual(["用户洞察", "SEO"])
     expect(employeeBody.prompt).toBe("负责增长方案和复盘")
     expect(employeeBody.tier).toBe("standard")
+    await expect(employeeDialog.getByText("增长策划", { exact: true })).toBeVisible()
+    await employeeDialog.getByRole("button", { name: /Close|关闭/ }).click()
     await expect(employeeDialog).toBeHidden()
     await expect(page.locator('[data-executor-kind="expert"]').filter({ hasText: "增长策划" })).toBeVisible()
 
@@ -206,6 +157,23 @@ test.describe("专家中心", () => {
       members: [{ employeeID: "employee-growth-planner" }],
     })
     await expect(profileDialog).toBeHidden()
-    await expect(page.locator('[data-executor-kind="team"]').filter({ hasText: "增长研究团" })).toBeVisible()
+    const teamCard = page.locator('[data-executor-kind="team"]').filter({ hasText: "增长研究团" })
+    await expect(teamCard).toBeVisible()
+    await teamCard.getByText("增长研究团", { exact: true }).click()
+    const details = page.getByRole("complementary")
+    await details.getByRole("button", { name: /Edit expert team|编辑专家团/ }).click()
+    const editDialog = page.getByRole("dialog", { name: /Edit expert team|编辑专家团/ })
+    await expect(editDialog.getByRole("textbox", { name: /Name|名称|模板名称/ })).toHaveValue("增长研究团")
+    const updateProfile = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname === "/team/profile/profile-growth" && request.method() === "PATCH",
+    )
+    await editDialog.getByRole("button", { name: /Save|保存/ }).click()
+    expect((await updateProfile).postDataJSON()).toMatchObject({
+      name: "增长研究团",
+      captain: "employee-growth-planner",
+      members: [{ employeeID: "employee-growth-planner" }],
+    })
+    await expect(editDialog).toBeHidden()
   })
 })

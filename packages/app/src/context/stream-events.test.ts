@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Event } from "@novaway/sdk/v2/client"
-import { createStreamEventQueue, createStreamHeartbeat } from "./stream-events"
+import { createStreamEventDrainer, createStreamEventQueue, createStreamHeartbeat } from "./stream-events"
 
 const delta = (text: string, partID = "part", field = "text"): Event => ({
   id: text,
@@ -93,6 +93,65 @@ function fakeWatchdog(timeoutMs = 100) {
     },
   }
 }
+
+describe("SSE event draining", () => {
+  test("yields between bounded slices without reordering events", () => {
+    let now = 0
+    const jobs: Array<() => void> = []
+    const received: number[] = []
+    const batchSizes: number[] = []
+    const drainer = createStreamEventDrainer({
+      maxItems: 3,
+      maxDurationMs: 2,
+      now: () => now,
+      schedule(callback) {
+        jobs.push(callback)
+        return () => {
+          const index = jobs.indexOf(callback)
+          if (index >= 0) jobs.splice(index, 1)
+        }
+      },
+      batch(run) {
+        const before = received.length
+        run()
+        batchSizes.push(received.length - before)
+      },
+      emit(value: number) {
+        received.push(value)
+        now += 1
+      },
+    })
+    drainer.push(Array.from({ length: 10 }, (_, index) => index))
+    while (jobs.length) jobs.shift()?.()
+    expect(received).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(batchSizes.length).toBeGreaterThan(1)
+    expect(Math.max(...batchSizes)).toBeLessThanOrEqual(3)
+    expect(batchSizes.every((size) => size > 0)).toBe(true)
+    drainer.dispose()
+  })
+
+  test("dispose cancels pending slices", () => {
+    const jobs: Array<() => void> = []
+    const received: number[] = []
+    const drainer = createStreamEventDrainer({
+      maxItems: 1,
+      schedule(callback) {
+        jobs.push(callback)
+        return () => {
+          const index = jobs.indexOf(callback)
+          if (index >= 0) jobs.splice(index, 1)
+        }
+      },
+      batch: (run) => run(),
+      emit: (value: number) => received.push(value),
+    })
+    drainer.push([1, 2])
+    jobs.shift()?.()
+    drainer.dispose()
+    while (jobs.length) jobs.shift()?.()
+    expect(received).toEqual([1])
+  })
+})
 
 describe("stream heartbeat", () => {
   test("keeps one timer during a burst and expires relative to the latest packet", () => {

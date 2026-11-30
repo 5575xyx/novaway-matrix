@@ -16,6 +16,8 @@ export type GoalExecutionConfig = {
   readonly evidenceMinBytes?: number
   readonly mode?: "interactive" | "durable"
   readonly superAgentRunId?: string
+  /** A user-requested pause waits at the next goal-round boundary until resumed. */
+  readonly pauseRequested?: boolean
 }
 
 /** The persisted configuration is untrusted database input. Keep one bounded schema for API and reloads. */
@@ -28,6 +30,7 @@ export const ExecutionConfigSchema = Schema.Struct({
   evidenceMinBytes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000_000 }))),
   mode: Schema.optional(Schema.Literals(["interactive", "durable"])),
   superAgentRunId: Schema.optional(Schema.String.check(Schema.isMinLength(1))),
+  pauseRequested: Schema.optional(Schema.Boolean),
 })
 
 const decodeExecutionConfig = Schema.decodeUnknownSync(ExecutionConfigSchema)

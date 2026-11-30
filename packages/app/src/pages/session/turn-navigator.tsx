@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
-import { HoverCard } from "@novaway/ui/hover-card"
 import { Button } from "@novaway/ui/button"
 import type { AssistantMessage, Part as PartType, UserMessage } from "@novaway/sdk/v2"
 import { useSync } from "@/context/sync"
@@ -39,6 +38,7 @@ export function TurnNavigator(props: {
   sessionID: Accessor<string | undefined>
   userMessages: UserMessage[]
   scrollRoot: Accessor<HTMLDivElement | undefined>
+  hasScrollGesture: Accessor<boolean>
   // 条区贴会话区左缘,与右侧悬浮状态卡片互不干扰。
   // 注意:组件必须挂在 session.tsx 的 conv 内容行那一层 —— 时间线内部有 overflow-hidden
   // 祖先(边界在聊天列内容边缘),挂在里面会被裁剪。
@@ -81,68 +81,87 @@ export function TurnNavigator(props: {
     return (sync.data.session_status[id]?.type ?? "idle") !== "idle"
   })
 
-  const [activeId, setActiveId] = createSignal<string | undefined>()
+  const [navigatorWideEnough, setNavigatorWideEnough] = createSignal(false)
+  createEffect(() => {
+    const root = props.scrollRoot()
+    if (!root) return
+    const update = () => setNavigatorWideEnough(root.clientWidth >= 768)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(root)
+    onCleanup(() => observer.disconnect())
+  })
+
+  const [activeIndex, setActiveIndex] = createSignal(-1)
   const [hovered, setHovered] = createSignal<number>()
   const [stripHover, setStripHover] = createSignal(false)
-  const activeIndex = createMemo(() => {
-    const id = activeId()
-    if (!id) return -1
-    return items().findIndex((message) => message.id === id)
-  })
+  const [hoverTop, setHoverTop] = createSignal(0)
+  let nav: HTMLElement | undefined
   const focusIndex = createMemo(() => hovered() ?? activeIndex())
   // 鼠标指上条区才伸长,平时保持短条不占视觉。
   const extended = createMemo(() => stripHover() || hovered() !== undefined)
 
   const itemOrder = createMemo(() => new Map(items().map((message, index) => [message.id, index])))
+  const hoveredPreview = createMemo(() => {
+    const index = hovered()
+    if (index === undefined) return
+    const message = items()[index]
+    if (!message) return
+    const userText = previewText(
+      getMsgParts(message.id)
+        .filter((part): part is Extract<PartType, { type: "text" }> =>
+          part.type === "text" && !part.synthetic && !part.ignored,
+        )
+        .map((part) => part.text),
+      "用户输入",
+    )
+    const texts = (assistantMessagesByParent().get(message.id) ?? emptyAssistantMessages)
+      .flatMap((assistant) => getMsgParts(assistant.id))
+      .filter((part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic)
+      .map((part) => part.text)
+    const assistant = texts.some(Boolean)
+      ? { kind: "text" as const, text: previewText(texts, "") }
+      : busy() && index === items().length - 1
+        ? { kind: "running" as const, text: "助手仍在回复中…" }
+        : { kind: "empty" as const, text: "暂无回复内容" }
+    return { index, message, userText, assistant }
+  })
+  const hoverBar = (index: number | undefined, element?: HTMLElement) => {
+    setHovered(index)
+    if (index === undefined || !element) return
+    const parent = nav?.getBoundingClientRect()
+    const rect = element.getBoundingClientRect()
+    if (!parent) return
+    setHoverTop(Math.max(52, Math.min(parent.height - 52, rect.top - parent.top + rect.height / 2)))
+  }
 
   const computeActive = () => {
     const root = props.scrollRoot()
     const order = itemOrder()
     if (!root || order.size === 0) {
-      setActiveId(undefined)
+      setActiveIndex(-1)
       return
-    }
-
-    const positions = new Map<string, { top: number; bottom: number }>()
-    for (const el of root.querySelectorAll<HTMLElement>("[data-message-id]")) {
-      const id = el.dataset.messageId
-      if (!id || !order.has(id)) continue
-      const rect = el.getBoundingClientRect()
-      const prev = positions.get(id)
-      positions.set(id, {
-        top: Math.min(prev?.top ?? rect.top, rect.top),
-        bottom: Math.max(prev?.bottom ?? rect.bottom, rect.bottom),
-      })
     }
 
     const box = root.getBoundingClientRect()
     const line = box.top + 100
-    let hit: string | undefined
-    let closest: string | undefined
-    let closestDistance = Infinity
-    let before: string | undefined
-    let beforeIndex = -1
-    let first: string | undefined
-    let firstIndex = Infinity
-    for (const [id, position] of positions) {
-      const index = order.get(id)!
-      if (index < firstIndex) {
-        first = id
-        firstIndex = index
-      }
-      if (position.bottom <= box.top || position.top >= box.bottom) continue
-      if (position.top <= line && position.bottom >= line) hit = id
-      const distance = Math.abs(position.top - line)
-      if (distance < closestDistance) {
-        closest = id
-        closestDistance = distance
-      }
-      if (position.top <= line && index > beforeIndex) {
-        before = id
-        beforeIndex = index
+    if (line < box.bottom) {
+      const pointX = box.left + box.width / 2
+      for (const element of root.ownerDocument.elementsFromPoint(pointX, line)) {
+        const row = element.closest<HTMLElement>("[data-message-id]")
+        const id = row?.dataset.messageId
+        if (id) {
+          const index = order.get(id)
+          if (index !== undefined) {
+            setActiveIndex(index)
+            return
+          }
+        }
       }
     }
-    setActiveId(hit ?? closest ?? before ?? first)
+    // Preserve the last active turn when the probe lands on a gap or overlay. Avoid
+    // scanning and measuring every mounted row on each scroll event; the next hit-test
+    // will update the indicator as soon as a message crosses the probe line.
   }
 
   createEffect(() => {
@@ -150,7 +169,7 @@ export function TurnNavigator(props: {
     if (!root) return
     let frame: number | undefined
     const schedule = () => {
-      if (frame !== undefined) return
+      if (!props.hasScrollGesture() || frame !== undefined) return
       frame = requestAnimationFrame(() => {
         frame = undefined
         computeActive()
@@ -182,11 +201,16 @@ export function TurnNavigator(props: {
   })
 
   return (
-    <Show when={items().length >= 1}>
+    <Show when={navigatorWideEnough() && items().length >= 1}>
       <nav
+        ref={(el) => (nav = el)}
         data-component="turn-navigator"
         aria-label="对话问题导航"
         class="pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-12 @min-[768px]:block"
+        onPointerLeave={() => {
+          setStripHover(false)
+          setHovered(undefined)
+        }}
       >
         <div
           ref={(el) => {
@@ -195,10 +219,6 @@ export function TurnNavigator(props: {
           class="pointer-events-auto absolute left-1 top-1/2 max-h-[calc(100%-6rem)] w-6 -translate-y-1/2 overflow-x-hidden overflow-y-auto py-1"
           style={{ "scrollbar-width": "none" }}
           onPointerEnter={() => setStripHover(true)}
-          onPointerLeave={() => {
-            setStripHover(false)
-            setHovered(undefined)
-          }}
           onScroll={() => setHovered(undefined)}
         >
           <div class="relative w-6">
@@ -208,24 +228,50 @@ export function TurnNavigator(props: {
                   message={message}
                   index={index()}
                   setSize={items().length}
-                  assistantMessages={() => assistantMessagesByParent().get(message.id) ?? emptyAssistantMessages}
                   isActive={activeIndex() === index()}
-                  isRunning={busy() && index() === items().length - 1}
                   extended={extended()}
                   focusIndex={focusIndex}
-                  onHover={setHovered}
-                  onJump={() =>
+                  onHover={hoverBar}
+                  onJump={() => {
+                    setActiveIndex(index())
+                    setHovered(undefined)
                     props.onJumpToMessage(
                       message,
                       window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
                     )
-                  }
-                  onRevert={() => props.onRevert(message)}
+                  }}
                 />
               )}
             </For>
           </div>
         </div>
+        <Show when={hoveredPreview()}>
+          {(preview) => (
+            <div
+              class="pointer-events-auto absolute left-8 z-50 w-72 -translate-y-1/2 rounded-lg border border-border bg-popover p-2.5 shadow-md"
+              style={{ top: `${hoverTop()}px` }}
+            >
+              <p class="line-clamp-2 whitespace-pre-line text-12-medium leading-5 text-foreground">{preview().userText}</p>
+              <p
+                classList={{
+                  "mt-1.5 line-clamp-3 whitespace-pre-line text-12-regular leading-5": true,
+                  "text-foreground-subtle": preview().assistant.kind === "text",
+                  "text-foreground-subtlest": preview().assistant.kind !== "text",
+                }}
+              >
+                {preview().assistant.text}
+              </p>
+              <div class="mt-2 flex items-center justify-between gap-3 border-t border-border pt-2">
+                <span class="min-w-0 truncate text-12-regular text-foreground-subtlest">
+                  {`第 ${preview().index + 1} 条 · 撤销这条之后的回复与改动`}
+                </span>
+                <Button variant="ghost" size="small" onClick={() => props.onRevert(preview().message)}>
+                  回滚到这里
+                </Button>
+              </div>
+            </div>
+          )}
+        </Show>
       </nav>
     </Show>
   )
@@ -235,99 +281,43 @@ function TurnNavigatorBar(props: {
   message: UserMessage
   index: number
   setSize: number
-  assistantMessages: Accessor<AssistantMessage[]>
   isActive: boolean
-  isRunning: boolean
   extended: boolean
   focusIndex: Accessor<number>
-  onHover: (index: number | undefined) => void
+  onHover: (index: number | undefined, element?: HTMLElement) => void
   onJump: () => void
-  onRevert: () => void
 }) {
-  const sync = useSync()
-  const getMsgParts = (messageID: string) => sync.data.part[messageID] ?? emptyParts
-
-  const userPreview = createMemo(() =>
-    previewText(
-      getMsgParts(props.message.id)
-        .filter(
-          (part): part is Extract<PartType, { type: "text" }> =>
-            part.type === "text" && !part.synthetic && !part.ignored,
-        )
-        .map((part) => part.text),
-      "用户输入",
-    ),
-  )
-
-  const assistantPreview = createMemo(() => {
-    const texts = props.assistantMessages()
-      .flatMap((message) => getMsgParts(message.id))
-      .filter((part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic)
-      .map((part) => part.text)
-    if (texts.some(Boolean)) return { kind: "text" as const, text: previewText(texts, "") }
-    if (props.isRunning) return { kind: "running" as const, text: "助手仍在回复中…" }
-    return { kind: "empty" as const, text: "暂无回复内容" }
-  })
-
   const distance = createMemo(() => Math.abs(props.index - props.focusIndex()))
   const visual = createMemo(() => barVisual(distance(), props.extended, props.isActive))
 
   return (
-    <div class="h-2.5 w-6" data-bar-index={props.index}>
-      <HoverCard
-        placement="right"
-        gutter={8}
-        openDelay={120}
-        closeDelay={80}
-        trigger={
-          <button
-            type="button"
-            aria-label={`跳转到第 ${props.index + 1} 条提问`}
-            aria-posinset={props.index + 1}
-            aria-setsize={props.setSize}
-            aria-current={props.isActive ? "location" : undefined}
-            data-bar-active={props.isActive ? "true" : "false"}
-            class="flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm border-none bg-transparent p-0 outline-none"
-            onPointerEnter={() => props.onHover(props.index)}
-            onPointerLeave={() => props.onHover(undefined)}
-            onFocus={() => props.onHover(props.index)}
-            onBlur={() => props.onHover(undefined)}
-            onClick={props.onJump}
-          >
-            <span
-              class="block h-0.5 w-3 origin-left rounded-full transition-[opacity,transform,background-color] duration-150 ease-out"
-              classList={{
-                "bg-surface-interactive-base": distance() === 0,
-                "bg-foreground-subtlest": distance() !== 0,
-              }}
-              style={{ opacity: visual().opacity, transform: `scaleX(${visual().scaleX})` }}
-            />
-          </button>
-        }
+    <div
+      class="h-2.5 w-6"
+      data-bar-index={props.index}
+      style={{ "content-visibility": "auto", "contain-intrinsic-size": "10px" }}
+    >
+      <button
+        type="button"
+        aria-label={`跳转到第 ${props.index + 1} 条提问`}
+        aria-posinset={props.index + 1}
+        aria-setsize={props.setSize}
+        aria-current={props.isActive ? "location" : undefined}
+        data-bar-active={props.isActive ? "true" : "false"}
+        class="flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm border-none bg-transparent p-0 outline-none"
+        onPointerEnter={(event) => props.onHover(props.index, event.currentTarget)}
+        onFocus={(event) => props.onHover(props.index, event.currentTarget)}
+        onBlur={() => props.onHover(undefined)}
+        onClick={props.onJump}
       >
-        <div class="w-72 px-2.5 py-2">
-          <p class="line-clamp-2 whitespace-pre-line text-12-medium leading-5 text-foreground">{userPreview()}</p>
-          <p
-            classList={{
-              "mt-1.5 line-clamp-3 whitespace-pre-line text-12-regular leading-5": true,
-              "text-foreground-subtle": assistantPreview().kind === "text",
-              "text-foreground-subtlest": assistantPreview().kind !== "text",
-            }}
-          >
-            {assistantPreview().text}
-          </p>
-          {/* 统一回滚入口：条区按顺序列出全部轮次，这里选一条即回到它发出之前
-              （那条提问之后的回复与文件改动一并撤销，提问本身回到输入框可编辑重发）。 */}
-          <div class="mt-2 flex items-center justify-between gap-3 border-t border-border pt-2">
-            <span class="min-w-0 truncate text-12-regular text-foreground-subtlest">
-              {`第 ${props.index + 1} 条 · 撤销这条之后的回复与改动`}
-            </span>
-            <Button variant="ghost" size="small" onClick={props.onRevert}>
-              回滚到这里
-            </Button>
-          </div>
-        </div>
-      </HoverCard>
+        <span
+          class="block h-0.5 w-3 origin-left rounded-full transition-[opacity,transform,background-color] duration-150 ease-out"
+          classList={{
+            "bg-surface-interactive-base": distance() === 0,
+            "bg-foreground-subtlest": distance() !== 0,
+          }}
+          style={{ opacity: visual().opacity, transform: `scaleX(${visual().scaleX})` }}
+        />
+      </button>
     </div>
   )
 }

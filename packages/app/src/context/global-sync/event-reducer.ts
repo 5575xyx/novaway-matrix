@@ -18,6 +18,93 @@ import { dropSessionCaches } from "./session-cache"
 import { diffs as list, message as clean } from "@/utils/diffs"
 
 const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
+const LARGE_TEXT_COMMIT_SIZE = 32_768
+
+type PendingTextChunks = { sessionID: string; messageID: string; chunks: string[]; length: number }
+const pendingTextBySetter = new WeakMap<SetStoreFunction<State>, Map<string, PendingTextChunks>>()
+
+function pendingText(setStore: SetStoreFunction<State>, partID: string, sessionID: string, messageID: string) {
+  let map = pendingTextBySetter.get(setStore)
+  if (!map) {
+    map = new Map()
+    pendingTextBySetter.set(setStore, map)
+  }
+  let pending = map.get(partID)
+  if (!pending) {
+    pending = { sessionID, messageID, chunks: [], length: 0 }
+    map.set(partID, pending)
+  }
+  return pending
+}
+
+function discardPendingText(setStore: SetStoreFunction<State>, partID: string) {
+  pendingTextBySetter.get(setStore)?.delete(partID)
+}
+
+function flushPendingText(store: Store<State>, setStore: SetStoreFunction<State>, partID: string) {
+  const map = pendingTextBySetter.get(setStore)
+  const pending = map?.get(partID)
+  if (!pending || pending.length === 0) return
+  const current = store.part_text_accum_chunks[partID]
+  if (!current) {
+    map?.delete(partID)
+    return
+  }
+  setStore("part_text_accum_chunks", partID, {
+    baseText: current.baseText,
+    chunks: [...current.chunks, ...pending.chunks],
+    length: current.length + pending.length,
+  })
+  map?.delete(partID)
+}
+
+function clearPendingTextForSession(setStore: SetStoreFunction<State>, sessionID: string) {
+  const map = pendingTextBySetter.get(setStore)
+  if (!map) return
+  for (const [partID, pending] of map) {
+    if (pending.sessionID === sessionID) map.delete(partID)
+  }
+}
+
+function clearPendingTextForMessage(setStore: SetStoreFunction<State>, messageID: string) {
+  const map = pendingTextBySetter.get(setStore)
+  if (!map) return
+  for (const [partID, pending] of map) {
+    if (pending.messageID === messageID) map.delete(partID)
+  }
+}
+
+function flushPendingTextForSession(store: Store<State>, setStore: SetStoreFunction<State>, sessionID: string) {
+  const map = pendingTextBySetter.get(setStore)
+  if (!map) return
+  for (const [partID, pending] of map) {
+    if (pending.sessionID !== sessionID) continue
+    const state = store.part_text_accum_chunks[partID]
+    if (state && pending.length > 0) {
+      setStore("part_text_accum_chunks", partID, {
+        baseText: state.baseText,
+        chunks: [...state.chunks, ...pending.chunks],
+        length: state.length + pending.length,
+      })
+    }
+    map.delete(partID)
+  }
+}
+
+function clearPartTextDelta(setStore: SetStoreFunction<State>, partID: string) {
+  if (!partID) return
+  discardPendingText(setStore, partID)
+  clearSmallTextOverlay(setStore, partID)
+  setStore("part_text_accum_chunks", produce((draft) => {
+    delete draft[partID]
+  }))
+}
+
+function clearSmallTextOverlay(setStore: SetStoreFunction<State>, partID: string) {
+  setStore("part_text_accum_delta", produce((draft) => {
+    delete draft[partID]
+  }))
+}
 
 export function applyGlobalEvent(input: {
   event: { type: string; properties?: unknown }
@@ -54,6 +141,7 @@ function cleanupSessionCaches(
   setSessionTodo?: (sessionID: string, todos: Todo[] | undefined) => void,
 ) {
   if (!sessionID) return
+  clearPendingTextForSession(setStore, sessionID)
   setSessionTodo?.(sessionID, undefined)
   setStore(
     produce((draft) => {
@@ -85,6 +173,7 @@ export function cleanupDroppedSessionCaches(
   ].filter((sessionID, index, list) => !keep.has(sessionID) && list.indexOf(sessionID) === index)
   if (stale.length === 0) return
   for (const sessionID of stale) {
+    clearPendingTextForSession(setStore, sessionID)
     setSessionTodo?.(sessionID, undefined)
   }
   setStore(
@@ -211,6 +300,9 @@ export function applyDirectoryEvent(input: {
     }
     case "session.status": {
       const props = event.properties as { sessionID: string; status: SessionStatus }
+      if (props.status.type === "idle") {
+        flushPendingTextForSession(input.store, input.setStore, props.sessionID)
+      }
       input.setStore("session_status", props.sessionID, reconcile(props.status))
       break
     }
@@ -237,12 +329,17 @@ export function applyDirectoryEvent(input: {
     }
     case "message.removed": {
       const props = event.properties as { sessionID: string; messageID: string }
+      clearPendingTextForMessage(input.setStore, props.messageID)
       input.setStore(
         produce((draft) => {
           const messages = draft.message[props.sessionID]
           if (messages) {
             const result = Binary.search(messages, props.messageID, (m) => m.id)
             if (result.found) messages.splice(result.index, 1)
+          }
+          for (const part of draft.part[props.messageID] ?? []) {
+            delete draft.part_text_accum_delta[part.id]
+            delete draft.part_text_accum_chunks[part.id]
           }
           delete draft.part[props.messageID]
         }),
@@ -252,6 +349,7 @@ export function applyDirectoryEvent(input: {
     case "message.part.updated": {
       const part = (event.properties as { part: Part }).part
       if (SKIP_PARTS.has(part.type)) break
+      clearPartTextDelta(input.setStore, part.id)
       const parts = input.store.part[part.messageID]
       if (!parts) {
         input.setStore("part", part.messageID, [part])
@@ -273,6 +371,7 @@ export function applyDirectoryEvent(input: {
     }
     case "message.part.removed": {
       const props = event.properties as { messageID: string; partID: string }
+      clearPartTextDelta(input.setStore, props.partID)
       const parts = input.store.part[props.messageID]
       if (!parts) break
       const result = Binary.search(parts, props.partID, (p) => p.id)
@@ -297,10 +396,49 @@ export function applyDirectoryEvent(input: {
       const result = Binary.search(parts, props.partID, (p) => p.id)
       if (!result.found) break
       const part = parts[result.index]
+      if (props.field === "text" && (part.type === "text" || part.type === "reasoning")) {
+        const baseText = part.text ?? ""
+        const chunks = input.store.part_text_accum_chunks[part.id]
+        if (chunks) {
+          const pending = pendingText(input.setStore, part.id, part.sessionID, props.messageID)
+          pending.chunks.push(props.delta)
+          pending.length += props.delta.length
+          if (pending.length >= LARGE_TEXT_COMMIT_SIZE) {
+            flushPendingText(input.store, input.setStore, part.id)
+          }
+          break
+        }
+        const accumulated = input.store.part_text_accum_delta[part.id] ?? baseText
+        const next = accumulated + props.delta
+        // Mount a previously empty body once so timeline grouping can create its row.
+        if (!baseText.trim() && next.trim()) {
+          input.setStore("part", props.messageID, result.index, produce((draft) => {
+            ;(draft as unknown as Record<string, unknown>).text = next
+          }))
+        }
+        if (next.length > 16_384) {
+          // The first non-empty delta is copied into the part to mount its row.
+          // Treat that text as the chunks base rather than appending it twice.
+          const mountedAsBase = !baseText.trim() && next.trim() !== ""
+          const pendingText = mountedAsBase
+            ? ""
+            : accumulated.startsWith(baseText)
+              ? accumulated.slice(baseText.length)
+              : accumulated
+          const pendingChunks = mountedAsBase ? [] : [pendingText, props.delta].filter(Boolean)
+          input.setStore("part_text_accum_chunks", part.id, {
+            baseText: mountedAsBase ? next : baseText,
+            chunks: pendingChunks,
+            length: pendingChunks.reduce((length, chunk) => length + chunk.length, 0),
+          })
+          clearSmallTextOverlay(input.setStore, part.id)
+        } else {
+          input.setStore("part_text_accum_delta", part.id, next)
+        }
+        break
+      }
       const field = props.field as keyof Part
       const current = part[field]
-      // Delta packets extend the current part value; authoritative snapshots replace it
-      // directly, so a separate per-part accumulator only duplicated reactive store writes.
       const next = (typeof current === "string" ? current : "") + props.delta
       input.setStore("part", props.messageID, result.index, produce((draft) => {
         ;(draft as unknown as Record<string, unknown>)[props.field] = next

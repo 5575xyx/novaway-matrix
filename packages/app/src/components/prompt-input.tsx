@@ -14,6 +14,8 @@ import {
   createMemo,
   createSignal,
   createResource,
+  lazy,
+  Suspense,
   type JSX,
 } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -92,9 +94,7 @@ import { useQueries } from "@tanstack/solid-query"
 import { agentDisplayName } from "@/utils/agent"
 import { pathKey } from "@/utils/path-key"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
-import { OfficePptTemplateGallery } from "@/components/office-ppt-template-gallery"
-import { officePptTemplateName } from "@/pages/session/office-export"
-import { openCustomPptTemplateDialog } from "@/pages/session/office-custom-template"
+import { officePptTemplateName } from "@/pages/session/office-ppt-template-catalog"
 import { ProjectSwitcherChip } from "@/components/project-switcher"
 import { DialogCreateProject } from "@/components/dialog-create-project"
 import { useGlobalSDK } from "@/context/global-sdk"
@@ -103,8 +103,13 @@ import { installedOfficeAgent } from "@/pages/session/office-agent-scenarios"
 import { DEFAULT_AGENT } from "@/context/agent-permission"
 import { transformOfficePrompt } from "@/pages/session/office-agent-prompt"
 import { Dialog as KobalteDialog } from "@kobalte/core/dialog"
+
+const OfficePptTemplateGallery = lazy(() =>
+  import("@/components/office-ppt-template-gallery").then((module) => ({ default: module.OfficePptTemplateGallery })),
+)
 import { Dialog } from "@novaway/ui/dialog"
 import { PromptVoiceDictation } from "@/components/prompt-voice-dictation"
+import { DialogEditGoal } from "@/components/dialog-edit-goal"
 
 interface PromptInputProps {
   class?: string
@@ -579,6 +584,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     goalRunning: boolean
     goalMode: boolean
     goalStartedAt?: number
+    goalPausedAt?: number
     goalPaused: boolean
     goalCancelling: boolean
     goalText?: string
@@ -587,6 +593,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     goalState?: {
       status: string
       progress: number
+      title?: string
+      description?: string
+      successCriteria?: string[]
+      executionConfig?: {
+        maxIterations?: number
+        judgeModel?: string
+        maxTokens?: number
+        maxActiveMs?: number
+        verifier?: "judge" | "agent"
+        evidenceMinBytes?: number
+        mode?: string
+        superAgentRunId?: string
+        pauseRequested?: boolean
+      }
       executionMode?: string
       superAgentRunId?: string
       runStatus?: string
@@ -623,7 +643,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
   const goalElapsed = createMemo(() => {
     if (!store.goalStartedAt) return ""
-    const seconds = Math.floor(Math.max(0, workNow() - store.goalStartedAt) / 1000)
+    const end = store.goalPaused && store.goalPausedAt ? store.goalPausedAt : workNow()
+    const seconds = Math.floor(Math.max(0, end - store.goalStartedAt) / 1000)
     return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
   })
   createEffect(() => {
@@ -751,6 +772,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       goalPaused: false,
       goalCancelling: false,
       goalStartedAt: undefined,
+      goalPausedAt: undefined,
       longTaskRun: undefined,
       goalMode: false,
       longTaskEnabled: false,
@@ -799,8 +821,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             id: string
             status: string
             progress: number
+            title?: string
+            description?: string
+            successCriteria?: string[]
             createdAt?: string | number
-            executionConfig?: { mode?: string; superAgentRunId?: string }
+            updatedAt?: string | number
+            executionConfig?: {
+              maxIterations?: number
+              judgeModel?: string
+              maxTokens?: number
+              maxActiveMs?: number
+              verifier?: "judge" | "agent"
+              evidenceMinBytes?: number
+              mode?: string
+              superAgentRunId?: string
+              pauseRequested?: boolean
+            }
           }
         | undefined
       if (!goal || goal.id !== execution.goalId) return
@@ -811,7 +847,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             ? Date.parse(goal.createdAt)
             : undefined
       if (!store.goalStartedAt && createdAt && Number.isFinite(createdAt)) setStore("goalStartedAt", createdAt)
-      const runID = goal.executionConfig?.superAgentRunId
+      const updatedAt =
+        typeof goal.updatedAt === "number"
+          ? goal.updatedAt
+          : typeof goal.updatedAt === "string"
+            ? Date.parse(goal.updatedAt)
+            : undefined
+      const runID = goal.status === "cancelled" ? undefined : goal.executionConfig?.superAgentRunId
       const runDetail = runID
         ? await sdk
             .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}`, {
@@ -847,6 +889,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       setStore("goalState", {
         status: goal.status,
         progress: goal.progress,
+        title: goal.title,
+        description: goal.description,
+        successCriteria: goal.successCriteria,
+        executionConfig: goal.executionConfig,
         executionMode: goal.executionConfig?.mode,
         superAgentRunId: runID,
         runStatus,
@@ -855,11 +901,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (runID) {
         setStore("longTaskRun", { id: runID, status: runStatus ?? goal.status })
       }
-      if (goal.status === "paused") setStore("goalPaused", true)
-      if (goal.status === "completed" || goal.status === "cancelled") {
+      if (goal.status === "paused" || goal.status === "cancelled") {
+        setStore("goalPaused", true)
+        if (!store.goalPausedAt && updatedAt && Number.isFinite(updatedAt)) setStore("goalPausedAt", updatedAt)
+      }
+      if (goal.status === "completed") {
         setStore("goalExecution", undefined)
         setPersistedGoal({ goalId: "", title: "", launchKey: undefined, startedAt: undefined })
-        setStore({ goalRunning: false, goalPaused: false, goalCancelling: false, goalStartedAt: undefined })
+        setStore({
+          goalRunning: false,
+          goalPaused: false,
+          goalPausedAt: undefined,
+          goalCancelling: false,
+          goalStartedAt: undefined,
+        })
         return
       }
     }
@@ -897,6 +952,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         goalExecution: undefined,
         goalState: { status: "cancelled", progress: store.goalState?.progress ?? 0 },
         goalStartedAt: undefined,
+        goalPausedAt: undefined,
         goalPaused: false,
         goalCancelling: false,
         longTaskRun: undefined,
@@ -928,8 +984,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
     requestAnimationFrame(() => editorRef?.focus())
   }
-  const createGoal = async (text: string, durable = false) => {
-    const id = sessionID()
+  const createGoal = async (text: string, durable = false, targetSessionID = sessionID(), directory = sdk.directory) => {
+    const id = targetSessionID
     const title = text.trim().split("\n")[0]?.slice(0, 120) ?? ""
     if (globalChat()) {
       showToast({
@@ -964,7 +1020,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setPersistedGoal({ goalId: "", title, launchKey: requestKey })
         const response = await sdk.request(`${sdk.url}/session/${encodeURIComponent(id)}/goals/launch`, {
           method: "POST",
-          headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+          headers: { "content-type": "application/json", "x-novaway-directory": directory },
           body: JSON.stringify({
             idempotencyKey: requestKey,
             title,
@@ -986,7 +1042,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       } else {
         const created = await sdk.request(`${sdk.url}/session/${encodeURIComponent(id)}/goals`, {
           method: "POST",
-          headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+          headers: { "content-type": "application/json", "x-novaway-directory": directory },
           body: JSON.stringify({
             title,
             description: text.trim(),
@@ -1006,6 +1062,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       setStore({
         goalRunning: true,
         goalStartedAt: startedAt,
+        goalPausedAt: undefined,
         goalPaused: false,
         goalCancelling: false,
         goalMode: false,
@@ -2548,19 +2605,30 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     </Show>
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="small"
-                  aria-label={
+                <Tooltip
+                  placement="top"
+                  value={
                     store.goalState?.runStatus === "needs_review"
                       ? language.t("prompt.goal.action.review" as never)
                       : store.goalPaused
                         ? language.t("prompt.goal.action.resume" as never)
                         : language.t("prompt.goal.action.pause" as never)
                   }
-                  disabled={store.goalCancelling}
-                  onClick={async () => {
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="small"
+                    class="size-8 p-0"
+                    aria-label={
+                      store.goalState?.runStatus === "needs_review"
+                        ? language.t("prompt.goal.action.review" as never)
+                        : store.goalPaused
+                          ? language.t("prompt.goal.action.resume" as never)
+                          : language.t("prompt.goal.action.pause" as never)
+                    }
+                    disabled={store.goalCancelling}
+                    onClick={async () => {
                     if (store.goalState?.runStatus === "needs_review") {
                       const runID = store.goalState.superAgentRunId
                       if (!runID) return
@@ -2589,31 +2657,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       return
                     }
                     if (!store.goalPaused) {
-                      if (store.goalState?.superAgentRunId) {
-                        const pausedRun = await sdk
-                          .request(
-                            `${sdk.url}/super-agent/runs/${encodeURIComponent(store.goalState.superAgentRunId)}/pause`,
-                            {
-                              method: "POST",
-                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                              body: JSON.stringify({ reason: "用户暂停长期目标" }),
-                            },
-                          )
-                          .then((response) => response.ok)
-                          .catch(() => false)
-                        if (!pausedRun) {
-                          showToast({
-                            title: language.t("prompt.goal.pauseFailed" as never),
-                            description: language.t("prompt.goal.pauseFailedDescription" as never),
-                            variant: "error",
-                          })
-                          return
-                        }
-                      }
-                      const updated = await globalSync
-                        .sdkForDirectory(sdk.directory)
-                        .goal.updateGoal({ sessionId: goal().sessionID, goalId: goal().goalId, status: "paused" })
-                        .then(() => true)
+                      const executionConfig = store.goalState?.executionConfig ?? { maxIterations: store.goalMaxIterations }
+                      const updated = await sdk
+                        .request(`${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`, {
+                          method: "PATCH",
+                          headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                          body: JSON.stringify({
+                            status: "paused",
+                            executionConfig: { ...executionConfig, pauseRequested: true },
+                          }),
+                        })
+                        .then((response) => response.ok)
                         .catch(() => false)
                       if (!updated) {
                         showToast({
@@ -2623,12 +2677,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         })
                         return
                       }
-                      setStore("goalPaused", true)
-                      await abort(goal().sessionID)
+                      setStore({ goalPaused: true, goalPausedAt: Date.now() })
                       return
                     }
-                    const runID = store.goalState?.superAgentRunId
-                    if (runID) {
+                    const runID =
+                      store.goalState?.status === "cancelled" ? undefined : store.goalState?.superAgentRunId
+                    if (runID && store.goalState?.runStatus !== "running") {
                       const resumedRun = await sdk
                         .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/resume`, {
                           method: "POST",
@@ -2645,10 +2699,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         return
                       }
                     }
-                    const resumed = await globalSync
-                      .sdkForDirectory(sdk.directory)
-                      .goal.updateGoal({ sessionId: goal().sessionID, goalId: goal().goalId, status: "in_progress" })
-                      .then(() => true)
+                    const executionConfig = store.goalState?.executionConfig ?? { maxIterations: store.goalMaxIterations }
+                    const resumed = await sdk
+                      .request(`${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`, {
+                        method: "PATCH",
+                        headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                        body: JSON.stringify({
+                          status: "in_progress",
+                          executionConfig: { ...executionConfig, pauseRequested: false },
+                        }),
+                      })
+                      .then((response) => response.ok)
                       .catch(() => false)
                     if (!resumed) {
                       showToast({
@@ -2658,44 +2719,87 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       })
                       return
                     }
-                    setStore("goalPaused", false)
+                    const resumedAt = Date.now()
+                    const pauseDuration = store.goalPausedAt ? Math.max(0, resumedAt - store.goalPausedAt) : 0
+                    const startedAt = store.goalStartedAt ? store.goalStartedAt + pauseDuration : undefined
+                    setStore({
+                      goalPaused: false,
+                      goalPausedAt: undefined,
+                      goalStartedAt: startedAt,
+                      ...(startedAt ? { goalExecution: { ...goal(), startedAt } } : {}),
+                    })
+                    if (startedAt) setPersistedGoal({ goalId: goal().goalId, title: goal().title, startedAt })
                     if (runID) return
-                    const text = `继续推进目标“${goal().title}”，从上次中断处继续，不要重复已完成的工作；验证目标成功标准并汇报证据。`
-                    prompt.set([{ type: "text", content: text, start: 0, end: text.length }], text.length)
-                    queueMicrotask(() => void handleSubmit(new Event("submit", { cancelable: true })))
                   }}
                 >
-                  {store.goalState?.runStatus === "needs_review"
-                    ? language.t("prompt.goal.action.review" as never)
-                    : store.goalPaused
-                      ? language.t("prompt.goal.action.resume" as never)
-                      : language.t("prompt.goal.action.pause" as never)}
+                  <Icon
+                    name={
+                      store.goalState?.runStatus === "needs_review"
+                        ? "review"
+                        : store.goalPaused
+                          ? "play"
+                          : "pause"
+                    }
+                    size="small"
+                  />
                 </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="small"
-                  disabled={store.goalCancelling}
-                  onClick={async () => {
-                    const text = store.goalText || goal().title
-                    prompt.set([{ type: "text", content: text, start: 0, end: text.length }], text.length)
-                    await stopGoalMode()
-                    requestAnimationFrame(() => editorRef?.focus())
-                  }}
-                >
-                  {language.t("prompt.goal.action.edit" as never)}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="small"
-                  disabled={store.goalCancelling}
-                  onClick={() => void stopGoalMode()}
-                >
-                  {store.goalCancelling
-                    ? language.t("prompt.goal.action.cancelling" as never)
-                    : language.t("prompt.goal.action.cancel" as never)}
-                </Button>
+                </Tooltip>
+                <Tooltip placement="top" value={language.t("prompt.goal.action.edit" as never)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="small"
+                    class="size-8 p-0"
+                    aria-label={language.t("prompt.goal.action.edit" as never)}
+                    disabled={store.goalCancelling}
+                    onClick={() => {
+                      const execution = goal()
+                      dialog.show(() => (
+                        <DialogEditGoal
+                          directory={sdk.directory}
+                          sessionID={execution.sessionID}
+                          goalID={execution.goalId}
+                          title={execution.title}
+                          description={store.goalState?.description ?? store.goalText ?? execution.title}
+                          successCriteria={
+                            store.goalState?.successCriteria ??
+                            [language.t("prompt.goal.defaultCriteria" as never)]
+                          }
+                          onSave={(value) => {
+                            setStore("goalExecution", { ...execution, title: value.title })
+                            setStore("goalText", value.description)
+                            setStore("goalState", {
+                              ...(store.goalState ?? { status: "in_progress", progress: 0 }),
+                              title: value.title,
+                              description: value.description,
+                              successCriteria: value.successCriteria,
+                            })
+                            setPersistedGoal({
+                              goalId: execution.goalId,
+                              title: value.title,
+                              startedAt: execution.startedAt,
+                            })
+                          }}
+                        />
+                      ))
+                    }}
+                  >
+                    <Icon name="edit" size="small" />
+                  </Button>
+                </Tooltip>
+                <Tooltip placement="top" value={language.t("prompt.goal.action.cancel" as never)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="small"
+                    class="size-8 p-0 text-critical-base"
+                    aria-label={language.t("prompt.goal.action.cancel" as never)}
+                    disabled={store.goalCancelling}
+                    onClick={() => void stopGoalMode()}
+                  >
+                    <Icon name="trash" size="small" />
+                  </Button>
+                </Tooltip>
               </div>
             )}
           </Show>
@@ -2806,17 +2910,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     style={control()}
                     onClick={() =>
                       dialog.show(() => (
-                        <OfficePptTemplateGallery
-                          current={office.pptTemplate()}
-                          onSelect={(template) => {
-                            office.selectPptTemplate(template)
-                            dialog.close()
-                          }}
-                          onCustom={() => {
-                            dialog.close()
-                            openCustomPptTemplateDialog({ office, dialog })
-                          }}
-                        />
+                        <Suspense fallback={<div class="p-6 text-13-regular text-foreground-subtle">正在加载模板…</div>}>
+                          <OfficePptTemplateGallery
+                            current={office.pptTemplate()}
+                            onSelect={(template) => {
+                              office.selectPptTemplate(template)
+                              dialog.close()
+                            }}
+                            onCustom={() => {
+                              void import("@/pages/session/office-custom-template").then((module) =>
+                                module.openCustomPptTemplateDialog({ office, dialog }),
+                              )
+                            }}
+                          />
+                        </Suspense>
                       ))
                     }
                   >

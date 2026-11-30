@@ -27,6 +27,9 @@ type Data = {
   part_text_accum_delta?: {
     [partID: string]: string
   }
+  part_text_accum_chunks?: {
+    [partID: string]: { baseText: string; chunks: readonly string[]; length: number }
+  }
 }
 
 export type NavigateToSessionFn = (sessionID: string) => void

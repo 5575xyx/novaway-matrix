@@ -2098,32 +2098,6 @@
   }
 }
 
-/* 专家中心的双栏切换按实际面板宽度，而不是浏览器视口判断。工作区常与编辑器/侧栏并排，
-   视口很宽时专家中心仍可能只剩 330px；这时必须先堆叠任务列表和详情，避免横向滚动。 */
-.expert-workbench-layout {
-  flex-direction: column;
-}
-
-.expert-workbench-sidebar {
-  width: 100%;
-  height: min(46vh, 22rem);
-  border-right: 0;
-  border-bottom: 1px solid var(--border);
-}
-
-@container expert-workbench (min-width: 720px) {
-  .expert-workbench-layout {
-    flex-direction: row;
-  }
-
-  .expert-workbench-sidebar {
-    width: 18rem;
-    height: auto;
-    border-right: 1px solid var(--border);
-    border-bottom: 0;
-  }
-}
-
 /* ===== 轮次过程执行中(还没折叠时)的图标:呼吸 ===== */
 [data-component="turn-fold-trigger"][data-working="true"] [data-slot="icon-svg"] {
   animation: breathing-pulse 2s ease-in-out infinite;

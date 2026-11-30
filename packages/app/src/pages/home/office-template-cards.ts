@@ -1,5 +1,5 @@
 import type { HomeActionId } from "./zen-office"
-import { officePptTemplates, type OfficePptTemplateID } from "@/pages/session/office-export"
+import { officePptTemplates, type OfficePptTemplateID } from "@/pages/session/office-ppt-template-catalog"
 
 export type OfficeTemplateCard = {
   id: string

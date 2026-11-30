@@ -1,4 +1,4 @@
-import type { TeamEmployeeView, TeamProfileView, TeamSummaryView } from "@novaway/sdk/v2"
+import type { ExpertCardView, ExpertTeamCardView } from "@novaway/sdk/v2"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { HoverCard } from "@novaway/ui/hover-card"
 import { Icon } from "@novaway/ui/icon"
@@ -8,6 +8,8 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { TeamSelection, TEAM_MODE_OFF, type TeamMode, type TeamSelectionValue } from "@/context/team-selection"
 import { ExecutorAvatar } from "@/components/executor-avatar"
+
+type SelectableExpertView = ExpertCardView & { autoEligible?: boolean }
 
 const sameIDs = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",")
@@ -30,9 +32,8 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
   const sync = useSync()
   const language = useLanguage()
 
-  const [teams, setTeams] = createSignal<TeamSummaryView[]>([])
-  const [employees, setEmployees] = createSignal<TeamEmployeeView[]>([])
-  const [profiles, setProfiles] = createSignal<TeamProfileView[]>([])
+  const [teams, setTeams] = createSignal<ExpertTeamCardView[]>([])
+  const [employees, setEmployees] = createSignal<SelectableExpertView[]>([])
   // 总控开关（§13.1）：关闭时入口整个隐藏，而不是点进去才发现派发不了。
   const [switchedOn, setSwitchedOn] = createSignal(true)
   const [query, setQuery] = createSignal("")
@@ -40,8 +41,8 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
 
   const info = createMemo(() => (props.sessionID ? sync.session.get(props.sessionID) : undefined))
   const autoTeams = () => teams().filter((team) => team.autoEligible)
-  const autoProfiles = () => profiles().filter((profile) => profile.autoEligible)
-  const autoCandidateCount = () => autoTeams().length + autoProfiles().length
+  const autoExperts = () => employees().filter((employee) => employee.autoEligible)
+  const autoCandidateCount = () => autoTeams().length + autoExperts().length
 
   /**
    * 会话上真实的团队选择；新会话默认走 Auto，符合 Claude Code 的「先说目标，
@@ -71,22 +72,23 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
 
   const current = () => optimistic() ?? stored()
   const selectedTeams = () => teams().filter((team) => current().teamIDs.includes(team.id))
-  const selectedProfiles = () => profiles().filter((profile) => current().teamIDs.includes(profile.id))
   const selectedEmployee = () => employees().find((employee) => employee.id === current().employeeID)
   const filteredTeams = createMemo(() => {
     const needle = query().trim().toLocaleLowerCase()
     if (!needle) return teams()
-    return teams().filter((team) => team.name.toLocaleLowerCase().includes(needle))
-  })
-  const filteredProfiles = createMemo(() => {
-    const needle = query().trim().toLocaleLowerCase()
-    if (!needle) return profiles()
-    return profiles().filter((profile) => profile.name.toLocaleLowerCase().includes(needle))
+    return teams().filter((team) =>
+      [team.name, team.description ?? "", ...team.capabilities].join(" ").toLocaleLowerCase().includes(needle),
+    )
   })
   const filteredEmployees = createMemo(() => {
     const needle = query().trim().toLocaleLowerCase()
     if (!needle) return employees()
-    return employees().filter((employee) => `${employee.name} ${employee.job}`.toLocaleLowerCase().includes(needle))
+    return employees().filter((employee) =>
+      [employee.name, employee.role ?? "", employee.category ?? "", employee.description ?? ""]
+        .join(" ")
+        .toLocaleLowerCase()
+        .includes(needle),
+    )
   })
 
   // 显示为 Auto 还不够：首条消息创建会话时也必须把这个默认授权写进去。
@@ -102,7 +104,7 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
     if (value.mode === "auto") return language.t("team.mode.auto")
     if (value.employeeID) return selectedEmployee()?.name ?? language.t("team.mode.expert")
     if (value.mode === "selected") {
-      const picked = [...selectedTeams(), ...selectedProfiles()]
+      const picked = selectedTeams()
       if (picked.length === 1) return picked[0].name
       if (picked.length > 1) return language.t("team.mode.selectedCount", { count: picked.length })
       return language.t("team.mode.selected")
@@ -130,35 +132,32 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
       .catch(() => setOptimistic(undefined))
   }
 
-  const toggleTeam = (team: TeamSummaryView) => {
+  const toggleTeam = (team: ExpertTeamCardView) => {
     const picked = current().teamIDs
     const next = picked.includes(team.id) ? picked.filter((id) => id !== team.id) : [...picked, team.id]
     apply(next.length ? { mode: "selected", teamIDs: next } : TEAM_MODE_OFF)
   }
 
-  const toggleProfile = (profile: TeamProfileView) => {
-    const picked = current().teamIDs
-    const next = picked.includes(profile.id) ? picked.filter((id) => id !== profile.id) : [...picked, profile.id]
-    apply(next.length ? { mode: "selected", teamIDs: next } : TEAM_MODE_OFF)
-  }
-
-  const selectEmployee = (employee: TeamEmployeeView) => {
+  const selectEmployee = (employee: ExpertCardView) => {
     apply({ mode: "selected", teamIDs: [], employeeID: employee.id })
   }
 
+  let catalogRevision = 0
+  const loadExecutors = async () => {
+    const revision = ++catalogRevision
+    const [teamResult, expertResult] = await Promise.allSettled([
+      sdk.client.expertCenter.teams({ directory: sdk.directory }),
+      sdk.client.expertCenter.experts({ directory: sdk.directory }),
+    ])
+    if (revision !== catalogRevision) return
+    if (teamResult.status === "fulfilled" && teamResult.value.data) setTeams(teamResult.value.data)
+    if (expertResult.status === "fulfilled" && expertResult.value.data) {
+      setEmployees(expertResult.value.data.filter((employee) => employee.available))
+    }
+  }
+
   onMount(() => {
-    void sdk.client.team
-      .list({ directory: sdk.directory })
-      .then((result) => setTeams(result.data ?? []))
-      .catch(() => setTeams([]))
-    void sdk.client.employee
-      .list({ directory: sdk.directory })
-      .then((result) => setEmployees((result.data ?? []).filter((employee) => !employee.archived)))
-      .catch(() => setEmployees([]))
-    void sdk.client.profile
-      .list({ directory: sdk.directory })
-      .then((result) => setProfiles(result.data ?? []))
-      .catch(() => setProfiles([]))
+    loadExecutors()
     void sdk.client.kernel
       .capabilities({ directory: sdk.directory })
       .then((result) => {
@@ -170,9 +169,15 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
   })
 
   return (
-    <Show when={switchedOn() && (teams().length > 0 || profiles().length > 0 || employees().length > 0 || active())}>
+    <Show when={switchedOn() && (teams().length > 0 || employees().length > 0 || active())}>
       <div data-component="team-mode-select" class="flex items-center gap-1.5">
-        <DropdownMenu gutter={4} placement="top-end">
+        <DropdownMenu
+          gutter={4}
+          placement="top-end"
+          onOpenChange={(open) => {
+            if (open) loadExecutors()
+          }}
+        >
           <DropdownMenu.Trigger
             as="button"
             type="button"
@@ -246,40 +251,19 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
                       <div class="flex w-full items-start gap-2.5">
                         <ExecutorAvatar kind="expert" name={employee.name} class="mt-0.5 size-6 shrink-0 rounded-md" />
                         <div class="flex min-w-0 flex-1 flex-col">
-                          <span class="truncate text-13-medium text-foreground">{employee.name}</span>
-                          <span class="truncate text-11-regular leading-4 text-foreground-subtle">{employee.job}</span>
-                        </div>
-                        <Show when={current().employeeID === employee.id}>
-                          <Icon name="check" size="small" class="mt-0.5 shrink-0" />
-                        </Show>
-                      </div>
-                    </DropdownMenu.Item>
-                  )}
-                </For>
-              </Show>
-              <Show when={filteredProfiles().length > 0}>
-                <div class="px-2 pt-1.5 pb-1 text-11-regular leading-4 text-foreground-subtlest">
-                  {language.t("team.mode.teams")}
-                </div>
-                <For each={filteredProfiles()}>
-                  {(profile) => (
-                    <DropdownMenu.Item onSelect={() => toggleProfile(profile)}>
-                      <div class="flex w-full items-start gap-2.5">
-                        <ExecutorAvatar kind="team" name={profile.name} class="mt-0.5 size-6 shrink-0 rounded-md" />
-                        <div class="min-w-0 flex-1">
-                          <span class="flex items-center gap-1.5 truncate text-13-medium text-foreground">
-                            {profile.name}
-                            <Show when={profile.autoEligible}>
-                              <span class="rounded bg-surface px-1 py-px text-10-medium text-foreground-subtlest">
+                          <span class="flex min-w-0 items-center gap-1.5">
+                            <span class="truncate text-13-medium text-foreground">{employee.name}</span>
+                            <Show when={employee.autoEligible}>
+                              <span class="shrink-0 rounded bg-surface px-1 py-px text-10-medium text-foreground-subtlest">
                                 {language.t("team.mode.autoTag")}
                               </span>
                             </Show>
                           </span>
-                          <span class="truncate text-11-regular text-foreground-subtle">
-                            {language.t("team.memberCount", { count: profile.memberCount })}
+                          <span class="truncate text-11-regular leading-4 text-foreground-subtle">
+                            {employee.role ?? language.t("team.mode.expert")}
                           </span>
                         </div>
-                        <Show when={current().teamIDs.includes(profile.id)}>
+                        <Show when={current().employeeID === employee.id}>
                           <Icon name="check" size="small" class="mt-0.5 shrink-0" />
                         </Show>
                       </div>
@@ -332,16 +316,15 @@ export const TeamModeHoverSelect: Component<{
   const sdk = useSDK()
   const sync = useSync()
   const language = useLanguage()
-  const [teams, setTeams] = createSignal<TeamSummaryView[]>([])
-  const [employees, setEmployees] = createSignal<TeamEmployeeView[]>([])
-  const [profiles, setProfiles] = createSignal<TeamProfileView[]>([])
+  const [teams, setTeams] = createSignal<ExpertTeamCardView[]>([])
+  const [employees, setEmployees] = createSignal<SelectableExpertView[]>([])
   const [query, setQuery] = createSignal("")
   const [optimistic, setOptimistic] = createSignal<TeamSelectionValue>()
   const [switchedOn, setSwitchedOn] = createSignal(true)
   const info = createMemo(() => (props.sessionID ? sync.session.get(props.sessionID) : undefined))
   const autoTeams = () => teams().filter((team) => team.autoEligible)
-  const autoProfiles = () => profiles().filter((profile) => profile.autoEligible)
-  const autoCandidateCount = () => autoTeams().length + autoProfiles().length
+  const autoExperts = () => employees().filter((employee) => employee.autoEligible)
+  const autoCandidateCount = () => autoTeams().length + autoExperts().length
   const stored = createMemo<TeamSelectionValue>(() => {
     if (!props.sessionID) {
       const pending = TeamSelection.pending(sdk.directory)
@@ -360,16 +343,21 @@ export const TeamModeHoverSelect: Component<{
   const filteredEmployees = createMemo(() => {
     const value = needle()
     return value
-      ? employees().filter((employee) => `${employee.name} ${employee.job}`.toLocaleLowerCase().includes(value))
+      ? employees().filter((employee) =>
+          [employee.name, employee.role ?? "", employee.category ?? "", employee.description ?? ""]
+            .join(" ")
+            .toLocaleLowerCase()
+            .includes(value),
+        )
       : employees()
   })
   const filteredTeams = createMemo(() => {
     const value = needle()
-    return value ? teams().filter((team) => team.name.toLocaleLowerCase().includes(value)) : teams()
-  })
-  const filteredProfiles = createMemo(() => {
-    const value = needle()
-    return value ? profiles().filter((profile) => profile.name.toLocaleLowerCase().includes(value)) : profiles()
+    return value
+      ? teams().filter((team) =>
+          [team.name, team.description ?? "", ...team.capabilities].join(" ").toLocaleLowerCase().includes(value),
+        )
+      : teams()
   })
 
   // Keep the visible Auto default in sync with new-session submission. Without a
@@ -406,19 +394,22 @@ export const TeamModeHoverSelect: Component<{
       .catch(() => setOptimistic(undefined))
   }
 
+  let catalogRevision = 0
+  const loadExecutors = async () => {
+    const revision = ++catalogRevision
+    const [teamResult, expertResult] = await Promise.allSettled([
+      sdk.client.expertCenter.teams({ directory: sdk.directory }),
+      sdk.client.expertCenter.experts({ directory: sdk.directory }),
+    ])
+    if (revision !== catalogRevision) return
+    if (teamResult.status === "fulfilled" && teamResult.value.data) setTeams(teamResult.value.data)
+    if (expertResult.status === "fulfilled" && expertResult.value.data) {
+      setEmployees(expertResult.value.data.filter((employee) => employee.available))
+    }
+  }
+
   onMount(() => {
-    void sdk.client.team
-      .list({ directory: sdk.directory })
-      .then((result) => setTeams(result.data ?? []))
-      .catch(() => setTeams([]))
-    void sdk.client.employee
-      .list({ directory: sdk.directory })
-      .then((result) => setEmployees((result.data ?? []).filter((employee) => !employee.archived)))
-      .catch(() => setEmployees([]))
-    void sdk.client.profile
-      .list({ directory: sdk.directory })
-      .then((result) => setProfiles(result.data ?? []))
-      .catch(() => setProfiles([]))
+    loadExecutors()
     void sdk.client.kernel
       .capabilities({ directory: sdk.directory })
       .then((result) => {
@@ -428,14 +419,9 @@ export const TeamModeHoverSelect: Component<{
       .catch(() => setSwitchedOn(true))
   })
 
-  const toggleTeam = (team: TeamSummaryView) => {
+  const toggleTeam = (team: ExpertTeamCardView) => {
     const ids = current().teamIDs
     const next = ids.includes(team.id) ? ids.filter((id) => id !== team.id) : [...ids, team.id]
-    apply(next.length > 0 ? { mode: "selected", teamIDs: next } : TEAM_MODE_OFF)
-  }
-  const toggleProfile = (profile: TeamProfileView) => {
-    const ids = current().teamIDs
-    const next = ids.includes(profile.id) ? ids.filter((id) => id !== profile.id) : [...ids, profile.id]
     apply(next.length > 0 ? { mode: "selected", teamIDs: next } : TEAM_MODE_OFF)
   }
   const itemClass = "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover"
@@ -448,6 +434,9 @@ export const TeamModeHoverSelect: Component<{
         gutter={8}
         openDelay={120}
         closeDelay={180}
+        onOpenChange={(open) => {
+          if (open) loadExecutors()
+        }}
         contentRef={props.contentRef}
         class="w-72"
       >
@@ -507,36 +496,19 @@ export const TeamModeHoverSelect: Component<{
                   >
                     <ExecutorAvatar kind="expert" name={employee.name} class="mt-0.5 size-6 shrink-0 rounded-md" />
                     <span class="min-w-0 flex-1">
-                      <span class="block truncate text-13-medium text-foreground">{employee.name}</span>
-                      <span class="block truncate text-11-regular text-foreground-subtle">{employee.job}</span>
-                    </span>
-                    <Show when={current().employeeID === employee.id}>
-                      <Icon name="check" size="small" class="mt-0.5 shrink-0" />
-                    </Show>
-                  </button>
-                )}
-              </For>
-            </Show>
-            <Show when={filteredProfiles().length > 0}>
-              <div class="px-2 pt-2 pb-1 text-11-regular text-foreground-subtlest">{language.t("team.mode.teams")}</div>
-              <For each={filteredProfiles()}>
-                {(profile) => (
-                  <button type="button" class={itemClass} onClick={() => toggleProfile(profile)}>
-                    <ExecutorAvatar kind="team" name={profile.name} class="mt-0.5 size-6 shrink-0 rounded-md" />
-                    <span class="min-w-0 flex-1">
-                      <span class="flex items-center gap-1.5 truncate text-13-medium text-foreground">
-                        {profile.name}
-                        <Show when={profile.autoEligible}>
-                          <span class="rounded bg-surface px-1 py-px text-10-medium text-foreground-subtlest">
+                      <span class="flex min-w-0 items-center gap-1.5">
+                        <span class="block truncate text-13-medium text-foreground">{employee.name}</span>
+                        <Show when={employee.autoEligible}>
+                          <span class="shrink-0 rounded bg-surface px-1 py-px text-10-medium text-foreground-subtlest">
                             {language.t("team.mode.autoTag")}
                           </span>
                         </Show>
                       </span>
                       <span class="block truncate text-11-regular text-foreground-subtle">
-                        {language.t("team.memberCount", { count: profile.memberCount })}
+                        {employee.role ?? language.t("team.mode.expert")}
                       </span>
                     </span>
-                    <Show when={current().teamIDs.includes(profile.id)}>
+                    <Show when={current().employeeID === employee.id}>
                       <Icon name="check" size="small" class="mt-0.5 shrink-0" />
                     </Show>
                   </button>

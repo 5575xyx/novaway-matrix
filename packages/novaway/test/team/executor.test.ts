@@ -37,6 +37,7 @@ describe("unified executor model", () => {
       name: "审查专家",
       role: "review",
       available: true,
+      autoEligible: false,
     })
 
     expect(employee.kind).toBe("expert")
@@ -45,6 +46,7 @@ describe("unified executor model", () => {
       name: "审查专家",
       role: "review",
       available: true,
+      autoEligible: false,
     })
     expect(expertCard(employee)).not.toHaveProperty("source")
   })

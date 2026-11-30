@@ -11,6 +11,7 @@ import { Service as AgentService } from "@/agent/agent"
 import { Service as VerificationService } from "@/team/verification"
 import { Service as OperationLog } from "@/team/op-log"
 import * as InstanceState from "@/effect/instance-state"
+import * as TeamDispatchDirectory from "@/team/dispatch-directory"
 
 const userState = (state: string) => {
   if (state === "planning") return "planning" as const
@@ -87,73 +88,53 @@ export const expertCenterHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
         return all.filter((run) => !directory || run.directory === directory).map(taskView)
       })
 
-    // 统一执行者目录：这里是 Team / Profile / Employee 的唯一用户侧投影边界。
-    // 底层模型继续分开保存，以保留运行时团队、可复用模板和员工档案各自的生命周期；
-    // 从此之后目录、推荐和会话选择器只消费同一套 canonical executor card。
+    // Project the same validated, workspace-scoped team catalog used by team_list/team_run.
     const teams = (directory?: string) =>
       Effect.gen(function* () {
         yield* profiles.seed()
-        const [list, runtimeTeams] = yield* Effect.all([profiles.list(), legacyTeams.list()])
-        const reusableProfiles = yield* Effect.forEach(
-          list,
-          (profile) =>
-            Effect.gen(function* () {
-              const roster = yield* profiles.roster(profile.id)
-              return teamCard(
-                teamExecutor({
-                  source: "profile",
-                  id: profile.id,
-                  name: profile.name,
-                  ...(profile.description ? { description: profile.description } : {}),
-                  capabilities: [
-                    ...new Set(
-                      roster
-                        .filter((entry) => entry.role !== "captain")
-                        .map((entry) => entry.duty?.split("/")[0]?.trim() || entry.employee.name)
-                        .filter(Boolean),
-                    ),
-                  ],
-                  scenarios: [],
-                  memberCount: roster.length,
-                  memberPreview: roster.slice(0, 3).map((entry) => ({ name: entry.employee.name, role: entry.role })),
-                  autoEligible: profile.autoEligible,
-                }),
-              )
+        const catalog = yield* TeamDispatchDirectory.resolve({
+          teams: legacyTeams,
+          profiles,
+          sessions,
+          session: { teamIDs: [] },
+          directory: directory ?? process.cwd(),
+          mode: "available",
+        })
+        return catalog.teams.map((candidate) =>
+          teamCard(
+            teamExecutor({
+              source: candidate.source === "team" ? "runtime-team" : "profile",
+              id: candidate.id,
+              name: candidate.name,
+              ...(candidate.description ? { description: candidate.description } : {}),
+              capabilities: [...new Set(candidate.members.map((member) => member.agent).filter(Boolean))],
+              scenarios: [],
+              memberCount: candidate.members.length,
+              memberPreview: candidate.members.slice(0, 3).map((member) => ({ name: member.name, role: member.role })),
+              autoEligible: candidate.autoEligible,
             }),
-          { concurrency: 1 },
+          ),
         )
-        const liveTeams = yield* Effect.forEach(
-          runtimeTeams,
-          (team) =>
-            Effect.gen(function* () {
-              const root = yield* sessions.get(team.rootSessionID).pipe(Effect.catch(() => Effect.succeed(undefined)))
-              if (directory && root?.directory !== directory) return undefined
-              const members = yield* legacyTeams.members(team.id)
-              return teamCard(
-                teamExecutor({
-                  source: "runtime-team",
-                  id: team.id,
-                  name: team.name,
-                  ...(team.description ? { description: team.description } : {}),
-                  capabilities: [...new Set(members.map((member) => member.agent).filter(Boolean))],
-                  scenarios: [],
-                  memberCount: members.length,
-                  memberPreview: members.slice(0, 3).map((member) => ({ name: member.name, role: member.role })),
-                  autoEligible: team.autoEligible,
-                }),
-              )
-            }),
-          { concurrency: 1 },
-        )
-        return [...liveTeams.filter((team): team is NonNullable<typeof team> => Boolean(team)), ...reusableProfiles]
       })
 
-    const experts = () =>
+    const experts = (directory?: string) =>
       Effect.gen(function* () {
         // 专家和专家团是同一份员工资产的两个投影；首次打开目录时两个请求会并行到达，
         // 因此专家接口也必须独立确保 seed，不能依赖 teams 请求的时序。
         yield* profiles.seed()
-        const [list, agentList] = yield* Effect.all([profiles.employees(), agents.list()])
+        const [list, agentList, autoCatalog] = yield* Effect.all([
+          profiles.employees(),
+          agents.list(),
+          TeamDispatchDirectory.resolve({
+            teams: legacyTeams,
+            profiles,
+            sessions,
+            session: { teamIDs: [] },
+            directory: directory ?? process.cwd(),
+            mode: "auto",
+          }),
+        ])
+        const autoEligibleExperts = new Set(autoCatalog.experts.map((employee) => employee.id))
         const agentByName = new Map(agentList.map((agent) => [agent.name, agent]))
         return list.map((employee) => {
           const agent = agentByName.get(employee.job)
@@ -172,6 +153,7 @@ export const expertCenterHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
               description: employeeDescription(employee.name, employee.job, employee.skills),
               capabilities: employeeCapabilities(employee.name, employee.job, employee.skills),
               available: !employee.archived,
+              autoEligible: !employee.archived && autoEligibleExperts.has(employee.id),
             }),
           )
         })
@@ -258,7 +240,7 @@ export const expertCenterHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
         Effect.all({
           tasks: tasks(ctx.query.directory),
           teams: teams(ctx.query.directory),
-          experts: experts(),
+          experts: experts(ctx.query.directory),
         }),
       )
       .handle("tasks", (ctx) => tasks(ctx.query.directory))
@@ -272,7 +254,7 @@ export const expertCenterHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
         }),
       )
       .handle("teams", (ctx) => teams(ctx.query.directory))
-      .handle("experts", () => experts())
+      .handle("experts", (ctx) => experts(ctx.query.directory))
       .handle("createTask", (ctx) =>
         Effect.gen(function* () {
           const directory = ctx.query.directory

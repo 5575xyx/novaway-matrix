@@ -1,4 +1,4 @@
-import { createEffect, onMount, splitProps, type ComponentProps, Show, mergeProps } from "solid-js"
+import { createEffect, onCleanup, onMount, splitProps, type ComponentProps, Show, mergeProps } from "solid-js"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { createStore } from "solid-js/store"
 import { useI18n } from "../context/i18n"
@@ -102,13 +102,29 @@ export function ScrollView(props: ScrollViewProps) {
     // Create its observer only while the thumb is enabled; toggling off disposes the effect.
     createEffect(() => {
       if (local.hideScrollbar) return
-      createResizeObserver([viewportRef, viewportRef.firstElementChild], updateThumb)
+      createResizeObserver([viewportRef, viewportRef.firstElementChild], scheduleThumbUpdate)
       updateThumb()
     })
   })
 
   let startY = 0
   let startScrollTop = 0
+  let thumbFrame: number | undefined
+  let dragFrame: number | undefined
+  let pendingPointerY: number | undefined
+
+  const scheduleThumbUpdate = () => {
+    if (thumbFrame !== undefined) return
+    thumbFrame = requestAnimationFrame(() => {
+      thumbFrame = undefined
+      updateThumb()
+    })
+  }
+
+  onCleanup(() => {
+    if (thumbFrame !== undefined) cancelAnimationFrame(thumbFrame)
+    if (dragFrame !== undefined) cancelAnimationFrame(dragFrame)
+  })
 
   const onThumbPointerDown = (e: PointerEvent) => {
     e.preventDefault()
@@ -119,8 +135,8 @@ export function ScrollView(props: ScrollViewProps) {
 
     thumbRef.setPointerCapture(e.pointerId)
 
-    const onPointerMove = (e: PointerEvent) => {
-      const deltaY = e.clientY - startY
+    const applyPointerY = (clientY: number) => {
+      const deltaY = clientY - startY
       const { scrollHeight, clientHeight } = viewportRef
       const maxScrollTop = scrollHeight - clientHeight
       const maxThumbTop = clientHeight - thumbHeight()
@@ -131,15 +147,35 @@ export function ScrollView(props: ScrollViewProps) {
       }
     }
 
-    const onPointerUp = (e: PointerEvent) => {
+    const onPointerMove = (e: PointerEvent) => {
+      pendingPointerY = e.clientY
+      if (dragFrame !== undefined) return
+      dragFrame = requestAnimationFrame(() => {
+        dragFrame = undefined
+        const clientY = pendingPointerY
+        pendingPointerY = undefined
+        if (clientY !== undefined) applyPointerY(clientY)
+      })
+    }
+
+    const finishDrag = (e: PointerEvent, applyFinalPosition: boolean) => {
+      if (dragFrame !== undefined) cancelAnimationFrame(dragFrame)
+      dragFrame = undefined
+      if (applyFinalPosition) applyPointerY(pendingPointerY ?? e.clientY)
+      pendingPointerY = undefined
       setState("isDragging", false)
-      thumbRef.releasePointerCapture(e.pointerId)
+      if (thumbRef.hasPointerCapture(e.pointerId)) thumbRef.releasePointerCapture(e.pointerId)
       thumbRef.removeEventListener("pointermove", onPointerMove)
       thumbRef.removeEventListener("pointerup", onPointerUp)
+      thumbRef.removeEventListener("pointercancel", onPointerCancel)
     }
+
+    const onPointerUp = (e: PointerEvent) => finishDrag(e, true)
+    const onPointerCancel = (e: PointerEvent) => finishDrag(e, false)
 
     thumbRef.addEventListener("pointermove", onPointerMove)
     thumbRef.addEventListener("pointerup", onPointerUp)
+    thumbRef.addEventListener("pointercancel", onPointerCancel)
   }
 
   // Keybinds implementation
@@ -200,7 +236,7 @@ export function ScrollView(props: ScrollViewProps) {
         ref={viewportRef}
         class="scroll-view__viewport"
         onScroll={(e) => {
-          updateThumb()
+          scheduleThumbUpdate()
           if (typeof events.onScroll === "function") events.onScroll(e as any)
         }}
         onWheel={events.onWheel as any}

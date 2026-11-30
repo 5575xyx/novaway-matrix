@@ -264,7 +264,12 @@ type PromptSubmitInput = {
    */
   agentOverride?: () => string | undefined
   goalExecution?: Accessor<{ sessionID: string; goalId: string; title: string } | undefined>
-  createGoal?: (text: string, durable?: boolean) => Promise<{ goalId: string; title: string } | undefined>
+  createGoal?: (
+    text: string,
+    durable?: boolean,
+    sessionID?: string,
+    directory?: string,
+  ) => Promise<{ goalId: string; title: string } | undefined>
   goalMode?: Accessor<boolean>
   goalMaxIterations?: Accessor<number>
   longTask?: Accessor<{ enabled: boolean }>
@@ -548,7 +553,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Goal belonging to this session only.
     if (goalExecution && goalExecution.sessionID !== session.id) goalExecution = undefined
     if (input.goalMode?.() && !goalExecution && mode === "normal" && !customCommandRequested) {
-      const created = await input.createGoal?.(text, durableGoalRequested)
+      const created = await input.createGoal?.(text, durableGoalRequested, session.id, sessionDirectory)
       if (!created) return
       goalExecution = { sessionID: session.id, ...created }
     }

@@ -30,6 +30,7 @@ export type ExecutorExpert = {
   description?: string
   capabilities?: string[]
   available: boolean
+  autoEligible: boolean
 }
 
 export type Executor = ExecutorTeam | ExecutorExpert
@@ -66,5 +67,6 @@ export function expertCard(input: ExecutorExpert) {
     ...(input.description ? { description: input.description } : {}),
     ...(input.capabilities?.length ? { capabilities: input.capabilities } : {}),
     available: input.available,
+    autoEligible: input.autoEligible,
   }
 }

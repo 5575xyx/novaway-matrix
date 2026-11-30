@@ -53,6 +53,62 @@ const scheduleTimeout = (callback: () => void, delay: number) => {
   return () => clearTimeout(timer)
 }
 
+/** Drain ordered SSE events in bounded batches so a burst cannot monopolize one task. */
+export function createStreamEventDrainer<T>(input: {
+  emit: (event: T) => void
+  batch: (run: () => void) => void
+  maxItems?: number
+  maxDurationMs?: number
+  now?: () => number
+  schedule?: (callback: () => void, delay: number) => () => void
+}) {
+  const maxItems = Math.max(1, input.maxItems ?? 32)
+  const maxDurationMs = Math.max(1, input.maxDurationMs ?? 4)
+  const now = input.now ?? (() => performance.now())
+  const schedule = input.schedule ?? scheduleTimeout
+  let pending: T[] = []
+  let cursor = 0
+  let cancel: (() => void) | undefined
+  let disposed = false
+
+  const drain = () => {
+    cancel = undefined
+    if (disposed || cursor >= pending.length) return
+    const end = Math.min(pending.length, cursor + maxItems)
+    const started = now()
+    input.batch(() => {
+      while (cursor < end) {
+        input.emit(pending[cursor++])
+        if (cursor < end && now() - started >= maxDurationMs) break
+      }
+    })
+    if (cursor < pending.length) cancel = schedule(drain, 0)
+    else {
+      pending = []
+      cursor = 0
+    }
+  }
+
+  const scheduleDrain = () => {
+    if (!cancel && !disposed && cursor < pending.length) cancel = schedule(drain, 0)
+  }
+
+  return {
+    push(events: readonly T[]) {
+      if (disposed || events.length === 0) return
+      pending.push(...events)
+      scheduleDrain()
+    },
+    dispose() {
+      disposed = true
+      cancel?.()
+      cancel = undefined
+      pending = []
+      cursor = 0
+    },
+  }
+}
+
 /** Record activity without cancelling and reallocating the watchdog on every SSE packet. */
 export function createStreamHeartbeat(input: {
   timeoutMs: number

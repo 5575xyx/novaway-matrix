@@ -55,6 +55,7 @@ import { showToast, Toast, toaster } from "@novaway/ui/toast"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { clearWorkspaceTerminals, getTerminalServerScope } from "@/context/terminal"
 import { dropSessionCaches, pickSessionCacheEvictions } from "@/context/global-sync/session-cache"
+import { workspaceHistoryDirectories } from "@/context/global-sync/startup-history"
 import {
   clearSessionPrefetchInflight,
   clearSessionPrefetch,
@@ -1302,6 +1303,7 @@ export default function Layout(props: ParentProps) {
   }
 
   async function prefetchMessages(directory: string, sessionID: string, token: number) {
+    if (globalSync.session.hasStartupHistory(sessionID)) return
     const [store, setStore] = globalSync.child(directory, { bootstrap: false })
 
     return runSessionPrefetch({
@@ -2694,6 +2696,72 @@ export default function Layout(props: ParentProps) {
     return globalSync.isSessionViewVisible(directory, id) || !!id && globalSync.messageLoadFailed(directory, id)
   })
   createEffect(() => globalSync.background.setOpen(firstScreenReady() && interactionIdle()))
+
+  const isSessionRoute = () => /\/session(?:\/|$)/.test(location.pathname)
+  const [startup, setStartup] = createStore({
+    released: false,
+    scope: "",
+    attempt: 0,
+    phase: "loading" as "loading" | "ready" | "error",
+  })
+  // all() is the persisted open set, not the current mode's filtered sidebar.
+  const startupDirectories = createMemo(() => workspaceHistoryDirectories(
+    layout.projects.all(),
+    isGlobalChatRoute() ? undefined : currentDir(),
+  ))
+  const needsWorkspaceHistory = () =>
+    platform.platform === "desktop" && !startup.released && isSessionRoute() && startupDirectories().length > 0 &&
+    (!!startup.scope || !!document.getElementById("startup-splash"))
+  const startupHistoryScope = createMemo(() => {
+    if (!needsWorkspaceHistory() || autoselecting.loading || !pageReady() || !layoutReady() || !globalSync.ready) return ""
+    return JSON.stringify(startupDirectories())
+  })
+  createEffect(() => {
+    if (platform.platform !== "desktop" || startup.released || !isSessionRoute() || !document.getElementById("startup-splash")) return
+    const hasWorkspaces = startupDirectories().length > 0
+    const status = autoselecting.loading || !pageReady() || !layoutReady() || !globalSync.ready
+      ? "workspace"
+      : hasWorkspaces && startup.phase !== "ready"
+        ? "history"
+        : "session-list"
+    document.dispatchEvent(new CustomEvent("novaway-startup-progress", { detail: { phase: "status", status } }))
+  })
+  createEffect(on(() => [startupHistoryScope(), startup.attempt] as const, ([scope]) => {
+    if (!scope) return
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    setStartup({ scope, phase: "loading" })
+    const directories: string[] = JSON.parse(scope)
+    void globalSync.session.preloadWorkspaceHistory(directories, abort.signal, (progress) => {
+      document.dispatchEvent(new CustomEvent("novaway-startup-progress", { detail: progress }))
+    }).then(
+      () => { if (!abort.signal.aborted) setStartup("phase", "ready") },
+      (error) => {
+        if (abort.signal.aborted) return
+        console.warn("Could not preload workspace history", error)
+        setStartup("phase", "error")
+      },
+    )
+  }))
+  const startupHistoryPending = () => {
+    if (!needsWorkspaceHistory()) return false
+    return !startupHistoryScope() || startup.scope !== startupHistoryScope() || startup.phase !== "ready"
+  }
+  const startupHistoryFailed = () => startup.phase === "error" && startup.scope === startupHistoryScope()
+
+  const startupSessionReady = createMemo(() => {
+    if (autoselecting.loading || !isSessionRoute() || startupHistoryPending() || !firstScreenReady()) return false
+    // Cached sidebar rows can be rendered early, but they do not complete the initial list request.
+    const directories = needsWorkspaceHistory() ? [...startupDirectories(), ...foregroundDirectories()] : foregroundDirectories()
+    return directories.every((directory) => {
+      const [child] = globalSync.child(directory, { bootstrap: false })
+      return child.sessionList === "ready" || child.sessionList === "error"
+    })
+  })
+
+  createEffect(() => {
+    if (startupSessionReady()) setStartup("released", true)
+  })
 
   const pendingSidebarLists = new Set<string>()
   createEffect(() => {
@@ -4116,14 +4184,37 @@ export default function Layout(props: ParentProps) {
               {/* 展开入口已移进会话帧 Header（侧栏收起时展开按钮归 Header，
                   展开时收起入口归侧栏顶带）。原先浮在这里的那个 chevron 只有 24px，
                   还正好压在 Header 标题上，既难点中又遮住标题。 */}
-              <main class="size-full overflow-x-hidden flex flex-col items-start min-w-0">
+              <main
+                class="size-full overflow-x-hidden flex flex-col items-start min-w-0"
+                data-app-startup-screen={startupSessionReady() ? "ready" : undefined}
+              >
                 <Suspense fallback={
                   <div data-component="route-loading" class="grid size-full place-items-center" role="status" aria-label={language.t("common.loading")}>
                     <Icon name="lu-loader" size="small" class="animate-spin text-foreground-subtle" aria-hidden="true" />
                   </div>
                 }>
                   <Show when={!autoselecting.loading} fallback={<div class="size-full" />}>
-                    {props.children}
+                    <Show
+                      when={!startupHistoryPending()}
+                      fallback={
+                        <Show
+                          when={startupHistoryFailed()}
+                          fallback={
+                            <div class="grid size-full place-items-center" role="status" aria-label={language.t("common.loading")}>
+                              <Icon name="lu-loader" size="small" class="animate-spin text-foreground-subtle" aria-hidden="true" />
+                            </div>
+                          }
+                        >
+                          <div data-app-startup-screen class="grid size-full place-items-center" role="alert">
+                            <Button variant="ghost" onClick={() => setStartup("attempt", (attempt) => attempt + 1)}>
+                              {language.t("session.history.workspaceRetry")}
+                            </Button>
+                          </div>
+                        </Show>
+                      }
+                    >
+                      {props.children}
+                    </Show>
                   </Show>
                 </Suspense>
               </main>
@@ -4202,7 +4293,6 @@ export default function Layout(props: ParentProps) {
                       <TeamPage
                         directory={currentDir()}
                         onBack={closeTeamPage}
-                        onManageAgents={() => openSettingsFromExtensions("agents")}
                         onOpenSession={(sessionID) => {
                           closeTeamPage()
                           if (params.dir) navigate(`/${params.dir}/session/${sessionID}`)

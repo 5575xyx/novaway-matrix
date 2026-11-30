@@ -187,55 +187,51 @@ describe("resolveFileHostCleanup", () => {
     workspaceFileCount: 0,
     officeFileCount: 0,
     hasBrowserTab: false,
+    treeOpen: false,
   }
 
+  test("opening the first workspace file does not replace the tree-only host", () => {
+    expect(resolveFileHostCleanup({ ...base, count: 1, previous: 0, workspaceFileCount: 1, treeOpen: true })).toBe("none")
+  })
+
   test("opening the first office file from a tree-only preview host keeps both hosts", () => {
-    // 回归：文件数 0→1（打开 Office 文件）绝不能触发宿主收起，
-    // 否则「工作区文件」标签会在打开 Office 文件时消失。
     expect(
-      resolveFileHostCleanup({ ...base, count: 1, previous: 0, activeTab: "preview", officeFileCount: 1 }),
-    ).toEqual({ action: "none" })
-    expect(resolveFileHostCleanup({ ...base, count: 1, previous: 0, activeTab: "office", officeFileCount: 1 })).toEqual(
-      { action: "none" },
+      resolveFileHostCleanup({ ...base, count: 1, previous: 0, activeTab: "preview", officeFileCount: 1, treeOpen: true }),
+    ).toBe("none")
+    expect(resolveFileHostCleanup({ ...base, count: 1, previous: 0, activeTab: "office", officeFileCount: 1 })).toBe(
+      "none",
     )
   })
 
-  test("closing the last workspace file removes the preview host and the tree", () => {
-    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1 })).toEqual({
-      action: "remove-host",
-      clearTree: true,
-    })
+  test("closing the last workspace file keeps the open tree, even with a browser tab", () => {
+    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, treeOpen: true })).toBe("none")
+    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, treeOpen: true, hasBrowserTab: true })).toBe("none")
   })
 
-  test("closing the last office file keeps the tree when workspace files remain", () => {
-    expect(
-      resolveFileHostCleanup({
-        ...base,
-        count: 1,
-        previous: 2,
-        activeTab: "office",
-        workspaceFileCount: 1,
-      }),
-    ).toEqual({ action: "remove-host", clearTree: false })
+  test("closing the last workspace file removes the empty host if the tree is collapsed", () => {
+    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1 })).toBe("remove-host")
+  })
+
+  test("closing the last office file still removes the office host", () => {
+    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, activeTab: "office", treeOpen: true })).toBe(
+      "remove-host",
+    )
   })
 
   test("closing a file while the active host still has files does nothing", () => {
-    expect(resolveFileHostCleanup({ ...base, count: 1, previous: 2, activeTab: "office", officeFileCount: 1 })).toEqual(
-      { action: "none" },
+    expect(resolveFileHostCleanup({ ...base, count: 1, previous: 2, activeTab: "office", officeFileCount: 1 })).toBe(
+      "none",
     )
-    expect(resolveFileHostCleanup({ ...base, count: 2, previous: 2, activeTab: "preview" })).toEqual({ action: "none" })
+    expect(resolveFileHostCleanup({ ...base, count: 2, previous: 2, activeTab: "preview" })).toBe("none")
   })
 
-  test("switches to an already-open browser tab instead of removing the host", () => {
-    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, hasBrowserTab: true })).toEqual({
-      action: "switch-browser",
-      clearTree: true,
-    })
+  test("switches to an already-open browser tab when the file host is empty", () => {
+    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, hasBrowserTab: true })).toBe("switch-browser")
   })
 
   test("ignores non-file hosts, closed panels, and the initial run", () => {
-    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, activeTab: "browser" })).toEqual({ action: "none" })
-    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, opened: false })).toEqual({ action: "none" })
-    expect(resolveFileHostCleanup({ ...base, count: 0, previous: undefined })).toEqual({ action: "none" })
+    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, activeTab: "browser" })).toBe("none")
+    expect(resolveFileHostCleanup({ ...base, count: 0, previous: 1, opened: false })).toBe("none")
+    expect(resolveFileHostCleanup({ ...base, count: 0, previous: undefined })).toBe("none")
   })
 })

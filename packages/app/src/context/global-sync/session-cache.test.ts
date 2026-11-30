@@ -39,6 +39,8 @@ describe("app session cache", () => {
       message: Record<string, Message[] | undefined>
       backgroundJob: Record<string, BackgroundJobInfo[] | undefined>
       part: Record<string, Part[] | undefined>
+      part_text_accum_delta?: Record<string, string>
+      part_text_accum_chunks?: Record<string, unknown>
       permission: Record<string, PermissionRequest[] | undefined>
       question: Record<string, QuestionRequest[] | undefined>
     } = {
@@ -48,6 +50,8 @@ describe("app session cache", () => {
       message: {},
       backgroundJob: {},
       part: { msg_1: [part("prt_1", "ses_1", "msg_1")] },
+      part_text_accum_delta: { prt_1: "active text" },
+      part_text_accum_chunks: { prt_1: { chunks: [], baseText: "", length: 0 } },
       permission: { ses_1: [] as PermissionRequest[] },
       question: { ses_1: [] as QuestionRequest[] },
     }
@@ -56,6 +60,8 @@ describe("app session cache", () => {
 
     expect(store.message.ses_1).toBeUndefined()
     expect(store.part.msg_1).toBeUndefined()
+    expect(store.part_text_accum_delta?.prt_1).toBeUndefined()
+    expect(store.part_text_accum_chunks?.prt_1).toBeUndefined()
     expect(store.todo.ses_1).toBeUndefined()
     expect(store.session_diff.ses_1).toBeUndefined()
     expect(store.session_status.ses_1).toBeUndefined()
@@ -73,6 +79,8 @@ describe("app session cache", () => {
       message: Record<string, Message[] | undefined>
       backgroundJob: Record<string, BackgroundJobInfo[] | undefined>
       part: Record<string, Part[] | undefined>
+      part_text_accum_delta?: Record<string, string>
+      part_text_accum_chunks?: Record<string, unknown>
       permission: Record<string, PermissionRequest[] | undefined>
       question: Record<string, QuestionRequest[] | undefined>
     } = {

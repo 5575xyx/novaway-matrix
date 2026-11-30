@@ -49,6 +49,7 @@ import { Icon } from "./icon"
 import { Checkbox } from "./checkbox"
 import { DiffChanges } from "./diff-changes"
 import { Markdown } from "./markdown"
+import { canAppendPlainTail, plainParagraphText } from "./markdown-stream"
 import { ImagePreview } from "./image-preview"
 import { getDirectory as _getDirectory, getFilename } from "@novaway/core/util/path"
 import { checksum } from "@novaway/core/util/encode"
@@ -254,7 +255,6 @@ export type PartComponent = Component<MessagePartProps>
 
 export const PART_MAPPING: Record<string, PartComponent | undefined> = {}
 
-const TEXT_RENDER_PACE_MS = 8
 // Catch up immediately once text falls behind, without rendering every delta synchronously.
 const TEXT_RENDER_CATCHUP_BACKLOG = 0
 const TEXT_RENDER_SNAP = /[\s.,!?;:)\]]/
@@ -278,12 +278,12 @@ function next(text: string, start: number) {
 function createPacedValue(getValue: () => string, live?: () => boolean) {
   const [value, setValue] = createSignal(getValue())
   let shown = getValue()
-  let timeout: ReturnType<typeof setTimeout> | undefined
+  let frame: number | undefined
 
   const clear = () => {
-    if (!timeout) return
-    clearTimeout(timeout)
-    timeout = undefined
+    if (frame === undefined) return
+    cancelAnimationFrame(frame)
+    frame = undefined
   }
 
   const sync = (text: string) => {
@@ -292,7 +292,7 @@ function createPacedValue(getValue: () => string, live?: () => boolean) {
   }
 
   const run = () => {
-    timeout = undefined
+    frame = undefined
     const text = getValue()
     if (!live?.()) {
       sync(text)
@@ -309,7 +309,7 @@ function createPacedValue(getValue: () => string, live?: () => boolean) {
     }
     const end = next(text, shown.length)
     sync(text.slice(0, end))
-    if (end < text.length) timeout = setTimeout(run, TEXT_RENDER_PACE_MS)
+    if (end < text.length) frame = requestAnimationFrame(run)
   }
 
   createEffect(() => {
@@ -324,8 +324,8 @@ function createPacedValue(getValue: () => string, live?: () => boolean) {
       sync(text)
       return
     }
-    if (text.length === shown.length || timeout) return
-    timeout = setTimeout(run, TEXT_RENDER_PACE_MS)
+    if (text.length === shown.length || frame !== undefined) return
+    frame = requestAnimationFrame(run)
   })
 
   onCleanup(() => {
@@ -335,18 +335,111 @@ function createPacedValue(getValue: () => string, live?: () => boolean) {
   return value
 }
 
-function PacedMarkdown(props: {
+const LARGE_PLAIN_STREAM_THRESHOLD = 16_384
+
+type TextChunks = { baseText: string; chunks: readonly string[]; length: number }
+type MarkdownProps = {
   text: string
   cacheKey: string
   streaming: boolean
   onFileOpen?: (path: string) => void
   onLinkOpen?: LinkOpenHandler
-}) {
+}
+
+function isPlainStream(text: string) {
+  return text.split(/\r?\n[ \t]*\r?\n+/).every((paragraph) => plainParagraphText(paragraph) !== undefined)
+}
+
+function isLargePlainStream(text: string) {
+  return text.length > LARGE_PLAIN_STREAM_THRESHOLD && isPlainStream(text)
+}
+
+function PacedMarkdown(props: MarkdownProps & { chunks?: () => TextChunks | undefined }) {
+  return (
+    <Show
+      when={props.chunks?.()}
+      fallback={
+        <Show when={isLargePlainStream(props.text)} fallback={<PacedMarkdownContent {...props} />}>
+          <Markdown
+            text={props.text}
+            cacheKey={props.cacheKey}
+            streaming={props.streaming}
+            onFileOpen={props.onFileOpen}
+            onLinkOpen={props.onLinkOpen}
+          />
+        </Show>
+      }
+    >
+      <ChunkedPlainMarkdown chunks={props.chunks!} {...props} />
+    </Show>
+  )
+}
+
+function ChunkedPlainMarkdown(props: MarkdownProps & { chunks: () => TextChunks | undefined }) {
+  const baseText = () => props.text
+  const fullText = () => {
+    const state = props.chunks()
+    return state ? baseText() + state.chunks.join("") : baseText()
+  }
+  const [fallback, setFallback] = createSignal(!isPlainStream(baseText()))
+  let root: HTMLDivElement | undefined
+  let consumed = 0
+
+  createEffect(() => {
+    const state = props.chunks()
+    const element = root
+    if (!state || !element || fallback()) return
+    if (state.baseText !== baseText() || !isPlainStream(state.baseText)) {
+      setFallback(true)
+      return
+    }
+    while (consumed < state.chunks.length) {
+      const chunk = state.chunks[consumed]
+      if (!canAppendPlainTail(chunk)) {
+        setFallback(true)
+        return
+      }
+      const paragraph = element.lastElementChild
+      const textNode = paragraph?.firstChild
+      if (!(paragraph instanceof HTMLParagraphElement) || !(textNode instanceof Text)) {
+        setFallback(true)
+        return
+      }
+      textNode.appendData(chunk)
+      consumed++
+    }
+  })
+
+  return (
+    <Show
+      when={fallback()}
+      fallback={
+        <Markdown
+          ref={(element) => (root = element)}
+          text={baseText()}
+          cacheKey={props.cacheKey}
+          streaming={props.streaming}
+          onFileOpen={props.onFileOpen}
+          onLinkOpen={props.onLinkOpen}
+        />
+      }
+    >
+      <Markdown
+        text={fullText()}
+        cacheKey={props.cacheKey}
+        streaming={props.streaming}
+        onFileOpen={props.onFileOpen}
+        onLinkOpen={props.onLinkOpen}
+      />
+    </Show>
+  )
+}
+
+function PacedMarkdownContent(props: MarkdownProps) {
   const value = createPacedValue(
     () => props.text,
     () => props.streaming,
   )
-
   return (
     <Show when={value()}>
       <Markdown
@@ -1836,6 +1929,7 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
     () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
   )
   const text = () => (data.store.part_text_accum_delta?.[part().id] ?? part().text ?? "").trim()
+  const chunks = () => data.store.part_text_accum_chunks?.[part().id]
   const isLastTextPart = createMemo(() => {
     const last = (data.store.part?.[props.message.id] ?? [])
       .filter((item): item is TextPart => item?.type === "text" && !!item.text?.trim())
@@ -1851,7 +1945,8 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
   const [copied, setCopied] = createSignal(false)
 
   const handleCopy = async () => {
-    const content = text()
+    const accumulated = chunks()
+    const content = accumulated ? accumulated.baseText + accumulated.chunks.join("") : text()
     if (!content) return
     if (await writeClipboard(content)) {
       setCopied(true)
@@ -1877,6 +1972,7 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
           >
             <PacedMarkdown
               text={text()}
+              chunks={chunks}
               cacheKey={part().id}
               streaming={streaming()}
               onFileOpen={props.onFileOpen}
@@ -1921,6 +2017,7 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
     () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
   )
   const text = () => (data.store.part_text_accum_delta?.[part().id] ?? part().text).trim()
+  const chunks = () => data.store.part_text_accum_chunks?.[part().id]
 
   // 思考过程**默认折叠**，标题行显示「思考 · 持续了 X 秒」，
   // 运行中同一行末尾跟一段浅色的实时内容，想看细节再点开。
@@ -2008,7 +2105,13 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
               when={streaming()}
               fallback={<Markdown text={text()} cacheKey={part().id} streaming={false} onLinkOpen={props.onLinkOpen} />}
             >
-              <PacedMarkdown text={text()} cacheKey={part().id} streaming={streaming()} onLinkOpen={props.onLinkOpen} />
+              <PacedMarkdown
+                text={text()}
+                chunks={chunks}
+                cacheKey={part().id}
+                streaming={streaming()}
+                onLinkOpen={props.onLinkOpen}
+              />
             </Show>
           </div>
         </Collapsible.Content>

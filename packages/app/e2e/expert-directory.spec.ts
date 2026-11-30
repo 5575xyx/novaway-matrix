@@ -5,12 +5,6 @@ test("目录可在局部加载失败后恢复，并保留搜索和归档规则",
   const teamName = "Studio Delivery"
   const expertName = "Morgan"
   let failExperts = true
-  await page.addInitScript((directory) => {
-    localStorage.setItem(
-      `novaway.expert-center.recent:${directory}`,
-      JSON.stringify([{ kind: "experts", id: "archived" }]),
-    )
-  }, "/expert-directory-fixture")
   await page.route("**/expert-center/teams**", (route) =>
     route.fulfill({
       json: [
@@ -85,7 +79,7 @@ test("调用单个专家只发送一次创建请求，失败后可以重试", as
   await expect(launchError).toBeVisible()
   expect(requests).toEqual([{ method: "POST", body: { expertID: expert.id, title: expect.any(String) } }])
   await invoke.click()
-  await expect(page.getByRole("heading", { name: /Recently used|最近使用/ })).toBeVisible()
+  await expect(page.getByRole("heading", { name: /Recently used|最近使用/ })).toHaveCount(0)
   await expect(launchError).toHaveCount(0)
   expect(requests).toHaveLength(2)
   expect(requests[1]).toEqual(requests[0])

@@ -24,6 +24,7 @@ type StopCommand = { type: "stop" }
 type SidecarCommand = StartCommand | StopCommand
 
 type SidecarMessage =
+  | { type: "init"; stage: "runtime" | "database" | "http" }
   | { type: "sqlite"; progress: { type: "InProgress"; value: number } | { type: "Done" } }
   | { type: "ready" }
   | { type: "stopped" }
@@ -57,8 +58,10 @@ async function start(command: StartCommand) {
     ensureLoopbackNoProxy()
     useSystemCertificates()
     useEnvProxy()
+    parentPort.postMessage({ type: "init", stage: "runtime" })
     const { Database, JsonMigration, Log, Server } = await import("virtual:novaway-server")
     await Log.init({ level: "WARN" })
+    parentPort.postMessage({ type: "init", stage: "database" })
 
     if (command.needsMigration) {
       await JsonMigration.run(drizzle({ client: Database.Client().$client }), {
@@ -75,6 +78,7 @@ async function start(command: StartCommand) {
       parentPort.postMessage({ type: "sqlite", progress: { type: "Done" } })
     }
 
+    parentPort.postMessage({ type: "init", stage: "http" })
     listener = await Server.listen({
       port: command.port,
       hostname: command.hostname,

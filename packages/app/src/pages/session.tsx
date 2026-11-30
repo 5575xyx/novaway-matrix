@@ -1099,7 +1099,8 @@ export default function Page() {
       if (!id) return
 
       const cached = untrack(() => sync.data.message[id] !== undefined)
-      const stale = !cached
+      const startupHistory = untrack(() => globalSync.session.hasStartupHistory(id))
+      const stale = startupHistory || !cached
         ? false
         : (() => {
             const info = getSessionPrefetch(directory, id)
@@ -2497,7 +2498,26 @@ export default function Page() {
                     {/* Session view (message timeline) */}
                     <Show when={params.id && !mobileChanges()}>
                       <div class="h-full">
-                        <Show when={timelineReady()} fallback={<MessageTimelineSkeleton />}>
+                        <Show
+                          when={timelineReady()}
+                          fallback={
+                            <Show
+                              when={params.id && globalSync.messageLoadFailed(sdk.directory, params.id) ? params.id : undefined}
+                              fallback={<MessageTimelineSkeleton />}
+                            >
+                              {(id) => (
+                                <div class="grid size-full place-items-center" role="alert">
+                                  <Button
+                                    variant="ghost"
+                                    onClick={() => void sync.session.sync(id(), { force: true }).catch(() => undefined)}
+                                  >
+                                    {language.t("session.history.retry")}
+                                  </Button>
+                                </div>
+                              )}
+                            </Show>
+                          }
+                        >
                           <MessageTimeline
                             actions={actions}
                             onReviewTurn={(messageID, files) => {
@@ -2616,6 +2636,7 @@ export default function Page() {
                 sessionID={() => params.id}
                 userMessages={historyLoader.userMessages()}
                 scrollRoot={scrollerEl}
+                hasScrollGesture={hasScrollGesture}
                 onJumpToMessage={(message, behavior) => {
                   autoScroll.pause()
                   scrollToMessage(message, behavior)

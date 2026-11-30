@@ -47,6 +47,11 @@ describe("sync optimistic reducers", () => {
         msg_1: [textPart("prt_1", sessionID, "msg_1")],
         msg_2: [textPart("prt_2", sessionID, "msg_2")],
       } as Record<string, Part[] | undefined>,
+      part_text_accum_delta: { prt_1: "live text", prt_2: "untouched" },
+      part_text_accum_chunks: {
+        prt_1: { baseText: "base", chunks: [" tail"], length: 5 },
+        prt_2: { baseText: "base", chunks: [" keep"], length: 5 },
+      },
     }
 
     applyOptimisticRemove(draft, { sessionID, messageID: "msg_1" })
@@ -54,6 +59,10 @@ describe("sync optimistic reducers", () => {
     expect(draft.message[sessionID]?.map((x) => x.id)).toEqual(["msg_2"])
     expect(draft.part.msg_1).toBeUndefined()
     expect(draft.part.msg_2).toHaveLength(1)
+    expect(draft.part_text_accum_delta?.prt_1).toBeUndefined()
+    expect(draft.part_text_accum_delta?.prt_2).toBe("untouched")
+    expect(draft.part_text_accum_chunks?.prt_1).toBeUndefined()
+    expect(draft.part_text_accum_chunks?.prt_2).toEqual({ baseText: "base", chunks: [" keep"], length: 5 })
   })
 
   test("mergeOptimisticPage keeps pending messages in fetched timelines", () => {

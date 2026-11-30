@@ -18,6 +18,8 @@ type SessionCache = {
   message: Record<string, Message[] | undefined>
   backgroundJob: Record<string, BackgroundJobInfo[] | undefined>
   part: Record<string, Part[] | undefined>
+  part_text_accum_delta?: Record<string, string>
+  part_text_accum_chunks?: Record<string, unknown>
   permission: Record<string, PermissionRequest[] | undefined>
   question: Record<string, QuestionRequest[] | undefined>
 }
@@ -29,6 +31,12 @@ export function dropSessionCaches(store: SessionCache, sessionIDs: Iterable<stri
   for (const key of Object.keys(store.part)) {
     const parts = store.part[key]
     if (!parts?.some((part) => stale.has(part?.sessionID ?? ""))) continue
+    for (const part of parts) {
+      if (stale.has(part?.sessionID ?? "")) {
+        if (store.part_text_accum_delta) delete store.part_text_accum_delta[part.id]
+        if (store.part_text_accum_chunks) delete store.part_text_accum_chunks[part.id]
+      }
+    }
     delete store.part[key]
   }
 

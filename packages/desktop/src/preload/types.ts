@@ -1,4 +1,7 @@
-export type InitStep = { phase: "server_waiting" } | { phase: "sqlite_waiting" } | { phase: "done" }
+export type InitStep =
+  | { phase: "server_waiting"; stage?: "starting" | "runtime" | "database" | "http" }
+  | { phase: "sqlite_waiting"; progress?: number }
+  | { phase: "done" }
 
 export type ServerReadyData = {
   url: string

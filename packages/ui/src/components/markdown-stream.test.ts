@@ -49,6 +49,23 @@ describe("markdown stream", () => {
     expect(plainStreamingRender("Escaped \\*markdown\\*.")).toBeUndefined()
   })
 
+  test("appends safe streamed prose without rescanning or re-escaping the existing tail", async () => {
+    const initial = "Long session streaming answer"
+    const first = plainStreamingRender(initial)
+    expect(first?.tailAppendSafe).toBe(true)
+
+    const extendedText = `${initial} streamed-0;`
+    const extended = plainStreamingRender(extendedText, first)
+    expect(extended?.tailText).toBe(extendedText)
+    expect(extended?.tailHtml).toBe(extendedText)
+    expect(extended?.html).toBe(await Promise.resolve(marked.parse(extendedText)))
+
+    const withPunctuation = `${extendedText}.`
+    const punctuated = plainStreamingRender(withPunctuation, extended)
+    expect(punctuated?.tailAppendSafe).toBe(false)
+    expect(punctuated?.html).toBe(await Promise.resolve(marked.parse(withPunctuation)))
+  })
+
   test("does not split paragraphs containing markdown syntax", () => {
     const text = "First paragraph with **emphasis**.\n\nSecond paragraph"
     expect(stream(text, true)).toEqual([{ raw: text, src: text, mode: "live" }])

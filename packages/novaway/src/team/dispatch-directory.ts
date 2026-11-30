@@ -4,13 +4,14 @@ import type { Interface as ProfileInterface } from "./profile"
 import type { Interface as TeamInterface } from "./team"
 import { fromLive, problems as rosterProblems } from "./roster"
 
-export type Mode = "auto" | "selected"
+export type Mode = "auto" | "selected" | "available"
 export type CatalogMember = { name: string; agent: string; role: string }
 export type TeamCandidate = {
   id: string
   name: string
   source: "team" | "profile"
   description?: string
+  autoEligible: boolean
   members: CatalogMember[]
 }
 export type ExpertCandidate = {
@@ -28,16 +29,17 @@ export type ExpertCandidate = {
 export type Catalog = { teams: TeamCandidate[]; experts: ExpertCandidate[] }
 
 /**
- * The canonical executable team/expert catalog for both team_list and team_run.
- * Keep session mode, workspace isolation, archive status and auto-dispatch
- * eligibility in one resolver so the assistant never sees an executor that the
- * dispatcher cannot accept (or misses a template that it can accept).
+ * The canonical executable team/expert catalog for team_list, team_run and the
+ * user-facing directory. `selected` and `auto` enforce the current session's
+ * dispatch policy; `available` projects valid explicit-selection targets for UI.
+ * Keep workspace isolation, archive status and eligibility in this resolver so
+ * the assistant and UI never advertise a target the dispatcher cannot accept.
  */
 export function resolve(input: {
   teams: TeamInterface
   profiles?: ProfileInterface
   sessions: SessionInterface
-  session: SessionInfo
+  session: Pick<SessionInfo, "teamIDs" | "employeeID">
   directory: string
   mode: Mode
 }): Effect.Effect<Catalog> {
@@ -60,6 +62,7 @@ export function resolve(input: {
         name: team.name,
         source: "team",
         ...(team.description ? { description: team.description } : {}),
+        autoEligible: team.autoEligible,
         members: live.roster.map((entry) => ({
           name: entry.employee.name,
           agent: entry.effective?.agent ?? entry.employee.job,
@@ -72,7 +75,7 @@ export function resolve(input: {
     if (!input.profiles) return { teams, experts: [] }
     const employees = new Map((yield* input.profiles.employees()).map((employee) => [employee.id, employee]))
     for (const profile of yield* input.profiles.list()) {
-      const selectedProfile = input.mode === "selected" && wanted.has(profile.id)
+      const selectedProfile = input.mode === "available" || (input.mode === "selected" && wanted.has(profile.id))
       if (input.mode === "selected" && !selectedProfile && !input.session.employeeID) continue
 
       // A broken roster makes the whole profile unavailable as a team, but it
@@ -87,13 +90,17 @@ export function resolve(input: {
           employeeList,
           profileMembers.map((member) => member.employeeID),
         ).length === 0
-      const teamAutoEligible = profileMembers.every((member) => member.canAutoDispatch)
-      if (validTeamRoster && (selectedProfile || (input.mode === "auto" && profile.autoEligible && teamAutoEligible)))
+      const teamAutoEligible = profile.autoEligible && profileMembers.every((member) => member.canAutoDispatch)
+      if (
+        validTeamRoster &&
+        (input.mode === "available" || selectedProfile || (input.mode === "auto" && teamAutoEligible))
+      )
         teams.push({
           id: profile.id,
           name: profile.name,
           source: "profile",
           ...(profile.description ? { description: profile.description } : {}),
+          autoEligible: teamAutoEligible,
           members: snapshot!.roster.map((entry) => ({
             name: entry.employee.name,
             agent: entry.effective?.agent ?? entry.employee.job,
@@ -112,6 +119,28 @@ export function resolve(input: {
           job: employee.job,
           archived: false,
           canAutoDispatch: Boolean(previous?.canAutoDispatch || member.canAutoDispatch),
+          ...(employee.model ? { model: employee.model } : {}),
+          ...(employee.prompt ? { prompt: employee.prompt } : {}),
+          ...(employee.skills?.length ? { skills: [...employee.skills] } : {}),
+          ...(employee.tier ? { tier: employee.tier } : {}),
+        })
+      }
+    }
+
+    // An explicitly selected expert is a first-class executor even if it is not
+    // currently assigned to a reusable team profile. Auto mode remains limited
+    // to profile members with explicit auto-dispatch eligibility.
+    if ((input.mode === "selected" && input.session.employeeID) || input.mode === "available") {
+      const selectedEmployeeID = input.mode === "selected" ? input.session.employeeID : undefined
+      for (const employee of employees.values()) {
+        if (selectedEmployeeID && employee.id !== selectedEmployeeID) continue
+        if (employee.archived || experts.has(employee.id)) continue
+        experts.set(employee.id, {
+          id: employee.id,
+          name: employee.name,
+          job: employee.job,
+          archived: false,
+          canAutoDispatch: false,
           ...(employee.model ? { model: employee.model } : {}),
           ...(employee.prompt ? { prompt: employee.prompt } : {}),
           ...(employee.skills?.length ? { skills: [...employee.skills] } : {}),

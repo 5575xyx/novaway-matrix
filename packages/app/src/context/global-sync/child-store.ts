@@ -255,6 +255,8 @@ export function createChildStoreManager(input: {
             message: {},
             backgroundJob: {},
             part: {},
+            part_text_accum_delta: {},
+            part_text_accum_chunks: {},
           })
           children[key] = child
           disposers.set(key, dispose)

@@ -62,6 +62,7 @@ export const ExpertCardView = Schema.Struct({
   category: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
   available: Schema.Boolean,
+  autoEligible: Schema.Boolean,
 }).annotate({ identifier: "ExpertCardView" })
 
 export const ExpertCenterOverview = Schema.Struct({

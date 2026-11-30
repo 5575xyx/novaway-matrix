@@ -5,6 +5,7 @@ const icons = {
   "arrow-up": `<path fill-rule="evenodd" clip-rule="evenodd" d="M9.99991 2.24121L16.0921 8.33343L15.2083 9.21731L10.6249 4.63397V17.5001H9.37492V4.63398L4.7916 9.21731L3.90771 8.33343L9.99991 2.24121Z" fill="currentColor"/>`,
   "paper-plane": `<path d="M18.0003 2.00033L8.23633 9.667M18.0003 2.00033L12.1863 17.167L8.23633 9.667M18.0003 2.00033L2.66699 8.00033L8.23633 9.667" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>`,
   play: `<path d="M5.83333 3.75L16.0417 10L5.83333 16.25V3.75Z" stroke="currentColor" stroke-linejoin="round"/>`,
+  pause: `<path d="M6.5 4.5V15.5M13.5 4.5V15.5" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>`,
   refresh: `<path d="M2.5 10C2.5 5.85786 5.85786 2.5 10 2.5C13.1081 2.5 15.7766 4.31869 17.0062 6.97375M17.5 4.375V7.5H14.375M17.5 10C17.5 14.1421 14.1421 17.5 10 17.5C6.89188 17.5 4.22344 15.6813 2.99375 13.0262M2.5 15.625V12.5H5.625" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>`,
   "arrow-left": `<path d="M8.33464 4.58398L2.91797 10.0007L8.33464 15.4173M3.33464 10.0007H17.0846" stroke="currentColor" stroke-linecap="square"/>`,
   "arrow-right": `<path d="M11.6654 4.58398L17.082 10.0007L11.6654 15.4173M16.6654 10.0007H2.91536" stroke="currentColor" stroke-linecap="square"/>`,

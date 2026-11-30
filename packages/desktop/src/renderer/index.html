@@ -11,10 +11,108 @@
     <meta property="og:image" content="./social-share.png" />
     <meta property="twitter:image" content="./social-share.png" />
     <script id="novaway-theme-preload-script" src="./novaway-theme-preload.js"></script>
+    <style>
+      /* First paint must not wait for Solid, IPC, or the application styles. */
+      #startup-splash {
+        --startup-bg: #e9edf0;
+        --startup-fg: #34445c;
+        --startup-accent: var(--icon-interactive-base, #397cca);
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: var(--background-weak, var(--startup-bg));
+        color: var(--foreground, var(--startup-fg));
+        font: 500 14px/1.5 system-ui, sans-serif;
+      }
+      :root[data-color-scheme="dark"] #startup-splash {
+        --startup-bg: #1a2332;
+        --startup-fg: #e6edf7;
+        --startup-accent: var(--icon-interactive-base, #86b9f3);
+      }
+      #startup-splash .startup-mark {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 80px;
+        height: 80px;
+      }
+      #startup-splash .startup-mark::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border: 2px solid color-mix(in srgb, var(--startup-accent) 24%, transparent);
+        border-top-color: var(--startup-accent);
+        border-radius: 50%;
+        animation: startup-spin 900ms linear infinite;
+      }
+      #startup-splash img {
+        width: 58px;
+        height: 58px;
+      }
+      #startup-splash button {
+        font: inherit;
+        padding: 6px 14px;
+        cursor: pointer;
+      }
+      #startup-splash .startup-detail {
+        min-height: 1.4em;
+        color: color-mix(in srgb, currentColor 68%, transparent);
+        font-size: 12px;
+      }
+      #startup-splash .startup-meter {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      #startup-splash .startup-track {
+        width: min(220px, 56vw);
+        height: 5px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--startup-accent) 20%, transparent);
+      }
+      #startup-splash .startup-fill {
+        display: block;
+        width: 0%;
+        height: 100%;
+        border-radius: inherit;
+        background: var(--startup-accent);
+        transition: width 180ms ease-out;
+      }
+      #startup-splash .startup-percent {
+        min-width: 3.5em;
+        color: color-mix(in srgb, currentColor 72%, transparent);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+      }
+      @keyframes startup-spin {
+        to { transform: rotate(1turn); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #startup-splash .startup-mark::after { animation: none; }
+      }
+    </style>
   </head>
   <body class="antialiased overscroll-none text-12-regular overflow-hidden">
     <noscript>You need to enable JavaScript to run this app.</noscript>
     <div id="root" class="flex flex-col h-dvh"></div>
-    <script src="./index.tsx" type="module"></script>
+    <div id="startup-splash" data-component="desktop-startup-loading" role="status" aria-label="Starting NovaWay">
+      <div class="startup-mark" aria-hidden="true"><img src="./novaway-icon.svg" alt="" /></div>
+      <span aria-hidden="true">NovaWay</span>
+      <span class="startup-detail" id="startup-detail" aria-live="polite">Loading the app…</span>
+      <div class="startup-meter">
+        <div class="startup-track" id="startup-track" role="progressbar" aria-label="Startup progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <span class="startup-fill" id="startup-fill"></span>
+        </div>
+        <span class="startup-percent" id="startup-percent">0%</span>
+      </div>
+    </div>
+    <script src="./startup.ts" type="module"></script>
   </body>
 </html>

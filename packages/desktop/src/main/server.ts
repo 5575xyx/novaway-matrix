@@ -12,6 +12,7 @@ export type WslConfig = { enabled: boolean }
 export type HealthCheck = { wait: Promise<void> }
 
 type SidecarMessage =
+  | { type: "init"; stage: "runtime" | "database" | "http" }
   | { type: "sqlite"; progress: SqliteMigrationProgress }
   | { type: "ready" }
   | { type: "stopped" }
@@ -27,6 +28,7 @@ type SpawnLocalServerOptions = {
   needsMigration: boolean
   userDataPath: string
   onSqliteProgress?: (progress: SqliteMigrationProgress) => void
+  onInitStage?: (stage: "runtime" | "database" | "http") => void
   onStdout?: (message: string) => void
   onStderr?: (message: string) => void
   onExit?: (code: number) => void
@@ -126,6 +128,10 @@ export async function spawnLocalServer(
     }
 
     const onMessage = (message: SidecarMessage) => {
+      if (message.type === "init") {
+        options.onInitStage?.(message.stage)
+        return
+      }
       if (message.type === "sqlite") {
         refreshTimeout()
         options.onSqliteProgress?.(message.progress)

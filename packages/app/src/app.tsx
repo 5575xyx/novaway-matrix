@@ -159,7 +159,7 @@ function PluginSurfaceViewRoute() {
     <Show
       when={contribution()}
       fallback={
-        <div class="size-full flex items-center justify-center text-14-regular text-foreground-subtle">
+        <div data-app-startup-screen class="size-full flex items-center justify-center text-14-regular text-foreground-subtle">
           插件视图不可用
         </div>
       }
@@ -170,6 +170,7 @@ function PluginSurfaceViewRoute() {
         return (
           <main
             data-component="plugin-surface-view"
+            data-app-startup-screen
             data-plugin-id={item().pluginID}
             data-view-id={params.viewId}
             class="size-full"
@@ -372,23 +373,25 @@ function QueryProvider(props: ParentProps) {
   return <QueryClientProvider client={client}>{props.children}</QueryClientProvider>
 }
 
-function AppShellProviders(props: ParentProps) {
+function AppShellProviders(props: ParentProps<{ sessionCacheIdentity?: string }>) {
   return (
-    <SettingsProvider>
-      <PermissionProvider>
-        <LayoutProvider>
-          <NotificationProvider>
-            <ModelsProvider>
-              <CommandProvider>
-                <HighlightsProvider>
-                  <Layout>{props.children}</Layout>
-                </HighlightsProvider>
-              </CommandProvider>
-            </ModelsProvider>
-          </NotificationProvider>
-        </LayoutProvider>
-      </PermissionProvider>
-    </SettingsProvider>
+    <GlobalSyncProvider sessionCacheIdentity={props.sessionCacheIdentity}>
+      <SettingsProvider>
+        <PermissionProvider>
+          <LayoutProvider>
+            <NotificationProvider>
+              <ModelsProvider>
+                <CommandProvider>
+                  <HighlightsProvider>
+                    <Layout>{props.children}</Layout>
+                  </HighlightsProvider>
+                </CommandProvider>
+              </ModelsProvider>
+            </NotificationProvider>
+          </LayoutProvider>
+        </PermissionProvider>
+      </SettingsProvider>
+    </GlobalSyncProvider>
   )
 }
 
@@ -408,9 +411,9 @@ function SessionProviders(props: ParentProps<{ directory: Accessor<string> }>) {
   )
 }
 
-function RouterRoot(props: ParentProps<{ appChildren?: JSX.Element }>) {
+function RouterRoot(props: ParentProps<{ appChildren?: JSX.Element; sessionCacheIdentity?: string }>) {
   return (
-    <AppShellProviders>
+    <AppShellProviders sessionCacheIdentity={props.sessionCacheIdentity}>
       {/*<Suspense fallback={<Loading />}>*/}
       {props.appChildren}
       {props.children}
@@ -517,11 +520,12 @@ function ConnectionGate(props: { disableHealthCheck?: boolean; children: (health
       }
     >
       <Show
-        when={startupHealthCheck()?.healthy}
+        when={startupHealthCheck.latest?.healthy}
         fallback={
           <ConnectionError
             onRetry={() => {
-              if (checkMode() === "background") void healthCheckActions.refetch()
+              // Keep the error screen visible and let the current probe finish before retrying.
+              if (checkMode() === "background" && !startupHealthCheck.loading) void healthCheckActions.refetch()
             }}
             onServerSelected={(key) => {
               server.setActive(key)
@@ -560,7 +564,7 @@ function ConnectionError(props: { onRetry?: () => void; onServerSelected?: (key:
   onCleanup(() => clearInterval(timer))
 
   return (
-    <div class="h-dvh w-screen flex flex-col items-center justify-center bg-background gap-6 p-6">
+    <div data-app-startup-screen class="h-dvh w-screen flex flex-col items-center justify-center bg-background gap-6 p-6">
       <div class="flex flex-col items-center max-w-md text-center">
         {/* Splash 的 viewBox 是正方形（120×120），`w-12 h-15` 会把它压扁。 */}
         {splash("w-12 h-12 mb-4")}
@@ -623,21 +627,23 @@ export function AppInterface(props: {
           {(health) => (
             <QueryProvider>
               <GlobalSDKProvider>
-                <GlobalSyncProvider sessionCacheIdentity={health.sessionLibrary}>
-                  <Dynamic
-                    component={props.router ?? Router}
-                    root={(routerProps) => <RouterRoot appChildren={props.children}>{routerProps.children}</RouterRoot>}
-                  >
-                    <Route path="/" component={HomeRouteWithLoading} />
-                    <Route path="/global-chat/session/:id?" component={GlobalChatRoute} />
-                    <Route path="/pulse" component={() => <Navigate href="/" />} />
-                    <Route path="/:dir" component={DirectoryLayout}>
-                      <Route path="/" component={SessionIndexRoute} />
-                      <Route path="/plugin-view/:pluginID/:viewId" component={PluginSurfaceViewRoute} />
-                      <Route path="/session/:id?" component={SessionRoute} />
-                    </Route>
-                  </Dynamic>
-                </GlobalSyncProvider>
+                <Dynamic
+                  component={props.router ?? Router}
+                  root={(routerProps) => (
+                    <RouterRoot sessionCacheIdentity={health.sessionLibrary} appChildren={props.children}>
+                      {routerProps.children}
+                    </RouterRoot>
+                  )}
+                >
+                  <Route path="/" component={HomeRouteWithLoading} />
+                  <Route path="/global-chat/session/:id?" component={GlobalChatRoute} />
+                  <Route path="/pulse" component={() => <Navigate href="/" />} />
+                  <Route path="/:dir" component={DirectoryLayout}>
+                    <Route path="/" component={SessionIndexRoute} />
+                    <Route path="/plugin-view/:pluginID/:viewId" component={PluginSurfaceViewRoute} />
+                    <Route path="/session/:id?" component={SessionRoute} />
+                  </Route>
+                </Dynamic>
               </GlobalSDKProvider>
             </QueryProvider>
           )}

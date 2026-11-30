@@ -126,11 +126,23 @@ export type PlainStreamingRender = {
   html: string
   paragraphCount: number
   tailText: string
+  tailHtml: string
+  tailAppendSafe: boolean
   sourceText: string
   stableHtml: string
 }
 
 const paragraphMarkup = (text: string) => (text ? `<p>${escapeHTML(text)}</p>\n` : "")
+const plainAppendHazard = /[`*_~\[\]!<>|#\\&@.:\/]/
+
+export function canAppendPlainTail(text: string) {
+  return (
+    !plainAppendHazard.test(text) &&
+    !/[\r\n]/.test(text) &&
+    !/\s$/.test(text) &&
+    !/^[-+]/.test(text)
+  )
+}
 
 export function plainStreamingRender(
   text: string,
@@ -145,11 +157,29 @@ export function plainStreamingRender(
     const addition = text.slice(previous.sourceText.length)
     if (!/(?:\r?\n[ \t]*\r?\n+)/.test(addition)) {
       const tailText = previous.tailText + addition
+      if (
+        previous.tailAppendSafe &&
+        canAppendPlainTail(addition) &&
+        !markdownSyntax.test(addition)
+      ) {
+        const tailHtml = previous.tailHtml + escapeHTML(addition)
+        return {
+          html: previous.stableHtml + (tailText ? `<p>${tailHtml}</p>\n` : ""),
+          paragraphCount: previous.paragraphCount,
+          tailText,
+          tailHtml,
+          tailAppendSafe: true,
+          sourceText: text,
+          stableHtml: previous.stableHtml,
+        }
+      }
       if (plainParagraphText(tailText) !== undefined) {
         return {
           html: previous.stableHtml + paragraphMarkup(tailText),
           paragraphCount: previous.paragraphCount,
           tailText,
+          tailHtml: escapeHTML(tailText),
+          tailAppendSafe: canAppendPlainTail(tailText),
           sourceText: text,
           stableHtml: previous.stableHtml,
         }
@@ -173,10 +203,13 @@ export function plainStreamingRender(
   const stableParagraphs = paragraphs.slice(0, -1)
   const stableHtml = stableParagraphs.map(paragraphMarkup).join("")
   const tailText = paragraphs.at(-1) ?? ""
+  const tailHtml = escapeHTML(tailText)
   return {
     html: stableHtml + paragraphMarkup(tailText),
     paragraphCount: paragraphs.length,
     tailText,
+    tailHtml,
+    tailAppendSafe: canAppendPlainTail(tailText),
     sourceText: text,
     stableHtml,
   }

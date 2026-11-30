@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { mkdir, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 /**
@@ -14,13 +15,8 @@ import { resolve } from "node:path"
  */
 test.use({ channel: "chrome", video: "off", trace: "off" })
 
-function workspaceRootSlug() {
-  const workspaceRoot = resolve(process.cwd(), "..", "..")
-  return Buffer.from(workspaceRoot, "utf8")
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "")
+function workspaceRootSlug(workspaceRoot = resolve(process.cwd(), "..", "..")) {
+  return Buffer.from(workspaceRoot, "utf8").toString("base64url")
 }
 
 const FILE_A = "README.md"
@@ -28,9 +24,9 @@ const FILE_B = "package.json"
 
 const tabStrip = (page: Page): Locator => page.locator('[data-component="side-pane-frame"]').first()
 
-async function openSession(page: Page): Promise<Locator> {
+async function openSession(page: Page, workspaceDirectory?: string): Promise<Locator> {
   await page.setViewportSize({ width: 1600, height: 900 })
-  await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "domcontentloaded" })
+  await page.goto(`/${workspaceRootSlug(workspaceDirectory)}/session`, { waitUntil: "domcontentloaded" })
   const frame = page.locator('[data-component="side-pane-frame"]')
   await expect(frame).toHaveAttribute("data-open", "true", { timeout: 120_000 })
   return frame
@@ -106,6 +102,51 @@ async function paneWidths(page: Page) {
 
 test.describe("右栏分屏", () => {
   test.describe.configure({ timeout: 180_000 })
+  test("首个文件打开、最后一个文件关闭时保留原来的文件树", async ({ page }, testInfo) => {
+    const workspace = testInfo.outputPath("workspace")
+    await mkdir(workspace, { recursive: true })
+    await Promise.all(
+      Array.from({ length: 45 }, (_, index) =>
+        writeFile(resolve(workspace, `file-${String(index).padStart(2, "0")}.txt`), `Fixture ${index}\n`),
+      ),
+    )
+    const frame = await openSession(page, workspace)
+    await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+    const tree = frame.locator('[data-component="side-pane-file-tree"]')
+    const search = tree.getByPlaceholder(/Search workspace files|搜索工作区文件/)
+    const list = tree.getByRole("tree")
+    await expect(list.getByRole("treeitem").first()).toBeVisible({ timeout: 30_000 })
+    await list.evaluate((element) => (element.scrollTop = 300))
+    const fileRow = list.getByRole("treeitem", { name: "file-29.txt", exact: true })
+    await expect(fileRow).toBeInViewport({ ratio: 1 })
+    await tree.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
+    // 虚拟列表在滚动期间暂时禁用鼠标交互，等它稳定后再记录位置。
+    await expect(fileRow).toHaveCSS("pointer-events", "auto")
+    const originalSearch = await search.elementHandle()
+    const originalTreeBox = await tree.boundingBox()
+    const originalScroll = await list.evaluate((element) => element.scrollTop)
+    const fileTabs = frame.locator('[data-component="side-pane-file-tab"]')
+    await expect(fileTabs).toHaveCount(0)
+
+    // 用坐标点击，避免 Playwright 为定位元素自动滚动列表。
+    const rowBox = (await fileRow.boundingBox())!
+    await page.mouse.click(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2)
+    await expect(fileTabs).toHaveCount(1)
+    await expect(frame.locator('[data-component="file-preview-header"]')).toBeVisible()
+    expect(await search.evaluate((current, original) => current === original, originalSearch)).toBe(true)
+    expect(await tree.boundingBox()).toEqual(originalTreeBox)
+    expect(await list.evaluate((element) => element.scrollTop)).toBe(originalScroll)
+
+    await fileTabs.first().getByRole("button", { name: /Close tab|关闭标签页/ }).click()
+    await expect(fileTabs).toHaveCount(0)
+    await expect(frame.getByText(/^(Select a file|选择一个文件)$/)).toBeVisible()
+    await expect(frame).toHaveAttribute("data-open", "true")
+    await expect(tree).toHaveAttribute("aria-hidden", "false")
+    expect(await search.evaluate((current, original) => current === original, originalSearch)).toBe(true)
+    expect(await tree.boundingBox()).toEqual(originalTreeBox)
+    expect(await list.evaluate((element) => element.scrollTop)).toBe(originalScroll)
+  })
+
   test("标签右键「在右侧打开」拆出两栏，拖分割线改比例，双击收单栏", async ({ page }) => {
     const frame = await openSession(page)
     await openFile(page, FILE_A)
