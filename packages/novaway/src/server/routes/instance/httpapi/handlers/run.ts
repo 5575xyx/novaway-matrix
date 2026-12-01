@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import * as nodePath from "node:path"
-import { Effect, Exit, Ref, Scope, Fiber } from "effect"
+import { Effect, Exit, Ref, Scope, Fiber, Semaphore } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
 import { Service as RunService, canStart, canTransition, isTerminal, type RunTeam, type TeamRun } from "@/team/run"
@@ -281,6 +281,29 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
      * 不该由这份内存表假装能停 —— 没有控制器时 `cancel` 退回「直接置终态」的老路。
      */
     const executions = new Map<string, { controller: AbortController; sessions: Set<SessionID> }>()
+    // Serialize lifecycle changes for the same run from the initial read through the spawn.
+    // The runner owns the run after the fork; its long-lived work never holds this gate.
+    const lifecycle = new Map<string, { lock: Semaphore.Semaphore; users: number }>()
+    const withRunLifecycle =
+      (runID: string) =>
+      <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          const entry = lifecycle.get(runID) ?? { lock: Semaphore.makeUnsafe(1), users: 0 }
+          lifecycle.set(runID, entry)
+          entry.users++
+          return entry.lock
+            .withPermits(1)(effect)
+            .pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (--entry.users === 0) lifecycle.delete(runID)
+                }),
+              ),
+            )
+        })
+    const canEditDraft = (run: TeamRun) =>
+      !executions.has(run.id) &&
+      (run.state === "planning" || run.state === "awaiting_approval" || (run.state === "running" && !run.phase))
     /** 合并是有外部 git 副作用的临界区；同一运行不能并发合两次。 */
     const mergeLocks = new Set<string>()
     const recoverStale = (directory: string | undefined) =>
@@ -515,7 +538,8 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
         yield* recoverStale(input.directory)
         const run = yield* requireRun(input.runID, input.directory)
         // 未批准不能跑；已经在跑也不能再起一份。
-        if (!canStart(run.state, run.phase)) return yield* Effect.fail(new HttpApiError.BadRequest({}))
+        if (executions.has(run.id) || !canStart(run.state, run.phase))
+          return yield* Effect.fail(new HttpApiError.BadRequest({}))
         // 还有结果不明的工具操作时不能续跑（§8.5）：先复核副作用，再决定要不要重试。
         // 带着未知项开跑，等于用猜测覆盖已经发生的事 —— 重复扣款、重复推送都从这里来。
         if ((yield* opLog.needsReview(run.id)).length > 0) return yield* Effect.fail(new HttpApiError.BadRequest({}))
@@ -528,6 +552,8 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
          */
         if (!run.approval || run.approval.planVersion !== run.planVersion)
           return yield* Effect.fail(new HttpApiError.BadRequest({}))
+        const writable = !TeamPolicy.fromPlan(run.plan).readOnly
+        if (writable && run.approval.approvedBy !== "user") return yield* Effect.fail(new HttpApiError.BadRequest({}))
         // 总控开关关闭时不可被调用（§13.1）：浏览、改计划、取消都可以，唯独不能开始新的执行。
         const cfg = yield* config.get()
         if (!TeamSwitch.enabled(cfg.experimental)) return yield* Effect.fail(new HttpApiError.BadRequest({}))
@@ -621,6 +647,24 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
         // 名册按**团队**读，不按运行读（§8.3.1）：A 团队的队长与 B 团队无关，
         // 拿第一队的名册去派所有队，等于替别的团队改派了人。
         const teamRows = yield* runs.teams(run.id)
+        if (writable) {
+          const directories = yield* Effect.promise(async () => {
+            try {
+              const root = realpathSync(run.directory)
+              const copies = await Promise.all(
+                teamRows.map(async (team) => {
+                  if (!team.worktree || !(await worktreeHead(team.worktree))) return undefined
+                  const copy = realpathSync(team.worktree)
+                  return copy !== root ? copy : undefined
+                }),
+              )
+              return copies.length > 0 && copies.every(Boolean) && new Set(copies).size === copies.length
+            } catch {
+              return false
+            }
+          })
+          if (!directories) return yield* Effect.fail(new HttpApiError.BadRequest({}))
+        }
         const rosterOf = (team: (typeof teamRows)[number] | undefined) => snapshotFrom(team?.rosterSnapshot)
         const captainOf = (team: (typeof teamRows)[number] | undefined) => {
           const roster = rosterOf(team)
@@ -689,7 +733,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
          * 读不到改动清单时退回团队声明的范围；仍为空就说明「没有事实」，
          * 规则会按保守路径走，而不是把它当成「只改了一个文件」。
          */
-        const tierOf = (acceptance: Acceptance, team: RunTeam, round: number) =>
+        const tierOf = (acceptance: Acceptance, team: RunTeam, round: number, merged: boolean) =>
           Effect.gen(function* () {
             const directory = team.worktree
             const pending = changesOf(team, round)
@@ -702,6 +746,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
             const facts: TeamEconomy.Facts = {
               kind: acceptance.kind,
               paths: paths.length,
+              merged,
               crossModule: TeamEconomy.crossModule(paths),
               irreversible: TeamEconomy.irreversibleChange(paths),
               hasAffectedTests: affected.length > 0,
@@ -1003,6 +1048,17 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
           Effect.gen(function* () {
             const spec = TeamCommandVerifier.normalize(input.acceptance.verifier)
             if (!spec) return undefined
+            // Running a configured shell command is not a read-only operation, even if its
+            // label says "test". A read-only approval cannot authorize it or reuse its result.
+            if (TeamPolicy.fromPlan(run.plan).readOnly) {
+              return {
+                snapshotID: input.snapshotID,
+                verifierVersion: "command:disabled-read-only",
+                outcome: "unverified" as const,
+                measured: "只读运行不执行验收命令；请改用只读验收，或明确批准可写计划。",
+                usage: {},
+              } satisfies VerificationResult
+            }
             const version = TeamCommandVerifier.VERSION
             const cached = yield* verification.reusable({
               acceptanceID: input.acceptance.id,
@@ -1053,10 +1109,11 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
           Effect.gen(function* () {
             // 证据绑定这个团队自己的目录（§10.1）：验别人的快照等于验了个不相干的东西。
             // 没有 worktree 时不借用别的团队的目录，退回这次运行的默认快照。
-            const teamWorktree = input.team.worktree
+            const integratedDirectory = yield* Ref.get(integrated)
+            const teamWorktree = integratedDirectory ?? input.team.worktree
             const snapshotID = (yield* snapshotOf(teamWorktree)) ?? "unknown"
             // 档位先于验证方式：轻档可以做结构校验，中 / 重档照常走命令或模型。
-            const tier = yield* tierOf(input.acceptance, input.team, input.round)
+            const tier = yield* tierOf(input.acceptance, input.team, input.round, !!integratedDirectory)
             const spec = TeamCommandVerifier.normalize(input.acceptance.verifier)
             /**
              * 轻档结构校验（§19.1）。
@@ -1105,14 +1162,13 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
                 runID: run.id,
                 taskID: input.acceptance.id,
                 attempt: input.round,
-                readOnly: policyFor(input.team, teamWorktree ?? run.directory).readOnly,
+                readOnly: true,
+                purpose: "verification",
               },
               prompt: TeamVerifier.prompt(input.acceptance, input.report),
             })
-            const text = verified.text
-            // 没有证据的 pass 在这里被降级为 unverified（见 TeamVerifier.interpret）。
             return {
-              ...TeamVerifier.interpret(text),
+              ...(verified.verification ?? TeamVerifier.interpret("", TeamVerifier.AGENT_VERSION)),
               snapshotID,
               // 验证也要花钱：不计进来的话，预算上限只约束派发，约束不到真相。
               usage: { tokens: verified.usage.tokens, cost: verified.usage.cost },
@@ -1148,14 +1204,15 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
                 runID: run.id,
                 taskID: input.acceptance.id,
                 attempt: 1,
-                readOnly: policyFor(undefined, directory ?? run.directory).readOnly,
+                readOnly: true,
+                purpose: "verification",
               },
               prompt: TeamVerifier.prompt(input.acceptance, {
                 claims: [{ text: "合并后的代码（" + input.snapshotID + "）" }],
               }),
             })
             return {
-              ...TeamVerifier.interpret(mergedRun.text),
+              ...(mergedRun.verification ?? TeamVerifier.interpret("", TeamVerifier.AGENT_VERSION)),
               snapshotID: input.snapshotID,
               usage: { tokens: mergedRun.usage.tokens, cost: mergedRun.usage.cost },
               tier: tier.tier,
@@ -1200,9 +1257,9 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
             dispatch,
             verify,
             addressing,
-            commit: commitTeams,
+            // A read-only report has no branch changes to commit or integrate.
+            ...(run.plan?.policy?.readOnly === true ? {} : { commit: commitTeams, integrate }),
             verifyMerged,
-            integrate,
             signal: controller.signal,
             // 快照按团队取：两队并行时共用一个快照，会把这个团队的「通过」判成过期。
             snapshot: (directory?: string) =>
@@ -1275,7 +1332,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
 
         const current = yield* runs.get(run.id)
         return toRun(current ?? run)
-      })
+      }).pipe(withRunLifecycle(input.runID))
 
     const unregisterAutoStart = TeamAutoStart.register(
       (input) => executeRun(input).pipe(Effect.asVoid) as Effect.Effect<void, unknown, never>,
@@ -1597,6 +1654,25 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
         .handle("setRunPlan", (ctx) =>
           Effect.gen(function* () {
             const run = yield* requireRun(ctx.params.runID, ctx.query.directory)
+            if (!canEditDraft(run)) return yield* Effect.fail(new HttpApiError.BadRequest({}))
+            const existing = yield* runs.teams(run.id)
+            const sameList = <T>(left: readonly T[] = [], right: readonly T[] = []) =>
+              left.length === right.length && left.every((value, index) => value === right[index])
+            if (
+              existing.length &&
+              (existing.length !== ctx.payload.teams.length ||
+                ctx.payload.teams.some((team, index) => {
+                  const frozen = existing[index]
+                  return (
+                    frozen.profileID !== team.profileID ||
+                    (team.profileVersion !== undefined && frozen.profileVersion !== team.profileVersion) ||
+                    !sameList(frozen.scope, team.scope) ||
+                    !sameList(frozen.dependsOn, team.dependsOn)
+                  )
+                }))
+            ) {
+              return yield* Effect.fail(new HttpApiError.BadRequest({}))
+            }
             // 计划变了，版本号必须变：旧批准自动失效。
             const nextVersion = run.planVersion + 1
             yield* runs.update({
@@ -1613,7 +1689,6 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
                 run.state === "planning" || (run.state === "running" && !run.phase) ? "awaiting_approval" : run.state,
             })
             // 计划里的团队逐个落库，依赖用下标表达。
-            const existing = yield* runs.teams(run.id)
             if (existing.length === 0) {
               // 归属持久目标时，团队从目标工作区的 HEAD 起分支：接着上次做到的地方往下做。
               const mission = run.missionID ? yield* missions.get(run.missionID) : undefined
@@ -1649,16 +1724,31 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
               payload: { planVersion: nextVersion, teams: ctx.payload.teams.length },
             })
             return (yield* detail(run.id))!
-          }),
+          }).pipe(withRunLifecycle(ctx.params.runID)),
         )
         .handle("addRunAcceptance", (ctx) =>
           Effect.gen(function* () {
-            yield* requireRun(ctx.params.runID, ctx.query.directory)
+            const run = yield* requireRun(ctx.params.runID, ctx.query.directory)
+            if (!canEditDraft(run)) return yield* Effect.fail(new HttpApiError.BadRequest({}))
             // 命令类验收只对 `test` 成立：其它类型没有「退出码」这个判定标准。
             // 不接收就明确拒绝，而不是悄悄退回模型验证 —— 用户会以为跑的是命令。
             if (ctx.payload.verifier && ctx.payload.kind !== "test")
               return yield* Effect.fail(new HttpApiError.BadRequest({}))
             const command = TeamCommandVerifier.normalize(ctx.payload.verifier)
+            if (ctx.payload.verifier && !command) return yield* Effect.fail(new HttpApiError.BadRequest({}))
+            if (ctx.payload.owner && !(yield* runs.teams(run.id)).some((team) => team.id === ctx.payload.owner))
+              return yield* Effect.fail(new HttpApiError.BadRequest({}))
+            // Invalidate before inserting, so an interrupted request cannot attach a new
+            // verifier to an approved plan. The lifecycle lock also covers approval and launch.
+            if (run.plan) {
+              const planVersion = run.planVersion + 1
+              yield* runs.update({
+                runID: run.id,
+                planVersion,
+                state: "awaiting_approval",
+                event: { kind: "plan.acceptance_changed", payload: { planVersion } },
+              })
+            }
             const acceptance = yield* verification.register({
               runID: ctx.params.runID,
               taskID: ctx.payload.taskID,
@@ -1680,13 +1770,19 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
               owner: acceptance.owner,
               ...(command ? { verifier: { kind: command.kind, timeoutMs: command.timeoutMs } } : {}),
             }
-          }),
+          }).pipe(withRunLifecycle(ctx.params.runID)),
         )
         .handle("approveRun", (ctx) =>
           Effect.gen(function* () {
             const current = yield* requireRun(ctx.params.runID, ctx.query.directory)
             // 执行阶段的批准不能修改预算或批准快照；这会让在途调用失去授权边界。
-            if (current.state === "running" && current.phase) return yield* Effect.fail(new HttpApiError.Conflict({}))
+            if (
+              !canEditDraft(current) ||
+              !current.plan ||
+              (ctx.payload.by === "main" && !TeamPolicy.fromPlan(current.plan).readOnly)
+            ) {
+              return yield* Effect.fail(new HttpApiError.Conflict({}))
+            }
             const approved = yield* runs.approve({
               runID: ctx.params.runID,
               planVersion: ctx.payload.planVersion,
@@ -1696,7 +1792,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
             if (approved === "stale-plan") return yield* Effect.fail(new HttpApiError.Conflict({}))
             if (!approved) return yield* Effect.fail(new HttpApiError.NotFound({}))
             return (yield* detail(ctx.params.runID))!
-          }),
+          }).pipe(withRunLifecycle(ctx.params.runID)),
         )
         .handle("setRunPolicy", (ctx) =>
           Effect.gen(function* () {
@@ -1704,9 +1800,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
             // 只能在批准之前、或批准后还没开工（`running` 且没有 phase）时改授权。
             // 已经派发出去的运行按当时的授权继续：中途放宽会让同一个运行时紧时松，
             // 证据也就没法解释；要换授权就取消后重开。
-            const editable =
-              run.state === "planning" || run.state === "awaiting_approval" || (run.state === "running" && !run.phase)
-            if (!editable) return yield* Effect.fail(new HttpApiError.BadRequest({}))
+            if (!canEditDraft(run)) return yield* Effect.fail(new HttpApiError.BadRequest({}))
 
             const nextVersion = run.planVersion + 1
             const teams = run.plan?.teams ?? []
@@ -1727,7 +1821,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
               payload: { readOnly: ctx.payload.readOnly, planVersion: nextVersion },
             })
             return (yield* detail(run.id))!
-          }),
+          }).pipe(withRunLifecycle(ctx.params.runID)),
         )
         .handle("executeRun", (ctx) =>
           executeRun({
@@ -1824,6 +1918,11 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
               }
             }
 
+            if (TeamPolicy.fromPlan(run.plan).readOnly) {
+              yield* runs.appendEvent({ runID: run.id, kind: "merge.refused", payload: { reason: "read-only" } })
+              return { merged: false, message: "这次是只读运行，只交付验收报告，不需要合并。" }
+            }
+
             const merged = (yield* runs.events({ runID: run.id }))
               .filter((event) => event.kind === "integration.merged")
               .at(-1)
@@ -1913,7 +2012,8 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
             const run = yield* requireRun(ctx.params.runID, ctx.query.directory)
             // A live orchestrator owns the in-flight side effects. Do not relabel it
             // as paused: use cancel, which performs the three-phase settlement.
-            if (run.state === "running" && run.phase) return yield* Effect.fail(new HttpApiError.Conflict({}))
+            if (executions.has(run.id) || (run.state === "running" && run.phase))
+              return yield* Effect.fail(new HttpApiError.Conflict({}))
             if (isTerminal(run.state) || !canTransition(run.state, "paused"))
               return yield* Effect.fail(new HttpApiError.Conflict({}))
             const paused = yield* runs.update({
@@ -1928,7 +2028,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
             })
             if (!paused) return yield* Effect.fail(new HttpApiError.NotFound({}))
             return (yield* detail(run.id))!
-          }),
+          }).pipe(withRunLifecycle(ctx.params.runID)),
         )
         .handle("cancelRun", (ctx) =>
           Effect.gen(function* () {
@@ -1978,7 +2078,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
               })
             }
             return (yield* detail(run.id))!
-          }),
+          }).pipe(withRunLifecycle(ctx.params.runID)),
         )
         /**
          * 复核一条「结果不明」的工具操作（§8.5）。

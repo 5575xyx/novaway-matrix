@@ -1,5 +1,6 @@
 export const settingsTabs = [
   "general",
+  "emulator",
   "notifications",
   "providers",
   "browser",

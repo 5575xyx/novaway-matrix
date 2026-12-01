@@ -466,6 +466,7 @@ export interface Interface {
     agent: Agent.Info
     /** Session used for deferred-tool activation. Omit to include every tool. */
     sessionID?: SessionID
+    builtinOnly?: boolean
   }) => Effect.Effect<Tool.Def[]>
   /** 已激活的延迟工具（tool_search / mcp_tool_search 共用同一份会话状态）。 */
   readonly activeTools: (sessionID: SessionID) => Effect.Effect<string[]>
@@ -1257,7 +1258,7 @@ export const layer: Layer.Layer<
     })
 
     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
-      const allTools = yield* all()
+      const allTools = input.builtinOnly ? (yield* InstanceState.get(state)).builtin : yield* all()
       const cfg = yield* config.get()
       const teamOrchestrationEnabled = TeamSwitch.enabled(cfg.experimental)
       const session = input.sessionID

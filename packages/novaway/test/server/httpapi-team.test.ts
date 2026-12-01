@@ -1093,6 +1093,25 @@ describe("team HttpApi", () => {
     }),
   )
 
+  it.live("allows only active experts to be selected on ordinary project sessions", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      const created = yield* post(dir, "/team/employee", { name: "Selected expert", job: "review" })
+      const employee = (yield* created.json) as { id: string }
+      const root = (yield* (yield* post(dir, "/session", { title: "select one expert" })).json) as { id: string }
+      const path = `/session/${root.id}`
+      expect((yield* patch(dir, path, { employeeID: "emp_missing", teamMode: "selected" })).status).toBe(400)
+      const selected = yield* patch(dir, path, { employeeID: employee.id, teamMode: "selected" })
+      expect(selected.status).toBe(200)
+      expect(yield* selected.json).toMatchObject({ teamMode: "selected", employeeID: employee.id })
+      const off = yield* patch(dir, path, { teamMode: "off" })
+      expect(off.status).toBe(200)
+      expect((yield* off.json) as { employeeID?: string }).not.toHaveProperty("employeeID")
+      expect((yield* patch(dir, `/team/employee/${employee.id}`, { archived: true })).status).toBe(200)
+      expect((yield* patch(dir, path, { employeeID: employee.id, teamMode: "selected" })).status).toBe(400)
+    }),
+  )
+
   it.live("per-person usage counts only attributed sessions and cannot be written by the client", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })
@@ -1147,6 +1166,20 @@ describe("team HttpApi", () => {
       set(helper.id, { employee_id: employee.id, run_id: "run_1", tokens_input: 30, cost: 0.25 })
       set(verify.id, { run_id: "run_1", tokens_input: 10 })
       set(elsewhere.id, { run_id: "run_2", tokens_input: 999 })
+
+      const replacement = yield* post(dir, "/team/employee", { name: "小周", job: "review" })
+      const otherEmployee = (yield* replacement.json) as { id: string }
+      expect(replacement.status).toBe(200)
+      for (const update of [{ teamMode: "selected", employeeID: otherEmployee.id }, { teamMode: "off" }]) {
+        expect((yield* patch(dir, `/session/${mine.id}`, update)).status).toBe(400)
+      }
+      const task = yield* post(dir, "/expert-center/tasks", {
+        directory: dir,
+        goal: "Do not reassign an existing run session",
+        sessionID: mine.id,
+        employeeID: otherEmployee.id,
+      })
+      expect(task.status).toBe(400)
 
       const usage = (yield* (yield* get(dir, `/team/employee/${employee.id}/usage`, dir)).json) as Usage
       expect(usage.totals).toEqual({ tokens: 150, cost: 0.75, sessions: 2 })

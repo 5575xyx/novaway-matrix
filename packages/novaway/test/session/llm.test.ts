@@ -380,7 +380,7 @@ describe("session.llm.stream", () => {
         const resolved = await getModel(ProviderID.make(providerID), ModelID.make(model.id), ctx)
         const sessionID = SessionID.make("session-test-1")
         const agent = {
-          name: "test",
+          name: "creova",
           mode: "primary",
           options: {},
           permission: [{ permission: "*", pattern: "*", action: "allow" }],
@@ -441,6 +441,7 @@ describe("session.llm.stream", () => {
               sessionID,
               model: resolved,
               agent,
+              teamMode: "auto",
               system: ["You are a helpful assistant."],
               messages: [{ role: "user", content: "Hello" }],
               tools: {},
@@ -471,6 +472,8 @@ describe("session.llm.stream", () => {
           .filter((message) => message.role === "system")
           .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)))
           .join("\n")
+        expect(systemText).toContain("<creova-orchestrator>")
+        expect(systemText).toContain("主助手和编排总控")
         expect(systemText).toContain("<novaway-workflow-policy>")
         expect(systemText).toContain("必须调用 question 工具")
         expect(systemText).toContain("powersnexus_grill-me")

@@ -21,6 +21,7 @@ import { SettingsCommands } from "./settings-commands"
 import { SettingsHooks } from "./settings-hooks"
 import { SettingsUsage } from "./settings-usage"
 import { SettingsData } from "./settings-data"
+import { SettingsAndroidEmulator } from "./settings-emulator"
 import { isSettingsTab, settingsTabs, type SettingsTab } from "./settings-tab"
 
 // 设置页挂在**应用级** Suspense 之下。某个标签页里只要有一个资源还在加载，
@@ -213,6 +214,10 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
                   <Icon name="sliders" />
                   {language.t("settings.tab.general")}
                 </Tabs.Trigger>
+                <Tabs.Trigger value="emulator">
+                  <Icon name="smartphone" />
+                  {language.t("settings.emulator.title" as never)}
+                </Tabs.Trigger>
                 <Tabs.Trigger value="notifications">
                   <Icon name="speech-bubble" />
                   {language.t("settings.tabs.notifications")}
@@ -296,6 +301,9 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
           <Suspense fallback={<SettingsPanelFallback />}>
             <SettingsGeneral />
           </Suspense>
+        </Tabs.Content>
+        <Tabs.Content forceMount value="emulator" class="no-scrollbar">
+          <SettingsAndroidEmulator />
         </Tabs.Content>
         <Tabs.Content forceMount value="notifications" class="no-scrollbar">
           <Suspense fallback={<SettingsPanelFallback />}>

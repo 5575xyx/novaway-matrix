@@ -10881,7 +10881,6 @@ export class Session3 extends HeyApiClient {
       permissionMode?: PermissionMode
       teamMode?: "off" | "auto" | "selected"
       teamIDs?: Array<string>
-      employeeID?: string
       workspaceID?: string
       expertID?: string
     },
@@ -10902,7 +10901,6 @@ export class Session3 extends HeyApiClient {
             { in: "body", key: "permissionMode" },
             { in: "body", key: "teamMode" },
             { in: "body", key: "teamIDs" },
-            { in: "body", key: "employeeID" },
             { in: "body", key: "workspaceID" },
             { in: "body", key: "expertID" },
           ],
@@ -11377,7 +11375,6 @@ export class Session3 extends HeyApiClient {
       permissionMode?: PermissionMode
       teamMode?: "off" | "auto" | "selected"
       teamIDs?: Array<string>
-      employeeID?: string
       workspaceID?: string
     },
     options?: Options<never, ThrowOnError>,
@@ -11397,7 +11394,6 @@ export class Session3 extends HeyApiClient {
             { in: "body", key: "permissionMode" },
             { in: "body", key: "teamMode" },
             { in: "body", key: "teamIDs" },
-            { in: "body", key: "employeeID" },
             { in: "body", key: "workspaceID" },
           ],
         },

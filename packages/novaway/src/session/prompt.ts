@@ -83,6 +83,7 @@ import { Service as TeamRunService } from "@/team/run"
 import { TeamPolicy } from "@/team/policy"
 import { Service as TeamService } from "@/team/team"
 import { TeamCatalog } from "@/team/catalog"
+import { TeamVerifier } from "@/team/verifier"
 import * as TeamSwitch from "@/team/switch"
 import { Service as AgentTaskListService } from "@/team/task-list"
 import { TaskBoard } from "@/team/task-board"
@@ -868,11 +869,9 @@ export const layer = Layer.effect(
     const teamWriters = Option.getOrUndefined(yield* Effect.serviceOption(TeamWriterService))
     // 运行策略由工具漏斗强制（§11.1）：只读运行里改工作区的工具直接拒绝，并写事件。
     const teamRuns = Option.getOrUndefined(yield* Effect.serviceOption(TeamRunService))
-    // 团队目录：能派发谁由会话字段决定，注入内容按签名去重（见 insertReminders）。
+    // The dispatch catalog is live request context, never conversation history.
     const teamService = Option.getOrUndefined(yield* Effect.serviceOption(TeamService))
     const teamProfiles = Option.getOrUndefined(yield* Effect.serviceOption(TeamCatalog.TeamProfileService))
-    const teamCatalogSignatures = new Map<string, string>()
-    const teamGuidanceSignatures = new Map<string, string>()
     // 运行内的任务板（§5.5）：只有登记过编排坐标的会话才注入，普通会话完全不受影响。
     const teamTasks = Option.getOrUndefined(yield* Effect.serviceOption(AgentTaskListService))
     const taskBoardSignatures = new Map<string, string>()
@@ -1168,6 +1167,52 @@ export const layer = Layer.effect(
         .pipe(Effect.catchCause((cause) => elog.error("failed to generate title", { error: Cause.squash(cause) })))
     })
 
+    const resolveTeamContext = Effect.fn("SessionPrompt.resolveTeamContext")(function* (input: {
+      session: Session.Info
+      agent: Agent.Info
+      user: MessageV2.User
+      parts: MessageV2.Part[]
+      tools: Record<string, AITool>
+      cfg: Config.Info
+    }) {
+      const mode = input.session.teamMode
+      if (!teamService || !mode || mode === "off" || input.session.parentID || input.agent.mode === "subagent") return
+      if (!TeamSwitch.enabled(input.cfg.experimental) || !Object.hasOwn(input.tools, "team_run")) return
+      if (input.user.tools?.team_run === false) return
+      const rules = Permission.merge(input.agent.permission, input.session.permission ?? [])
+      if (Permission.disabled(["team_run"], rules).has("team_run")) return
+
+      const catalog = yield* TeamCatalog.resolveDispatchDirectory({
+        teams: teamService,
+        ...(teamProfiles ? { profiles: teamProfiles } : {}),
+        sessions,
+        session: input.session,
+        directory: input.session.directory,
+        mode,
+      })
+      const text = TeamCatalog.render(mode, catalog.teams, catalog.experts)
+      if (!text || mode !== "auto" || input.cfg.experimental?.auto_delegate === false) return text
+      const goal = textFromParts(input.parts.filter((part) => part.type === "text" && !part.synthetic && !part.ignored))
+      if (!goal) return text
+      const candidates: TeamCatalog.TeamRouter.Candidate[] = [
+        ...catalog.teams.map((team) => ({
+          kind: "team" as const,
+          id: team.id,
+          name: team.name,
+          text: [team.name, team.description, ...team.members.map((member) => `${member.name} ${member.agent}`)].join(
+            " ",
+          ),
+        })),
+        ...catalog.experts.map((expert) => ({
+          kind: "expert" as const,
+          id: expert.id,
+          name: expert.name,
+          text: [expert.name, expert.job, ...(expert.skills ?? [])].join(" "),
+        })),
+      ]
+      return [text, TeamCatalog.TeamRouter.guidance(goal, candidates)].join(NL)
+    })
+
     const insertReminders = Effect.fn("SessionPrompt.insertReminders")(function* (input: {
       messages: MessageV2.WithParts[]
       agent: Agent.Info
@@ -1359,87 +1404,6 @@ export const layer = Layer.effect(
         userMessage.parts.push(part)
       }
 
-      // 团队目录（§4.2）：用户在输入框选了团队 / Auto，才把可用团队告诉模型。
-      // 这是选择器的唯一下游 —— 主智能体能派发的团队必须与用户看到的完全一致。
-      //
-      // 总控关闭时**不注入**（§13.1 / §15）：`team_run` 那时也不在工具表里，再把目录
-      // 塞给模型只会让它去调一个不存在的入口。会话字段是建会话时写的，关掉开关后
-      // 旧会话仍带着 `teamMode`，所以这道门必须在这里，而不只在 `session.create`。
-      if (teamService && TeamSwitch.enabled((yield* config.get()).experimental)) {
-        const mode = input.session.teamMode
-        if (mode && mode !== "off") {
-          const dispatchCatalog = yield* TeamCatalog.resolveDispatchDirectory({
-            teams: teamService,
-            ...(teamProfiles ? { profiles: teamProfiles } : {}),
-            sessions,
-            session: input.session,
-            directory: input.session.directory,
-            mode,
-          })
-          const entries: TeamCatalog.CatalogEntry[] = dispatchCatalog.teams.map((team) => ({
-            id: team.id,
-            name: team.name,
-            ...(team.description ? { description: team.description } : {}),
-            members: team.members,
-          }))
-          const directExperts: TeamCatalog.CatalogExpert[] = dispatchCatalog.experts.map((expert) => ({
-            id: expert.id,
-            name: expert.name,
-            job: expert.job,
-            ...(expert.skills?.length ? { skills: expert.skills } : {}),
-          }))
-          const candidates: TeamCatalog.TeamRouter.Candidate[] = [
-            ...entries.map((entry) => ({
-              kind: "team" as const,
-              id: entry.id,
-              name: entry.name,
-              text: [
-                entry.name,
-                entry.description ?? "",
-                ...entry.members.map((member) => `${member.name} ${member.agent}`),
-              ].join(" "),
-            })),
-            ...directExperts.map((expert) => ({
-              kind: "expert" as const,
-              id: expert.id,
-              name: expert.name,
-              text: [expert.name, expert.job, ...(expert.skills ?? [])].join(" "),
-            })),
-          ]
-          const goal = userMessage.parts
-            .filter((part) => part.type === "text")
-            .map((part) => part.text)
-            .join("\n")
-            .trim()
-          const catalogSignature = TeamCatalog.signature(mode, entries, directExperts)
-          const catalogChanged = teamCatalogSignatures.get(input.session.id) !== catalogSignature
-          const guidanceSignature = `${catalogSignature}|goal:${goal}`
-          const guidanceChanged = teamGuidanceSignatures.get(input.session.id) !== guidanceSignature
-          if (catalogChanged) teamCatalogSignatures.set(input.session.id, catalogSignature)
-          if (guidanceChanged) teamGuidanceSignatures.set(input.session.id, guidanceSignature)
-          const text = [
-            catalogChanged ? TeamCatalog.render(mode, entries, directExperts) : undefined,
-            goal && guidanceChanged ? TeamCatalog.TeamRouter.guidance(goal, candidates) : undefined,
-          ]
-            .filter((value): value is string => Boolean(value))
-            .join("\n")
-          if (text) {
-            const part = yield* sessions.updatePart({
-              id: PartID.ascending(),
-              messageID: userMessage.info.id,
-              sessionID: userMessage.info.sessionID,
-              type: "text",
-              synthetic: true,
-              text,
-            })
-            userMessage.parts.push(part)
-          }
-        } else {
-          teamCatalogSignatures.delete(input.session.id)
-          teamGuidanceSignatures.delete(input.session.id)
-        }
-      }
-
       // 运行里的任务板（§5.5）：把「自己该关心的」非终态任务写进上下文。
       //
       // 队长看全队、成员只看自己负责的 —— 判据是编排坐标：成员是队长派生出来的
@@ -1608,6 +1572,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       model: Provider.Model
       session: Session.Info
       tools?: Record<string, boolean>
+      verification?: boolean
       processor: Pick<SessionProcessor.Handle, "message" | "updateToolCall" | "completeToolCall">
       bypassAgentCheck: boolean
       messages: MessageV2.WithParts[]
@@ -1617,13 +1582,21 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       const run = yield* runner()
       const promptOps = yield* ops()
 
+      // Parallel status calls share this claim; completed waits are also recorded across model steps.
+      let statusWaitClaimed = false
+      const claimTeamRunStatusWait = () => {
+        if (statusWaitClaimed) return false
+        statusWaitClaimed = true
+        return true
+      }
+
       const context = (args: any, options: ToolExecutionOptions): Tool.Context => ({
         sessionID: input.session.id,
         directory: input.session.directory,
         abort: options.abortSignal!,
         messageID: input.processor.message.id,
         callID: options.toolCallId,
-        extra: { model: input.model, bypassAgentCheck: input.bypassAgentCheck, promptOps },
+        extra: { model: input.model, bypassAgentCheck: input.bypassAgentCheck, promptOps, claimTeamRunStatusWait },
         agent: input.agent.name,
         messages: input.messages,
         metadata: (val) =>
@@ -1651,6 +1624,13 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           }).pipe(Effect.orDie),
       })
 
+      // The persisted attribution survives a restart; the in-memory execution scope does not.
+      // Reopening a worker without an active scope must not restore ordinary write tools.
+      const execution = teamOps ? yield* teamOps.scopeOf(input.session.id) : undefined
+      const runAttributed = !!(input.session.runID || execution)
+      const readOnlyWorker = runAttributed && execution?.readOnly !== false
+      if (runAttributed && !execution) return tools
+
       const registeredTools =
         input.session.scope === "global"
           ? []
@@ -1659,8 +1639,12 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               providerID: input.model.providerID,
               agent: input.agent,
               sessionID: input.session.id,
+              builtinOnly: input.verification || runAttributed,
             })
       for (const item of registeredTools) {
+        if (input.verification && (!TeamVerifier.INSPECTION_TOOLS.has(item.id) || item.capabilities?.readOnly !== true))
+          continue
+        if (readOnlyWorker && !TeamPolicy.allowsInspectionTool(item.id, true)) continue
         const schema = ProviderTransform.schema(input.model, ToolJsonSchema.fromTool(item))
         tools[item.id] = tool({
           description: item.description,
@@ -1673,6 +1657,12 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                 // 锁的钥匙是工作区而不是会话（§10.1「团队内单写者」）：同一队的成员
                 // 共用一个 worktree，按会话加锁等于没锁。规则写在 op-log 里，可单独测。
                 const scoped = teamOps ? yield* teamOps.scopeOf(ctx.sessionID) : undefined
+                if (
+                  runAttributed &&
+                  (!scoped || (scoped.readOnly !== false && !TeamPolicy.allowsInspectionTool(item.id, true)))
+                ) {
+                  return yield* Effect.fail(new Error("This team session cannot execute that tool."))
+                }
                 const lockKey = TeamOpLog.lockKey(scoped, input.session.id)
                 // 只给真正碰工作区的工具加锁：`task` 是派发器，持锁等子代理跑完，
                 // 而子代理的写操作要同一把锁 —— 互相等待会把运行挂死。
@@ -1700,6 +1690,15 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
                   if (workflowPolicy) {
                     const policy = yield* workflowPolicy.get(ctx.sessionID)
+                    // The dispatcher's read-only default is enforced again by the team runner.
+                    // This does not make writable dispatches safe in planning or verification.
+                    const isReadOnlyTeamRun =
+                      item.id === "team_run" &&
+                      typeof args === "object" &&
+                      args !== null &&
+                      (args.allowWrites === undefined || args.allowWrites === false)
+                    const workflowReadOnly = isReadOnlyTeamRun || item.capabilities?.readOnly === true
+                    const isCollaborationLookup = item.id === "team_list" || item.id === "team_run_status"
                     const isVerificationTask =
                       item.id === "task" &&
                       typeof args === "object" &&
@@ -1718,7 +1717,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                       policy?.phase === "verification" &&
                       !isVerificationTask &&
                       item.capabilities?.workspace !== false &&
-                      item.capabilities?.readOnly !== true
+                      !workflowReadOnly
                     ) {
                       yield* Effect.fail(
                         new Error(
@@ -1733,8 +1732,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                           id: item.id,
                           workspace:
                             typeof item.capabilities?.workspace === "boolean" ? item.capabilities.workspace : undefined,
-                          readOnly:
-                            typeof item.capabilities?.readOnly === "boolean" ? item.capabilities.readOnly : undefined,
+                          readOnly: workflowReadOnly,
                         },
                         isVerificationTask,
                         { permissionMode },
@@ -1758,7 +1756,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                     ) {
                       yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase: "verification" })
                       yield* workflowPolicy.setVerification({ sessionID: ctx.sessionID, status: "pending" })
-                    } else if (item.id !== "skill" && !planMode) {
+                    } else if (item.id !== "skill" && !planMode && !isReadOnlyTeamRun && !isCollaborationLookup) {
                       // 计划模式不推进 phase：探索/写计划都属于规划阶段，退出计划模式后
                       // 若 phase 已被推到 implementation，门禁就形同虚设。
                       yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase: "implementation" })
@@ -1790,6 +1788,22 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                     })
                   }
                   const effective = (pre.updatedInput ?? args) as typeof args
+
+                  if ((input.verification || readOnlyWorker) && TeamVerifier.INSPECTION_TOOLS.has(item.id)) {
+                    const root = AppFileSystem.resolve(input.session.directory)
+                    const argument = effective?.[item.id === "read" ? "filePath" : "path"]
+                    const requested = typeof argument === "string" ? AppFileSystem.windowsPath(argument) : "."
+                    const target = AppFileSystem.resolve(path.resolve(root, requested))
+                    if (!AppFileSystem.contains(root, target)) {
+                      return yield* Effect.fail(
+                        new Error("Team inspection tools can only inspect the assigned worktree."),
+                      )
+                    }
+                  }
+
+                  if (readOnlyWorker && item.id === "task" && effective?.isolation === "worktree") {
+                    return yield* Effect.fail(new Error("A read-only worker cannot create another worktree."))
+                  }
 
                   // 运行策略（§11.1）：只读运行不允许改工作区。判定放在 hook 之后、
                   // 执行之前 —— 用 hook 可能改写过的参数判定，且被拒绝的调用不会留下操作日志。
@@ -1993,6 +2007,8 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           },
         })
       }
+
+      if (input.verification || runAttributed) return tools
 
       const mcpTools = input.session.scope === "global" ? {} : yield* mcp.tools()
       type McpEntry = { key: string; item: any; execute: any; schema: JSONSchema7 }
@@ -4159,6 +4175,7 @@ ${text}
         // 运行策略是主权威：可写团队会话进入 implementation，只读验证会话
         // 进入 verification；普通会话仍完全沿用用户工作流分类。
         const executionScope = teamOps ? yield* teamOps.scopeOf(sessionID) : undefined
+        const verifying = executionScope?.purpose === "verification"
         // 覆盖之后日志要打"生效中的 phase"：`workflowState` 是 `beginTurn` 的快照，
         // 覆盖不会回写它。照旧打快照值会让日志与门禁的判断对不上（门禁看的是库里
         // 的新值），排查时反而被误导。
@@ -4707,9 +4724,9 @@ ${text}
           yield* bus.publish(Session.Event.Error, { sessionID, error: error.toObject() })
           throw error
         }
-        const maxSteps = agent.steps ?? Infinity
+        const maxSteps = Math.min(agent.steps ?? Infinity, verifying ? TeamVerifier.MAX_STEPS : Infinity)
         const isLastStep = step >= maxSteps
-        if (session.scope !== "global") msgs = yield* insertReminders({ messages: msgs, agent, session })
+        if (session.scope !== "global" && !verifying) msgs = yield* insertReminders({ messages: msgs, agent, session })
 
         // 主模型不支持图片输入时，把图片识别交给多模态子代理完成，
         // 识别结果以合成文本写入用户消息，主模型继续用文本处理对话。
@@ -4795,15 +4812,30 @@ ${text}
           const lastUserMsg = msgs.findLast((m) => m.info.role === "user")
           const bypassAgentCheck = lastUserMsg?.parts.some((p) => p.type === "agent") ?? false
 
-          const tools = yield* resolveTools({
-            agent,
-            session,
-            model,
-            tools: lastUser.tools,
-            processor: handle,
-            bypassAgentCheck,
-            messages: msgs,
-          })
+          // A turn may span several model calls. Refresh selection and permissions
+          // between steps without changing the turn's working directory mid-flight.
+          const current = yield* sessions.get(sessionID).pipe(Effect.orDie)
+          const stepSession = {
+            ...session,
+            teamMode: current.teamMode,
+            teamIDs: current.teamIDs,
+            employeeID: current.employeeID,
+            permission: current.permission,
+            permissionMode: current.permissionMode,
+          }
+          const tools =
+            verifying && isLastStep
+              ? {}
+              : yield* resolveTools({
+                  agent,
+                  session: stepSession,
+                  model,
+                  tools: lastUser.tools,
+                  verification: verifying,
+                  processor: handle,
+                  bypassAgentCheck,
+                  messages: msgs,
+                })
 
           if (session.scope !== "global" && lastUser.format?.type === "json_schema") {
             tools["StructuredOutput"] = createStructuredOutputTool({
@@ -4814,7 +4846,7 @@ ${text}
             })
           }
 
-          if (session.scope !== "global" && step === 1)
+          if (session.scope !== "global" && !verifying && step === 1)
             yield* summary.summarize({ sessionID, messageID: lastUser.id }).pipe(Effect.ignore, Effect.forkIn(scope))
 
           if (step > 1 && lastFinished) {
@@ -4872,23 +4904,42 @@ ${text}
             })
           }
 
-          const [skills, env, instructionParts, modelMsgs] = yield* Effect.all([
-            sys.skills(
-              agent,
-              (() => {
-                const paths = touchedPaths(msgs)
-                return paths.length > 0 ? paths : undefined
-              })(),
-            ),
+          // Old releases stored catalog reminders as synthetic user parts.
+          // Strip those from the provider view without changing the transcript.
+          const modelHistory = budgeted.messages.map((message) => {
+            if (message.info.role !== "user") return message
+            const parts = message.parts.filter(
+              (part) => !(part.type === "text" && part.synthetic && TeamCatalog.isLegacyReminder(part.text)),
+            )
+            return parts.length === message.parts.length ? message : { ...message, parts }
+          })
+          const [skills, env, instructionParts, modelMsgs, teamContext] = yield* Effect.all([
+            verifying
+              ? Effect.succeed("")
+              : sys.skills(
+                  agent,
+                  (() => {
+                    const paths = touchedPaths(msgs)
+                    return paths.length > 0 ? paths : undefined
+                  })(),
+                ),
             sys.environment(model, ctx),
-            session.scope === "global"
+            session.scope === "global" || verifying
               ? Effect.succeed({ always: [], triggered: [], paths: [], urls: [] })
               : instruction.system({ prompt: textFromParts(lastUserMsg?.parts ?? []) }).pipe(Effect.orDie),
             MessageV2.toModelMessagesEffect(
-              budgeted.messages,
+              modelHistory,
               model,
               modelSupportsImages ? undefined : { stripMedia: true },
             ),
+            resolveTeamContext({
+              session: stepSession,
+              agent,
+              user: lastUser,
+              parts: lastUserMsg?.parts ?? [],
+              tools,
+              cfg,
+            }),
           ])
           if (hooks && instructionParts.paths.length + instructionParts.urls.length > 0) {
             const loaded = [...instructionParts.paths, ...instructionParts.urls].sort()
@@ -4912,7 +4963,7 @@ ${text}
           const activeMemory = Option.getOrUndefined(yield* Effect.serviceOption(Memory.Service))
           const memoryQuery = textFromParts(lastUserMsg?.parts ?? [])
           const memoryContext =
-            session.scope !== "global" && memoryEnabled && activeMemory
+            session.scope !== "global" && !verifying && memoryEnabled && activeMemory
               ? yield* activeMemory
                   .prefetch({
                     query: memoryQuery,
@@ -4932,7 +4983,7 @@ ${text}
                   .pipe(Effect.catch(() => Effect.succeed("")))
               : ""
           const projectContext =
-            session.scope === "global"
+            session.scope === "global" || verifying
               ? ""
               : yield* ProjectContext.read({
                   directory: ctx.directory,
@@ -4942,13 +4993,26 @@ ${text}
                   Effect.provideService(AppFileSystem.Service, fsys),
                   Effect.catch(() => Effect.succeed("")),
                 )
+          const teamContextIndex = teamContext ? modelMsgs.findLastIndex((message) => message.role === "user") : -1
           const requestMessages = injectMemoryContext({
-            messages: modelMsgs,
+            messages:
+              teamContextIndex === -1
+                ? modelMsgs
+                : modelMsgs.map((message, index) => {
+                    if (index !== teamContextIndex || message.role !== "user" || !teamContext) return message
+                    return {
+                      ...message,
+                      content:
+                        typeof message.content === "string"
+                          ? [message.content, teamContext].join(NL)
+                          : [...message.content, { type: "text" as const, text: teamContext }],
+                    }
+                  }),
             context: [projectContext, memoryContext].filter(Boolean).join("\n\n"),
           })
           // 静态指令/技能放在缓存前缀，环境信息放尾部，避免目录、日期或模型信息变化时整段缓存失效。
           const style =
-            session.scope === "global"
+            session.scope === "global" || verifying
               ? undefined
               : yield* OutputStyle.resolve({
                   directory: ctx.directory,
@@ -4972,7 +5036,7 @@ ${text}
             .join("\n\n")
           const dynamicSystem = [...instructionParts.triggered, ...env].filter(Boolean).join("\n\n")
           const system = [staticSystem, dynamicSystem].filter(Boolean)
-          const goalService = session.scope === "global" ? undefined : yield* getGoalService()
+          const goalService = session.scope === "global" || verifying ? undefined : yield* getGoalService()
           const goalContext = goalService
             ? yield* buildGoalContext(goalService, sessionID).pipe(Effect.catch(() => Effect.succeed("")))
             : ""
@@ -4998,19 +5062,31 @@ ${text}
             user: lastUser,
             // A style with `keep-coding-instructions: false` replaces the base
             // coding prompt instead of stacking on top of it.
-            agent: style && !style.keepCodingInstructions ? { ...agent, prompt: undefined } : agent,
-            permission: session.permission,
+            agent: verifying
+              ? { ...agent, mode: "subagent", prompt: TeamVerifier.SYSTEM }
+              : style && !style.keepCodingInstructions
+                ? { ...agent, prompt: undefined }
+                : agent,
+            permission: stepSession.permission,
             sessionID,
             scope: session.scope,
-            teamMode: session.teamMode,
+            teamMode: stepSession.teamMode,
             parentSessionID: session.parentID,
             system,
-            messages: [...requestMessages, ...(isLastStep ? [{ role: "assistant" as const, content: MAX_STEPS }] : [])],
+            messages: [
+              ...requestMessages,
+              ...(isLastStep && !verifying ? [{ role: "assistant" as const, content: MAX_STEPS }] : []),
+            ],
             media,
             tools,
             model,
-            toolChoice: format.type === "json_schema" ? "required" : undefined,
+            toolChoice: verifying && isLastStep ? "none" : format.type === "json_schema" ? "required" : undefined,
+            verification: verifying,
           })
+          if (verifying) {
+            const hasToolCall = MessageV2.parts(handle.message.id).some((part) => part.type === "tool")
+            if (isLastStep || result !== "continue" || !hasToolCall) return "break" as const
+          }
 
           if (structured !== undefined) {
             handle.message.structured = structured

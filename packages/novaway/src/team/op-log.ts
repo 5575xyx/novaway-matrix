@@ -37,6 +37,8 @@ export type Scope = {
    * （改策略等于改计划，得重新批准、重新登记）。缺失按只读处理。
    */
   readOnly?: boolean
+  /** A host-created verification session has a stricter tool policy and output contract. */
+  purpose?: "verification"
   /**
    * 这次团队声明的任务范围（§11.1）：相对 `root` 的路径前缀。
    *
@@ -57,7 +59,9 @@ export type Scope = {
 export function idempotencyKey(input: { scope: Scope; tool: string; args: unknown }) {
   const digest = createHash("sha256").update(stable(input.args)).digest("hex").slice(0, 16)
   const base = [input.scope.runID, input.scope.taskID ?? "-", input.scope.attempt ?? 0, input.tool, digest]
-  return input.scope.assignmentID ? [...base.slice(0, 3), input.scope.assignmentID, ...base.slice(3)].join(":") : base.join(":")
+  return input.scope.assignmentID
+    ? [...base.slice(0, 3), input.scope.assignmentID, ...base.slice(3)].join(":")
+    : base.join(":")
 }
 
 /** 旧版本没有 assignment 坐标；恢复旧运行时先用这个键兼容已有在途操作。 */
@@ -211,6 +215,7 @@ export const layer = Layer.effect(
         ...(input.permissionHash ? { permissionHash: input.permissionHash } : {}),
         ...(input.worktree ? { worktree: input.worktree } : {}),
         ...(input.readOnly !== undefined ? { readOnly: input.readOnly } : {}),
+        ...(input.purpose ? { purpose: input.purpose } : {}),
         ...(input.paths?.length ? { paths: [...input.paths] } : {}),
         ...(input.root ? { root: input.root } : {}),
       })

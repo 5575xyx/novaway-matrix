@@ -15764,7 +15764,6 @@ export type SessionCreateData = {
     permissionMode?: PermissionMode
     teamMode?: "off" | "auto" | "selected"
     teamIDs?: Array<string>
-    employeeID?: string
     workspaceID?: string
     expertID?: string
   }
@@ -16236,7 +16235,6 @@ export type SessionGlobalCreateData = {
     permissionMode?: PermissionMode
     teamMode?: "off" | "auto" | "selected"
     teamIDs?: Array<string>
-    employeeID?: string
     workspaceID?: string
   }
   path?: never

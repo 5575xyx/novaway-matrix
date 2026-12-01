@@ -168,7 +168,8 @@ export const layer = Layer.effect(
         const agents: Record<string, Info> = {
           creova: {
             name: "creova",
-            description: "NovaWay's default general-purpose agent. Follows the active session permission mode.",
+            description:
+              "NovaWay's primary assistant and orchestration lead. Coordinates available experts, subagents, tools, skills, plugins and workflows while retaining responsibility for the user's outcome and respecting session permissions.",
             options: {
               category: "核心",
             },

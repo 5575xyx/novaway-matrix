@@ -458,7 +458,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       // 新会话的团队选择先记在待定槽位，建会话时一起写进 teamMode/teamIDs ——
       // 第一条消息到达前内核就要知道该不该注入团队目录。
       const team = TeamSelection.pending(projectDirectory)
-      const pendingEmployeeID = team?.mode === "selected" ? team.employeeID : undefined
+      const pendingEmployeeID = !globalChat && team?.mode === "selected" ? team.employeeID : undefined
       // Keep the directory on the operation itself as well as on the SDK client.
       // The desktop renderer can recreate the client while a project is being
       // promoted or while a sidecar reconnects; relying only on the client-level
@@ -469,7 +469,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         directory: sessionDirectory,
         permissionMode: input.permissionMode(),
         ...(team ? { teamMode: team.mode } : {}),
-        ...(team?.mode === "selected" ? { teamIDs: team.teamIDs } : {}),
+        ...(pendingEmployeeID
+          ? { expertID: pendingEmployeeID }
+          : team?.mode === "selected"
+            ? { teamIDs: team.teamIDs }
+            : {}),
       }
       // 不能把 SDK 方法先取出来再调用：方法体依赖 this.client，脱离接收者会直接抛错。
       const created = await (globalChat ? client.session.globalCreate(createInput) : client.session.create(createInput))
@@ -482,18 +486,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           return undefined
         })
       if (created) {
-        // employeeID is intentionally not part of Session.CreateInput. Direct
-        // expert assignment is an update after creation; sending it in the
-        // create payload makes the HTTP schema reject the whole request.
-        if (pendingEmployeeID) {
-          await client.session
-            .update({
-              directory: sessionDirectory,
-              sessionID: created.id,
-              employeeID: pendingEmployeeID,
-            } as unknown as Parameters<typeof client.session.update>[0])
-            .catch((error) => console.warn("Failed to assign selected expert", error))
-        }
         seed(sessionDirectory, created)
         // 档位已经写进会话，清掉「新会话待定档位」，否则它会一直盖住全局默认。
         permission.consumePendingMode(projectDirectory)

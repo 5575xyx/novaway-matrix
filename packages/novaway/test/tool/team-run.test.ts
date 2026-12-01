@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { TeamRunStatusTool, TeamRunTool } from "../../src/tool/team-run"
+import * as TeamAutoStart from "@/team/auto-start"
 import { Service as TeamService, defaultLayer as TeamLayer } from "@/team/team"
 import { Service as TeamRunService, defaultLayer as RunLayer } from "@/team/run"
 import { Service as VerificationService, defaultLayer as VerificationLayer } from "@/team/verification"
@@ -8,7 +9,9 @@ import { Service as MissionService, defaultLayer as MissionLayer } from "@/team/
 import { Service as ProfileService, defaultLayer as ProfileLayer } from "@/team/profile"
 import { Session } from "@/session/session"
 import { SessionUsage } from "@/session/usage"
-import { SessionID, MessageID } from "@/session/schema"
+import { SessionID, MessageID, PartID } from "@/session/schema"
+import type { MessageV2 } from "@/session/message-v2"
+import { ModelID, ProviderID } from "@/provider/schema"
 import { Truncate } from "@/tool/truncate"
 import { Agent } from "@/agent/agent"
 import { defaultLayer as PlanApprovalLayer } from "@/session/plan-approval"
@@ -112,9 +115,10 @@ describe("team_run tool", () => {
         const runID = runIDOf(result.metadata)
         expect(runID).toBeTruthy()
         const run = yield* runs.get(runID)
-        // selected 是用户点名的授权：直接批准，但执行仍由用户在运行页启动。
+        // Approval alone does not start execution in a tool-only runtime.
         expect(run?.state).toBe("running")
         expect(run?.approval?.approvedBy).toBe("main")
+        expect(result.metadata.state).toBe("queued")
 
         const rows = yield* runs.teams(runID)
         expect(rows.length).toBe(1)
@@ -162,11 +166,19 @@ describe("team_run tool", () => {
         })
         yield* sessions.setTeamMode({ sessionID: session.id, mode: "selected", teamIDs: [team.id] })
 
+        yield* Effect.acquireRelease(
+          Effect.sync(() => TeamAutoStart.register(() => Effect.fail(new Error("private runner detail")))),
+          (unregister) => Effect.sync(unregister),
+        )
         const tool = yield* TeamRunTool
         const def = yield* tool.init()
         const result = yield* def.execute({ team: "审查", goal: "看看代码" }, ctx(session.id, dir))
+        expect(result.metadata.state).toBe("queued")
+        expect(result.output).toContain("launch was not confirmed")
+        expect(result.output).not.toContain("private runner detail")
 
         const runID = runIDOf(result.metadata)
+        expect((yield* runs.list({ sessionID: session.id })).map((run) => run.id)).toEqual([runID])
         const rows = yield* runs.teams(runID)
         expect(rows[0].worktree).toBeUndefined()
         const events = yield* runs.events({ runID })
@@ -206,8 +218,8 @@ describe("team_run tool", () => {
 
         expect(run?.state).toBe("running")
         expect(run?.approval?.approvedBy).toBe("main")
-        expect(result.metadata.state).toBe("running")
-        expect(result.output).toContain("automatically because this run is read-only")
+        expect(result.metadata.state).toBe("queued")
+        expect(result.output).toContain("launch was not confirmed")
         expect(result.output).not.toContain("review and approve")
       }),
     { timeout: 30_000 },
@@ -234,6 +246,19 @@ describe("team_run tool", () => {
           members: [{ employeeID: employee.id, role: "captain", canAutoDispatch: false }],
         })
         yield* sessions.setEmployeeID({ sessionID: session.id, employeeID: employee.id })
+        const starts: string[] = []
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            TeamAutoStart.register(({ runID }) =>
+              Effect.gen(function* () {
+                starts.push(runID)
+                expect((yield* runs.get(runID))?.approval?.approvedBy).toBe("main")
+                yield* runs.update({ runID, phase: "executing" })
+              }),
+            ),
+          ),
+          (unregister) => Effect.sync(unregister),
+        )
 
         const tool = yield* TeamRunTool
         const def = yield* tool.init()
@@ -260,6 +285,8 @@ describe("team_run tool", () => {
         expect(roster?.roster?.[0]?.canAutoDispatch).toBe(false)
         expect(roster?.roster?.[0]?.effective?.promptHash).toMatch(/^sha256:/)
         expect(result.output).toContain("team: 研究专家")
+        expect(result.metadata.state).toBe("running")
+        expect(starts).toEqual([runID])
       }),
     { timeout: 30_000 },
   )
@@ -321,6 +348,10 @@ describe("team_run tool", () => {
         })
         yield* sessions.setTeamMode({ sessionID: session.id, mode: "selected", teamIDs: [team.id] })
 
+        yield* Effect.acquireRelease(
+          Effect.sync(() => TeamAutoStart.register(() => Effect.die(new Error("writable run must not auto-start")))),
+          (unregister) => Effect.sync(unregister),
+        )
         const tool = yield* TeamRunTool
         const def = yield* tool.init()
         // 点名团队是「用哪个团队」的授权，不是「可以改我的仓库」的授权。
@@ -457,12 +488,110 @@ describe("team_run tool", () => {
           const status = yield* def.execute({}, ctx(session.id, dir))
 
           expect(status.metadata.runID).toBe(runIDOf(created.metadata))
-          expect(status.output).toContain("state: running")
+          expect(status.output).toContain("state: queued")
           expect(status.output).toContain("plan_version: 1")
           expect(status.output).toContain("teams: 1")
           expect(status.output).toContain("operations_awaiting_review: 0")
-          // 下一步必须和状态对得上，不能一律回一句「进行中」。
-          expect(status.output).toContain("next: Still running")
+          expect(status.output).toContain("execution has not started")
+        }),
+      { timeout: 30_000 },
+    )
+
+    it.instance(
+      "limits parallel and subsequent waits until a new real user message",
+      () =>
+        Effect.gen(function* () {
+          const { session, dir, runs, teamID } = yield* seed()
+          yield* runs.update({ runID: teamID, phase: "executing" })
+          const def = yield* (yield* TeamRunStatusTool).init()
+          const model = { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") }
+          const user = (id: string, synthetic = false): MessageV2.WithParts => {
+            const messageID = MessageID.make(id)
+            return {
+              info: {
+                id: messageID,
+                sessionID: session.id,
+                role: "user",
+                agent: "creova",
+                model,
+                time: { created: 1 },
+              },
+              parts: [
+                {
+                  id: PartID.ascending(),
+                  messageID,
+                  sessionID: session.id,
+                  type: "text",
+                  text: "check status",
+                  synthetic,
+                },
+              ],
+            }
+          }
+          const first = user("msg_first")
+          let claimed = false
+          const step = {
+            ...ctx(session.id, dir),
+            messages: [first],
+            extra: {
+              claimTeamRunStatusWait: () => {
+                if (claimed) return false
+                claimed = true
+                return true
+              },
+            },
+          }
+          const params = { runID: teamID, waitSeconds: 1 }
+          const results = yield* Effect.all([def.execute(params, step), def.execute(params, step)], { concurrency: 2 })
+          const waited = results.find((value) => value.metadata.waited)
+          expect(results.filter((value) => value.metadata.waited)).toHaveLength(1)
+          expect(results.find((value) => !value.metadata.waited)?.output).toContain(
+            "wait budget for this user turn is used",
+          )
+          if (!waited) throw new Error("First status call should use the wait budget")
+          const messageID = MessageID.make("msg_waited")
+          const assistant: MessageV2.WithParts = {
+            info: {
+              ...model,
+              id: messageID,
+              parentID: first.info.id,
+              sessionID: session.id,
+              role: "assistant",
+              agent: "creova",
+              mode: "creova",
+              path: { cwd: dir, root: dir },
+              time: { created: 2 },
+              cost: 0,
+              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            },
+            parts: [
+              {
+                id: PartID.ascending(),
+                sessionID: session.id,
+                messageID,
+                type: "tool",
+                tool: "team_run_status",
+                callID: "call_wait",
+                state: {
+                  status: "completed",
+                  input: params,
+                  output: waited.output,
+                  title: waited.title,
+                  metadata: waited.metadata,
+                  time: { start: 2, end: 3 },
+                },
+              },
+            ],
+          }
+          const messages = [first, assistant, user("msg_reminder", true)]
+          const sameTurn = yield* def.execute(params, { ...ctx(session.id, dir), messages })
+          expect(sameTurn.metadata.waited).toBeUndefined()
+          expect(sameTurn.output).toContain("wait budget for this user turn is used")
+          const newTurn = yield* def.execute(params, {
+            ...ctx(session.id, dir),
+            messages: [...messages, user("msg_next")],
+          })
+          expect(newTurn.metadata.waited).toBe(true)
         }),
       { timeout: 30_000 },
     )
@@ -487,6 +616,51 @@ describe("team_run tool", () => {
           expect(status.output).toContain("pass 0, fail 0, unverified 1, stale 0")
           expect(status.output).not.toContain("verdict: complete")
           expect(yield* runs.get(teamID)).toBeDefined()
+        }),
+      { timeout: 30_000 },
+    )
+
+    it.instance(
+      "returns only an opt-in redacted delivery summary backed by complete recorded checks",
+      () =>
+        Effect.gen(function* () {
+          const { session, dir, runs, teamID } = yield* seed()
+          const verification = yield* VerificationService
+          const [team] = yield* runs.teams(teamID)
+          const [acceptance] = yield* verification.list(teamID)
+          yield* runs.updateTeam({
+            id: team.id,
+            report: {
+              summary: "Found three retries. password=private-value " + "x".repeat(1200),
+              claims: [{ evidence: "private raw evidence" }],
+            },
+          })
+          const tool = yield* TeamRunStatusTool
+          const def = yield* tool.init()
+          const read = (includeResult: boolean) => def.execute({ runID: teamID, includeResult }, ctx(session.id, dir))
+          expect((yield* read(true)).output).not.toContain("Found three retries")
+
+          yield* runs.update({ runID: teamID, state: "done" })
+          const unverified = yield* read(true)
+          expect(unverified.output).not.toContain("Found three retries")
+          expect(unverified.output).toContain("Do not claim full verification")
+          yield* verification.record({
+            acceptanceID: acceptance.id,
+            snapshotID: "verified-snapshot",
+            verifierVersion: "test",
+            outcome: "pass",
+          })
+          expect((yield* read(false)).output).not.toContain("Found three retries")
+          const delivered = yield* read(true)
+          expect(delivered.output).toContain("delivery_summaries_untrusted:")
+          expect(delivered.output).toContain("Found three retries. password=***REDACTED***")
+          expect(delivered.output).toContain("merge_state: not_applicable")
+          expect(delivered.output).toContain("Read-only report delivered and verified. No changes to merge.")
+          const run = yield* runs.get(teamID)
+          expect(run?.mergeState).toBe("unmerged")
+          expect(delivered.output).not.toContain("private-value")
+          expect(delivered.output).not.toContain("private raw evidence")
+          expect(delivered.output).not.toContain("x".repeat(800))
         }),
       { timeout: 30_000 },
     )

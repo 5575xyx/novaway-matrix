@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
   normalizeTeamRunState,
   teamRunApprovalLabelKey,
+  teamRunDisplayState,
   teamRunExecutor,
   teamRunIsTerminal,
   teamRunIsWaitingForUser,
@@ -18,6 +19,15 @@ describe("team run chat summary", () => {
     expect(normalizeTeamRunState("not-a-state")).toBe("unknown")
     expect(teamRunIsTerminal("completed")).toBe(true)
     expect(teamRunIsTerminal("needs_review")).toBe(false)
+  })
+
+  test("distinguishes an approved receipt from real execution and delivery", () => {
+    expect(teamRunDisplayState({ toolStatus: "completed" })).toBe("unknown")
+    expect(teamRunDisplayState({ run: { state: "running" }, metadataState: "running" })).toBe("queued")
+    expect(teamRunDisplayState({ run: { state: "running", phase: "executing" } })).toBe("running")
+    expect(teamRunDisplayState({ run: { state: "paused" }, metadataState: "running" })).toBe("paused")
+    expect(teamRunDisplayState({ run: { state: "blocked" }, metadataState: "running" })).toBe("blocked")
+    expect(teamRunDisplayState({ run: { state: "partial" }, toolStatus: "completed" })).toBe("partial")
   })
 
   test("keeps single experts distinct from reusable expert teams", () => {

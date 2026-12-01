@@ -20,6 +20,7 @@
  *   { "sampled": 24, "reviewed": 24, "wrong": 1, "note": "谁在什么时候复核的" }
  */
 
+import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { ReleaseGate } from "../src/team/release-gate"
@@ -28,9 +29,12 @@ import { TeamVerificationTable } from "../src/team/run.sql"
 import { sanitizeOptional } from "../src/team/evidence"
 
 const root = join(import.meta.dir, "..")
-const artifacts = join(root, ".artifacts", "release-gate")
+const artifacts = process.env.NOVAWAY_RELEASE_GATE_ARTIFACTS || join(root, ".artifacts", "release-gate")
+const requireReview = process.argv.includes("--require-review")
 const reviewFile = join(artifacts, "false-pass-review.json")
 const passRecordsFile = join(artifacts, "pass-records.json")
+const reviewPending = "待人工复核"
+const evidenceHash = (records: readonly unknown[]) => createHash("sha256").update(JSON.stringify(records)).digest("hex")
 
 const GATES = [
   ["G1", "可复验：抽样 pass 能展开到快照 + 验证器版本 + 实测值"],
@@ -42,7 +46,7 @@ const GATES = [
   ["G7", "unverified 不折叠：任何汇总都不把它计入 pass"],
 ] as const
 
-type Outcome = { id: (typeof GATES)[number][0]; title: string; passed: boolean; detail: string[] }
+type Outcome = { id: (typeof GATES)[number][0]; title: string; passed: boolean; skipped?: boolean; detail: string[] }
 
 /**
  * G6：读取人工复核记录。
@@ -51,7 +55,7 @@ type Outcome = { id: (typeof GATES)[number][0]; title: string; passed: boolean; 
  */
 function falsePassGate(): Outcome {
   const title = GATES.find(([id]) => id === "G6")![1]
-  type Review = { sampled?: number; reviewed?: number; wrong?: number; note?: string }
+  type Review = { sampled?: number; reviewed?: number; wrong?: number; note?: string; evidenceHash?: string }
   const passRecords: unknown[] | undefined = (() => {
     try {
       const parsed: unknown = JSON.parse(readFileSync(passRecordsFile, "utf8"))
@@ -60,11 +64,15 @@ function falsePassGate(): Outcome {
       return undefined
     }
   })()
+  if (requireReview && !passRecords?.length) {
+    return { id: "G6", title, passed: false, detail: ["发布需要真实试点 pass 记录与人工复核；请先导出记录。"] }
+  }
   if (passRecords?.length === 0) {
     return {
       id: "G6",
       title,
       passed: true,
+      skipped: true,
       detail: ["pass 记录为空，无误判通过样本；G6 不适用"],
     }
   }
@@ -93,7 +101,31 @@ function falsePassGate(): Outcome {
   const detail: string[] = []
   if (sampled <= 0) detail.push("没有抽样，无法评估误判通过率")
   if (reviewed <= 0) detail.push("没有人工复核记录；未复核不等于无问题")
-  if (wrong > reviewed) detail.push("误判数大于复核数，记录不合法")
+  if (!Number.isSafeInteger(wrong) || wrong < 0 || wrong > reviewed) detail.push("误判数不合法")
+  if (!Number.isSafeInteger(sampled) || !Number.isSafeInteger(reviewed) || reviewed > sampled)
+    detail.push("抽样或复核数不合法")
+  if (requireReview && passRecords) {
+    const ids = passRecords.flatMap((row) =>
+      row && typeof row === "object" ? [readID(row)].filter((id) => id !== undefined) : [],
+    )
+    const expected = ReleaseGate.samplePass(ids, 0.2)
+    if (
+      ids.length !== passRecords.length ||
+      new Set(ids).size !== ids.length ||
+      review.evidenceHash !== evidenceHash(passRecords)
+    ) {
+      detail.push("抽样与当前导出的证据不匹配；请重新导出并抽样。")
+    }
+    if (
+      sampled !== expected.length ||
+      reviewed !== sampled ||
+      typeof review.note !== "string" ||
+      !review.note.trim() ||
+      review.note.trim() === reviewPending
+    ) {
+      detail.push("发布需要复核全部抽样项，并注明复核人和日期。")
+    }
+  }
   const rate = reviewed > 0 ? wrong / reviewed : 1
   if (reviewed > 0 && rate > 0.1) detail.push("误判通过率 " + (rate * 100).toFixed(1) + "% 超过 10%")
   return {
@@ -213,11 +245,11 @@ function exportPassRecords() {
  */
 function writeSample() {
   const source = join(artifacts, "pass-records.json")
-  const records: Array<{ id?: string }> | undefined = (() => {
+  const records: unknown[] | undefined = (() => {
     try {
       const parsed: unknown = JSON.parse(readFileSync(source, "utf8"))
       if (!Array.isArray(parsed)) return undefined
-      return parsed.map((item: unknown) => (item && typeof item === "object" ? { id: readID(item) } : {}))
+      return parsed
     } catch {
       return undefined
     }
@@ -227,7 +259,9 @@ function writeSample() {
     console.error('先导出验证记录（形如 [{ "id": "ver_..." }, ...]），再运行 --sample。')
     process.exit(1)
   }
-  const ids = records.flatMap((item) => (typeof item.id === "string" ? [item.id] : []))
+  const ids = records.flatMap((item) =>
+    item && typeof item === "object" ? [readID(item)].filter((id) => id !== undefined) : [],
+  )
   const sample = ReleaseGate.samplePass(ids, 0.2)
   mkdirSync(artifacts, { recursive: true })
   writeFileSync(
@@ -236,8 +270,11 @@ function writeSample() {
   )
   writeFileSync(
     reviewFile,
-    JSON.stringify({ sampled: sample.length, reviewed: 0, wrong: 0, note: "待人工复核" }, null, 2) +
-      String.fromCharCode(10),
+    JSON.stringify(
+      { sampled: sample.length, reviewed: 0, wrong: 0, note: reviewPending, evidenceHash: evidenceHash(records) },
+      null,
+      2,
+    ) + String.fromCharCode(10),
   )
   console.log("已抽 " + sample.length + "/" + ids.length + " 条 pass：" + join(artifacts, "false-pass-sample.txt"))
   console.log("逐条复核后填写 " + reviewFile + " 的 reviewed / wrong，再运行门禁。")
@@ -257,7 +294,7 @@ const checks = [...runGateTests(), falsePassGate()].sort((a, b) => a.id.localeCo
 const failed = checks.filter((item) => !item.passed)
 
 for (const item of checks) {
-  console.log((item.passed ? "PASS " : "FAIL ") + item.id + "  " + item.title)
+  console.log((item.skipped ? "SKIP " : item.passed ? "PASS " : "FAIL ") + item.id + "  " + item.title)
   for (const line of item.detail) console.log("        " + line)
 }
 
@@ -267,4 +304,9 @@ if (failed.length > 0) {
   console.log("门禁不通过不发版（§21.3）。")
   process.exit(1)
 }
-console.log("全部 " + checks.length + " 条门禁通过。")
+const skipped = checks.filter((item) => item.skipped)
+console.log(
+  skipped.length
+    ? checks.length - skipped.length + " 条门禁通过；" + skipped.map((item) => item.id).join("、") + " 不适用。"
+    : "全部 " + checks.length + " 条门禁通过。",
+)

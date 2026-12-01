@@ -72,6 +72,15 @@ export const BUILTIN_EXTENSIONS: BuiltinExtension[] = [
     skills: ["find-skills", "skill-creator"],
   },
   {
+    id: "android-emulator-agent-skill",
+    name: "Android 模拟器测试",
+    description: "为 Agent 提供 ADB 设备选择、APK 安装、启动、截图、触控和日志检查工作流；随 NovaWay 内置并默认启用。",
+    icon: "smartphone",
+    components: ["skill"],
+    toggle: "skills",
+    skills: ["android-emulator_android-testing"],
+  },
+  {
     id: "memory-service",
     name: "持久记忆",
     description: "跨会话记住偏好、项目约定与决策，并在后续对话里按需召回。",

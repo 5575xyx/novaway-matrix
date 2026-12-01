@@ -8,7 +8,14 @@ test("目录可在局部加载失败后恢复，并保留搜索和归档规则",
   await page.route("**/expert-center/teams**", (route) =>
     route.fulfill({
       json: [
-        { id: "delivery", name: teamName, capabilities: [], memberCount: 1, memberPreview: [], autoEligible: true },
+        {
+          id: "delivery",
+          name: teamName,
+          capabilities: ["Delivery handbook"],
+          memberCount: 1,
+          memberPreview: [],
+          autoEligible: true,
+        },
       ],
     }),
   )

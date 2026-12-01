@@ -7,14 +7,13 @@ import { useSDK } from "@/context/sdk"
 import { ExecutorAvatar } from "@/components/executor-avatar"
 import { executorTheme } from "@/utils/executor-theme"
 import {
-  normalizeTeamRunState,
   teamRunApprovalLabelKey,
+  teamRunDisplayState,
   teamRunExecutor,
   teamRunIsTerminal,
   teamRunPolicy,
   teamRunPolicyLabelKey,
   teamRunStateLabelKey,
-  type TeamRunState,
 } from "./team-run-tool.logic"
 
 type TeamRunDetail = {
@@ -35,7 +34,7 @@ type TeamRunDetail = {
   assignments?: Array<{ status?: string; objective?: string; employeeID?: string }>
 }
 
-const active = new Set<TeamRunState>(["queued", "planning", "running"])
+const active = new Set(["planning", "running"])
 
 /**
  * 聊天里的协作工具行。
@@ -69,12 +68,9 @@ export function TeamRunToolComponent(props: {
     const target = typeof props.input?.expert === "string" ? props.input.expert : props.input?.team
     return target || language.t("team.run.tool.title")
   })
-  const state = createMemo<TeamRunState>(() => {
-    const statusState = normalizeTeamRunState(props.status)
-    const fallback =
-      statusState !== "unknown" ? statusState : props.status === "error" ? "failed" : props.output ? "done" : "running"
-    return normalizeTeamRunState(run()?.state ?? props.metadata?.state ?? fallback)
-  })
+  const state = createMemo(() =>
+    teamRunDisplayState({ run: run(), metadataState: props.metadata?.state, toolStatus: props.status }),
+  )
   const phase = createMemo(() => run()?.phase)
   const executor = createMemo(() => teamRunExecutor(props.input ?? {}))
   const theme = createMemo(() => executorTheme(title()))
@@ -92,25 +88,33 @@ export function TeamRunToolComponent(props: {
     if (state() === "failed" || state() === "exceeded" || state() === "cancelled") return "error"
     return "completed"
   })
-  const load = async () => {
-    const id = runID()
-    if (!id) return
-    try {
-      const result = await sdk.client.run.detail({ runID: id, directory: sdk.directory })
-      setDetail((result.data ?? undefined) as TeamRunDetail | undefined)
-    } catch {
-      // 运行详情是增强信息；聊天工具行仍然显示基础状态和原始输出。
-    }
-  }
-
   createEffect(() => {
     const id = runID()
+    const directory = sdk.directory
+    setDetail(undefined)
     if (!id) return
+    let disposed = false
+    let inFlight = false
+    const load = async () => {
+      if (inFlight) return
+      inFlight = true
+      try {
+        const result = await sdk.client.run.detail({ runID: id, directory })
+        if (!disposed && result.data) setDetail(result.data as TeamRunDetail)
+      } catch {
+        // Keep the last known status during a transient refresh failure.
+      } finally {
+        inFlight = false
+      }
+    }
     void load()
     const timer = window.setInterval(() => {
       if (!teamRunIsTerminal(state())) void load()
     }, 2500)
-    onCleanup(() => window.clearInterval(timer))
+    onCleanup(() => {
+      disposed = true
+      window.clearInterval(timer)
+    })
   })
 
   return (
@@ -121,7 +125,7 @@ export function TeamRunToolComponent(props: {
         color:
           state() === "failed" || state() === "exceeded" || state() === "cancelled"
             ? "red"
-            : state() === "partial" || state() === "needs_review" || state() === "awaiting_approval"
+            : ["partial", "needs_review", "awaiting_approval", "queued", "paused", "blocked"].includes(state())
               ? "orange"
               : "violet",
       }}

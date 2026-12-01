@@ -3451,7 +3451,7 @@ it.instance(
 )
 
 it.instance(
-  "tells the model which teams the user selected",
+  "sends only the current Creova selection and strips legacy catalog snapshots",
   () =>
     Effect.gen(function* () {
       const { llm } = yield* useServerConfig(providerCfg)
@@ -3472,37 +3472,126 @@ it.instance(
       })
       yield* sessions.setTeamMode({ sessionID: chat.id, mode: "selected", teamIDs: [team.id] })
 
-      yield* prompt.prompt({
+      yield* llm.text("ok")
+      const first = yield* prompt.prompt({
         sessionID: chat.id,
-        agent: "build",
+        agent: "creova",
+        noReply: true,
         parts: [{ type: "text", text: "查一下资料" }],
       })
-      yield* llm.text("ok")
       yield* prompt.loop({ sessionID: chat.id })
+      const initial = JSON.stringify((yield* llm.inputs).at(-1))
+      expect(initial).toContain("<creova-orchestrator>")
+      expect(initial).toContain(team.id)
+      expect(initial).toContain("资料组")
+      expect(initial).not.toContain("按需协作提示")
 
-      // 目录是在发给模型之前注入的（insertReminders），所以要看这一轮的用户消息。
-      const catalog = (yield* MessageV2.filterCompactedEffect(chat.id))
-        .flatMap((msg) => msg.parts)
-        .filter((part): part is MessageV2.TextPart => part.type === "text" && part.synthetic === true)
-        .map((part) => part.text)
-        .filter((text) => text.includes("本次会话可派发的团队"))
-      expect(catalog).toHaveLength(1)
-      expect(catalog[0]).toContain(team.id)
-      expect(catalog[0]).toContain("资料组")
+      const legacyText = [
+        "<system-reminder>",
+        "本次会话可派发的团队与专家（旧目录）：",
+        "legacy-team-id",
+        "</system-reminder>",
+      ].join("\n")
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: first.info.id,
+        sessionID: chat.id,
+        type: "text",
+        synthetic: true,
+        text: legacyText,
+      })
 
-      // 内容没变就不重发：目录每轮都会算，但不该每轮都塞进上下文。
+      const profiles = yield* TeamProfileService
+      const expert = yield* profiles.createEmployee({ name: "独立资料专家", job: "plan" })
+      yield* sessions.setTeamMode({ sessionID: chat.id, mode: "selected", employeeID: expert.id })
+      yield* llm.text("ok")
       yield* prompt.prompt({
         sessionID: chat.id,
-        agent: "build",
-        parts: [{ type: "text", text: "继续" }],
+        agent: "creova",
+        noReply: true,
+        parts: [{ type: "text", text: "继续分析" }],
       })
-      yield* llm.text("ok")
       yield* prompt.loop({ sessionID: chat.id })
-      const again = (yield* MessageV2.filterCompactedEffect(chat.id))
-        .flatMap((msg) => msg.parts)
-        .filter((part): part is MessageV2.TextPart => part.type === "text" && part.synthetic === true)
-        .filter((part) => part.text.includes("本次会话可派发的团队"))
-      expect(again).toHaveLength(1)
+      const updated = JSON.stringify((yield* llm.inputs).at(-1))
+      expect(updated).toContain(expert.id)
+      expect(updated).not.toContain(team.id)
+      expect(updated).not.toContain("legacy-team-id")
+
+      yield* llm.text("不派发")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "creova",
+        noReply: true,
+        tools: { team_run: false },
+        parts: [{ type: "text", text: "本轮不许使用派发工具" }],
+      })
+      yield* prompt.loop({ sessionID: chat.id })
+      const denied = JSON.stringify((yield* llm.inputs).at(-1))
+      expect(denied).not.toContain(expert.id)
+      expect(denied).not.toContain('"name":"team_run"')
+      expect(denied).toContain("本轮不使用专家或专家团派发")
+
+      yield* sessions.setTeamMode({ sessionID: chat.id, mode: "off" })
+      yield* llm.text("直接处理")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "creova",
+        noReply: true,
+        parts: [{ type: "text", text: "这次自己做" }],
+      })
+      yield* prompt.loop({ sessionID: chat.id })
+      const disabled = JSON.stringify((yield* llm.inputs).at(-1))
+      expect(disabled).not.toContain(team.id)
+      expect(disabled).not.toContain(expert.id)
+      expect(disabled).not.toContain("legacy-team-id")
+      expect(disabled).not.toContain('"name":"team_run"')
+      expect(disabled).toContain("本轮不使用专家或专家团派发")
+      const history = (yield* MessageV2.filterCompactedEffect(chat.id)).flatMap((message) => message.parts)
+      expect(history.filter((part) => part.type === "text" && part.text.includes("本次会话可派发的团队"))).toHaveLength(
+        1,
+      )
+    }),
+  { git: true },
+  60_000,
+)
+
+it.instance(
+  "refreshes the selected expert between model calls in the same Creova turn",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const profiles = yield* TeamProfileService
+      const first = yield* profiles.createEmployee({ name: "First reviewer", job: "plan" })
+      const second = yield* profiles.createEmployee({ name: "Second reviewer", job: "plan" })
+      const chat = yield* sessions.create({
+        title: "Live collaboration settings",
+        teamMode: "selected",
+        employeeID: first.id,
+      })
+      const gate = yield* Deferred.make<void>()
+      yield* llm.push(reply().wait(deferredAsPromise(gate)).tool("glob", { pattern: "*.txt" }).toolCalls())
+      yield* llm.text("done")
+      const running = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          agent: "creova",
+          model: ref,
+          parts: [{ type: "text", text: "Find the text files" }],
+        })
+        .pipe(Effect.forkChild)
+
+      yield* llm.wait(1)
+      yield* sessions.setTeamMode({ sessionID: chat.id, mode: "selected", employeeID: second.id })
+      yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(running)
+
+      const inputs = yield* llm.inputs
+      expect(inputs).toHaveLength(2)
+      expect(JSON.stringify(inputs[0])).toContain(first.id)
+      expect(JSON.stringify(inputs[1])).not.toContain(first.id)
+      expect(JSON.stringify(inputs[1])).toContain(second.id)
     }),
   { git: true },
   60_000,
@@ -3560,12 +3649,9 @@ it.instance(
       yield* llm.text("ok")
       yield* prompt.loop({ sessionID: chat.id })
 
-      const catalog = (yield* MessageV2.filterCompactedEffect(chat.id))
-        .flatMap((message) => message.parts)
-        .filter((part): part is MessageV2.TextPart => part.type === "text" && part.synthetic === true)
-        .map((part) => part.text)
-        .find((text) => text.includes("本次会话可派发的团队"))
-      expect(catalog).toBeTruthy()
+      const catalog = JSON.stringify((yield* llm.inputs).at(-1))
+      expect(catalog).toContain("本次会话可派发的团队")
+      expect(catalog).toContain("Auto 模式：只有协作明显有益才委派")
       expect(catalog).toContain(`${runtimeTeam.id}`)
       expect(catalog).toContain(`${profile.id}`)
       expect(catalog).not.toContain(`${restrictedProfile.id}`)
@@ -3601,14 +3687,10 @@ it.instance(
       yield* llm.text("ok")
       yield* prompt.loop({ sessionID: chat.id })
 
-      // 会话是开关关掉之前建的，`teamMode` 还在。目录不能跟着一起去，否则
-      // 模型会看到一张派发不了任何东西的名单（`team_run` 那时也不在工具表里）。
-      const texts = (yield* MessageV2.filterCompactedEffect(chat.id))
-        .flatMap((msg) => msg.parts)
-        .filter((part): part is MessageV2.TextPart => part.type === "text")
-        .map((part) => part.text)
-        .join(String.fromCharCode(10))
-      expect(texts).not.toContain("本次会话可派发的团队")
+      const payload = JSON.stringify((yield* llm.inputs).at(-1))
+      expect(payload).not.toContain("本次会话可派发的团队")
+      expect(payload).not.toContain('"name":"team_run"')
+      expect(payload).toContain("本轮不使用专家或专家团派发")
     }),
   { git: true },
   60_000,

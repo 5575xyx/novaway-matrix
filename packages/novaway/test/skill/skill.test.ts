@@ -123,6 +123,22 @@ describe("skill", () => {
     ),
   )
 
+  it.live("ships the Android emulator testing skill by default", () =>
+    provideTmpdirInstance(
+      () =>
+        Effect.gen(function* () {
+          const skill = yield* Skill.Service
+          const item = (yield* skill.all()).find((entry) => entry.name === "android-emulator_android-testing")
+          expect(item).toBeDefined()
+          expect(item!.builtIn).toBe(true)
+          expect(item!.description).toContain("ADB")
+          expect(item!.content).toContain("adb devices -l")
+          expect(item!.content).toContain("Never wipe an AVD")
+        }),
+      { git: true },
+    ),
+  )
+
   it.live("registers the social-media skills as built-ins with their reference files", () =>
     provideTmpdirInstance(
       () =>

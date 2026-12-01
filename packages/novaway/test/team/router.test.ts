@@ -23,6 +23,15 @@ describe("team.router", () => {
     expect(result.candidate?.id).toBe("product")
   })
 
+  test("does not recommend a team when no eligible candidate exists", () => {
+    expect(recommend("并行完成产品设计、开发和测试", []).mode).toBe("main")
+  })
+
+  test("does not recommend an unrelated expert or team just because the task is specialized", () => {
+    expect(recommend("并行完成财务审计和报税", candidates).mode).toBe("main")
+    expect(recommend("请审核这份法律合同", candidates).mode).toBe("main")
+  })
+
   test("renders a non-binding hint for the main assistant", () => {
     const text = guidance("分析竞品", candidates)
     expect(text).toContain("仅供主助手判断")

@@ -1,10 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import type { Prompt } from "@/context/prompt"
+import { TeamSelection } from "@/context/team-selection"
 
 let createPromptSubmit: typeof import("./submit").createPromptSubmit
 
 const createdClients: string[] = []
 const createdSessions: string[] = []
+const createInputs: Array<Record<string, unknown>> = []
 const globallyCreated: string[] = []
 const enabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
 const optimistic: Array<{
@@ -28,6 +30,7 @@ let params: { id?: string } = {}
 let directory = "/repo/main"
 let selected = "/repo/worktree-a"
 let variant: string | undefined
+let afterPrompt: (() => void) | undefined
 
 const promptValue: Prompt = [{ type: "text", content: "ls", start: 0, end: 2 }]
 
@@ -35,7 +38,8 @@ const clientFor = (directory: string) => {
   createdClients.push(directory)
   return {
     session: {
-      create: async () => {
+      create: async (input: Record<string, unknown>) => {
+        createInputs.push(input)
         createdSessions.push(directory)
         return {
           data: {
@@ -61,6 +65,7 @@ const clientFor = (directory: string) => {
       prompt: async () => ({ data: undefined }),
       promptAsync: async (input: { sessionID: string; goalExecution?: unknown }) => {
         prompted.push(input)
+        afterPrompt?.()
         return { data: undefined }
       },
       command: async () => ({ data: undefined }),
@@ -84,13 +89,6 @@ beforeAll(async () => {
     // mock.module 是全局的：本文件之外、后续加载的模块链上的组件也会用到 useLocation，
     // 不在这里补一个空壳就会以「导出缺失」直接报错。
     useLocation: () => ({ path: "/", params: {}, query: "", hash: "" }),
-  }))
-
-  mock.module("@novaway/sdk/v2/client", () => ({
-    createNovawayClient: (input: { directory: string }) => {
-      createdClients.push(input.directory)
-      return clientFor(input.directory)
-    },
   }))
 
   mock.module("@novaway/ui/toast", () => ({
@@ -241,6 +239,8 @@ beforeAll(async () => {
 beforeEach(() => {
   createdClients.length = 0
   createdSessions.length = 0
+  createInputs.length = 0
+  TeamSelection.clearPending("/repo/main")
   globallyCreated.length = 0
   enabledAutoAccept.length = 0
   optimistic.length = 0
@@ -250,6 +250,7 @@ beforeEach(() => {
   directory = "/repo/main"
   sentShell.length = 0
   prompted.length = 0
+  afterPrompt = undefined
   createdWorktrees.length = 0
   syncedDirectories.length = 0
   selected = "/repo/worktree-a"
@@ -294,6 +295,36 @@ describe("prompt submit worktree selection", () => {
       { directory: "/repo/worktree-b", sessionID: "session-2" },
     ])
     expect(syncedDirectories).toEqual(["/repo/worktree-a", "/repo/worktree-a", "/repo/worktree-b", "/repo/worktree-b"])
+  })
+
+  test("creates the conversation with the selected expert before sending its first prompt", async () => {
+    TeamSelection.setPending(directory, { mode: "selected", teamIDs: [], employeeID: "expert-test" })
+    const submit = createPromptSubmit({
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      permissionMode: () => "default",
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => selected,
+    })
+    const sent = Promise.withResolvers<void>()
+    afterPrompt = sent.resolve
+    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    await sent.promise
+    expect(createInputs).toEqual([
+      { directory: "/repo/worktree-a", permissionMode: "default", teamMode: "selected", expertID: "expert-test" },
+    ])
+    expect(prompted[0]?.sessionID).toBe("session-1")
+    expect(TeamSelection.pending(directory)).toBeUndefined()
   })
 
   test("applies auto-accept to newly created sessions", async () => {

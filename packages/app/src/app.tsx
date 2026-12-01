@@ -253,6 +253,24 @@ declare global {
       wsl?: boolean
     }
     api?: {
+      androidEmulatorStatus?: () => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorSetEnabled?: (enabled: boolean) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorSetOpeningPreferences?: (mode: "last-used" | "ask" | "specific", defaultDevice: string) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorSetLastUsedDevice?: (serial: string) => Promise<void>
+      androidEmulatorSetSdkPath?: (root: string | null) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorSdkPackageStatus?: (root?: string | null) => Promise<{ sdkRoot: string | null; sdkManagerAvailable: boolean; installedPackages: string[]; availablePackages: string[]; recommendedAbi: "x86_64" | "arm64-v8a"; error?: string }>
+      androidEmulatorInstallSdkPackages?: (jobId: string, packages: string[], acceptedLicenses: boolean) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorCancelSdkInstall?: (jobId: string) => Promise<boolean>
+      onAndroidEmulatorSdkInstallProgress?: (callback: (event: { jobId: string; line: string; stage?: string }) => void) => () => void
+      androidEmulatorStart?: (avd: string) => Promise<{ started: boolean; serial?: string }>
+      androidEmulatorCreateAvd?: (name: string, image: string, device?: string) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorStreamStart?: (serial: string) => Promise<{ streamId: string }>
+      androidEmulatorStreamStop?: (streamId: string) => Promise<boolean>
+      onAndroidEmulatorVideoMeta?: (callback: (event: { streamId: string; meta: { codecId: string; width: number; height: number } }) => void) => () => void
+      onAndroidEmulatorVideoFrame?: (callback: (event: { streamId: string; config: boolean; keyFrame: boolean; pts: string; bytes: ArrayBuffer }) => void) => () => void
+      onAndroidEmulatorVideoError?: (callback: (event: { streamId: string; message: string }) => void) => () => void
+      onAndroidEmulatorVideoStopped?: (callback: (event: { streamId: string }) => void) => () => void
+      androidEmulatorCommand?: (action: string, serial: string, args?: string[]) => Promise<any>
       setTitlebar?: (theme: { mode: "light" | "dark" }) => Promise<void>
       minimizeWindow?: () => Promise<void>
       toggleMaximizeWindow?: () => Promise<void>
@@ -356,6 +374,7 @@ declare global {
       }>
       cleanResources?: (olderThanDays: number) => Promise<{ deletedFiles: number; deletedBytes: number }>
       openDirectoryPicker?: (opts?: { title?: string; defaultPath?: string }) => Promise<string | string[] | null>
+      openLink?: (url: string) => void
     }
   }
 }

@@ -4,6 +4,8 @@ export type TeamRunState =
   | "running"
   | "awaiting_approval"
   | "needs_review"
+  | "paused"
+  | "blocked"
   | "done"
   | "partial"
   | "failed"
@@ -17,6 +19,8 @@ const STATES = new Set<TeamRunState>([
   "running",
   "awaiting_approval",
   "needs_review",
+  "paused",
+  "blocked",
   "done",
   "partial",
   "failed",
@@ -31,6 +35,20 @@ export function normalizeTeamRunState(value: unknown): TeamRunState {
   if (value === "completed" || value === "succeeded" || value === "success") return "done"
   if (value === "pending" || value === "waiting") return "queued"
   return STATES.has(value as TeamRunState) ? (value as TeamRunState) : "unknown"
+}
+
+export function teamRunDisplayState(input: {
+  run?: { state?: unknown; phase?: unknown }
+  metadataState?: unknown
+  toolStatus?: string
+}): TeamRunState {
+  if (input.run?.state === "running" && !input.run.phase) return "queued"
+  const state = normalizeTeamRunState(input.run?.state ?? input.metadataState)
+  if (state !== "unknown") return state
+  if (input.toolStatus === "error") return "failed"
+  if (input.toolStatus === "pending" || input.toolStatus === "running") return "running"
+  // A completed tool call is only a receipt, not a completed team run.
+  return "unknown"
 }
 
 export function teamRunExecutor(input: { expert?: unknown; team?: unknown }): "expert" | "team" {

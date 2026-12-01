@@ -557,6 +557,20 @@ export const RunConsole: Component<{
   const acceptanceFor = (acceptanceID: string) => (detail()?.acceptances ?? []).find((item) => item.id === acceptanceID)
 
   const hasWorktrees = createMemo(() => (detail()?.teams ?? []).some((team) => !!team.worktree))
+  const mergeRelevant = createMemo(() => {
+    const run = detail()?.run
+    return !!run && (!run.readOnly || run.mergeState !== "unmerged")
+  })
+  const canMergeResult = createMemo(() => {
+    const run = detail()?.run
+    return (
+      !!run &&
+      !run.readOnly &&
+      hasWorktrees() &&
+      run.mergeState !== "merged" &&
+      (run.state === "done" || run.state === "partial")
+    )
+  })
   /** 当前运行属于哪个目标：编号只给人看，悬停给出目标描述。 */
   const currentMission = createMemo(() => missions().find((item) => item.id === detail()?.run.missionID))
 
@@ -1070,27 +1084,29 @@ export const RunConsole: Component<{
     if (run.state === "done")
       return {
         title: t("run.step.doneTitle"),
-        hint: !hasWorktrees()
-          ? t("run.step.doneHintNoMerge")
-          : run.mergeState === "merged"
-            ? t("run.step.doneHintMerged")
-            : run.mergeState === "merge_failed"
-              ? t("run.step.doneHintMergeFailed")
-              : t("run.step.doneHint"),
+        hint:
+          run.readOnly && run.mergeState !== "merged"
+            ? t("run.step.doneHintReadOnly")
+            : !hasWorktrees()
+              ? t("run.step.doneHintNoMerge")
+              : run.mergeState === "merged"
+                ? t("run.step.doneHintMerged")
+                : run.mergeState === "merge_failed"
+                  ? t("run.step.doneHintMergeFailed")
+                  : t("run.step.doneHint"),
         // 合过之后不再提合并：再说一次就是在制造「还能再合一次」的错觉。
-        action:
-          hasWorktrees() && run.mergeState !== "merged"
-            ? { label: t("run.action.merge"), busy: "merge", run: merge }
-            : undefined,
+        action: canMergeResult() ? { label: t("run.action.merge"), busy: "merge", run: merge } : undefined,
       }
     if (run.state === "partial")
       return {
         title: t("run.step.partialTitle"),
-        hint: run.mergeState === "merged" ? t("run.step.partialHintMerged") : t("run.step.partialHint"),
-        action:
-          hasWorktrees() && run.mergeState !== "merged"
-            ? { label: t("run.action.merge"), busy: "merge", run: merge }
-            : undefined,
+        hint:
+          run.mergeState === "merged"
+            ? t("run.step.partialHintMerged")
+            : run.readOnly
+              ? t("run.step.partialHintReadOnly")
+              : t("run.step.partialHint"),
+        action: canMergeResult() ? { label: t("run.action.merge"), busy: "merge", run: merge } : undefined,
       }
     if (run.state === "exceeded") return { title: t("run.step.exceededTitle"), hint: t("run.step.exceededHint") }
     if (run.state === "cancelled") return { title: t("run.step.cancelledTitle"), hint: t("run.step.cancelledHint") }
@@ -1112,7 +1128,7 @@ export const RunConsole: Component<{
       state: run.state,
       mergeState: run.mergeState,
       accepted: (data.summary?.lines?.length ?? 0) > 0,
-      hasWorktrees: hasWorktrees(),
+      hasWorktrees: hasWorktrees() && mergeRelevant(),
     }).map((step) => ({
       id: step.id,
       state: step.state,
@@ -1311,7 +1327,7 @@ export const RunConsole: Component<{
               {t("run.action.openSession")}
             </Button>
           </Show>
-          <Show when={TERMINAL.has(data().run.state) && hasWorktrees() && data().run.mergeState !== "merged"}>
+          <Show when={canMergeResult()}>
             <Button
               variant="ghost"
               size="small"
@@ -1722,7 +1738,12 @@ export const RunConsole: Component<{
                                 合并状态单独一颗标签（§4.3）：`done` 说的是「交付通过验收」，
                                 不是「已经合进你的分支」。没有这一颗，刷新之后看板就答不上「合没合」。
                               */}
-                              <Show when={TERMINAL.has(data().run.state) || data().run.mergeState !== "unmerged"}>
+                              <Show
+                                when={
+                                  mergeRelevant() &&
+                                  (TERMINAL.has(data().run.state) || data().run.mergeState !== "unmerged")
+                                }
+                              >
                                 <Tag
                                   class={data().run.mergeState === "merge_failed" ? "text-critical-base" : undefined}
                                   title={t("run.merge.stateHint")}

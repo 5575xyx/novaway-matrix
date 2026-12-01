@@ -80,6 +80,7 @@ import {
   setAppName,
 } from "./appearance"
 import { getLogger } from "./logging"
+import { androidEmulatorCancelSdkInstall, androidEmulatorCommand, androidEmulatorCreateAvd, androidEmulatorInstallSdkPackages, androidEmulatorSdkPackageStatus, androidEmulatorSetEnabled, androidEmulatorSetLastUsedDevice, androidEmulatorSetOpeningPreferences, androidEmulatorSetSdkPath, androidEmulatorStart, androidEmulatorStatus, startAndroidEmulatorStream, stopAndroidEmulatorStream } from "./android-emulator"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -155,6 +156,21 @@ type Deps = {
 }
 
 export function registerIpcHandlers(deps: Deps) {
+  ipcMain.handle("android-emulator:status", () => androidEmulatorStatus())
+  ipcMain.handle("android-emulator:sdk-packages", (_event: IpcMainInvokeEvent, root?: string | null) => androidEmulatorSdkPackageStatus(root))
+  ipcMain.handle("android-emulator:sdk-install", (event: IpcMainInvokeEvent, jobId: string, packages: string[], acceptedLicenses: boolean) => androidEmulatorInstallSdkPackages(jobId, packages, acceptedLicenses, event.sender))
+  ipcMain.handle("android-emulator:sdk-install-cancel", (event: IpcMainInvokeEvent, jobId: string) => androidEmulatorCancelSdkInstall(jobId, event.sender))
+  ipcMain.handle("android-emulator:set-enabled", (_event: IpcMainInvokeEvent, enabled: boolean) => androidEmulatorSetEnabled(enabled))
+  ipcMain.handle("android-emulator:set-opening-preferences", (_event: IpcMainInvokeEvent, mode: string, defaultDevice: string) => androidEmulatorSetOpeningPreferences(mode, defaultDevice))
+  ipcMain.handle("android-emulator:set-last-used-device", (_event: IpcMainInvokeEvent, serial: string) => androidEmulatorSetLastUsedDevice(serial))
+  ipcMain.handle("android-emulator:set-sdk-path", (_event: IpcMainInvokeEvent, root: string | null) => androidEmulatorSetSdkPath(root))
+  ipcMain.handle("android-emulator:start", (_event: IpcMainInvokeEvent, avd: string) => androidEmulatorStart(avd))
+  ipcMain.handle("android-emulator:create-avd", (_event: IpcMainInvokeEvent, name: string, image: string, device?: string) => androidEmulatorCreateAvd(name, image, device))
+  ipcMain.handle("android-emulator:stream-start", (event: IpcMainInvokeEvent, serial: string) => startAndroidEmulatorStream(serial, event.sender))
+  ipcMain.handle("android-emulator:stream-stop", (event: IpcMainInvokeEvent, streamId: string) => stopAndroidEmulatorStream(streamId, event.sender))
+  ipcMain.handle("android-emulator:command", (_event: IpcMainInvokeEvent, action: string, serial: string, args: string[]) =>
+    androidEmulatorCommand(action, serial, args),
+  )
   const nativeSpeechRoot = () => path.join(app.getPath("userData"), "speech-models")
   const nativeSpeechSessions = new Map<NativeSpeechModelId, NativeSpeechSession>()
   const nativeSpeechQueues = new Map<NativeSpeechModelId, Promise<unknown>>()

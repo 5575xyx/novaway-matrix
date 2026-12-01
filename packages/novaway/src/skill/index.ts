@@ -21,6 +21,7 @@ import CUSTOMIZE_NOVAWAY_SKILL_BODY from "./prompt/customize-novaway.md" with { 
 import FIND_SKILLS_BODY from "./prompt/find-skills.md" with { type: "text" }
 import SKILL_CREATOR_BODY from "./prompt/skill-creator.md" with { type: "text" }
 import APP_ICON_BODY from "./prompt/app-icon/SKILL.md" with { type: "text" }
+import ANDROID_EMULATOR_BODY from "./prompt/android-emulator/SKILL.md" with { type: "text" }
 import DYNAMIC_WORKFLOWS_BODY from "./prompt/dynamic-workflows.md" with { type: "text" }
 import { isRecord } from "@/util/record"
 import * as SkillUsage from "./usage"
@@ -68,6 +69,7 @@ const BUILT_IN_SKILLS = [
   builtInSkillFromMarkdown(FIND_SKILLS_BODY),
   builtInSkillFromMarkdown(SKILL_CREATOR_BODY),
   builtInSkillFromMarkdown(APP_ICON_BODY),
+  builtInSkillFromMarkdown(ANDROID_EMULATOR_BODY),
   // 与 `create_workflow` / `workflow_run` 两个工具配套：描述里写清了「什么时候不该用」，
   // 因为这段正文只在模型决定要看它之后才进上下文，真正的分流判断发生在 description 里。
   builtInSkillFromMarkdown(DYNAMIC_WORKFLOWS_BODY),

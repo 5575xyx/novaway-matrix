@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { TeamVerifier } from "../../src/team/verifier"
+import type { MessageV2 } from "@/session/message-v2"
+import { MessageID, PartID, SessionID } from "@/session/schema"
+import { ModelID, ProviderID } from "@/provider/schema"
 
 const reply = (outcome: string, evidence?: string, measured = "measured") =>
   JSON.stringify({ outcome, measured, ...(evidence ? { evidence } : {}) })
@@ -19,6 +22,70 @@ describe("team.verifier", () => {
     expect(TeamVerifier.interpret(reply("pass")).outcome).toBe("unverified")
     expect(TeamVerifier.interpret(reply("pass", "   ")).outcome).toBe("unverified")
     expect(TeamVerifier.interpret(reply("pass", "src/a.ts:12")).outcome).toBe("pass")
+  })
+
+  test("requires completed local inspection from the same verification turn and a complete verdict", () => {
+    const sessionID = SessionID.make("ses_verifier")
+    const parentID = MessageID.make("msg_verify")
+    const message = (id: string, finish = "stop"): MessageV2.Assistant => ({
+      id: MessageID.make(id),
+      parentID,
+      sessionID,
+      role: "assistant",
+      agent: "explore",
+      mode: "explore",
+      modelID: ModelID.make("test-model"),
+      providerID: ProviderID.make("test"),
+      finish,
+      time: { created: 1 },
+      path: { cwd: "/fixture", root: "/fixture" },
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    })
+    const toolMessage = message("msg_evidence", "tool-calls")
+    const tool: MessageV2.ToolPart = {
+      id: PartID.ascending(),
+      messageID: toolMessage.id,
+      sessionID,
+      type: "tool",
+      tool: "read",
+      callID: "call_read",
+      state: {
+        status: "completed",
+        input: { filePath: "palette.txt" },
+        output: "1: amber",
+        title: "palette.txt",
+        metadata: {},
+        time: { start: 1, end: 2 },
+      },
+    }
+    const finalInfo = message("msg_verdict")
+    const verdict = reply("pass", "palette.txt:1")
+    const final = (text = verdict, info = finalInfo): MessageV2.WithParts => ({
+      info,
+      parts: [{ id: PartID.ascending(), messageID: info.id, sessionID, type: "text", text }],
+    })
+    const history = [{ info: toolMessage, parts: [tool] }]
+    expect(TeamVerifier.interpretSession(final(), history)).toMatchObject({
+      outcome: "pass",
+      verifierVersion: "agent-v2",
+    })
+    expect(TeamVerifier.interpretSession(final(), []).outcome).toBe("unverified")
+    expect(
+      TeamVerifier.interpretSession(final(), [{ ...history[0], parts: [{ ...tool, tool: "invalid" }] }]).outcome,
+    ).toBe("unverified")
+    expect(
+      TeamVerifier.interpretSession(final(), [
+        { ...history[0], info: { ...toolMessage, parentID: MessageID.make("msg_old") } },
+      ]).outcome,
+    ).toBe("unverified")
+    expect(TeamVerifier.interpretSession(final(verdict, { ...finalInfo, finish: "length" }), history).outcome).toBe(
+      "unverified",
+    )
+    expect(TeamVerifier.interpretSession(final("probably " + verdict), history).outcome).toBe("unverified")
+    expect(TeamVerifier.interpretSession(final(reply("pass", "palette.txt:1", " ")), history).outcome).toBe(
+      "unverified",
+    )
   })
 
   test("unparsable or unknown answers never become pass", () => {

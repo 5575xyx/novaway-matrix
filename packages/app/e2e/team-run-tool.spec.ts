@@ -1,7 +1,33 @@
 import { expect, test } from "@playwright/test"
-import { resolve } from "node:path"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync } from "node:fs"
+import { join } from "node:path"
 
-const directory = resolve(process.cwd(), "..", "..")
+let directory: string
+
+test.beforeAll(({}, testInfo) => {
+  // Never hydrate the developer checkout and its unrelated worktrees in a chat-card test.
+  // Keep the fixture under Playwright-owned output: Windows can hold it until the webServer exits.
+  const output = testInfo.project.outputDir
+  mkdirSync(output, { recursive: true })
+  directory = mkdtempSync(join(output, "team-card-workspace-"))
+  execFileSync("git", ["init", "-q", directory])
+  execFileSync("git", [
+    "-C",
+    directory,
+    "-c",
+    "user.name=NovaWay E2E",
+    "-c",
+    "user.email=e2e@example.test",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "team card fixture",
+  ])
+})
+
 const backend = () => `http://127.0.0.1:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
 const workspaceSlug = () =>
   Buffer.from(directory, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
@@ -73,7 +99,7 @@ function fixtureMessages(sessionID: string, fixture: ToolFixture) {
   ]
 }
 
-async function openTeamRun(page: import("@playwright/test").Page, fixture: ToolFixture, triggerTimeout = 20_000) {
+async function openTeamRun(page: import("@playwright/test").Page, fixture: ToolFixture, triggerTimeout = 50_000) {
   const created = await page.request.post(`${backend()}/session`, {
     headers: { "x-novaway-directory": directory },
     data: { title: `Team run fixture ${fixture.runID}` },
@@ -92,7 +118,7 @@ async function openTeamRun(page: import("@playwright/test").Page, fixture: ToolF
     })
   })
 
-  await page.goto(`/${workspaceSlug()}/session/${sessionID}`)
+  await page.goto(`/${workspaceSlug()}/session/${sessionID}`, { waitUntil: "commit" })
   await expect(page.locator('[data-component="tool-trigger"]')).toBeVisible({ timeout: triggerTimeout })
   return sessionID
 }
@@ -112,6 +138,8 @@ function detail(fixture: ToolFixture) {
 }
 
 test("聊天内 team_run：默认只显示子代理摘要，名册和原始报告保持折叠", async ({ page }) => {
+  // Cold Vite compilation and a fresh workspace both occur in this case.
+  test.setTimeout(110_000)
   const fixture: ToolFixture = {
     runID: `run-collapsed-${Date.now()}`,
     state: "done",
@@ -121,7 +149,7 @@ test("聊天内 team_run：默认只显示子代理摘要，名册和原始报�
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(detail(fixture)) })
   })
 
-  await openTeamRun(page, fixture)
+  await openTeamRun(page, fixture, 85_000)
   const trigger = page.locator('[data-component="tool-trigger"]')
   await expect(page.locator('[data-component="team-run-tool"]')).toHaveCount(0)
   await trigger.click()
@@ -154,29 +182,25 @@ test("聊天内 team_run：写入运行显示等待用户确认", async ({ page 
   await expect(tool.locator('[data-slot="team-run-approval"]')).toHaveAttribute("data-approval", "attention")
 })
 
-test("聊天内 team_run：运行轮询会把进行中更新为完成", async ({ page }) => {
+test("聊天内 team_run：依次显示待启动、执行中、已完成", async ({ page }) => {
   const fixture: ToolFixture = {
     runID: `run-poll-${Date.now()}`,
-    state: "running",
+    state: "queued",
     readOnly: true,
   }
-  let calls = 0
-  await page.route(`**/run/${fixture.runID}*`, async (route) => {
-    calls += 1
-    const current = calls === 1 ? fixture : { ...fixture, state: "done" }
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(detail(current)),
-    })
+  let phase: "queued" | "running" | "done" = "queued"
+  await page.route(`**/run/${fixture.runID}*`, (route) => {
+    const current = detail({ ...fixture, state: phase === "queued" ? "running" : phase })
+    return route.fulfill({ json: phase === "queued" ? { ...current, run: { ...current.run, phase: null } } : current })
   })
 
   await openTeamRun(page, fixture)
-  await expect(page.locator('[data-slot="basic-tool-tool-status"]')).toContainText(/执行中|running/, { timeout: 5_000 })
-  await expect(page.locator('[data-slot="basic-tool-tool-status"]')).toContainText(/已完成|completed/, {
-    timeout: 8_000,
-  })
-  expect(calls).toBeGreaterThanOrEqual(2)
+  const label = page.locator('[data-slot="basic-tool-tool-status"]')
+  await expect(label).toContainText(/已批准，待启动|approved, not started/)
+  phase = "running"
+  await expect(label).toContainText(/执行中|running/)
+  phase = "done"
+  await expect(label).toContainText(/已完成|completed/)
 })
 
 test("聊天内 team_run：失败与部分完成状态不会降级成成功", async ({ page }) => {

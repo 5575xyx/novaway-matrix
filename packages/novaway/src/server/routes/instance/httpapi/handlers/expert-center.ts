@@ -262,22 +262,42 @@ export const expertCenterHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
           const { sessionID: existingSessionID, employeeID, teamID } = ctx.payload
           if (employeeID && teamID) return yield* Effect.fail(new HttpApiError.BadRequest({}))
           const teamIDs = teamID ? [teamID] : []
-          let sessionID: SessionID
+          const selecting = Boolean(teamID || employeeID)
+          const session = existingSessionID
+            ? yield* sessions.get(SessionID.make(existingSessionID)).pipe(Effect.catch(() => Effect.succeed(undefined)))
+            : undefined
           if (existingSessionID) {
-            sessionID = SessionID.make(existingSessionID)
-            const session = yield* sessions.get(sessionID).pipe(Effect.catch(() => Effect.succeed(undefined)))
             const workspaceID = yield* InstanceState.workspaceID
             if (!session || session.directory !== directory || session.workspaceID !== workspaceID)
               return yield* Effect.fail(new HttpApiError.NotFound({}))
-            if (teamID || employeeID) yield* sessions.setTeamMode({ sessionID, mode: "selected", teamIDs })
-            if (employeeID) yield* sessions.setEmployeeID({ sessionID, employeeID })
-          } else {
-            sessionID = (yield* sessions.create({
+            if (selecting && (session.scope === "global" || session.parentID || session.runID))
+              return yield* Effect.fail(new HttpApiError.BadRequest({}))
+          }
+          if (selecting) {
+            const catalog = yield* TeamDispatchDirectory.resolve({
+              teams: legacyTeams,
+              profiles,
+              sessions,
+              session: { teamIDs, employeeID },
+              directory,
+              mode: "selected",
+            })
+            if (
+              (teamID && !catalog.teams.some((team) => team.id === teamID)) ||
+              (employeeID && !catalog.experts.some((expert) => expert.id === employeeID))
+            )
+              return yield* Effect.fail(new HttpApiError.BadRequest({}))
+          }
+          if (session && selecting) {
+            yield* sessions.setTeamMode({ sessionID: session.id, mode: "selected", teamIDs, employeeID })
+          }
+          const sessionID =
+            session?.id ??
+            (yield* sessions.create({
               title: ctx.payload.goal,
               directory,
-              ...(teamID || employeeID ? { teamMode: "selected" as const, teamIDs, employeeID } : {}),
+              ...(selecting ? { teamMode: "selected" as const, teamIDs, employeeID } : {}),
             })).id
-          }
           const run = yield* runs.create({
             sessionID,
             directory,

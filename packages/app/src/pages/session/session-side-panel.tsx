@@ -56,10 +56,12 @@ import { drainQueuedOpenFiles, queuedOpenFiles } from "@/pages/layout/open-files
 import { WorkspaceFileTree } from "@/pages/layout/workspace-file-tree"
 import { preloadOfficeEditorFor } from "@/pages/session/office-editor-host"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
+import { AndroidEmulatorPanel } from "@/pages/session/android-emulator-panel"
+import { isAndroidEmulatorPanelReady, subscribeAndroidEmulatorStatus, type AndroidEmulatorStatusSnapshot } from "@/pages/session/android-emulator-status-event"
 
 const sidePaneTabs: Array<{
   id: SidePaneTab
-  icon: "folder" | "tree-structure" | "browser" | "terminal" | "review" | "task" | "branch"
+  icon: "folder" | "tree-structure" | "browser" | "terminal" | "review" | "task" | "branch" | "smartphone"
   labelKey: string
 }> = [
   // 工作区文本文件与 Office 文件分开承载：Office 编辑器不带工作区文件树。
@@ -68,6 +70,7 @@ const sidePaneTabs: Array<{
   { id: "browser", icon: "browser", labelKey: "sidePane.tab.browser" },
   { id: "terminal", icon: "terminal", labelKey: "sidePane.tab.terminal" },
   { id: "review", icon: "review", labelKey: "sidePane.tab.review" },
+  { id: "android-emulator", icon: "smartphone", labelKey: "sidePane.tab.androidEmulator" },
 ]
 
 const sidePaneTabMeta = (tab: string) => sidePaneTabs.find((item) => item.id === tab) ?? sidePaneTabs[0]
@@ -119,6 +122,26 @@ export function SessionSidePanel(props: {
   const sdk = useSDK()
   const dialog = useDialog()
   const { params, sessionKey, tabs } = useSessionLayout()
+  const [androidEmulatorReady, setAndroidEmulatorReady] = createSignal(false)
+  const [androidEmulatorStatusLoaded, setAndroidEmulatorStatusLoaded] = createSignal(false)
+  const updateAndroidEmulatorReadiness = (status: AndroidEmulatorStatusSnapshot) => {
+    setAndroidEmulatorReady(isAndroidEmulatorPanelReady(status))
+    setAndroidEmulatorStatusLoaded(true)
+  }
+  onMount(() => {
+    const unsubscribe = subscribeAndroidEmulatorStatus(updateAndroidEmulatorReadiness)
+    const getStatus = window.api?.androidEmulatorStatus
+    if (!getStatus) {
+      setAndroidEmulatorStatusLoaded(true)
+      return onCleanup(unsubscribe)
+    }
+    void getStatus().then(updateAndroidEmulatorReadiness).catch(() => setAndroidEmulatorStatusLoaded(true))
+    onCleanup(unsubscribe)
+  })
+  createEffect(() => {
+    if (!androidEmulatorStatusLoaded() || androidEmulatorReady()) return
+    if (layout.sidePane.tabs().includes("android-emulator")) layout.sidePane.remove("android-emulator")
+  })
 
   // 右侧面板的编辑器代码在会话页挂载后静默预热；文件内容仍只在用户真正打开时读取。
   onMount(preloadSessionFileModules)
@@ -200,7 +223,10 @@ export function SessionSidePanel(props: {
   onCleanup(() => disposeOfficeEditorsForDirectory(sdk.directory))
   /** 顶层只显示宿主标签，具体文件标签放在下面一行。 */
   const builtinStripTabs = createMemo(() =>
-    layout.sidePane.tabs().filter((item) => props.workspaceAvailable || !workspaceOnlyTabs.has(item)),
+    layout.sidePane.tabs().filter((item) =>
+      (props.workspaceAvailable || !workspaceOnlyTabs.has(item)) &&
+      (item !== "android-emulator" || androidEmulatorReady()),
+    ),
   )
   /**
    * 打开本地文件进右侧面板预览:桌面端拉起系统资源管理器(多选),
@@ -464,6 +490,7 @@ export function SessionSidePanel(props: {
       fallback={
         <SidePaneEmptyState
           workspaceAvailable={props.workspaceAvailable}
+          androidEmulatorReady={androidEmulatorReady()}
           onOpenFiles={openFilesFromPicker}
           onToggleTree={() => {
             layout.sidePane.setTree(true)
@@ -500,6 +527,7 @@ export function SessionSidePanel(props: {
     }
     if (id === "terminal") return <TerminalPanel variant="pane" />
     if (id === "review") return props.reviewPanel()
+    if (id === "android-emulator") return <AndroidEmulatorPanel />
     const session = sessionTabOf(id)
     if (session) return renderSessionTab(session)
     return emptyPane()
@@ -645,7 +673,7 @@ export function SessionSidePanel(props: {
           </DragOverlay>
         </DragDropProvider>
         {/* 「+」新增面板标签:列出内置面板与辅助对话。 */}
-        <SidePaneAddTabMenu onCreateFile={openNewFile} workspaceAvailable={props.workspaceAvailable} />
+        <SidePaneAddTabMenu onCreateFile={openNewFile} workspaceAvailable={props.workspaceAvailable} androidEmulatorReady={androidEmulatorReady()} />
         <IconButton
           icon="layout-right"
           variant="ghost"
@@ -856,7 +884,7 @@ function SidePaneFileTabTrigger(props: {
 }
 
 /** 「+」菜单:新增右侧面板标签(浏览器/终端/审查)或打开文件、开辅助对话。 */
-function SidePaneAddTabMenu(props: { onCreateFile: () => void; workspaceAvailable: boolean }) {
+function SidePaneAddTabMenu(props: { onCreateFile: () => void; workspaceAvailable: boolean; androidEmulatorReady: boolean }) {
   const layout = useLayout()
   const language = useLanguage()
   const sideChat = useSideChat()
@@ -881,7 +909,7 @@ function SidePaneAddTabMenu(props: { onCreateFile: () => void; workspaceAvailabl
           </Show>
           <For
             each={sidePaneTabs.filter(
-              (item) => item.id !== "office" && (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)),
+              (item) => item.id !== "office" && (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)) && (item.id !== "android-emulator" || props.androidEmulatorReady),
             )}
           >
             {(item) => (
@@ -974,7 +1002,7 @@ function SidePaneTabTrigger(props: { tab: SidePaneTab; workspaceAvailable: boole
 // 阈值放在 index.css 里（容器查询），取 340px 而不是 480px：
 // side pane 默认固定 360px ——
 // 沿用 480 会让默认宽度永远看不到卡片网格，也就是这次要修的问题本身。
-function SidePaneEmptyState(props: { workspaceAvailable: boolean; onOpenFiles: () => void; onToggleTree: () => void }) {
+function SidePaneEmptyState(props: { workspaceAvailable: boolean; androidEmulatorReady: boolean; onOpenFiles: () => void; onToggleTree: () => void }) {
   const layout = useLayout()
   const language = useLanguage()
   const sideChat = useSideChat()
@@ -1026,7 +1054,8 @@ function SidePaneEmptyState(props: { workspaceAvailable: boolean; onOpenFiles: (
               (item) =>
                 item.id !== "preview" &&
                 item.id !== "office" &&
-                (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)),
+                (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)) &&
+                (item.id !== "android-emulator" || props.androidEmulatorReady),
             )}
           >
             {(item) => (

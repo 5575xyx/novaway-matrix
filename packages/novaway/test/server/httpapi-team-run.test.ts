@@ -85,6 +85,14 @@ const providerConfig = (url: string) => ({
   },
 })
 
+const trackedFixture = (dir: string, file: string, content: string) =>
+  Effect.promise(async () => {
+    const target = `${dir}/${file}`
+    await Bun.write(target, content)
+    await Bun.$`git add -- ${file}`.cwd(dir).quiet()
+    await Bun.$`git commit -m seed-verification-fixture`.cwd(dir).quiet()
+  })
+
 type Detail = {
   run: { id: string; state: string; planVersion: number; error?: string }
   teams: Array<{ id: string; phase: string }>
@@ -106,6 +114,7 @@ const templateRunTest = () =>
     const dir = yield* tmpdirScoped({ git: true })
     yield* Effect.promise(() => Bun.write(dir + "/novaway.json", JSON.stringify(providerConfig(llm.url), null, 2)))
 
+    yield* trackedFixture(dir, "src/a.ts", "export const fixture = 1")
     const session = (yield* (yield* post(dir, "/session", { title: "template run" })).json) as { id: string }
     const person = (yield* (yield* post(dir, "/team/employee", {
       directory: dir,
@@ -144,7 +153,7 @@ const templateRunTest = () =>
     })).json) as { id: string }
     yield* post(dir, `/run/${id}/approve`, {
       directory: dir,
-      planVersion: planned.run.planVersion,
+      planVersion: planned.run.planVersion + 1,
       budget: { tokens: 100_000 },
     })
 
@@ -156,8 +165,8 @@ const templateRunTest = () =>
     const verdict = JSON.stringify({ outcome: "pass", measured: "无泄漏", evidence: "src/a.ts:1" })
     for (let i = 0; i < 3; i++)
       yield* llm.textMatch((hit) => JSON.stringify(hit.body).includes("只找安全问题：注入、越权、凭据泄漏。"), report)
-    for (let i = 0; i < 6; i++)
-      yield* llm.textMatch((hit) => JSON.stringify(hit.body).includes("你只做一件事"), verdict)
+    yield* llm.toolMatch((hit) => JSON.stringify(hit.body).includes("独立只读验证器"), "read", { filePath: "src/a.ts" })
+    yield* llm.textMatch((hit) => JSON.stringify(hit.body).includes("独立只读验证器"), verdict)
 
     expect((yield* post(dir, `/run/${id}/execute`, { directory: dir })).status).toBe(200)
 
@@ -182,6 +191,7 @@ describe("team run end-to-end", () => {
         const dir = yield* tmpdirScoped({ git: true })
         yield* Effect.promise(() => Bun.write(dir + "/novaway.json", JSON.stringify(providerConfig(llm.url), null, 2)))
 
+        yield* trackedFixture(dir, "src/refund.ts", "export const refundable = true")
         const session = (yield* (yield* post(dir, "/session", { title: "e2e run" })).json) as {
           id: string
         }
@@ -211,26 +221,26 @@ describe("team run end-to-end", () => {
 
         yield* post(dir, `/run/${id}/approve`, {
           directory: dir,
-          planVersion: planned.run.planVersion,
+          planVersion: planned.run.planVersion + 1,
           budget: { tokens: 100_000 },
         })
 
         // 队长只回结构化报告；验证器只回判定。两者都靠提示词开头区分。
         //
-        // 同一段回复要排队多份：验收会验两遍（团队快照一次、合并后的快照再一次），
-        // 返工后还会重派。只排一份的话，第二次调用会落到「没有匹配」的默认回复上，
-        // 验证器拿到一句 ok，结论就变成 unverified —— 那是测试没准备，不是实现有问题。
+        // 模拟队长报告，但独立验证器要通过真实工具读取夹具，不能直接宣称通过。
         const report = JSON.stringify({
           summary: "退款边界已确认",
-          claims: [{ acceptanceID: acceptance.id, text: "补了退款边界用例", evidence: "src/refund.ts:42" }],
+          claims: [{ acceptanceID: acceptance.id, text: "补了退款边界用例", evidence: "src/refund.ts:1" }],
           artifacts: [{ name: "refund", version: 1 }],
           done: true,
         })
-        const verdict = JSON.stringify({ outcome: "pass", measured: "用例通过", evidence: "src/refund.ts:42" })
+        const verdict = JSON.stringify({ outcome: "pass", measured: "用例通过", evidence: "src/refund.ts:1" })
         for (let i = 0; i < 3; i++)
           yield* llm.textMatch((hit) => JSON.stringify(hit.body).includes("你是一个团队的队长"), report)
-        for (let i = 0; i < 6; i++)
-          yield* llm.textMatch((hit) => JSON.stringify(hit.body).includes("你只做一件事"), verdict)
+        yield* llm.toolMatch((hit) => JSON.stringify(hit.body).includes("独立只读验证器"), "read", {
+          filePath: "src/refund.ts",
+        })
+        yield* llm.textMatch((hit) => JSON.stringify(hit.body).includes("独立只读验证器"), verdict)
 
         expect((yield* post(dir, `/run/${id}/execute`, { directory: dir })).status).toBe(200)
 

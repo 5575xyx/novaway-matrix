@@ -5,6 +5,7 @@ import { extensionConfigPatch, extensionEnabled, type ExtensionConfigView } from
 const skill = BUILTIN_EXTENSIONS.find((item) => item.id === "skill-tools")!
 const browser = BUILTIN_EXTENSIONS.find((item) => item.id === "browser-use")!
 const computer = BUILTIN_EXTENSIONS.find((item) => item.id === "computer-use")!
+const androidEmulator = BUILTIN_EXTENSIONS.find((item) => item.id === "android-emulator-agent-skill")!
 
 describe("extensionEnabled", () => {
   test("技能型扩展默认开，出现在 skills.disabled 里才算关", () => {
@@ -12,6 +13,12 @@ describe("extensionEnabled", () => {
     expect(extensionEnabled({ skills: { disabled: ["find-skills"] } }, skill)).toBe(false)
     // 别的技能被关掉不影响这个扩展
     expect(extensionEnabled({ skills: { disabled: ["office-ppt"] } }, skill)).toBe(true)
+  })
+
+  test("Android emulator Agent skill is bundled and enabled by default", () => {
+    expect(androidEmulator.skills).toEqual(["android-emulator_android-testing"])
+    expect(extensionEnabled({}, androidEmulator)).toBe(true)
+    expect(extensionEnabled({ skills: { disabled: ["android-emulator_android-testing"] } }, androidEmulator)).toBe(false)
   })
 
   test("浏览器默认开，只有显式 enabled:false 才关", () => {

@@ -26,7 +26,7 @@ import { Database } from "@/storage/db"
 import { TeamRunOpTable } from "@/team/run.sql"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, TestInstance, tmpdirScoped } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const noopBootstrap = Layer.succeed(InstanceBootstrap.Service, InstanceBootstrap.Service.of({ run: Effect.void }))
 const it = testEffect(
@@ -990,6 +990,236 @@ describe("HttpApi SDK", () => {
     { timeout: 20_000 },
   )
 
+  it.live(
+    "runs a selected Creova expert through HTTP without a separate start request",
+    withFakeLlmProject(
+      "default",
+      {
+        setup: (directory) =>
+          Effect.promise(async () => {
+            await Bun.write(path.join(directory, "palette.txt"), "amber and teal")
+            await Bun.$`git add palette.txt`.cwd(directory).quiet()
+            await Bun.$`git commit -m palette-fixture`.cwd(directory).quiet()
+          }),
+      },
+      ({ sdk, directory, llm }) =>
+        Effect.gen(function* () {
+          const expert = yield* capture(() => sdk.employee.create({ directory, name: "Palette reviewer", job: "plan" }))
+          expect(expert.status).toBe(200)
+          const expertID = String(record(expert.data).id)
+          const session = yield* capture(() =>
+            sdk.session.create({
+              expertID,
+              title: "Palette consultation",
+              permission: [{ permission: "*", pattern: "*", action: "allow" }],
+            }),
+          )
+          expect(session.status).toBe(200)
+          const sessionID = String(record(session.data).id)
+          const model = { providerID: "test", modelID: "test-model" }
+          const goal = "Compare the fixture palette"
+          const report = "Fixture delivery: the palette uses amber and teal."
+          const acceptance = "Identify both fixture colors."
+          const isMain = (body: unknown) => JSON.stringify(body).includes("<creova-orchestrator>")
+          yield* llm.toolMatch((hit) => isMain(hit.body), "team_run", {
+            expert: expertID,
+            goal,
+            acceptance: [{ kind: "rubric", text: acceptance }],
+          })
+          yield* llm.toolMatch((hit) => isMain(hit.body), "team_run", {
+            expert: expertID,
+            goal: "Attempt an unauthorized write during the read-only phase",
+            allowWrites: true,
+          })
+          yield* llm.toolMatch((hit) => isMain(hit.body), "team_run_status", { waitSeconds: 15, includeResult: true })
+          yield* llm.textMatch(
+            (hit) => isMain(hit.body) && JSON.stringify(hit.body).includes(report),
+            "Verified: amber and teal.",
+          )
+          const userPrompt = (body: Record<string, unknown>) => {
+            const user = array(body.messages).findLast((message) => record(message).role === "user")
+            const content = record(user).content
+            const text =
+              typeof content === "string"
+                ? content
+                : array(content)
+                    .map((part) => record(part).text)
+                    .join("\n")
+            return text
+          }
+          yield* llm.textMatch(
+            (hit) =>
+              userPrompt(hit.body).startsWith("You are a dispatched AI employee") &&
+              /Assignment ID: .*:captain/.test(userPrompt(hit.body)),
+            JSON.stringify({
+              summary: report,
+              claims: [{ text: "Two colors", evidence: "palette.txt:1" }],
+              done: true,
+            }),
+            { usage: { input: 15, output: 12 } },
+          )
+          const verified = JSON.stringify({
+            outcome: "pass",
+            measured: "Both colors checked",
+            evidence: "palette.txt:1",
+          })
+          const isVerifier = (body: Record<string, unknown>) => userPrompt(body).startsWith("你只做一件事：判断")
+          const malformed = `read${String.fromCharCode(10)}unexpected function name`
+          yield* llm.toolMatch((hit) => isVerifier(hit.body), malformed, { filePath: "must-not-read.txt" })
+          yield* llm.toolMatch((hit) => isVerifier(hit.body), "read", { filePath: "palette.txt" })
+          yield* llm.textMatch(
+            (hit) => isVerifier(hit.body) && JSON.stringify(hit.body).includes("amber and teal"),
+            verified,
+            { usage: { input: 15, output: 12 } },
+          )
+          const ask = (text: string) =>
+            capture(() =>
+              sdk.session.prompt({
+                sessionID,
+                agent: "creova",
+                model,
+                parts: [{ type: "text", text }],
+              }),
+            )
+          const started = yield* ask(goal)
+          expect(started.status).toBe(200)
+          const messages = yield* capture(() => sdk.session.messages({ sessionID }))
+          const dispatches = array(messages.data)
+            .flatMap((item) => array(record(item).parts))
+            .filter((part) => record(part).tool === "team_run")
+          expect(dispatches).toHaveLength(2)
+          const blocked = dispatches.find((part) => record(record(part).state).status === "error")
+          expect(record(record(blocked).state).error).toContain("phase grill-me forbids tool team_run")
+          const launch = dispatches.find((part) => record(record(part).state).status === "completed")
+          const runID = record(record(record(launch).state).metadata).runID
+          if (typeof runID !== "string") {
+            throw new Error(`No team_run receipt: ${JSON.stringify(launch ?? started.data).slice(0, 2400)}`)
+          }
+          const read = capture(() => sdk.run.detail({ runID, directory })).pipe(
+            Effect.map((result) => record(result.data)),
+          )
+          const detail = yield* pollWithTimeout(
+            read.pipe(
+              Effect.map((value) => {
+                const state = record(value.run).state
+                return ["done", "partial", "failed", "exceeded", "needs_review"].includes(String(state))
+                  ? value
+                  : undefined
+              }),
+            ),
+            "The selected expert was not executed automatically",
+            "25 seconds",
+          )
+          if (record(detail.run).state !== "done") {
+            const requests = (yield* llm.inputs).filter(isVerifier).map((body) => ({
+              tools: array(body.tools).map((value) => record(record(value).function).name),
+              toolResults: array(body.messages).filter((value) => record(value).role === "tool"),
+              system: array(body.messages)
+                .filter((value) => record(value).role === "system")
+                .some((value) => JSON.stringify(value).includes("独立只读验证器")),
+            }))
+            throw new Error(
+              `Selected expert did not deliver: ${JSON.stringify({ summary: detail.summary, requests }).slice(0, 4600)}`,
+            )
+          }
+          expect(detail.run).toMatchObject({ state: "done", mergeState: "unmerged" })
+          expect(record(detail.summary).pass).toBe(1)
+          const merge = yield* capture(() => sdk.run.merge({ runID, directory }))
+          expect(merge.status).toBe(200)
+          expect(merge.data).toMatchObject({ merged: false, message: expect.stringContaining("只读运行") })
+          const verificationRequests = (yield* llm.inputs).filter(isVerifier)
+          expect(verificationRequests).toHaveLength(3)
+          for (const body of verificationRequests) {
+            const names = array(body.tools).map((value) => record(record(value).function).name)
+            expect(names).toContain("read")
+            expect(names.every((name) => ["read", "glob", "grep"].includes(String(name)))).toBe(true)
+            expect(JSON.stringify(body)).not.toContain("## DISPATCH CONTRACT")
+          }
+          const recovered = JSON.stringify(verificationRequests[1])
+          expect(recovered).toContain("No evidence was collected")
+          expect(recovered).not.toContain("unexpected function name")
+          expect(recovered).not.toContain("must-not-read.txt")
+
+          expect(JSON.stringify(started.data)).toContain("Verified: amber and teal.")
+        }),
+    ),
+    { timeout: 60_000 },
+  )
+
+  it.live(
+    "a read-only run does not authorize a shell verifier",
+    withFakeLlm("default", ({ sdk, directory, llm }) =>
+      Effect.gen(function* () {
+        const session = yield* capture(() => sdk.session.create({ directory, title: "Read-only command check" }))
+        expect(session.status).toBe(200)
+        const sessionID = String(record(session.data).id)
+        const created = yield* capture(() =>
+          sdk.run.create({
+            query_directory: directory,
+            body_directory: directory,
+            sessionID,
+            mode: "team",
+            goal: "Check a fixture",
+            readOnly: true,
+          }),
+        )
+        expect(created.status).toBe(200)
+        const runID = String(record(record(created.data).run).id)
+        const plan = yield* capture(() => sdk.run.plan({ runID, directory, teams: [{ name: "Verifier fixture" }] }))
+        expect(plan.status).toBe(200)
+        const owner = String(record(array(record(plan.data).teams)[0]).id)
+        const accepted = yield* capture(() =>
+          sdk.run.acceptance.add({
+            runID,
+            directory,
+            owner,
+            specID: "command-probe",
+            text: "Simple command check",
+            kind: "test",
+            verifier: { kind: "command", run: "echo synthetic-fixture" },
+          }),
+        )
+        expect(accepted.status).toBe(200)
+        const before = Number(record(record(plan.data).run).planVersion)
+        const stale = yield* capture(() =>
+          sdk.run.approve({ runID, directory, planVersion: before, budget: { tokens: 100_000 } }),
+        )
+        expect(stale.status).toBe(409)
+        const approved = yield* capture(() =>
+          sdk.run.approve({ runID, directory, planVersion: before + 1, budget: { tokens: 100_000 } }),
+        )
+        expect(approved.status).toBe(200)
+        yield* llm.textMatch(
+          (hit) =>
+            array(hit.body.messages).some(
+              (value) => record(value).role === "user" && JSON.stringify(record(value).content).includes(":captain"),
+            ),
+          JSON.stringify({ summary: "Fixture reviewed", done: true, claims: [] }),
+        )
+        const launched = yield* capture(() =>
+          sdk.run.execute({ runID, directory, maxRounds: 1, maxBusinessAttempts: 1 }),
+        )
+        expect(launched.status).toBe(200)
+        const detail = yield* pollWithTimeout(
+          capture(() => sdk.run.detail({ runID, directory })).pipe(
+            Effect.map((value) => {
+              const data = record(value.data)
+              return record(data.run).state === "running" ? undefined : data
+            }),
+          ),
+          "Read-only command check did not settle",
+          "20 seconds",
+        )
+        expect(record(detail.run).state).not.toBe("done")
+        expect(record(detail.summary)).toMatchObject({ pass: 0, unverified: 1 })
+        expect(array(record(detail.summary).lines)[0]).toMatchObject({
+          measured: expect.stringContaining("只读运行不执行验收命令"),
+        })
+      }),
+    ),
+    { timeout: 45_000 },
+  )
+
   httpapi(
     "creates a selected expert conversation atomically and rejects stale selections without saving",
     withProject("default", {}, ({ sdk, directory }) =>
@@ -1056,15 +1286,20 @@ describe("HttpApi SDK", () => {
           }),
         )
         expect(ambiguous.status).toBe(400)
+        const employee = yield* capture(() => sdk.employee.create({ directory, name: "Task expert", job: "build" }))
+        expect(employee.status).toBe(200)
+        const employeeID = String(record(employee.data).id)
+        const missing = yield* capture(() =>
+          sdk.expertCenter.tasks2.create({
+            directory,
+            expertCenterTaskCreatePayload: { goal: "Missing expert", employeeID: "emp_missing", sessionID },
+          }),
+        )
+        expect(missing.status).toBe(400)
         const created = yield* capture(() =>
           sdk.expertCenter.tasks2.create({
             directory,
-            expertCenterTaskCreatePayload: {
-              goal: "expert center lifecycle",
-              mode: "auto",
-              employeeID: "employee-test",
-              sessionID,
-            },
+            expertCenterTaskCreatePayload: { goal: "expert center lifecycle", mode: "auto", employeeID, sessionID },
           }),
         )
         expect(created.status).toBe(200)
@@ -1074,7 +1309,7 @@ describe("HttpApi SDK", () => {
         const taskSessionID = String(record(record(runDetail.data).run).sessionID)
         const attributed = yield* capture(() => sdk.session.get({ sessionID: taskSessionID, directory }))
         expect(attributed.status).toBe(200)
-        expect(record(attributed.data).employeeID).toBe("employee-test")
+        expect(record(attributed.data).employeeID).toBe(employeeID)
         expect(record(attributed.data).teamMode).toBe("selected")
         expect(record(attributed.data).teamIDs).toEqual([])
         const unapproved = yield* capture(() => sdk.expertCenter.tasks2.resume({ taskID, directory }))

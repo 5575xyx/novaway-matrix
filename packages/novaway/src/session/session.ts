@@ -316,7 +316,8 @@ export const CreateFields = {
   /** 建会话时就带上团队选择：新会话的首条消息也能直接派发。 */
   teamMode: Schema.optional(Schema.Literals(["off", "auto", "selected"])),
   teamIDs: Schema.optional(Schema.Array(Schema.String)),
-  employeeID: Schema.optional(Schema.String),
+  // Explicit expert selection is validated by the HTTP route via expertID;
+  // internal attribution must not be decoded from this public create shape.
   workspaceID: Schema.optional(WorkspaceID),
 }
 export const CreateInput = Schema.optional(Schema.Struct(CreateFields))
@@ -611,13 +612,14 @@ export interface Interface {
   /**
    * 设置团队目录注入模式。
    *
-   * `selected` 需要同时给出 `teamIDs`；切到 `off` / `auto` 时 ID 会被清空 ——
-   * 否则下次切回 `selected` 会带回已经删掉的团队。
+   * `selected` accepts team IDs or an explicit expert. Persist both parts of
+   * the selection together so requests cannot observe a partly changed target.
    */
   readonly setTeamMode: (input: {
     sessionID: SessionID
     mode: Info["teamMode"]
     teamIDs?: readonly string[]
+    employeeID?: string
   }) => Effect.Effect<void>
   /** Assign a user-selected expert to the session before its first task. */
   readonly setEmployeeID: (input: { sessionID: SessionID; employeeID?: string }) => Effect.Effect<void>
@@ -1123,15 +1125,15 @@ const rawLayer: Layer.Layer<
       sessionID: SessionID
       mode: Info["teamMode"]
       teamIDs?: readonly string[]
+      employeeID?: string
     }) {
+      const selectingExpert = input.mode === "selected" && (input.teamIDs?.length ?? 0) === 0
       yield* patch(input.sessionID, {
-        // `off` / `auto` 时同时清空团队和专家授权：否则从「指定专家」切回
-        // Auto 后，旧 employeeID 仍可能让 team_run 把那个人当成当前选择。
-        // selected + teamIDs 也代表用户点名了团队，不应保留之前点名的单个专家；
-        // selected 且没有 teamIDs 是「指定专家」路径，保留 employeeID。
         teamMode: input.mode ?? null,
         teamIDs: input.mode === "selected" ? [...(input.teamIDs ?? [])] : null,
-        ...(input.mode === "selected" && (input.teamIDs?.length ?? 0) === 0 ? {} : { employeeID: null }),
+        ...(selectingExpert && input.employeeID === undefined
+          ? {}
+          : { employeeID: selectingExpert ? input.employeeID : null }),
         time: { updated: Date.now() },
       } as Patch)
     })

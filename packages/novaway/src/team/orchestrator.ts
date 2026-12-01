@@ -1121,6 +1121,20 @@ export const layer = Layer.effect(
         teams = yield* runs.teams(input.runID)
         const teamByID = new Map(teams.map((team) => [team.id, team]))
 
+        // A read-only run with one delivered team and no integration is already verified
+        // against this exact snapshot. Do not run a second model check as if a merge happened.
+        // Unknown or changed snapshots and global acceptance still take the recheck path.
+        const readOnlyDelivery =
+          run.plan?.policy?.readOnly === true &&
+          !input.commit &&
+          !input.integrate &&
+          teams.length === 1 &&
+          teams[0].phase === "delivered" &&
+          snapshot !== "unknown" &&
+          acceptances.every((acceptance) => acceptance.owner === teams[0].id) &&
+          (yield* verification.summary({ runID: input.runID, currentSnapshot: snapshot })).verdict === "complete"
+        if (readOnlyDelivery) break
+
         yield* recheckAll(snapshot, teamByID)
         const merged = yield* verification.summary({ runID: input.runID, currentSnapshot: snapshot })
 

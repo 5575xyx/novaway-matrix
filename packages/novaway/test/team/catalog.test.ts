@@ -14,16 +14,11 @@ const entries: TeamCatalog.CatalogEntry[] = [
 ]
 
 describe("team.catalog", () => {
-  test("signature changes when the roster changes", () => {
-    const base = TeamCatalog.signature("selected", entries)
-    expect(base).toBe(TeamCatalog.signature("selected", entries))
-    // 模式换了要重新注入：Auto 与指定团队的派发代价不同。
-    expect(TeamCatalog.signature("auto", entries)).not.toBe(base)
-    const grown: TeamCatalog.CatalogEntry[] = [
-      { ...entries[0], members: [...entries[0].members, { name: "writer", agent: "build", role: "worker" }] },
-    ]
-    // 新加的成员如果不进签名，模型就永远看不到它。
-    expect(TeamCatalog.signature("selected", grown)).not.toBe(base)
+  test("recognizes retired synthetic catalog and routing reminders only by their headers", () => {
+    const catalog = TeamCatalog.render("selected", entries) ?? ""
+    expect(TeamCatalog.isLegacyReminder(catalog)).toBe(true)
+    expect(TeamCatalog.isLegacyReminder(TeamCatalog.TeamRouter.guidance("并行分析", []))).toBe(true)
+    expect(TeamCatalog.isLegacyReminder("请告诉我本次会话可派发的团队与专家")).toBe(false)
   })
 
   test("render lists dispatchable teams and their roster", () => {

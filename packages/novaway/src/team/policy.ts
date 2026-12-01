@@ -13,10 +13,8 @@ import type * as Tool from "@/tool/tool"
  *    `orchestrator`），也不能把会话搬到别的工作区（`enter_worktree` / `exit_worktree`）——
  *    否则成员可以用一次新的派发绕过本策略。
  *
- * 已知边界：`bash` / `powershell` 不受本策略拦截。审查需要跑测试，而「只读命令」
- * 白名单会让 `pytest`、`bun test` 全部失败，等于把验证能力一起砍掉。shell 的写风险
- * 由权限系统（每次执行仍走 `ask`）、团队内单写者（§10.1）和操作日志共同承担；
- * 想彻底隔离要等 P2 的团队 worktree。
+ * 会话运行时还用 `allowsInspectionTool` 限制只读模型工具面；没有单独授权的 shell、
+ * MCP 和插件工具不能借只读派发执行。`decide` 是进一步收紧路径/破坏性操作的规则。
  */
 
 export type Policy = {
@@ -63,6 +61,13 @@ const RELOCATE = new Set(["enter_worktree", "exit_worktree"])
 
 /** 能发起新运行的入口：只读运行里禁止借道。 */
 const LAUNDER = new Set(["team_run", "workflow", "orchestrator"])
+
+// Only host-provided tools with these IDs belong in a read-only team session.
+// An offline/reopened session has no active assignment and cannot dispatch another worker.
+const INSPECTION_TOOLS = new Set(["invalid", "read", "glob", "grep", "skill", "task_status", "task"])
+export function allowsInspectionTool(tool: string, live: boolean) {
+  return INSPECTION_TOOLS.has(tool) && (live || (tool !== "task" && tool !== "skill"))
+}
 
 const allow: Decision = { kind: "allow" }
 const deny = (reason: string): Decision => ({ kind: "deny", reason })

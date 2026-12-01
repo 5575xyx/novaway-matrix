@@ -9,6 +9,7 @@ import type { Interface as TeamInterface } from "../team/team"
 import type { SessionPrompt } from "./prompt"
 import type { MessageV2 } from "./message-v2"
 import * as EmployeePromptAssembler from "@/team/employee-prompt"
+import { TeamVerifier, type Interpretation } from "@/team/verifier"
 
 // 共享执行原语:程序化跑一轮 agent(派生子会话)。
 // 供组合工作流执行引擎 (workflow/executor) 与子代理编排 (orchestrator) 复用,
@@ -47,6 +48,7 @@ export interface RunAgentInput {
     permissionHash?: string
     worktree?: string
     readOnly?: boolean
+    purpose?: "verification"
     paths?: readonly string[]
     root?: string
   }
@@ -86,6 +88,7 @@ export type RunAgentResult = {
   readonly text: string
   readonly sessionID: SessionID
   readonly usage: RunAgentUsage
+  readonly verification?: Interpretation
 }
 
 export type RunAgent = (input: RunAgentInput) => Effect.Effect<RunAgentResult>
@@ -199,8 +202,9 @@ export function makeRunAgent(config: MakeRunAgentConfig): RunAgent {
           dispatchID: scope.dispatchID ?? EmployeePromptAssembler.dispatchID(scope.assignmentID ?? generatedAssignment),
         }
       })()
+      const verifying = baseScope?.purpose === "verification"
       const assembled =
-        baseScope?.assignmentID && !input.prompt.includes("## DISPATCH CONTRACT")
+        !verifying && baseScope?.assignmentID && !input.prompt.includes("## DISPATCH CONTRACT")
           ? EmployeePromptAssembler.build({
               prompt: input.prompt,
               assignment: {
@@ -224,7 +228,7 @@ export function makeRunAgent(config: MakeRunAgentConfig): RunAgent {
             skillManifestHash: assembled.manifest.skillManifestHash,
             permissionHash: assembled.manifest.permissionHash,
             ...(employeeID ? { employeeID } : {}),
-            ...(input.directory ?? parent?.directory ? { worktree: input.directory ?? parent?.directory } : {}),
+            ...((input.directory ?? parent?.directory) ? { worktree: input.directory ?? parent?.directory } : {}),
           }
         : baseScope
       const child = yield* sessions.create(
@@ -281,7 +285,10 @@ export function makeRunAgent(config: MakeRunAgentConfig): RunAgent {
       yield* mark("active")
 
       const model = input.model ?? next?.model ?? defaultModel
-      const parts = yield* ops.resolvePromptParts(assembled?.prompt ?? input.prompt)
+      // Verifiers receive literal task data, not a worker completion contract or expanded @references.
+      const parts: SessionPrompt.PromptInput["parts"] = verifying
+        ? [{ type: "text", text: input.prompt }]
+        : yield* ops.resolvePromptParts(assembled?.prompt ?? input.prompt)
       const result = yield* ops
         .prompt({
           messageID: MessageID.ascending(),
@@ -292,12 +299,22 @@ export function makeRunAgent(config: MakeRunAgentConfig): RunAgent {
         })
         .pipe(
           Effect.ensuring(mark("idle")),
-          Effect.ensuring(onFinish && effectiveScope ? onFinish({ sessionID: child.id, scope: effectiveScope }) : Effect.void),
+          Effect.ensuring(
+            onFinish && effectiveScope ? onFinish({ sessionID: child.id, scope: effectiveScope }) : Effect.void,
+          ),
         )
       // 用量必须在这一轮结束后立刻读：再晚一点，同一会话里后续的消耗会混进来。
       const usage = yield* readUsage(child.id)
       return {
         text: result.parts.findLast((item) => item.type === "text")?.text ?? "",
+        ...(verifying
+          ? {
+              verification: TeamVerifier.interpretSession(
+                result,
+                yield* sessions.messages({ sessionID: child.id }).pipe(Effect.orDie),
+              ),
+            }
+          : {}),
         sessionID: child.id,
         usage,
       } satisfies RunAgentResult

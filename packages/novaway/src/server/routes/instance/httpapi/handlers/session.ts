@@ -181,6 +181,14 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       )
     })
 
+    const requireActiveExpert = Effect.fn("SessionHttpApi.requireActiveExpert")(function* (expertID: string) {
+      const profiles = yield* TeamProfileService
+      const employees = yield* profiles.employees()
+      if (!employees.some((employee) => employee.id === expertID && !employee.archived)) {
+        return yield* new HttpApiError.BadRequest({})
+      }
+    })
+
     const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: typeof CreatePayload.Type }) {
       const { expertID, ...input } = ctx.payload ?? {}
       if (expertID === undefined) return yield* shareSvc.create(ctx.payload)
@@ -194,11 +202,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       ) {
         return yield* new HttpApiError.BadRequest({})
       }
-      const profiles = yield* TeamProfileService
-      const employees = yield* profiles.employees()
-      if (!employees.some((employee) => employee.id === expertID && !employee.archived)) {
-        return yield* new HttpApiError.BadRequest({})
-      }
+      yield* requireActiveExpert(expertID)
       return yield* shareSvc.create({ ...input, teamMode: "selected", teamIDs: [], employeeID: expertID })
     })
 
@@ -265,10 +269,21 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof UpdatePayload.Type
     }) {
       const current = yield* requireSession(ctx.params.sessionID)
+      const changesSelection =
+        ctx.payload.teamMode !== undefined || ctx.payload.teamIDs !== undefined || ctx.payload.employeeID !== undefined
       if (
-        current.scope === "global" &&
-        (ctx.payload.cwd !== undefined || ctx.payload.teamMode !== undefined || ctx.payload.teamIDs !== undefined)
+        (current.scope === "global" && (ctx.payload.cwd !== undefined || changesSelection)) ||
+        (changesSelection && (current.parentID || current.runID))
       ) {
+        return yield* new HttpApiError.BadRequest({})
+      }
+      if (ctx.payload.employeeID !== undefined) {
+        const mode = ctx.payload.teamMode ?? current.teamMode
+        const teamIDs = ctx.payload.teamIDs ?? (ctx.payload.teamMode === undefined ? current.teamIDs : undefined)
+        if (mode !== "selected" || teamIDs?.length) return yield* new HttpApiError.BadRequest({})
+        yield* requireActiveExpert(ctx.payload.employeeID)
+      }
+      if (ctx.payload.teamMode === "selected" && !ctx.payload.teamIDs?.length && !ctx.payload.employeeID) {
         return yield* new HttpApiError.BadRequest({})
       }
       if (ctx.payload.title !== undefined) {
@@ -314,19 +329,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         )
         if (!moved) yield* Effect.fail(new HttpApiError.BadRequest({}))
       }
-      if (ctx.payload.employeeID !== undefined) {
-        yield* session.setEmployeeID({ sessionID: ctx.params.sessionID, employeeID: ctx.payload.employeeID })
-      }
-      if (ctx.payload.teamMode !== undefined) {
-        // `selected` 没给 ID 等于「选了空集」，会让目录注入变成空列表 —— 直接拒绝，
-        // 而不是让用户的点击悄无声息地失效。
-        if (ctx.payload.teamMode === "selected" && !ctx.payload.teamIDs?.length && !ctx.payload.employeeID) {
-          yield* Effect.fail(new HttpApiError.BadRequest({}))
-        }
+      if (ctx.payload.teamMode !== undefined || ctx.payload.employeeID !== undefined) {
         yield* session.setTeamMode({
           sessionID: ctx.params.sessionID,
-          mode: ctx.payload.teamMode,
+          mode: ctx.payload.teamMode ?? current.teamMode,
           teamIDs: ctx.payload.teamIDs,
+          employeeID: ctx.payload.employeeID,
         })
       } else if (ctx.payload.teamIDs !== undefined && current.teamMode === "selected") {
         yield* session.setTeamMode({
