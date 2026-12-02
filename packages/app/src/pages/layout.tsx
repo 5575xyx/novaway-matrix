@@ -113,7 +113,6 @@ import { ModeSwitchButton } from "@/components/mode-switch"
 import { ThemeSchemeToggle } from "@/components/theme-scheme-toggle"
 import { SettingsRailMenu } from "@/components/settings-rail-menu"
 import { ResourceMonitorButton } from "@/components/resource-monitor-button"
-import { PortMonitorButton } from "@/components/port-monitor-button"
 import {
   ProjectTaskList,
   TaskFilterBar,
@@ -4078,7 +4077,6 @@ export default function Layout(props: ParentProps) {
                     footer={railFooter()}
                     footerEnd={
                       <div class="flex flex-col items-center gap-1">
-                        <PortMonitorButton />
                         <ResourceMonitorButton />
                         <SettingsRailMenu
                           settingsOpen={state.settings.open}
