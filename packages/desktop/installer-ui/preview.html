@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NovaWay 安装器 · 交互样稿</title>
+    <link rel="icon" href="../src/renderer/novaway-icon.svg" />
+    <link rel="stylesheet" href="./preview.css" />
+    <script defer src="./preview.js"></script>
+  </head>
+  <body>
+    <div class="preview">
+      <header class="preview-label"><span>NovaWay / Windows</span><span>交互样稿 · 不会安装或卸载应用</span></header>
+      <main class="window" aria-label="NovaWay 安装器样稿">
+        <div class="titlebar">
+          <img src="../src/renderer/novaway-icon.svg" alt="" width="24" height="24" />
+          <strong>NovaWay</strong><span class="title-divider" aria-hidden="true"></span>
+          <span id="window-title">安装程序</span>
+          <button id="close" class="close" type="button" aria-label="关闭样稿">×</button>
+        </div>
+        <div class="workspace">
+          <aside class="rail" aria-label="流程步骤">
+            <ol class="steps">
+              <li data-step="setup" aria-current="step">
+                <span class="step-number" aria-hidden="true">1</span><span id="step-setup">安装选项</span>
+              </li>
+              <li data-step="working">
+                <span class="step-number" aria-hidden="true">2</span><span id="step-working">安装进度</span>
+              </li>
+              <li data-step="done"><span class="step-number" aria-hidden="true">3</span><span>完成</span></li>
+            </ol>
+            <span class="version">Windows <span aria-hidden="true">·</span> v0.2.7</span>
+          </aside>
+          <div class="content">
+            <section id="setup" aria-labelledby="setup-title">
+              <h1 id="setup-title" tabindex="-1">安装 NovaWay</h1>
+              <p class="subtitle" id="setup-description"></p>
+              <div id="install-options" class="install-options">
+                <label for="path">安装位置</label>
+                <div class="path-row">
+                  <input id="path" type="text" autocomplete="off" spellcheck="false" />
+                  <button id="browse" class="secondary" type="button">浏览…</button>
+                </div>
+                <details class="advanced">
+                  <summary>更多选项</summary>
+                  <fieldset class="scope">
+                    <legend>使用范围</legend>
+                    <label><input type="radio" name="scope" value="user" checked /> 仅当前用户</label>
+                    <label><input type="radio" name="scope" value="machine" /> 此电脑上的所有用户</label>
+                  </fieldset>
+                  <p id="scope-hint" class="hint" hidden>为所有用户安装时，Windows 会要求管理员确认。</p>
+                  <label class="shortcut"><input type="checkbox" checked /> 创建桌面快捷方式</label>
+                </details>
+              </div>
+              <div id="remove-notice" class="notice" hidden>
+                <strong>卸载会移除本机应用数据</strong>
+                <p>NovaWay 程序、快捷方式和本机应用数据将从此电脑移除。请先备份需要保留的数据。</p>
+              </div>
+            </section>
+            <section id="working" aria-labelledby="working-title" hidden>
+              <div class="stage-mark"><img src="../src/renderer/novaway-icon.svg" alt="" width="46" height="46" /></div>
+              <h1 id="working-title" tabindex="-1">正在安装 NovaWay</h1>
+              <div class="stage-meter">
+                <div class="meter-label"><span id="stage-detail"></span><span id="progress-value">0%</span></div>
+                <progress id="progress" aria-label="操作进度" max="100" value="0"></progress>
+              </div>
+            </section>
+            <section id="done" class="result" aria-labelledby="done-title" hidden>
+              <div class="stage-mark success" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+                  <path
+                    d="m6 14 5 5L22 8"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </div>
+              <h1 id="done-title" tabindex="-1"></h1>
+              <p class="subtitle" id="done-description"></p>
+              <label id="launch-option" class="launch"
+                ><input id="launch" type="checkbox" checked /> 完成后打开 NovaWay</label
+              >
+            </section>
+            <section id="failed" class="result" aria-labelledby="failed-title" hidden>
+              <div class="stage-mark warning" aria-hidden="true">!</div>
+              <h1 id="failed-title" tabindex="-1">操作未完成</h1>
+              <p class="subtitle" id="failed-description"></p>
+              <div class="notice failure-note">请检查磁盘空间或文件占用情况，再重试。</div>
+            </section>
+          </div>
+        </div>
+        <footer class="window-footer">
+          <span id="footer-note"></span>
+          <div class="footer-actions">
+            <button id="back" class="secondary" type="button">取消</button>
+            <button id="action" class="primary" type="button">开始安装</button>
+          </div>
+        </footer>
+      </main>
+      <aside class="preview-tools" aria-label="样稿测试控制">
+        <div class="preview-fields">
+          <label
+            >预览流程
+            <select id="mode">
+              <option value="install">首次安装</option>
+              <option value="update">应用升级</option>
+              <option value="remove">卸载应用</option>
+            </select>
+          </label>
+          <label
+            >外观
+            <select id="theme">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </label>
+        </div>
+        <div class="simulation" id="simulation" hidden>
+          <label for="sample-progress">模拟进度</label>
+          <input type="range" id="sample-progress" min="0" max="100" value="0" />
+          <button id="simulate-failure" type="button" class="secondary">模拟失败</button>
+          <button id="simulate-done" type="button" class="secondary">模拟完成</button>
+        </div>
+        <p id="preview-message" class="hint" role="status"></p>
+      </aside>
+    </div>
+    <dialog id="browse-dialog" aria-labelledby="browse-title">
+      <form method="dialog">
+        <h2 id="browse-title">选择安装位置</h2>
+        <p class="subtitle">这是样稿目录选择器，不会读取本机文件。</p>
+        <label for="sample-path">安装路径</label>
+        <input type="text" id="sample-path" spellcheck="false" autocomplete="off" required />
+        <div class="dialog-actions">
+          <button type="submit" value="cancel" class="secondary" formnovalidate>取消</button>
+          <button type="submit" value="apply" class="primary">使用此路径</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="close-dialog" aria-labelledby="close-title">
+      <form method="dialog">
+        <h2 id="close-title">结束当前预览？</h2>
+        <p class="subtitle">样稿会返回所选流程的起点。</p>
+        <div class="dialog-actions">
+          <button type="submit" value="cancel" class="secondary">继续预览</button>
+          <button type="submit" value="reset" class="primary">结束预览</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
