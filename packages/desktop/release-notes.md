@@ -2,6 +2,10 @@
 
 ### 新增
 
+- **资源监控新增端口进程标签页**：资源占用和端口监听统一收纳在活动栏的资源监控弹窗中，可在两个标签页间切换。端口列表按工作区任务端口和电脑上的其他监听端口分组，外部端口默认折叠；长列表支持滚动。
+- **端口操作更方便**：查看监听进程、地址、端口和 PID；可打开或复制端口地址。工作区任务端口支持确认后停止对应进程，外部端口的停止操作不可用。
+- **models.dev 模型目录优先从 Gitee 获取**：面向国内网络环境优化，并在 Gitee 不可用时自动回退到 GitHub Pages 和上游源。
+
 - **运营工作台支持一站式多平台发布**：选好内容（视频 / 图文 / 文章）和素材，勾选多个平台的账号一次发布。发布过程逐个账号显示进度，单个平台失败不影响其它平台，支持中途取消；发布结果会保存下来，可在账号详情和发布弹窗里回看。
   - 目前支持：小红书、抖音、视频号（视频 + 图文）；B站、快手（视频）；公众号（文章）；闲鱼（图文）。
   - 不支持当前内容类型的平台会直接置灰并注明原因，不会再让你选完等到最后才失败。
@@ -19,6 +23,7 @@
 
 ### 改进
 
+- **资源清理结果更清楚**：显示符合条件和实际删除的文件数、释放空间及失败项，便于判断文件未删除的原因；清理仍仅作用于受管理的临时文件、缓存和日志，不会触碰应用数据或配置。
 - 平台接口请求统一改用 Chromium 网络栈（与登录窗口一致的浏览器指纹），降低被小红书、抖音等平台风控误拦的概率。
 - 发布与资料读取的隐藏窗口用完即清，登录凭据不在磁盘长期留存。
 
@@ -28,6 +33,9 @@
 
 ### New
 
+- **Resource and port monitoring now share one tabbed popover** in the activity rail. Ports are grouped into workspace task listeners and other computer listeners; external ports start collapsed, and long lists can scroll.
+- **Port actions** show the process, address, port, and PID, with shortcuts to open or copy an address. Workspace processes can be stopped after confirmation; stopping external processes is disabled.
+- **Models.dev catalog now prefers the Gitee mirror** for better reachability in mainland China, with automatic fallback to GitHub Pages and the upstream catalog.
 - **One-stop multi-platform publishing** in the workspace: pick a content type (video / image-text / article), attach files, select accounts across platforms and publish once. Progress is shown per account, a failure on one platform doesn't stop the rest, and results are kept for review.
   - Supported today: Xiaohongshu, Douyin, WeChat Channels (video + image-text); Bilibili, Kuaishou (video); WeChat Official Account (article); Xianyu (image-text).
   - Platforms that don't support the chosen type are greyed out with a reason, up front.
@@ -45,5 +53,6 @@
 
 ### Improved
 
+- **Resource cleanup now reports its outcome**: see eligible and removed file counts, freed space, and failed items. Cleanup stays limited to managed temporary files, caches, and logs; application data and configuration are not touched.
 - Platform API requests now go through the Chromium network stack (same browser fingerprint as the login window), reducing false positives from Xiaohongshu/Douyin risk control.
 - Hidden windows used for publishing and profile capture are wiped after use; credentials don't linger on disk.
