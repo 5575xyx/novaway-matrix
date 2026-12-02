@@ -16,6 +16,7 @@ export const ResourceMonitorButton: Component = () => {
     report: undefined as Report | undefined,
     cleanup: { olderThanDays: 3, lastRunAt: null } as Cleanup,
     cleaning: false,
+    message: "",
   })
   const available = () => window.api?.getResourceReport !== undefined
   const locationLabel = (id: string) => language.t(`settings.data.location.${id}` as never)
@@ -27,11 +28,25 @@ export const ResourceMonitorButton: Component = () => {
     if (cleanup) setState("cleanup", cleanup as Cleanup)
   }
   const clean = async () => {
-    if (!window.api?.cleanResources) return
-    setState("cleaning", true)
-    await window.api.cleanResources(state.cleanup.olderThanDays)
-    await refresh()
-    setState("cleaning", false)
+    if (!window.api?.cleanResources || state.cleaning) return
+    setState({ cleaning: true, message: "" })
+    try {
+      const result = await window.api.cleanResources(state.cleanup.olderThanDays)
+      setState(
+        "message",
+        language.t("settings.data.cleanResult" as never, {
+          files: String(result.deletedFiles),
+          eligible: String(result.eligibleFiles),
+          failed: String(result.failedFiles + result.failedDirectories),
+          size: formatResourceSize(result.deletedBytes),
+        }),
+      )
+      await refresh()
+    } catch (error) {
+      setState("message", error instanceof Error ? error.message : String(error))
+    } finally {
+      setState("cleaning", false)
+    }
   }
   onMount(() => void refresh())
 
@@ -109,8 +124,7 @@ export const ResourceMonitorButton: Component = () => {
                 </div>
                 <div class="flex items-center justify-between gap-2 pt-1">
                   <span class="text-11-regular text-foreground-subtle">
-                    {language.t("settings.data.cleanupDays" as never)} {state.cleanup.olderThanDays}{" "}
-                    {language.t("settings.data.days" as never)}
+                    {language.t("settings.data.cleanupDays" as never)} {state.cleanup.olderThanDays} {language.t("settings.data.days" as never)}
                   </span>
                   <button
                     type="button"
@@ -122,6 +136,9 @@ export const ResourceMonitorButton: Component = () => {
                     {state.cleaning ? "…" : language.t("settings.data.cleanNow" as never)}
                   </button>
                 </div>
+                <Show when={state.message}>
+                  <div class="text-11-regular text-foreground-subtle" role="status">{state.message}</div>
+                </Show>
               </>
             )}
           </Show>

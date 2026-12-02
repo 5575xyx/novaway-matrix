@@ -33,7 +33,18 @@ jobs:
           git fetch upstream dev
           git config user.name "models-mirror-bot"
           git config user.email "actions@github.com"
-          git merge upstream/dev --no-edit
+          if ! git merge upstream/dev --no-edit; then
+            conflicts="$(git diff --name-only --diff-filter=U)"
+            if [ "$conflicts" = ".github/workflows/sync-models.yml" ]; then
+              echo "Keeping the fork's disabled upstream workflow selection."
+              git rm .github/workflows/sync-models.yml
+              git commit -m "Merge upstream dev and keep fork workflow selection"
+            else
+              echo "Upstream merge has unexpected conflicts:" >&2
+              printf '%s\n' "$conflicts" >&2
+              exit 1
+            fi
+          fi
           git push origin HEAD
 
       - uses: oven-sh/setup-bun@v2
@@ -48,6 +59,26 @@ jobs:
 
       - name: Generate api.json and logos
         run: bun script/generate-api.ts
+
+      - name: Publish catalog to Gitee raw branch
+        env:
+          GITEE_USERNAME: ${{ secrets.GITEE_USERNAME }}
+          GITEE_MODELS_TOKEN: ${{ secrets.GITEE_MODELS_TOKEN }}
+        run: |
+          if [ -z "$GITEE_USERNAME" ] || [ -z "$GITEE_MODELS_TOKEN" ]; then
+            echo "Gitee mirror skipped: configure GITEE_USERNAME and GITEE_MODELS_TOKEN secrets to enable it."
+            exit 0
+          fi
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          git -C "$tmp" init -b main
+          git -C "$tmp" config user.name "models-mirror-bot"
+          git -C "$tmp" config user.email "actions@github.com"
+          cp -R dist/. "$tmp/"
+          git -C "$tmp" add api.json logos
+          git -C "$tmp" commit -m "Sync models.dev catalog"
+          git -C "$tmp" remote add origin "https://${GITEE_USERNAME}:${GITEE_MODELS_TOKEN}@gitee.com/NovaWay-AI/models-dev.git"
+          git -C "$tmp" push --force origin HEAD:refs/heads/main
 
       - uses: actions/configure-pages@v5
 

@@ -87,18 +87,25 @@ export const SettingsData: Component = () => {
   }
 
   const clean = async () => {
-    if (!window.api?.cleanResources) return
+    if (!window.api?.cleanResources || state.cleaning) return
     setState({ cleaning: true, message: "" })
-    const result = await window.api.cleanResources(state.cleanup.olderThanDays)
-    setState(
-      "message",
-      language.t("settings.data.cleanResult" as never, {
-        files: String(result.deletedFiles),
-        size: formatResourceSize(result.deletedBytes),
-      }),
-    )
-    await refresh()
-    setState("cleaning", false)
+    try {
+      const result = await window.api.cleanResources(state.cleanup.olderThanDays)
+      setState(
+        "message",
+        language.t("settings.data.cleanResult" as never, {
+          files: String(result.deletedFiles),
+          eligible: String(result.eligibleFiles),
+          failed: String(result.failedFiles + result.failedDirectories),
+          size: formatResourceSize(result.deletedBytes),
+        }),
+      )
+      await refresh()
+    } catch (error) {
+      setState("message", error instanceof Error ? error.message : String(error))
+    } finally {
+      setState("cleaning", false)
+    }
   }
 
   return (

@@ -79,6 +79,8 @@ import {
   setAppIcon,
   setAppName,
 } from "./appearance"
+import { cleanupOldFiles } from "./cleanup-old-files"
+import { listListeningPorts } from "./listening-ports"
 import { getLogger } from "./logging"
 import { androidEmulatorCancelSdkInstall, androidEmulatorCommand, androidEmulatorCreateAvd, androidEmulatorInstallSdkPackages, androidEmulatorSdkPackageStatus, androidEmulatorSetEnabled, androidEmulatorSetLastUsedDevice, androidEmulatorSetOpeningPreferences, androidEmulatorSetSdkPath, androidEmulatorStart, androidEmulatorStatus, startAndroidEmulatorStream, stopAndroidEmulatorStream } from "./android-emulator"
 
@@ -639,41 +641,13 @@ export function registerIpcHandlers(deps: Deps) {
     }
   }
 
-  const cleanupResourceDirectory = async (
+  const cleanupResourceDirectory = (
     root: string,
     cutoff: number,
     novaWayOnly = false,
-  ): Promise<ResourceCleanupResult> => {
-    let deletedFiles = 0
-    let deletedBytes = 0
-    const visit = async (directory: string): Promise<void> => {
-      const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
-      for (const entry of entries) {
-        if (novaWayOnly && directory === root && !entry.name.toLowerCase().includes("novaway")) continue
-        if (entry.isSymbolicLink()) continue
-        const entryPath = path.join(directory, entry.name)
-        if (entry.isDirectory()) {
-          await visit(entryPath)
-          const info = await stat(entryPath).catch(() => undefined)
-          if (info?.isDirectory() && info.mtimeMs < cutoff) {
-            const children = await readdir(entryPath).catch(() => [])
-            if (children.length === 0) await rm(entryPath, { recursive: true, force: true })
-          }
-          continue
-        }
-        const info = await stat(entryPath).catch(() => undefined)
-        if (!info?.isFile() || info.mtimeMs >= cutoff) continue
-        await rm(entryPath, { force: true })
-          .then(() => {
-            deletedFiles += 1
-            deletedBytes += info.size
-          })
-          .catch(() => {})
-      }
-    }
-    await visit(root)
-    return { deletedFiles, deletedBytes }
-  }
+  ): Promise<ResourceCleanupResult> => cleanupOldFiles(root, cutoff, {
+    ...(novaWayOnly ? { rootEntryIncludes: "novaway" } : {}),
+  })
 
   const defaultCleanupConfig = (): ResourceCleanupConfig => ({
     enabled: false,
@@ -722,6 +696,16 @@ export function registerIpcHandlers(deps: Deps) {
   }
   armScheduledCleanup()
 
+  ipcMain.handle("ports:listening", async () => listListeningPorts())
+  ipcMain.handle("ports:stop-workspace", async (_event, port: number, pid: number) => {
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) {
+      throw new Error("Invalid workspace process")
+    }
+    const listener = (await listListeningPorts()).find((item) => item.port === port && item.pid === pid)
+    if (!listener) throw new Error("The selected workspace port is no longer listening")
+    process.kill(pid, "SIGTERM")
+    return { ok: true }
+  })
   ipcMain.handle("resource:get-report", () => resourceReport())
   ipcMain.handle(
     "resource:set-location",
@@ -765,10 +749,14 @@ export function registerIpcHandlers(deps: Deps) {
     )
     const total = result.reduce(
       (summary, item) => ({
+        scannedFiles: summary.scannedFiles + item.scannedFiles,
+        eligibleFiles: summary.eligibleFiles + item.eligibleFiles,
         deletedFiles: summary.deletedFiles + item.deletedFiles,
         deletedBytes: summary.deletedBytes + item.deletedBytes,
+        failedFiles: summary.failedFiles + item.failedFiles,
+        failedDirectories: summary.failedDirectories + item.failedDirectories,
       }),
-      { deletedFiles: 0, deletedBytes: 0 },
+      { scannedFiles: 0, eligibleFiles: 0, deletedFiles: 0, deletedBytes: 0, failedFiles: 0, failedDirectories: 0 },
     )
     resourceStore().set(resourceStoreKey("cleanup"), JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }))
     return total

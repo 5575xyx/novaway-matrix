@@ -72,9 +72,15 @@ export type ResourceCleanupConfig = {
   lastRunAt: number | null
 }
 export type ResourceCleanupResult = {
+  scannedFiles: number
+  eligibleFiles: number
   deletedFiles: number
   deletedBytes: number
+  failedFiles: number
+  failedDirectories: number
 }
+
+export type ListeningPort = { address: string; port: number; pid: number | null; processName: string }
 
 /** 一个可选的应用图标（内置默认 + 用户导入/生成的资源）。 */
 export type AppAppearanceIcon = {
@@ -389,6 +395,8 @@ export type ElectronAPI = {
   getResourceCleanupConfig: () => Promise<ResourceCleanupConfig>
   setResourceCleanupConfig: (config: Omit<ResourceCleanupConfig, "lastRunAt">) => Promise<ResourceCleanupConfig>
   cleanResources: (olderThanDays: number) => Promise<ResourceCleanupResult>
+  getListeningPorts: () => Promise<ListeningPort[]>
+  stopWorkspacePort: (port: number, pid: number) => Promise<{ ok: boolean }>
   openFilePicker: (opts?: {
     multiple?: boolean
     title?: string

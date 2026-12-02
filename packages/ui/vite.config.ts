@@ -46,15 +46,33 @@ function providerIconsPlugin() {
 }
 
 async function fetchProviderIcons() {
-  const url = process.env.NOVAWAY_MODELS_URL || "https://5575xyx.github.io/models.dev"
-  const providers = await fetch(`${url}/api.json`)
-    .then((res) => res.json())
-    .then((json) => Object.keys(json))
-  await Promise.all(
-    providers.map((provider) =>
-      fetch(`${url}/logos/${provider}.svg`)
-        .then((res) => res.text())
-        .then((svg) => fs.writeFileSync(`./src/assets/icons/provider/${provider}.svg`, themeProviderSvg(svg))),
-    ),
+  const sources = process.env.NOVAWAY_MODELS_URL
+    ? [process.env.NOVAWAY_MODELS_URL]
+    : ["https://gitee.com/NovaWay-AI/models-dev/raw/main", "https://5575xyx.github.io/models.dev"]
+  let providers: string[] = []
+  let source = sources[0]
+  for (const candidate of sources) {
+    try {
+      providers = await fetch(`${candidate}/api.json`, { signal: AbortSignal.timeout(15000) })
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          return res.json()
+        })
+        .then((json) => Object.keys(json))
+      source = candidate
+      break
+    } catch (error) {
+      console.warn(`Failed to load provider icons from ${candidate}: ${error}`)
+    }
+  }
+  if (!providers.length) return
+  await Promise.allSettled(
+    providers.map(async (provider) => {
+      const svg = await fetch(`${source}/logos/${provider}.svg`, { signal: AbortSignal.timeout(15000) }).then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.text()
+      })
+      fs.writeFileSync(`./src/assets/icons/provider/${provider}.svg`, themeProviderSvg(svg))
+    }),
   )
 }

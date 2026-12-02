@@ -1,10 +1,17 @@
 # models.dev 自建镜像
 
-本目录是 fork `sst/models.dev`（已转移至 `anomalyco/models.dev`，旧地址自动重定向）后要加进去的文件模板。镜像只发布 `api.json` 和供应商 logos（GitHub Pages），不部署网站。
+本目录是 fork `sst/models.dev`（已转移至 `anomalyco/models.dev`，旧地址自动重定向）后要加进去的文件模板。镜像发布 `api.json` 和供应商 logos 到 GitHub Pages，并可选同步至 Gitee raw 分支，不部署网站。
 
 注意：上游 Bedrock 模型文件名含冒号（`...-v1:0.toml`），Windows 无法完整检出该仓库。本地克隆只能做只读参考，workflow 构建在 Linux CI 上跑，不受影响。
 
-本项目运行时默认源已指向 `https://5575xyx.github.io/models.dev`（见 `packages/core/src/models-dev.ts` 的 `DEFAULT_MODELS_URL`），仍可用 `NOVAWAY_MODELS_URL` 覆盖。
+本项目运行时优先从独立的 Gitee 仓库读取模型目录（`https://gitee.com/NovaWay-AI/models-dev/raw/main`），失败时再尝试 GitHub Pages 和上游 `models.dev`；仍可用 `NOVAWAY_MODELS_URL` 覆盖。
+
+要启用 Gitee 自动发布，先在 Gitee 的 `NovaWay-AI` 组织下创建一个名为 `models-dev` 的**公开、空仓库**，再在这个 models.dev GitHub fork 的 Actions secrets 中配置：
+
+- `GITEE_USERNAME`：对 `NovaWay-AI/models-dev` 有推送权限的 Gitee 用户名。
+- `GITEE_MODELS_TOKEN`：该用户的 Gitee Personal Access Token，需有仓库写入权限。
+
+每日同步会将生成的 `api.json` 与 `logos/` 推送至 `NovaWay-AI/models-dev` 仓库的 `main` 分支。这个仓库只存模型镜像，与应用代码完全分开；Gitee 未配置 token 时 GitHub Pages 发布仍会照常进行。
 
 ## 搭建步骤
 
@@ -17,10 +24,12 @@
 5. Actions 页手动触发一次 `sync-upstream`，成功后验证：
    - `https://<账号>.github.io/models.dev/api.json`
    - `https://<账号>.github.io/models.dev/logos/openai.svg`
+   - 若已配置 Gitee secrets，再验证 `https://gitee.com/NovaWay-AI/models-dev/raw/main/api.json`。
 
 ## 日常运行
 
 - 每天 02:00 UTC（北京 10:00）自动合并上游 `dev` → `bun validate` 校验 → 生成并发布。
+- 由于 fork 会删除上游的 `.github/workflows/sync-models.yml`，每日同步脚本会在 upstream 只修改这个被删除 workflow 时保留删除状态并完成 merge；如果出现其他冲突，workflow 会停止并显示冲突文件，需手动处理后再运行。
 - 合并冲突时 CI 会失败（自定义供应商是新增文件，正常不会冲突）：本地 `git fetch upstream && git merge upstream/dev` 解决后推送，再手动触发 workflow。
 - 上游数据结构要求见 fork 里的 `AGENTS.md`（TOML schema = 2、logo 规范、价格 USD 等）。
 

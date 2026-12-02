@@ -12,10 +12,11 @@ export const CatalogModelStatus = Schema.Literals(["alpha", "beta", "deprecated"
 export type CatalogModelStatus = typeof CatalogModelStatus.Type
 
 const USER_AGENT = `novaway/${InstallationChannel}/${InstallationVersion}/${Flag.NOVAWAY_CLIENT}`
-const FETCH_TIMEOUT = "2 seconds"
-// 模型目录取自自建镜像（fork sst/models.dev，每日同步上游，见 script/models-mirror/）。
-// 可用 NOVAWAY_MODELS_URL 覆盖回 https://models.dev 或其他源。
-const DEFAULT_MODELS_URL = "https://5575xyx.github.io/models.dev"
+const FETCH_TIMEOUT = "15 seconds"
+// The Gitee raw mirror is reachable from mainland China; GitHub Pages and the
+// upstream catalog remain fallbacks. NOVAWAY_MODELS_URL can override all sources.
+const DEFAULT_MODELS_URL = "https://gitee.com/NovaWay-AI/models-dev/raw/main"
+const FALLBACK_MODELS_URLS = ["https://5575xyx.github.io/models.dev", "https://models.dev"]
 
 const CostTier = Schema.Struct({
   input: Schema.Finite,
@@ -132,6 +133,28 @@ export const layer = Layer.effect(
       ),
     )
 
+    const sources = Flag.NOVAWAY_MODELS_URL ? [Flag.NOVAWAY_MODELS_URL] : [DEFAULT_MODELS_URL, ...FALLBACK_MODELS_URLS]
+    const fetchFrom = (urls: string[]): Effect.Effect<string, unknown> => {
+      const [url, ...fallbacks] = urls
+      if (!url) return Effect.fail(new Error("No models.dev sources configured"))
+      const request = HttpClientRequest.get(`${url}/api.json`).pipe(
+        HttpClientRequest.setHeader("User-Agent", USER_AGENT),
+        http.execute,
+        Effect.flatMap((res) => res.text),
+        Effect.timeout(FETCH_TIMEOUT),
+      )
+      return request.pipe(
+        Effect.catchCause((cause) => {
+          if (!fallbacks.length) return Effect.failCause(cause)
+          return Effect.logWarning(`Failed to fetch model catalog from ${url}; trying fallback`).pipe(
+            Effect.andThen(fetchFrom(fallbacks)),
+          )
+        }),
+      )
+    }
+    const fetchApi = Effect.fn("ModelsDev.fetchApi")(function* () {
+      return yield* fetchFrom(sources)
+    })
     const source = Flag.NOVAWAY_MODELS_URL || DEFAULT_MODELS_URL
     const filepath = path.join(
       Global.Path.cache,
@@ -145,15 +168,6 @@ export const layer = Layer.effect(
       if (!stat) return false
       const mtime = Option.getOrElse(stat.mtime, () => new Date(0)).getTime()
       return Date.now() - mtime < Duration.toMillis(ttl)
-    })
-
-    const fetchApi = Effect.fn("ModelsDev.fetchApi")(function* () {
-      return yield* HttpClientRequest.get(`${source}/api.json`).pipe(
-        HttpClientRequest.setHeader("User-Agent", USER_AGENT),
-        http.execute,
-        Effect.flatMap((res) => res.text),
-        Effect.timeout(FETCH_TIMEOUT),
-      )
     })
 
     const loadFromDisk = fs.readJson(Flag.NOVAWAY_MODELS_PATH ?? filepath).pipe(

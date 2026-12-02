@@ -128,6 +128,8 @@ const api: ElectronAPI = {
   getResourceCleanupConfig: () => ipcRenderer.invoke("resource:get-cleanup-config"),
   setResourceCleanupConfig: (config) => ipcRenderer.invoke("resource:set-cleanup-config", config),
   cleanResources: (olderThanDays) => ipcRenderer.invoke("resource:clean", olderThanDays),
+  getListeningPorts: () => ipcRenderer.invoke("ports:listening"),
+  stopWorkspacePort: (port, pid) => ipcRenderer.invoke("ports:stop-workspace", port, pid),
   openFilePicker: (opts) => ipcRenderer.invoke("open-file-picker", opts),
   // 文件阅读器:读写项目目录外的本地文本文件(主进程直读,绕开服务端工作区边界)。
   readLocalFileText: (path) => ipcRenderer.invoke("read-local-file-text", path),

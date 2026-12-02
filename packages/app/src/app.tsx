@@ -372,7 +372,16 @@ declare global {
         olderThanDays: number
         lastRunAt: number | null
       }>
-      cleanResources?: (olderThanDays: number) => Promise<{ deletedFiles: number; deletedBytes: number }>
+      getListeningPorts?: () => Promise<Array<{ address: string; port: number; pid: number | null; processName: string }>>
+      stopWorkspacePort?: (port: number, pid: number) => Promise<{ ok: boolean }>
+      cleanResources?: (olderThanDays: number) => Promise<{
+        scannedFiles: number
+        eligibleFiles: number
+        deletedFiles: number
+        deletedBytes: number
+        failedFiles: number
+        failedDirectories: number
+      }>
       openDirectoryPicker?: (opts?: { title?: string; defaultPath?: string }) => Promise<string | string[] | null>
       openLink?: (url: string) => void
     }

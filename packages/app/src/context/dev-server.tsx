@@ -9,6 +9,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { browserEmbeddedEnabled } from "@/utils/browser-preferences"
 import { createDevServerDetector } from "@/utils/dev-server-detect"
 import { isLocalPreviewUrl, normalizePreviewUrl } from "@/utils/preview-url"
+import { rememberWorkspacePort } from "@/utils/workspace-port-hints"
 import { usePreview } from "./preview"
 import { useSDK } from "./sdk"
 
@@ -75,7 +76,10 @@ export const { use: useDevServers, provider: DevServerProvider } = createSimpleC
     }
 
     const report = (chunk: string): void => {
-      for (const url of detector.report(chunk)) open(url, true)
+      for (const url of detector.report(chunk)) {
+        rememberWorkspacePort(sdk.directory, sessionKey(), url)
+        open(url, true)
+      }
     }
 
     onCleanup(() => {

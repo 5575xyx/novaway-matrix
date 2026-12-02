@@ -10,22 +10,31 @@ const dir = path.resolve(__dirname, "..")
 
 process.chdir(dir)
 
-// 模型目录取自自建镜像（与 packages/core/src/models-dev.ts 保持一致）。
-const modelsUrl = process.env.NOVAWAY_MODELS_URL || "https://5575xyx.github.io/models.dev"
+// Catalog fetch prefers the Gitee mirror for mainland China, then falls back to GitHub Pages.
+const modelsUrls = process.env.NOVAWAY_MODELS_URL
+  ? [process.env.NOVAWAY_MODELS_URL]
+  : ["https://gitee.com/NovaWay-AI/models-dev/raw/main", "https://5575xyx.github.io/models.dev", "https://models.dev"]
 const cacheDir = path.join(xdgCache ?? path.join(os.homedir(), ".cache"), "novaway")
 const cachePath = path.join(cacheDir, "models.json")
 
-// 和 packages/core/src/models-dev.ts 一样给请求设上限：拿不到就走本地缓存。
-// 不设超时时无奈网/被墙的环境会一直卡在 fetch 上，症状是 bun dev:desktop 启动毫无输出。
-const FETCH_TIMEOUT = 8_000
+const FETCH_TIMEOUT = 15_000
 
 async function fetchModels(): Promise<string> {
-  const text = await fetch(`${modelsUrl}/api.json`, { signal: AbortSignal.timeout(FETCH_TIMEOUT) }).then((x) =>
-    x.text(),
-  )
-  fs.mkdirSync(cacheDir, { recursive: true })
-  fs.writeFileSync(cachePath, text)
-  return text
+  let lastError: unknown
+  for (const url of modelsUrls) {
+    try {
+      const response = await fetch(`${url}/api.json`, { signal: AbortSignal.timeout(FETCH_TIMEOUT) })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const text = await response.text()
+      fs.mkdirSync(cacheDir, { recursive: true })
+      fs.writeFileSync(cachePath, text)
+      return text
+    } catch (error) {
+      lastError = error
+      console.warn(`Failed to fetch models from ${url}: ${error}`)
+    }
+  }
+  throw lastError ?? new Error("No models.dev source available")
 }
 
 async function loadModelsData(): Promise<string> {
@@ -36,7 +45,7 @@ async function loadModelsData(): Promise<string> {
   try {
     return await fetchModels()
   } catch (error) {
-    console.warn(`Failed to fetch models from ${modelsUrl}: ${error}`)
+    console.warn(`Failed to fetch models from all configured sources (${modelsUrls.join(", ")}): ${error}`)
     console.warn("If you are behind a proxy, set HTTPS_PROXY (e.g. HTTPS_PROXY=http://127.0.0.1:7897)")
 
     try {
