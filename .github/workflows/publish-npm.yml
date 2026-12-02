@@ -52,18 +52,13 @@ jobs:
           NOVAWAY_GATEWAY_EMBED_KEY: ${{ secrets.NOVAWAY_GATEWAY_API_KEY }}
           NOVAWAY_GATEWAY_EMBED_URL: ${{ secrets.NOVAWAY_GATEWAY_URL }}
 
-      # 创建 GitHub Release 并上传二进制文件
-      # 幂等：Release 已存在就跳过创建（否则同版本「补发」重跑会在这一步 422 already_exists 直接中断，
-      # 后面的 npm 发布根本执行不到）。publish.ts 本身对已发布的包也是跳过，所以整条流程可安全重跑。
-      - name: Create GitHub Release
+      # Release 可能已被桌面端发布流程创建;无论是否已存在,都同步完整更新说明。
+      - name: Create or update GitHub Release
         run: |
           if gh release view "v${{ inputs.version }}" >/dev/null 2>&1; then
-            echo "release v${{ inputs.version }} already exists, skip create"
+            gh release edit "v${{ inputs.version }}" --notes-file packages/desktop/release-notes.md
           else
-            gh release create "v${{ inputs.version }}" \
-              --title "v${{ inputs.version }}" \
-              --notes "v${{ inputs.version }}" \
-              ${{ inputs.channel != 'latest' && '--prerelease' || '' }}
+            gh release create "v${{ inputs.version }}" --title "v${{ inputs.version }}" --notes-file packages/desktop/release-notes.md ${{ inputs.channel != 'latest' && '--prerelease' || '' }}
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

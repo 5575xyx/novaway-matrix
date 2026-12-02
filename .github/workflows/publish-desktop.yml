@@ -261,16 +261,13 @@ jobs:
           }
           Write-Host "Windows installer verification passed"
 
-      # 幂等:Release 可能已被 publish-npm(或上次重跑)创建,存在就复用
-      - name: Create GitHub Release (if missing)
+      # 幂等:Release 可能已被 publish-npm(或上次重跑)创建,已有时也同步更新说明。
+      - name: Create or update GitHub Release notes
         run: |
           if gh release view "v${{ inputs.version }}" >/dev/null 2>&1; then
-            echo "release v${{ inputs.version }} already exists, skip create"
+            gh release edit "v${{ inputs.version }}" --notes-file packages/desktop/release-notes.md
           else
-            gh release create "v${{ inputs.version }}" \
-              --title "v${{ inputs.version }}" \
-              --notes "v${{ inputs.version }}" \
-              ${{ inputs.channel != 'prod' && '--prerelease' || '' }}
+            gh release create "v${{ inputs.version }}" --title "v${{ inputs.version }}" --notes-file packages/desktop/release-notes.md ${{ inputs.channel != 'prod' && '--prerelease' || '' }}
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
