@@ -5407,6 +5407,7 @@ ${text}
         const readSessionTokens = () =>
           SessionUsage.tree(input.sessionID).pipe(Effect.map((usage) => usage.total.tokens.total))
         let iterations = 0
+        let compactionRecoveries = 0
         let lastGoalId: string | undefined
         const runGuard = () => ({ owner: claimedGoalId ? goalLeaseOwner : undefined })
         const pauseGoals = (goals: readonly any[], message: string) =>

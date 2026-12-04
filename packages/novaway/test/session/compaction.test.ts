@@ -1219,7 +1219,7 @@ describe("session.compaction.process", () => {
         metadata: { compaction_continue: true },
       })
       if (last?.parts[0]?.type === "text") {
-        expect(last.parts[0].text).toContain("Continue if you have next steps")
+        expect(last.parts[0].text).toContain("resume unfinished work")
       }
     }),
   )
@@ -1448,7 +1448,7 @@ describe("session.compaction.process", () => {
   )
 
   itCompaction.instance(
-    "allows plugins to disable synthetic continue prompt",
+    "always persists a synthetic continuation after automatic compaction",
     Effect.gen(function* () {
       const ssn = yield* SessionNs.Service
       const session = yield* ssn.create({})
@@ -1466,16 +1466,16 @@ describe("session.compaction.process", () => {
       const last = all.at(-1)
 
       expect(result).toBe("continue")
-      expect(last?.info.role).toBe("assistant")
+      expect(last?.info.role).toBe("user")
       expect(
         all.some(
           (msg) =>
             msg.info.role === "user" &&
             msg.parts.some(
-              (part) => part.type === "text" && part.synthetic && part.text.includes("Continue if you have next steps"),
+              (part) => part.type === "text" && part.synthetic && part.text.includes("resume unfinished work"),
             ),
         ),
-      ).toBe(false)
+      ).toBe(true)
     }).pipe(withCompaction({ plugin: autocontinue(false) })),
   )
 

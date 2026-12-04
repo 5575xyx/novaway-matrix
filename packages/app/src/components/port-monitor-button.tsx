@@ -4,6 +4,7 @@ import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { getWorkspacePortHints } from "@/utils/workspace-port-hints"
+import { ConfirmDialog } from "./dialog-confirm"
 
 type Port = { address: string; port: number; pid: number | null; processName: string }
 
@@ -16,6 +17,7 @@ export const PortMonitorPanel: Component = () => {
     error: "",
     message: "",
     externalExpanded: false,
+    pendingStop: undefined as Port | undefined,
   })
   const refresh = async () => {
     if (!window.api?.getListeningPorts) {
@@ -60,10 +62,6 @@ export const PortMonitorPanel: Component = () => {
   }
   const stop = async (port: Port) => {
     if (!port.pid || !workspacePorts().has(port.port) || !window.api?.stopWorkspacePort) return
-    if (
-      !window.confirm(language.t("ports.stopConfirm" as never, { process: port.processName, port: String(port.port) }))
-    )
-      return
     setState({ error: "", message: "" })
     try {
       await window.api.stopWorkspacePort(port.port, port.pid)
@@ -117,7 +115,7 @@ export const PortMonitorPanel: Component = () => {
                 aria-label={stoppable ? language.t("ports.stop" as never) : language.t("ports.stopExternal" as never)}
                 title={stoppable ? language.t("ports.stop" as never) : language.t("ports.stopExternal" as never)}
                 disabled={!stoppable || !item.pid}
-                onClick={() => void stop(item)}
+                 onClick={() => setState("pendingStop", item)}
               >
                 <Icon name="stop" size="small" />
               </button>
@@ -130,6 +128,19 @@ export const PortMonitorPanel: Component = () => {
 
   return (
     <div class="flex flex-col gap-2">
+      <Show when={state.pendingStop} keyed>
+        {(port) => (
+          <ConfirmDialog
+            open
+            variant="danger"
+            title={language.t("ports.stop" as never)}
+            confirmText={language.t("ports.stop" as never)}
+            description={language.t("ports.stopConfirm" as never, { process: port.processName, port: String(port.port) })}
+            onConfirm={() => void stop(port)}
+            onClose={() => setState("pendingStop", undefined)}
+          />
+        )}
+      </Show>
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2 text-13-medium text-foreground">
           <Icon name="lu-activity" size="small" />

@@ -483,7 +483,7 @@ export function OrganizationManagement(props: {
           if (state.busy) event.preventDefault()
           else queueMicrotask(() => departmentDialogTrigger?.focus())
         }}
-        class="fixed inset-0 m-auto max-h-[90vh] w-full max-w-[min(26rem,calc(100%-2rem))] overflow-auto rounded-xl border border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/30"
+        class="fixed inset-0 m-auto max-h-[90dvh] w-full max-w-[min(26rem,calc(100%-2rem))] overflow-auto p-0 text-foreground"
       >
         <form
           class="grid gap-4 p-5"
@@ -578,7 +578,7 @@ export function OrganizationManagement(props: {
         ref={employeeDialog}
         data-nested-dialog
         aria-labelledby="organization-employee-editor-title"
-        class="fixed inset-0 m-auto max-h-[90vh] w-full max-w-[min(29rem,calc(100%-2rem))] overflow-auto rounded-xl border border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/30"
+        class="fixed inset-0 m-auto max-h-[90dvh] w-full max-w-[min(29rem,calc(100%-2rem))] overflow-auto p-0 text-foreground"
       >
         <Show when={state.editing}>
           {(row) => (
@@ -645,7 +645,7 @@ export function OrganizationManagement(props: {
         onCancel={(event) => {
           if (state.busy) event.preventDefault()
         }}
-        class="fixed inset-0 m-auto max-h-[90vh] w-full max-w-[min(26rem,calc(100%-2rem))] overflow-auto rounded-xl border border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/30"
+        class="fixed inset-0 m-auto max-h-[90dvh] w-full max-w-[min(26rem,calc(100%-2rem))] overflow-auto p-0 text-foreground"
       >
         <form
           class="grid gap-4 p-5"

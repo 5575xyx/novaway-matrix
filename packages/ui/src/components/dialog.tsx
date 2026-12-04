@@ -74,12 +74,12 @@ export function Dialog(props: DialogProps) {
               </Switch>
             </div>
           </Show>
-          <Show when={props.description}>
-            <Kobalte.Description data-slot="dialog-description" style={{ "margin-left": "-4px" }}>
-              {props.description}
-            </Kobalte.Description>
-          </Show>
-          <div data-slot="dialog-body">{props.children}</div>
+          <div data-slot="dialog-body">
+            <Show when={props.description}>
+              <Kobalte.Description data-slot="dialog-description">{props.description}</Kobalte.Description>
+            </Show>
+            {props.children}
+          </div>
           <Show when={props.footer}>
             <div data-slot="dialog-footer">{props.footer}</div>
           </Show>
