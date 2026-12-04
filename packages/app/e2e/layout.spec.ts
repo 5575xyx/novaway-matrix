@@ -372,6 +372,7 @@ test("WorkspaceHeader 单行且不溢出", async ({ page }) => {
   // Current clean fixture has no model provider: the composer remains visible but exposes no picker.
   await expect(header.locator('[data-component="workspace-model"]')).toHaveCount(0)
   await expect(page.locator('[data-component="prompt-input"]').first()).toBeVisible()
+  await expect(page.locator('[data-component="prompt-agent-control"]')).toHaveCount(0)
   await expect(page.locator('[data-component="prompt-model-control"]')).toHaveCount(0)
   const overflow = await header.evaluate((el) => el.scrollWidth - el.clientWidth)
   expect(overflow, `header overflows by ${overflow}px`).toBeLessThanOrEqual(1)

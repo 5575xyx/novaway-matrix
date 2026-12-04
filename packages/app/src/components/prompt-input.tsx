@@ -52,7 +52,6 @@ import { Tooltip, TooltipKeybind } from "@novaway/ui/tooltip"
 import { Popover } from "@novaway/ui/popover"
 import { HoverCard } from "@novaway/ui/hover-card"
 import { IconButton } from "@novaway/ui/icon-button"
-import { Select } from "@novaway/ui/select"
 import { Switch } from "@novaway/ui/switch"
 import { PermissionModeSelect } from "@/components/permission-mode-select"
 import { TeamModeHoverSelect } from "@/components/team-mode-select"
@@ -261,7 +260,6 @@ function AddMenuGroup(props: { label: string; children?: JSX.Element }) {
 }
 
 const hiddenSlashCommandIDs = new Set([
-  "agent.cycle",
   "file.open",
   "mcp.toggle",
   "model.choose",
@@ -864,10 +862,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const refresh = async () => {
       const requestSequence = ++refreshSequence
       const response = await client.goal
-        .getGoal(
-          { sessionId: execution.sessionID, goalId: execution.goalId },
-          { signal: AbortSignal.timeout(10_000) },
-        )
+        .getGoal({ sessionId: execution.sessionID, goalId: execution.goalId }, { signal: AbortSignal.timeout(10_000) })
         .catch(() => undefined)
       if (disposed || !response || requestSequence < latestResponseSequence) return
       latestResponseSequence = requestSequence
@@ -1572,14 +1567,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         }),
       ),
   )
-  const agentNames = createMemo(() => {
-    const names = local.agent.list().map((agent) => agent.name)
-    // 固定角色的嵌入场景（运营工作台）：当前模式可能把运营主智能体过滤掉了
-    // （比如用户开着编码模式），但这里必须显示它，否则角色控件是空的。
-    if (!props.agent || names.includes(props.agent)) return names
-    return [props.agent, ...names]
-  })
-
   const insertRuleMention = (name: string) => {
     const selection = window.getSelection()
     if (!selection) return false
@@ -2479,7 +2466,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // 之前用 useQueries 订阅是为了拿 isLoading，但那份数据每次通知都会被 Solid
   // 深拷贝一遍 —— 供应商目录动辄上千个模型，切项目时会白卡几百毫秒。
   const agentsLoading = () => sync.data.agent.length === 0 && sync.data.status !== "complete"
-  const agentsShouldFadeIn = createMemo((prev) => prev ?? agentsLoading())
   const providersLoading = () => agentsLoading() || !providers.ready()
   const providersShouldFadeIn = createMemo((prev) => prev ?? providersLoading())
 
@@ -2909,7 +2895,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                   parts: [],
                                   goalExecution: {
                                     goalId: goal().goalId,
-                                    maxIterations: executionConfig?.maxIterations ?? prompt.goal.state.goalMaxIterations,
+                                    maxIterations:
+                                      executionConfig?.maxIterations ?? prompt.goal.state.goalMaxIterations,
                                     judgeModel: executionConfig?.judgeModel,
                                     maxTokens: executionConfig?.maxTokens,
                                     maxActiveMs: executionConfig?.maxActiveMs,
@@ -3094,51 +3081,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 </Button>
               </div>
             </Show>
-            <Show
-              // 固定角色的嵌入输入框（运营工作台）始终显示角色：办公/编码模式下
-              // 这里本该换成插件行或藏起来，但那个角色正是这块面板的全部意义。
-              when={!props.agent && (officeWorkbenchMode() || creovaAutoAgentMode())}
-              fallback={
-                <Show when={!agentsLoading()}>
-                  <div
-                    data-component="prompt-agent-control"
-                    style={agentsShouldFadeIn() ? { animation: "fade-in 0.3s" } : undefined}
-                  >
-                    <TooltipKeybind
-                      placement="top"
-                      gutter={4}
-                      title={language.t("command.agent.cycle")}
-                      keybind={command.keybind("agent.cycle")}
-                    >
-                      <Select
-                        size="normal"
-                        options={agentNames()}
-                        current={props.agent ?? local.agent.current()?.name ?? ""}
-                        label={(value) =>
-                          agentDisplayName(value, sync.data.agent.find((agent) => agent.name === value)?.options)
-                        }
-                        onSelect={(value) => {
-                          if (!value) return
-                          // 固定角色的嵌入输入框只显示一个角色，点到别的也不该生效。
-                          if (props.agent) {
-                            restoreFocus()
-                            return
-                          }
-                          // 选规划蓝图自动进入只读；选其它角色则解除只读。
-                          local.agent.set(value)
-                          restoreFocus()
-                        }}
-                        class="capitalize max-w-[160px] text-foreground"
-                        valueClass="truncate text-13-medium text-foreground"
-                        triggerStyle={{ ...control(), "border-radius": "8px" }}
-                        triggerProps={{ "data-action": "prompt-agent" }}
-                        variant="ghost"
-                      />
-                    </TooltipKeybind>
-                  </div>
-                </Show>
-              }
-            >
+            <Show when={!props.agent && officeWorkbenchMode()} fallback={<></>}>
               <Show when={officeWorkbenchMode()}>
                 {/* 办公模式下这里原来是「当前场景」的只读标签 —— 信息量为零：
                     场景是你在首页选的，输入框里再显示一遍，什么也点不了。
@@ -3668,7 +3611,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                 event.stopPropagation()
                                 setGoalBudgetOpen((open) => {
                                   if (!open)
-                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)))
+                                    setGoalBudgetIndex(
+                                      Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                    )
                                   return !open
                                 })
                               }}
@@ -3686,7 +3631,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                   event.stopPropagation()
                                   const direction = event.key === "ArrowDown" ? 1 : -1
                                   if (!goalBudgetOpen()) {
-                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)))
+                                    setGoalBudgetIndex(
+                                      Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                    )
                                     setGoalBudgetOpen(true)
                                     return
                                   }
@@ -3699,7 +3646,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                   event.preventDefault()
                                   event.stopPropagation()
                                   if (!goalBudgetOpen()) {
-                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)))
+                                    setGoalBudgetIndex(
+                                      Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                    )
                                     setGoalBudgetOpen(true)
                                     return
                                   }
@@ -3713,7 +3662,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                               <span class="min-w-0 truncate">
                                 {prompt.goal.state.longTaskToolBudget === 0
                                   ? language.t("prompt.goal.budgetAuto" as never)
-                                  : language.t("prompt.goal.budgetCalls" as never, { count: prompt.goal.state.longTaskToolBudget })}
+                                  : language.t("prompt.goal.budgetCalls" as never, {
+                                      count: prompt.goal.state.longTaskToolBudget,
+                                    })}
                               </span>
                               <Icon
                                 name="chevron-down"
