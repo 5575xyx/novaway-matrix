@@ -5,6 +5,7 @@ import { AssistantMessage, Part, SessionStatus, SnapshotFileDiff, UserMessage } 
 import { groupParts, PartGroup, renderable } from "@novaway/ui/message-part"
 import { Data, Equal } from "effect"
 import { uniqueSummaryDiffs } from "./message-timeline.summary-diffs"
+import { visibleAssistantMessages } from "./message-timeline.visibility"
 import { projectCitationText } from "./preview-card-extract"
 import type { EvidenceImage } from "./message-timeline.evidence"
 
@@ -315,12 +316,10 @@ export namespace Timeline {
     const error =
       latestAssistant?.error && latestAssistant.error.name !== "MessageAbortedError" ? latestAssistant.error : undefined
 
-    const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) =>
-      message.summary === true
-        ? []
-        : getMessageParts(message.id)
+    const assistantPartRefs = visibleAssistantMessages(assistantMessages).flatMap((message) =>
+      getMessageParts(message.id)
             .filter((part) => renderable(part, showReasoning))
-            .map((part) => ({ messageID: message.id, messageIndex, part })),
+            .map((part) => ({ messageID: message.id, messageIndex: assistantMessages.indexOf(message), part })),
     )
     const assistantItems =
       interrupted && !compaction
