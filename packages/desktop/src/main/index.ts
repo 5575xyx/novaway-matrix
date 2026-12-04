@@ -1,19 +1,21 @@
 import { randomUUID } from "node:crypto"
 import { EventEmitter } from "node:events"
-import { existsSync, mkdirSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import * as http from "node:http"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
-import { statSync } from "node:fs"
-import { dirname, extname, isAbsolute, join } from "node:path"
+import { realpathSync, statSync } from "node:fs"
+import { dirname, extname, isAbsolute, join, relative, sep } from "node:path"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import type { Event } from "electron"
-import { app, BrowserWindow, Menu, Tray } from "electron"
+import { app, BrowserWindow, dialog, Menu, Tray } from "electron"
 
 import contextMenu from "electron-context-menu"
 
 import type { InitStep, ServerReadyData, SqliteMigrationProgress, WslConfig } from "../preload/types"
 import { checkAppExists, resolveAppPath, wslPath } from "./apps"
+import { installStorage } from "./install-storage"
+import { hasStorageOverrides, migrationRequest, runStorageMigration, storagePointer } from "./storage-migration"
 import { APP_IDS, CHANNEL, UPDATER_ENABLED } from "./constants"
 import { applyAppearance, appDisplayName, currentAppIcon, onAppearanceChange } from "./appearance"
 import { checkQuarantine, DEFENDER_URIS, exclusionCommand } from "./defender-repair"
@@ -379,10 +381,59 @@ const main = Effect.gen(function* () {
   })()
   app.setName(appDisplayName())
   app.setAppUserModelId(appId)
-  app.setPath(
-    "userData",
-    onboardingTestRoot ? join(onboardingTestRoot, "desktop") : join(app.getPath("appData"), appId),
-  )
+  const legacyDesktop = join(app.getPath("appData"), appId)
+  const windowsInstall = process.platform === "win32" && app.isPackaged && !onboardingTestRoot
+  const storageOverrides = hasStorageOverrides(process.env)
+  if (windowsInstall) {
+    // Keep the same lock before, during, and after migration, irrespective of the active profile.
+    mkdirSync(legacyDesktop, { recursive: true })
+    app.setPath("userData", legacyDesktop)
+    if (!app.requestSingleInstanceLock()) {
+      app.quit()
+      return
+    }
+  }
+  const migrationFailed = (() => {
+    if (!windowsInstall || !existsSync(migrationRequest(legacyDesktop))) return false
+    try {
+      runStorageMigration({ home: homedir(), desktop: legacyDesktop, env: process.env })
+      return false
+    } catch (error) {
+      dialog.showErrorBox("NovaWay 数据迁移失败", `迁移未完成，原数据仍在原目录。\n${error}`)
+      return true
+    }
+  })()
+
+  const storage = (() => {
+    if (!windowsInstall || migrationFailed) return
+    try {
+      return installStorage({
+        exe: app.getPath("exe"),
+        home: homedir(),
+        appId,
+        legacyDesktop,
+        env: process.env,
+        onUnavailable: (root) => dialog.showErrorBox(
+          "NovaWay 数据存储",
+          `无法在安装盘写入数据目录：${root}。将继续使用用户目录。`,
+        ),
+      })
+    } catch (error) {
+      dialog.showErrorBox("NovaWay 数据存储", `无法打开 NovaWay 数据目录。请检查磁盘和访问权限。\n${error}`)
+      return false
+    }
+  })()
+  if (storage === false) {
+    app.quit()
+    return
+  }
+  app.setPath("userData", storage?.desktop ?? (onboardingTestRoot ? join(onboardingTestRoot, "desktop") : legacyDesktop))
+  if (storage) {
+    app.setPath("sessionData", storage.session)
+    app.setPath("temp", storage.env.TEMP)
+    app.setAppLogsPath(join(storage.env.XDG_DATA_HOME, "novaway", "log", "desktop"))
+    Object.assign(process.env, storage.env)
+  }
   if (onboardingTestRoot) app.setPath("sessionData", join(onboardingTestRoot, "session"))
   logger = initLogging()
 
@@ -415,7 +466,7 @@ const main = Effect.gen(function* () {
     if (port >= 0 && port <= 65_535) app.commandLine.appendSwitch("remote-debugging-port", remoteDebuggingPort)
   }
 
-  if (!app.requestSingleInstanceLock()) {
+  if (!windowsInstall && !app.requestSingleInstanceLock()) {
     app.quit()
     return
   }
@@ -467,7 +518,47 @@ const main = Effect.gen(function* () {
   const serverReady = Deferred.makeUnsafe<ServerReadyData>()
   const loadingComplete = Deferred.makeUnsafe<void>()
 
+  const migrationAvailable = Boolean(windowsInstall && !storage && !storageOverrides)
+  const migrateStorage = async () => {
+    if (!migrationAvailable || isQuitting || existsSync(storagePointer(legacyDesktop))) return false
+    const selection = await dialog.showOpenDialog({
+      title: "选择 NovaWay 数据目标位置，例如 D 盘上的个人文件夹",
+      defaultPath: dirname(dirname(app.getPath("exe"))),
+      properties: ["openDirectory", "createDirectory"],
+    })
+    if (selection.canceled || !selection.filePaths[0]) return false
+    const parent = realpathSync(selection.filePaths[0])
+    const install = realpathSync(dirname(app.getPath("exe")))
+    const offset = relative(install, parent)
+    if (!offset || (!isAbsolute(offset) && offset !== ".." && !offset.startsWith(`..${sep}`))) {
+      throw new Error("请选择程序安装目录之外的位置，以免升级或卸载时影响迁移后的数据。")
+    }
+    const target = join(parent, `NovaWay Data (${appId})`)
+    const confirmation = await dialog.showMessageBox({
+      type: "warning",
+      title: "迁移 NovaWay 数据",
+      message: "复制数据并重启 NovaWay？",
+      detail: `目标：${target}\n请先保存工作，并关闭正在使用相同数据的 NovaWay 命令行进程。首次启动可能需要几分钟。迁移验证通过后才切换，原文件不会被删除。`,
+      buttons: ["取消", "迁移并重启"],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    if (confirmation.response !== 1 || isQuitting) return false
+    if (existsSync(target)) throw new Error(`目标目录已存在，请选择其他位置：${target}`)
+    mkdirSync(legacyDesktop, { recursive: true })
+    writeFileSync(migrationRequest(legacyDesktop), target, { flag: "wx" })
+    isQuitting = true
+    await killSidecar()
+    app.relaunch()
+    app.quit()
+    return true
+  }
+
   registerIpcHandlers({
+    migrationAvailable,
+    migrateStorage,
+    installerThemeDir: storage ? legacyDesktop : app.getPath("userData"),
+    managedTempDir: storage?.env.TEMP,
     killSidecar: () => killSidecar(),
     awaitInitialization: Effect.fnUntraced(
       function* (sendStep) {

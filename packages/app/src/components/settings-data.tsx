@@ -41,6 +41,9 @@ export const SettingsData: Component = () => {
     loading: false,
     failed: false,
     cleaning: false,
+    migrationAvailable: false,
+    migrating: false,
+    migrationError: "",
     message: "",
   })
   const desktop = () => window.api?.getResourceReport !== undefined
@@ -57,7 +60,20 @@ export const SettingsData: Component = () => {
     setState({ loading: false, failed: !report })
   }
 
-  onMount(() => void refresh())
+  onMount(() => {
+    void refresh()
+    void window.api?.canMigrateStorage?.().then((available) => setState("migrationAvailable", available)).catch(() => {})
+  })
+
+  const migrate = async () => {
+    if (!window.api?.migrateStorage || state.migrating) return
+    setState({ migrating: true, migrationError: "" })
+    try {
+      if (!(await window.api.migrateStorage())) setState("migrating", false)
+    } catch (error) {
+      setState({ migrating: false, migrationError: error instanceof Error ? error.message : String(error) })
+    }
+  }
   createEffect(() => {
     if (!state.message) return
     const timer = window.setTimeout(() => setState("message", ""), 3500)
@@ -113,6 +129,19 @@ export const SettingsData: Component = () => {
       title={language.t("settings.data.title" as never)}
       description={language.t("settings.data.description" as never)}
     >
+      <Show when={state.migrationAvailable}>
+        <SettingsGroup>
+          <SettingsRow
+            label={language.t("settings.data.migrateTitle")}
+            description={state.migrationError || language.t("settings.data.migrateDescription")}
+            control={
+              <Button icon="folder" disabled={state.migrating || state.cleaning} onClick={() => void migrate()}>
+                {language.t(state.migrating ? "settings.data.migrating" : "settings.data.migrateAction")}
+              </Button>
+            }
+          />
+        </SettingsGroup>
+      </Show>
       <Show
         when={state.report}
         fallback={

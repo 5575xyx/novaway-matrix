@@ -390,6 +390,8 @@ export type ElectronAPI = {
     defaultPath?: string
   }) => Promise<string | string[] | null>
   /** Inspect and safely clean NovaWay-owned runtime resources. */
+  canMigrateStorage: () => Promise<boolean>
+  migrateStorage: () => Promise<boolean>
   getResourceReport: () => Promise<ResourceReport>
   setResourceLocation: (id: ResourceLocationId, path: string) => Promise<ResourceReport>
   getResourceCleanupConfig: () => Promise<ResourceCleanupConfig>

@@ -123,6 +123,10 @@ export function notifyWindowMaximized(win: BrowserWindow) {
 }
 
 type Deps = {
+  migrationAvailable: boolean
+  migrateStorage: () => Promise<boolean>
+  installerThemeDir: string
+  managedTempDir?: string
   killSidecar: () => Promise<void> | void
   awaitInitialization: (sendStep: (step: InitStep) => void) => Promise<ServerReadyData>
   getWindowConfig: () => Promise<WindowConfig> | WindowConfig
@@ -445,7 +449,7 @@ export function registerIpcHandlers(deps: Deps) {
     if (process.platform === "win32" && installerTheme !== mode) {
       try {
         // Save the renderer's effective scheme, not the Windows theme or an icon preview.
-        writeInstallerTheme(app.getPath("userData"), mode)
+        writeInstallerTheme(deps.installerThemeDir, mode)
         installerTheme = mode
       } catch (error) {
         getLogger()?.warn("Could not save theme for Windows setup", error)
@@ -576,7 +580,7 @@ export function registerIpcHandlers(deps: Deps) {
       data: dataRoot,
       config: configRoot,
       cache: path.join(xdgCache, "novaway"),
-      temp: os.tmpdir(),
+      temp: deps.managedTempDir ?? os.tmpdir(),
       logs: path.join(dataRoot, "log"),
     }
   }
@@ -632,7 +636,7 @@ export function registerIpcHandlers(deps: Deps) {
     const paths = resourcePaths()
     const locations = await Promise.all(
       resourceIds.map(async (id): Promise<ResourceLocation> => {
-        const summary = await scanResourceDirectory(paths[id], id === "temp" && paths[id] === defaults[id])
+        const summary = await scanResourceDirectory(paths[id], id === "temp" && !deps.managedTempDir && paths[id] === defaults[id])
         const exists = await stat(paths[id])
           .then((info) => info.isDirectory())
           .catch(() => false)
@@ -718,6 +722,8 @@ export function registerIpcHandlers(deps: Deps) {
     process.kill(pid, "SIGTERM")
     return { ok: true }
   })
+  ipcMain.handle("resource:can-migrate", () => deps.migrationAvailable)
+  ipcMain.handle("resource:migrate", () => deps.migrateStorage())
   ipcMain.handle("resource:get-report", () => resourceReport())
   ipcMain.handle(
     "resource:set-location",

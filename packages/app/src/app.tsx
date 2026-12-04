@@ -461,6 +461,8 @@ declare global {
       }) => Promise<string | string[] | null>
       toPreviewUrl?: (url: string) => string
       setPreviewInspectorOrigin?: (origin: string) => Promise<void>
+      canMigrateStorage?: () => Promise<boolean>
+      migrateStorage?: () => Promise<boolean>
       getResourceReport?: () => Promise<{
         generatedAt: number
         totalSize: number

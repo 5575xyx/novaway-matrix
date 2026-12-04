@@ -123,6 +123,8 @@ const api: ElectronAPI = {
 
   createDirectory: (parentPath, dirName) => ipcRenderer.invoke("create-directory", parentPath, dirName),
   openDirectoryPicker: (opts) => ipcRenderer.invoke("open-directory-picker", opts),
+  canMigrateStorage: () => ipcRenderer.invoke("resource:can-migrate"),
+  migrateStorage: () => ipcRenderer.invoke("resource:migrate"),
   getResourceReport: () => ipcRenderer.invoke("resource:get-report"),
   setResourceLocation: (id, path) => ipcRenderer.invoke("resource:set-location", id, path),
   getResourceCleanupConfig: () => ipcRenderer.invoke("resource:get-cleanup-config"),
