@@ -205,6 +205,7 @@ type CustomDep = {
   config: () => Effect.Effect<Config.Info>
   env: () => Effect.Effect<Record<string, string | undefined>>
   get: (key: string) => Effect.Effect<string | undefined>
+  modelsDev: Record<string, ModelsDev.Provider>
 }
 
 function useLanguageModel(sdk: any) {
@@ -1678,12 +1679,15 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
               const models: Record<string, Model> = {}
               for (const item of remote) {
                 if (item.id === "auto") continue
-                // 网关只回 id/name，上下文与模态在这里按模型档案补齐（见 builtin-models.ts）。
-                // 网关哪天愿意回更多字段时，仍然以它为准。
+                // 优先复用 models.dev 中的公开模型规格；网关显式返回的字段仍优先。
                 const profile = builtinModelProfile(item.id, item.name)
-                const inputs = new Set<BuiltinModality>((item.inputModalities ?? profile.input) as BuiltinModality[])
+                const directoryModel = dep.modelsDev.openai?.models[item.id]
+                const inputs = new Set<BuiltinModality>(
+                  (item.inputModalities ?? directoryModel?.modalities?.input ?? profile.input) as BuiltinModality[],
+                )
                 const outputs = new Set<BuiltinModality>(
-                  (item.outputModalities ?? (profile.kind === "text" ? ["text"] : [profile.kind])) as BuiltinModality[],
+                  (item.outputModalities ?? directoryModel?.modalities?.output ??
+                    (profile.kind === "text" ? ["text"] : [profile.kind])) as BuiltinModality[],
                 )
                 models[item.id] = {
                   id: ModelID.make(item.id),
@@ -1704,12 +1708,13 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
                     cache: { read: 0, write: 0 },
                   },
                   limit: {
-                    context: item.contextLength ?? profile.context,
-                    output: profile.output,
+                    context: item.contextLength ?? directoryModel?.limit.context ?? profile.context,
+                    input: directoryModel?.limit.input,
+                    output: directoryModel?.limit.output ?? profile.output,
                   },
                   capabilities: {
                     temperature: true,
-                    reasoning: profile.reasoning,
+                    reasoning: directoryModel?.reasoning ?? profile.reasoning,
                     attachment: inputs.has("image") || inputs.has("pdf"),
                     toolcall: true,
                     input: {
@@ -2360,6 +2365,7 @@ export const layer = Layer.effect(
           config: () => config.get(),
           env: () => env.all(),
           get: (key: string) => env.get(key),
+          modelsDev,
         }
         // 写了专门 loader 的供应商集合。白名单的第一类，见下面 "load env"。
         const loaders = custom(dep)
