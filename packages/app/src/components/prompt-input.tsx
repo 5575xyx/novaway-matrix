@@ -3061,7 +3061,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               </div>
             )}
           </Show>
-          <div class="px-2 pb-1 pt-2 flex items-center gap-2 min-w-0 overflow-hidden whitespace-nowrap border-b border-border">
+          <div class="px-2 pb-1 pt-2 flex items-center gap-2 min-w-0 overflow-hidden whitespace-nowrap">
             <Show when={!globalChat()}>
               <ProjectSwitcherChip />
             </Show>
