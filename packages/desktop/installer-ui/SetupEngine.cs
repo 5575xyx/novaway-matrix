@@ -186,11 +186,26 @@ namespace NovaWay.Setup
                 System.Threading.Thread.Sleep(750);
                 ValidateLocation(directory, machine);
             }
-            var filePresent = File.Exists(Path.Combine(directory, appExe));
-            var registered = SamePath(directory, Existing(machine));
+            var appPath = Path.Combine(directory, appExe);
+            var filePresent = File.Exists(appPath);
+            var registeredLocation = Existing(machine);
+            var registered = SamePath(directory, registeredLocation);
             var installedVersion = ReadRegistration(machine, uninstallKey, "DisplayVersion");
-            if (IsRemoval ? filePresent || registered : !filePresent || !registered || installedVersion != Version)
-                return Text("未能验证操作结果，请重试。", "The result could not be verified. Try again.");
+            if (IsRemoval)
+            {
+                if (filePresent) return Text("卸载后程序文件仍存在：", "The application file remains after uninstall: ") + appPath;
+                if (registered) return Text("卸载后安装注册信息仍存在。", "The installation registration remains after uninstall.");
+                return null;
+            }
+            if (!filePresent)
+                return Text("安装后未找到程序文件：", "The application executable was not found after setup: ") + appPath;
+            if (!registered)
+                return Text("安装目录注册不一致。选择的目录：", "The registered installation folder does not match. Selected: ") + directory
+                    + Text("；注册目录：", "; registered: ") + (registeredLocation == "" ? Text("未注册", "not registered") : registeredLocation);
+            if (installedVersion != Version)
+                return Text("程序文件已写入，但版本注册信息未更新。应为：", "The application files are present, but the registered version was not updated. Expected: ") + Version
+                    + Text("；当前：", "; current: ") + (installedVersion == "" ? Text("未注册", "not registered") : installedVersion)
+                    + Text("。请返回并关闭 NovaWay 和其他安装窗口后再重试。", ". Close NovaWay and any other setup windows before retrying.");
             return null;
         }
     }
