@@ -19,6 +19,32 @@ test("fresh installs use a sibling profile and retain it after changing install 
   })
 })
 
+test("a fresh installer choice is pinned without replacing an existing profile", () => {
+  fixture((input, root) => {
+    const data = join(root, "Custom Data")
+    mkdirSync(data)
+    mkdirSync(input.legacyDesktop, { recursive: true })
+    writeFileSync(join(input.legacyDesktop, "storage-install-location"), data)
+    const profile = installStorage(input)
+    expect(profile?.desktop).toBe(join(data, "desktop"))
+    writeFileSync(join(input.legacyDesktop, "storage-install-location"), join(root, "Other Data"))
+    expect(installStorage(input)).toEqual(profile)
+  })
+})
+
+test("an invalid installer choice does not silently use another directory", () => {
+  fixture((input, root) => {
+    const data = join(root, "Used Data")
+    mkdirSync(data)
+    writeFileSync(join(data, "keep.txt"), "user file")
+    mkdirSync(input.legacyDesktop, { recursive: true })
+    writeFileSync(join(input.legacyDesktop, "storage-install-location"), data)
+    expect(() => installStorage(input)).toThrow("no longer empty")
+    expect(readFileSync(join(data, "keep.txt"), "utf8")).toBe("user file")
+    expect(() => readFileSync(join(input.legacyDesktop, "storage-root"))).toThrow()
+  })
+})
+
 test("legacy data and explicit overrides are not redirected", () => {
   fixture((input) => {
     expect(installStorage({ ...input, env: { NOVAWAY_CONFIG_DIR: "custom" } })).toBeUndefined()
@@ -47,16 +73,19 @@ test("unavailable sibling storage is reported without pinning a new profile", ()
 function fixture(run: (input: Parameters<typeof installStorage>[0], root: string) => void) {
   const root = resolve(mkdtempSync(join(tmpdir(), "novaway-install-storage-")))
   try {
-    run({
-      exe: join(root, "Apps", "NovaWay", "NovaWay.exe"),
-      home: join(root, "home"),
-      appId: "ai.novaway.desktop",
-      legacyDesktop: join(root, "appdata", "ai.novaway.desktop"),
-      env: {},
-      onUnavailable: (_root, error) => {
-        throw error
+    run(
+      {
+        exe: join(root, "Apps", "NovaWay", "NovaWay.exe"),
+        home: join(root, "home"),
+        appId: "ai.novaway.desktop",
+        legacyDesktop: join(root, "appdata", "ai.novaway.desktop"),
+        env: {},
+        onUnavailable: (_root, error) => {
+          throw error
+        },
       },
-    }, root)
+      root,
+    )
   } finally {
     if (dirname(root) === resolve(tmpdir())) rmSync(root, { recursive: true, force: true })
   }

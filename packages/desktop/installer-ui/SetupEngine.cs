@@ -38,6 +38,82 @@ namespace NovaWay.Setup
 
         internal string Existing(bool machine) { return ReadRegistration(machine, regKey, "InstallLocation"); }
 
+        private string DataProfile()
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(appId, @"\A[a-zA-Z0-9][a-zA-Z0-9._-]*\z")) return "";
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            return profile == "" ? "" : Path.Combine(profile, appId);
+        }
+
+        internal bool CanChooseDataLocation()
+        {
+            if (IsUpdate || IsRemoval || Existing(false) != "" || Existing(true) != "") return false;
+            try
+            {
+                var profile = DataProfile();
+                if (profile == "") return false;
+                if (Directory.Exists(profile))
+                    foreach (var entry in Directory.EnumerateFileSystemEntries(profile))
+                        if (Path.GetFileName(entry) != "installer-theme" && Path.GetFileName(entry) != "lockfile") return false;
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (home == "") return false;
+                foreach (var subdirectory in new[] { @".local\share", ".config", ".cache", @".local\state" })
+                {
+                    var old = Path.Combine(home, subdirectory, "novaway");
+                    if (!Directory.Exists(old)) continue;
+                    using (var entries = Directory.EnumerateFileSystemEntries(old).GetEnumerator())
+                        if (entries.MoveNext()) return false;
+                }
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
+        }
+
+        internal string DefaultDataLocation(string installation)
+        {
+            try
+            {
+                var path = Path.GetFullPath(installation.Trim()).TrimEnd('\\');
+                var parent = Path.GetDirectoryName(path);
+                if (!String.IsNullOrEmpty(parent) && path.Length > 3)
+                    return Path.Combine(parent, Path.GetFileName(path) + " Data");
+            }
+            catch (ArgumentException) { }
+            catch (NotSupportedException) { }
+            catch (PathTooLongException) { }
+            return Text("跟随安装盘", "Alongside the installation");
+        }
+
+        internal string ValidateDataLocation(string input, string installation)
+        {
+            var folder = new DirectoryInfo(input);
+            var directory = folder.FullName.TrimEnd('\\');
+            if (folder.Parent == null || directory.StartsWith(@"\\", StringComparison.Ordinal) || !folder.Exists ||
+                directory.StartsWith(installation + "\\", StringComparison.OrdinalIgnoreCase) ||
+                installation.StartsWith(directory + "\\", StringComparison.OrdinalIgnoreCase) || SamePath(directory, installation))
+                throw new InvalidOperationException(Text("请选择程序目录之外的本地空文件夹。", "Choose an empty local folder separate from the installation."));
+            for (var parent = folder; parent != null; parent = parent.Parent)
+                if ((parent.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException(Text("数据目录不能经过符号链接或目录联接。", "The data path cannot pass through a symbolic link or junction."));
+            using (var entries = folder.EnumerateFileSystemInfos().GetEnumerator())
+                if (entries.MoveNext()) throw new InvalidOperationException(Text("请选择空文件夹。", "Choose an empty folder."));
+            var probe = Path.Combine(directory, ".novaway-write-" + System.Guid.NewGuid().ToString("N"));
+            using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+            return directory;
+        }
+
+        internal void SaveDataLocation(string directory)
+        {
+            var profile = DataProfile();
+            if (profile == "") throw new InvalidOperationException(Text("无法识别当前用户配置目录。", "Could not determine the current user's profile."));
+            Directory.CreateDirectory(profile);
+            var path = Path.Combine(profile, "storage-install-location");
+            using (var stream = File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false))) writer.Write(directory);
+        }
+
         internal bool UseDarkTheme()
         {
             // Installation paths and NSIS registration GUIDs are not the desktop profile ID.

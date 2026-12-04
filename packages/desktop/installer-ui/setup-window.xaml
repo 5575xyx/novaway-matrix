@@ -87,6 +87,15 @@
                 <Button x:Name="BrowseButton" DockPanel.Dock="Right" Margin="8,0,0,0" />
                 <TextBox x:Name="PathBox" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
               </DockPanel>
+              <StackPanel x:Name="DataOptions" Margin="0,14,0,0">
+                <TextBlock x:Name="DataLabel" FontSize="13" FontWeight="SemiBold" />
+                <DockPanel LastChildFill="True" Margin="0,6,0,0">
+                  <Button x:Name="DataReset" DockPanel.Dock="Right" Margin="8,0,0,0" Visibility="Collapsed" />
+                  <Button x:Name="DataBrowse" DockPanel.Dock="Right" Margin="8,0,0,0" />
+                  <TextBox x:Name="DataPath" IsReadOnly="True" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                </DockPanel>
+                <TextBlock x:Name="DataHint" Margin="0,5,0,0" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" />
+              </StackPanel>
               <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,13,0,0">
                 <Expander x:Name="MoreOptions" Foreground="{DynamicResource Muted}" FontSize="13">
                   <StackPanel Margin="0,12,0,2">

@@ -24,7 +24,8 @@ namespace NovaWay.Setup
         private bool machine;
         private int exitCode = 1;
         private Stage stage;
-        private string operation, initialPath;
+        private string operation, initialPath, dataPath;
+        private readonly bool chooseDataLocation;
         private TextBox PathBox { get { return Find<TextBox>("PathBox"); } }
         private Button Action { get { return Find<Button>("ActionButton"); } }
         private T Find<T>(string name) where T : FrameworkElement { return (T)window.FindName(name); }
@@ -106,6 +107,14 @@ namespace NovaWay.Setup
             PathBox.Text = engine.DirectoryHint == "" ? initialPath : engine.DirectoryHint;
             Show("ScopeHint", machine);
             Show("InstallOptions", !engine.IsUpdate && !engine.IsRemoval);
+            chooseDataLocation = engine.CanChooseDataLocation();
+            Show("DataOptions", chooseDataLocation);
+            SetText("DataLabel", T("运行数据位置", "Runtime data location"));
+            SetText("DataHint", T("默认跟随安装盘，与程序文件分开存放。也可以选择其他磁盘上的空文件夹。",
+                "By default, data is kept alongside the installation, separately from program files. You can choose an empty folder on another drive."));
+            Find<Button>("DataBrowse").Content = T("浏览…", "Browse…");
+            Find<Button>("DataReset").Content = T("恢复默认", "Use default");
+            RefreshDataLocation();
             ShowOptions(null);
             ConnectEvents();
         }
@@ -128,6 +137,7 @@ namespace NovaWay.Setup
             Find<RadioButton>("CurrentUser").Checked += (sender, e) => SelectScope(false);
             PathBox.TextChanged += (sender, e) => {
                 if (stage == Stage.Options) Action.IsEnabled = !String.IsNullOrWhiteSpace(PathBox.Text);
+                RefreshDataLocation();
             };
             Find<Button>("BrowseButton").Click += (sender, e) => {
                 using (var picker = new Forms.FolderBrowserDialog {
@@ -140,6 +150,18 @@ namespace NovaWay.Setup
                         ? picker.SelectedPath : Path.Combine(picker.SelectedPath, engine.FolderName);
                 }
             };
+            Find<Button>("DataBrowse").Click += (sender, e) => {
+                using (var picker = new Forms.FolderBrowserDialog {
+                    Description = T("选择存放 NovaWay 数据的空文件夹", "Choose an empty folder for NovaWay data"),
+                    SelectedPath = dataPath ?? "",
+                })
+                {
+                    if (picker.ShowDialog(new FileDialogOwner(window)) != Forms.DialogResult.OK) return;
+                    dataPath = picker.SelectedPath;
+                    RefreshDataLocation();
+                }
+            };
+            Find<Button>("DataReset").Click += (sender, e) => { dataPath = null; RefreshDataLocation(); };
             Action.Click += async (sender, e) => {
                 if (stage == Stage.Done) { window.Close(); return; }
                 await Run();
@@ -163,10 +185,21 @@ namespace NovaWay.Setup
             Show("ScopeHint", all);
         }
 
+        private void RefreshDataLocation()
+        {
+            Find<TextBox>("DataPath").Text = dataPath ?? engine.DefaultDataLocation(PathBox.Text);
+            Show("DataReset", dataPath != null);
+        }
+
         private async Task Run()
         {
             string directory;
-            try { directory = engine.ValidateLocation(PathBox.Text, machine); }
+            string selectedData = null;
+            try
+            {
+                directory = engine.ValidateLocation(PathBox.Text, machine);
+                if (chooseDataLocation && dataPath != null) selectedData = engine.ValidateDataLocation(dataPath, directory);
+            }
             catch (Exception error)
             {
                 ShowOptions(error.Message);
@@ -196,6 +229,15 @@ namespace NovaWay.Setup
             ShowStage(Stage.Done, engine.Name + " " + (engine.IsRemoval ? T("已卸载", "was removed") : engine.IsUpdate ? T("已升级", "is up to date") : T("已安装", "is ready")),
                 engine.IsRemoval ? T("卸载完成，可以关闭此窗口。", "Uninstallation is complete. You can close this window.")
                     : T("你的 AI 工作空间已准备就绪。", "Your AI workspace is ready."));
+            if (selectedData != null)
+            {
+                try { engine.SaveDataLocation(selectedData); }
+                catch (Exception ex)
+                {
+                    SetText("StageDescription", T("程序已安装，但未保存自定义数据位置，因此未自动启动。", "The app was installed, but setup could not save your data location and did not open it.") + "\n" + ex.Message);
+                    return;
+                }
+            }
             if (!launch) return;
             try
             {

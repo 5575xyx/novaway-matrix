@@ -12,10 +12,11 @@ export function installStorage(input: {
   onUnavailable: (root: string, error: unknown) => void
 }) {
   const pointer = storagePointer(input.legacyDesktop)
-  const readRoot = () => {
+  const installerChoice = join(input.legacyDesktop, "storage-install-location")
+  const readRoot = (file = pointer) => {
     try {
-      const root = readFileSync(pointer, "utf8")
-      if (!isAbsolute(root)) throw new Error(`Invalid NovaWay storage location: ${pointer}`)
+      const root = readFileSync(file, "utf8")
+      if (!isAbsolute(root)) throw new Error(`Invalid NovaWay storage location: ${file}`)
       return root
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined
@@ -60,7 +61,12 @@ export function installStorage(input: {
     }
   }
   if (hasStorageOverrides(input.env, input.legacyDesktop)) return
-  if (entries(input.legacyDesktop).some((entry) => entry !== "installer-theme" && entry.toLowerCase() !== "lockfile"))
+  if (
+    entries(input.legacyDesktop).some(
+      (entry) =>
+        entry !== "installer-theme" && entry !== "storage-install-location" && entry.toLowerCase() !== "lockfile",
+    )
+  )
     return
   if (
     [
@@ -74,8 +80,11 @@ export function installStorage(input: {
 
   const install = dirname(input.exe)
   const user = createHash("sha256").update(input.home.toLowerCase()).digest("hex").slice(0, 16)
-  const root = join(dirname(install), `${basename(install)} Data`, input.appId, user)
+  const chosen = readRoot(installerChoice)
+  const root = chosen ?? join(dirname(install), `${basename(install)} Data`, input.appId, user)
   try {
+    if (chosen && readdirSync(chosen).length > 0)
+      throw new Error(`Selected NovaWay data directory is no longer empty: ${chosen}`)
     const paths = prepare(root)
     mkdirSync(input.legacyDesktop, { recursive: true })
     writeFileSync(pointer, root, { flag: "wx" })
@@ -83,6 +92,7 @@ export function installStorage(input: {
   } catch (error) {
     const winner = readRoot()
     if (winner) return prepare(winner)
+    if (chosen) throw error
     input.onUnavailable(root, error)
   }
 }
