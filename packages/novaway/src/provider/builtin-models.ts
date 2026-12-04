@@ -1,9 +1,8 @@
 /**
  * 内置网关（`builtin`）的模型档案。
  *
- * 我们的网关只回一个 `{ id, name }` 列表，不告诉我们上下文长度、最大输出、
- * 是不是多模态 —— 之前代码一律按「文本/图像/音频/视频/PDF 全支持 + 128K」
- * 兜底，于是每个模型都显示成一样的东西，附件、上下文窗口、压缩阈值全都不准。
+ * 网关模型发现可能提供上下文长度和模态信息，但不提供可靠的最大输出上限；
+ * 档案表补充已知模型规格，并作为网关缺少字段时的回退。
  *
  * 这里按模型 ID 给每个已知模型写一份真实档案（取自各厂商公开规格，
  * 与仓库里 models.dev 目录中同名模型的取值保持一致）；未知模型按名字里的
@@ -39,6 +38,11 @@ const GENERATION: Pick<BuiltinModelProfile, "context" | "output"> = { context: 3
  * 已知模型档案。按顺序匹配，先到先得 —— 所以更具体的规则要写在更靠前的位置。
  */
 const PROFILES: Array<{ match: RegExp; profile: BuiltinModelProfile }> = [
+  // GPT-6 family (GPT-6.2 Astra/Sol and GPT-6 Luna): official OpenAI API docs list 1.05M context and 128K max output.
+  {
+    match: /^gpt-6(?:\.2)?-(?:astra|sol|luna)(?:-|$)/i,
+    profile: { kind: "text", context: 1_050_000, output: 128_000, input: VISION, reasoning: true },
+  },
   // Anthropic Claude Sonnet 4.6：1M 上下文，64K 输出，支持图片与 PDF。
   // 网关上的 id 写法是 `claude-sonnet-4-6`（连字符），档案里也见过点号写法，两种都认。
   {
