@@ -1,8 +1,22 @@
+import { createHash } from "node:crypto"
 import path from "path"
 import matter from "gray-matter"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import { Global } from "@novaway/core/global"
+import {
+  departmentName,
+  organizationDepartmentNames,
+  organizationRuleVersion,
+  agencyOrganizationEvidence,
+  pairedAgencyOrganizationEvidence,
+  previewOrganizationRoster,
+  verifiedRoleExceptions,
+} from "@/team/organization-roster"
+import { PluginRuntimeService } from "@/plugin/runtime/service"
 import { Config } from "@/config/config"
+import { Service as AgentService } from "@/agent/agent"
+import { changeOrganization, organizationScope, readOrganization } from "@/team/organization-store"
+import { orphanOrganizationAssignments } from "@/team/organization-state"
 import { configEntryNameFromPath } from "@/config/entry-name"
 import { ConfigMarkdown } from "@/config/markdown"
 import * as InstanceState from "@/effect/instance-state"
@@ -12,10 +26,10 @@ import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
 import { markInstanceForDisposal } from "../lifecycle"
+import { OrganizationWriteConflict } from "../groups/organization"
 import {
   SettingsAgentPayload,
   SettingsImportPayload,
-  SettingsMarkdownAsset,
   SettingsProjectInstructionPayload,
   SettingsRulePayload,
   SettingsSkillPayload,
@@ -36,6 +50,8 @@ type ImportItem = {
 export const settingsHandlers = HttpApiBuilder.group(InstanceHttpApi, "settings", (handlers) =>
   Effect.gen(function* () {
     const config = yield* Config.Service
+    const agents = yield* AgentService
+    const plugins = yield* PluginRuntimeService.Service
     const fs = yield* AppFileSystem.Service
     const skill = yield* Skill.Service
 
@@ -231,6 +247,74 @@ export const settingsHandlers = HttpApiBuilder.group(InstanceHttpApi, "settings"
       )
       return assets.filter((item) => item !== undefined).toSorted((a, b) => a.name.localeCompare(b.name))
     })
+
+    const organizationRows = Effect.gen(function* () {
+      const sources = yield* Effect.all([agents.list(), listAgents(), plugins.get, config.get()], {
+        concurrency: "unbounded",
+      })
+      const contributionEntries = sources[2].registries.agents.list()
+      const contributions = new Map(contributionEntries.map((entry) => [entry.name, entry]))
+      const runtime = new Map(sources[0].map((agent) => [agent.name, agent]))
+      const files = new Map(sources[1].map((file) => [file.name, file]))
+      return [...new Set([...runtime.keys(), ...files.keys()])].sort().map((name) => {
+        const agent = runtime.get(name)
+        const file = files.get(name)
+        const metadata = agent?.options ?? file?.data
+        const label = metadata?.displayName ?? metadata?.display_name
+        const contribution = contributions.get(name)
+        const options = contribution?.item.options
+        const evidence =
+          agent && contribution && !file && !Object.hasOwn(sources[3].agent ?? {}, name)
+            ? agencyOrganizationEvidence({
+                pluginID: contribution.pluginID,
+                localName: contribution.localName,
+                mode: contribution.item.mode,
+                category: options?.agencyCategory,
+                path: options?.agencyPath,
+                displayName: options?.displayName,
+              })
+            : undefined
+        const pairedSources = contributionEntries.flatMap((entry) => {
+          const sourceOptions = entry.item.options
+          const paired = pairedAgencyOrganizationEvidence({
+            id: name,
+            pluginID: entry.pluginID,
+            localName: entry.localName,
+            mode: entry.item.mode,
+            category: sourceOptions?.agencyCategory,
+            path: sourceOptions?.agencyPath,
+            displayName: sourceOptions?.displayName,
+          })
+          return paired ? [{ id: `agent:${entry.name}`, evidence: paired }] : []
+        })
+        const pairedSource = pairedSources.length === 1 ? pairedSources[0] : undefined
+        return {
+          id: `agent:${name}`,
+          name: typeof label === "string" && label.trim() ? label.trim() : name,
+          source: (agent ? agent.native === true : file?.editable === false)
+            ? ("built-in" as const)
+            : ("custom" as const),
+          ...(evidence ?? pairedSource?.evidence),
+          ...(pairedSource ? { pairedAgencyID: pairedSource.id } : {}),
+          platform:
+            (!!evidence && "platform" in evidence) ||
+            (agent?.native === true && agent.hidden === true && ["compaction", "title", "summary"].includes(name)),
+        }
+      })
+    })
+
+    const rosterVersion = (rows: Effect.Success<typeof organizationRows>) =>
+      createHash("sha256")
+        .update(JSON.stringify([organizationRuleVersion, rows]))
+        .digest("hex")
+
+    const change = (scope: string, command: Parameters<typeof changeOrganization>[1]) =>
+      Effect.gen(function* () {
+        const result = changeOrganization(scope, command)
+        if ("state" in result) return { changed: result.changed, revision: result.state.revision }
+        if (result.conflict === "invalid") return yield* Effect.fail(new HttpApiError.BadRequest({}))
+        return yield* Effect.fail(new OrganizationWriteConflict({ reason: result.conflict, ids: result.ids ?? [] }))
+      })
 
     const listSkills = Effect.fn("SettingsHttpApi.skillList")(function* () {
       const dirs = yield* configDirs()
@@ -550,6 +634,83 @@ export const settingsHandlers = HttpApiBuilder.group(InstanceHttpApi, "settings"
     })
 
     return handlers
+      .handle("organizationRoster", () =>
+        Effect.gen(function* () {
+          const scope = yield* organizationScope
+          const rows = yield* organizationRows
+          const state = readOrganization(scope)
+          const assignments = new Map(state.assignments)
+          const pairedAgencyIDs = new Map(
+            rows.flatMap((row) => (row.pairedAgencyID ? [[row.id, row.pairedAgencyID] as const] : [])),
+          )
+          const suggestions = previewOrganizationRoster(
+            rows.map((row) => ({ ...row, manual: assignments.get(row.id)?.value })),
+            verifiedRoleExceptions(rows, pairedAgencyIDs),
+          )
+          return {
+            revision: state.revision,
+            rosterVersion: rosterVersion(rows),
+            departmentHierarchy: true,
+            departments: state.departments,
+            orphanAssignments: orphanOrganizationAssignments(state, new Set(rows.map((row) => row.id))),
+            rows: rows.map((row, index) => ({
+              id: row.id,
+              name: row.name,
+              source: row.source,
+              platform: row.platform,
+              assignment: row.platform ? {} : (assignments.get(row.id)?.value ?? {}),
+              suggestion: suggestions[index],
+            })),
+            batches: state.batches.map((batch) => ({
+              id: batch.id,
+              undone: batch.undone,
+              count: batch.changes.length,
+            })),
+          }
+        }),
+      )
+      .handle("organizationDepartment", (ctx) =>
+        Effect.flatMap(organizationScope, (scope) => change(scope, { type: "department", ...ctx.payload })),
+      )
+      .handle("organizationApply", (ctx) =>
+        Effect.gen(function* () {
+          const scope = yield* organizationScope
+          const rows = yield* organizationRows
+          if (ctx.payload.rosterVersion !== rosterVersion(rows))
+            return yield* Effect.fail(new OrganizationWriteConflict({ reason: "roster-changed", ids: [] }))
+          const eligible = new Set(rows.filter((row) => !row.platform).map((row) => row.id))
+          const edits = ctx.payload.edits.map((edit) => ({
+            id: edit.id,
+            patch: { ...edit.patch, ...(edit.patch.department === "" ? { department: null } : {}) },
+          }))
+          const locale = ctx.payload.suggestionLocale
+          const suggestedDepartments = locale
+            ? [...new Set(edits.map((edit) => edit.patch.department))].flatMap((id) => {
+                if (!id || !Object.hasOwn(organizationDepartmentNames, id)) return []
+                return [
+                  {
+                    id,
+                    name: departmentName(id, locale) ?? id,
+                    archived: false,
+                  },
+                ]
+              })
+            : undefined
+          return yield* change(scope, {
+            type: "apply",
+            batch: {
+              ...ctx.payload,
+              edits,
+              eligible,
+              suggestedDepartments,
+              audit: { appliedAt: Date.now(), ...(locale ? { ruleVersion: organizationRuleVersion } : {}) },
+            },
+          })
+        }),
+      )
+      .handle("organizationUndo", (ctx) =>
+        Effect.flatMap(organizationScope, (scope) => change(scope, { type: "undo", batchID: ctx.params.batchID })),
+      )
       .handle("agentList", listAgents)
       .handle("agentSave", saveAgent)
       .handle("agentDelete", deleteAgent)

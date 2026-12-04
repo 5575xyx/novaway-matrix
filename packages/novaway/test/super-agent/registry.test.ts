@@ -174,7 +174,12 @@ describe("Super-Agent executor and supervisor boundaries", () => {
         },
       },
     })
-    const handle = await adapter.start({ runID: "run-crash", taskID: "task-crash", agentID: "process.crash", instruction: "crash" })
+    const handle = await adapter.start({
+      runID: "run-crash",
+      taskID: "task-crash",
+      agentID: "process.crash",
+      instruction: "crash",
+    })
     const terminal: string[] = []
     for await (const event of adapter.events(handle)) {
       if (event.type === "failed" || event.type === "unknown") {

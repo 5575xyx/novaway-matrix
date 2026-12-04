@@ -1181,7 +1181,6 @@ NovaWay 的目标不是展示更多 Agent，而是利用 Claude Agent Teams 的�
 
 本计划验收完成。
 
-
 ### 2026-11-24：Chat-first / Claude Code 风格入口调整
 
 根据实际使用反馈，将团队编排从“先进入任务工作台、填写运行表单”调整为对话优先：

@@ -11,7 +11,6 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace NovaWay.Setup
@@ -96,6 +95,7 @@ namespace NovaWay.Setup
             Find<CheckBox>("Shortcut").IsChecked = engine.CreateShortcut;
             Find<CheckBox>("LaunchApp").Content = T("完成后打开 NovaWay", "Open NovaWay after finishing");
             Find<CheckBox>("LaunchApp").IsChecked = true;
+            Show("LaunchApp", !engine.IsRemoval && !engine.ForceRun);
             AutomationProperties.SetName(Find<Button>("CloseButton"), T("关闭", "Close"));
             Find<Button>("CancelButton").Content = T("取消", "Cancel");
             machine = engine.UseMachineByDefault;
@@ -141,7 +141,7 @@ namespace NovaWay.Setup
                 }
             };
             Action.Click += async (sender, e) => {
-                if (stage == Stage.Done) { Finish(Find<CheckBox>("LaunchApp").IsChecked == true); return; }
+                if (stage == Stage.Done) { window.Close(); return; }
                 await Run();
             };
             // The running desktop updater already confirmed an update. Do not ask twice.
@@ -173,6 +173,7 @@ namespace NovaWay.Setup
                 return;
             }
             var shortcut = Find<CheckBox>("Shortcut").IsChecked == true;
+            var launch = !engine.IsRemoval && (engine.ForceRun || Find<CheckBox>("LaunchApp").IsChecked == true);
             var scope = machine;
             var activeLabel = engine.IsRemoval ? T("正在卸载", "Uninstalling") : engine.IsUpdate ? T("正在升级", "Updating") : T("正在安装", "Installing");
             ShowStage(Stage.Working, activeLabel + " " + engine.Name, engine.IsRemoval
@@ -195,13 +196,17 @@ namespace NovaWay.Setup
             ShowStage(Stage.Done, engine.Name + " " + (engine.IsRemoval ? T("已卸载", "was removed") : engine.IsUpdate ? T("已升级", "is up to date") : T("已安装", "is ready")),
                 engine.IsRemoval ? T("卸载完成，可以关闭此窗口。", "Uninstallation is complete. You can close this window.")
                     : T("你的 AI 工作空间已准备就绪。", "Your AI workspace is ready."));
-            if (engine.ForceRun && !engine.IsRemoval) Finish(true);
-        }
-
-        private void Finish(bool launch)
-        {
-            if (launch && !engine.IsRemoval) exitCode = machine ? 11 : 10;
-            window.Close();
+            if (!launch) return;
+            try
+            {
+                engine.OpenApp(directory, scope);
+                if (engine.ForceRun) window.Close();
+            }
+            catch (Exception ex)
+            {
+                SetText("StageDescription", T("安装已完成，但未能自动打开 NovaWay。请从开始菜单手动打开。",
+                    "Setup completed, but NovaWay could not open automatically. Open it from the Start menu.") + "\n" + ex.Message);
+            }
         }
 
         private void ShowOptions(string error)
@@ -235,7 +240,6 @@ namespace NovaWay.Setup
             Show("StageIcon", busy);
             Show("StageGlyph", !busy);
             Show("BusyBar", busy);
-            Show("LaunchApp", done && !engine.IsRemoval);
             Show("CancelButton", next == Stage.Failed);
             Show("ActionButton", !busy);
             Find<Button>("CloseButton").IsEnabled = !busy;
@@ -290,8 +294,7 @@ namespace NovaWay.Setup
 
         private void SetTheme()
         {
-            var key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-            var dark = Object.Equals(Registry.GetValue(key, "AppsUseLightTheme", 1), 0);
+            var dark = !SystemParameters.HighContrast && engine.UseDarkTheme();
             // Same palette as the interactive preview and the desktop NovaWay theme.
             AddTone("Window", "F5F7FA", "20252D", dark, SystemColors.WindowBrush);
             AddTone("Rail", "EDF0F5", "1B1F26", dark, SystemColors.ControlBrush);

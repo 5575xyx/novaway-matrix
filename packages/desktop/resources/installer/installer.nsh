@@ -12,6 +12,7 @@
 !macro NovaWayRunSetupUi
   !insertmacro NovaWaySetupEnv EXE "$EXEPATH"
   !insertmacro NovaWaySetupEnv APP_EXE "${APP_EXECUTABLE_FILENAME}"
+  !insertmacro NovaWaySetupEnv APP_ID "${APP_ID}"
   !insertmacro NovaWaySetupEnv REG_KEY "${INSTALL_REGISTRY_KEY}"
   !insertmacro NovaWaySetupEnv UNINSTALL_KEY "${UNINSTALL_REGISTRY_KEY}"
   !insertmacro NovaWaySetupEnv PRODUCT "${PRODUCT_NAME}"
@@ -34,6 +35,13 @@
 
 !macro preInit
   !ifndef BUILD_UNINSTALLER
+    # A host-spawned worker must never fall back to the interactive bootstrap.
+    ${ifNot} ${Silent}
+      ${StdUtils.TestParameter} $R0 "novaway-ui-worker"
+      ${if} $R0 == "true"
+        SetSilent silent
+      ${endif}
+    ${endif}
     ${ifNot} ${Silent}
       !insertmacro check64BitAndSetRegView
       ${if} ${isUpdated}
@@ -70,26 +78,6 @@
       ${StdUtils.GetParameter} $R1 "package-file" ""
       !insertmacro NovaWaySetupEnv PACKAGE "$R1"
       !insertmacro NovaWayRunSetupUi
-
-      # A completed host can request launch. Resolve the installed executable
-      # using the engine's registration instead of trusting a path from the UI.
-      ${if} $R7 == 10
-      ${orIf} $R7 == 11
-        ${if} $R7 == 11
-          ReadRegStr $R1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
-        ${else}
-          ReadRegStr $R1 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
-        ${endif}
-        ${if} $R1 != ""
-        ${andIf} ${FileExists} "$R1\${APP_EXECUTABLE_FILENAME}"
-          StrCpy $R2 ""
-          ${if} ${isUpdated}
-            StrCpy $R2 "--updated"
-          ${endif}
-          ${StdUtils.ExecShellAsUser} $0 "$R1\${APP_EXECUTABLE_FILENAME}" "open" "$R2"
-        ${endif}
-        StrCpy $R7 0
-      ${endif}
       SetErrorLevel $R7
       Quit
     ${endif}

@@ -7,7 +7,9 @@ describe("executorTheme", () => {
   })
 
   it("provides distinct accents for a varied directory", () => {
-    const accents = new Set(["审查队长", "安全审查", "正确性审查", "测试审查"].map((name) => executorTheme(name).accent))
+    const accents = new Set(
+      ["审查队长", "安全审查", "正确性审查", "测试审查"].map((name) => executorTheme(name).accent),
+    )
     expect(accents.size).toBeGreaterThan(1)
   })
 })

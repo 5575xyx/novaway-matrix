@@ -34,7 +34,12 @@ function text(value: unknown) {
 }
 
 function safeSegment(value: string) {
-  return value.replace(/[^A-Za-z0-9._@-]/g, "_").replace(/^\.+/, "_").slice(0, 120) || "legacy"
+  return (
+    value
+      .replace(/[^A-Za-z0-9._@-]/g, "_")
+      .replace(/^\.+/, "_")
+      .slice(0, 120) || "legacy"
+  )
 }
 
 function migrationFile(config: string) {

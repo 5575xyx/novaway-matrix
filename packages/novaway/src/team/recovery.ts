@@ -80,14 +80,15 @@ export const recover = (input: { since?: number; directory?: string }) =>
       let needsAssignmentReview = 0
       if (assignments)
         for (const assignment of interruptedAssignments) {
-        if (!["created", "delivered", "accepted", "running", "waiting", "blocked"].includes(assignment.status)) continue
-        const expired = yield* assignments.expire({
-          assignmentID: assignment.id,
-          status: "needs_review",
-          reason: "process-restarted",
-        })
-        if (expired?.status === "needs_review") needsAssignmentReview++
-      }
+          if (!["created", "delivered", "accepted", "running", "waiting", "blocked"].includes(assignment.status))
+            continue
+          const expired = yield* assignments.expire({
+            assignmentID: assignment.id,
+            status: "needs_review",
+            reason: "process-restarted",
+          })
+          if (expired?.status === "needs_review") needsAssignmentReview++
+        }
       for (const team of yield* runs.teams(row.id)) {
         if (SETTLED_PHASES.has(team.phase)) continue
         yield* runs.updateTeam({ id: team.id, phase: "queued" })
@@ -106,7 +107,13 @@ export const recover = (input: { since?: number; directory?: string }) =>
       yield* runs.appendEvent({
         runID: row.id,
         kind: "run.recovered",
-        payload: { state, unknownOps, interruptedAssignments: needsAssignmentReview, from: row.state, phase: row.phase ?? undefined },
+        payload: {
+          state,
+          unknownOps,
+          interruptedAssignments: needsAssignmentReview,
+          from: row.state,
+          phase: row.phase ?? undefined,
+        },
       })
       const entry = { runID: row.id, unknownOps }
       if (state === "needs_review") recovery.needsReview.push(entry)

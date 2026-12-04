@@ -9,7 +9,8 @@ const mockClient = (respond: (url: URL) => Response | Promise<Response>) =>
     baseUrl: "http://localhost",
     throwOnError: true,
     fetch: Object.assign(
-      async (request: RequestInfo | URL) => respond(new URL(request instanceof Request ? request.url : String(request))),
+      async (request: RequestInfo | URL) =>
+        respond(new URL(request instanceof Request ? request.url : String(request))),
       { preconnect: fetch.preconnect },
     ),
   }).session
@@ -22,16 +23,25 @@ test("selects every opened project and its worktrees without depending on the ac
   const opened = [{ worktree: "/project-a", sandboxes: ["/branch/"] }, { worktree: "/project-b" }]
   expect(workspaceHistoryDirectories(opened)).toEqual(["/branch", "/project-a", "/project-b"])
   expect(workspaceHistoryDirectories(opened, "/branch")).toEqual(["/branch", "/project-a", "/project-b"])
-  expect(workspaceHistoryDirectories(opened, "/current-extra")).toEqual(["/branch", "/current-extra", "/project-a", "/project-b"])
+  expect(workspaceHistoryDirectories(opened, "/current-extra")).toEqual([
+    "/branch",
+    "/current-extra",
+    "/project-a",
+    "/project-b",
+  ])
   expect(workspaceHistoryDirectories([])).toEqual([])
 })
 
 test("waits for older pages in another opened project without requesting archived history", async () => {
   const calls: string[] = []
   let release!: () => void
-  const older = new Promise<void>((resolve) => { release = resolve })
+  const older = new Promise<void>((resolve) => {
+    release = resolve
+  })
   let reachedOlder!: () => void
-  const waiting = new Promise<void>((resolve) => { reachedOlder = resolve })
+  const waiting = new Promise<void>((resolve) => {
+    reachedOlder = resolve
+  })
   const client = mockClient(async (url) => {
     calls.push(`${url.pathname}:${url.searchParams.get("directory")}:${url.searchParams.get("before") ?? ""}`)
     if (url.pathname === "/session") {
@@ -55,7 +65,10 @@ test("waits for older pages in another opened project without requesting archive
   })
 
   let finished = false
-  const directories = workspaceHistoryDirectories([{ worktree: "/work", sandboxes: ["/sandbox"] }, { worktree: "/other" }], "/work")
+  const directories = workspaceHistoryDirectories(
+    [{ worktree: "/work", sandboxes: ["/sandbox"] }, { worktree: "/other" }],
+    "/work",
+  )
   const result = load(client, directories).then((data) => {
     finished = true
     return data
@@ -79,9 +92,11 @@ test("expands a full session list instead of stopping at the sidebar limit", asy
     if (url.pathname !== "/session") return Response.json([])
     const limit = Number(url.searchParams.get("limit"))
     limits.push(limit)
-    return Response.json(Array.from({ length: Math.min(251, limit) }, (_, index) =>
-      row(`task-${index}`, "/work", index < 250 ? 1 : undefined),
-    ))
+    return Response.json(
+      Array.from({ length: Math.min(251, limit) }, (_, index) =>
+        row(`task-${index}`, "/work", index < 250 ? 1 : undefined),
+      ),
+    )
   })
   const { history } = await load(client)
   expect(limits).toEqual([250, 500])

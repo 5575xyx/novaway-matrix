@@ -107,32 +107,30 @@ export const ComputerClickTool = Tool.define(
   Effect.gen(function* () {
     return {
       description:
-        "Click a semantic element from computer_snapshot (preferred) or at absolute screen coordinates. Always take a snapshot first when possible; refs are safer than guessing pixels.",
+        "Click a semantic element from computer_snapshot (preferred) or at absolute screen coordinates. On Windows/Linux, semantic refs try an accessibility action first to avoid moving the desktop pointer; unsupported controls fall back to foreground input. Coordinate clicks always use foreground input.",
       parameters: ClickParameters,
       execute: (params: any, ctx: Tool.Context) =>
         Effect.gen(function* () {
           if (params.ref) {
             if (!params.window) throw new Error("window is required when clicking a snapshot ref")
             yield* ask(ctx, "click", `${params.window}:${params.ref}`)
-            const evidence = yield* Effect.promise(() =>
+            const result = yield* Effect.promise(() =>
               Computer.clickElement(params.window!, params.ref!, params.button),
             )
+            const evidence = result && "evidence" in result ? result.evidence : undefined
             return {
               title: "Click " + params.ref,
               metadata: {
                 target: `${params.window ?? ""}:${params.ref}`,
                 button: params.button ?? "left",
+                mode: result?.mode ?? "foreground",
                 verified: Boolean(evidence),
               },
-              output: `Clicked element ${params.ref}${evidence ? " and captured post-action evidence." : "."}`,
+              output: result?.mode === "background"
+                ? `Clicked element ${params.ref} in the background without moving the desktop pointer.`
+                : `Clicked element ${params.ref} using foreground input${evidence ? " and captured post-action evidence." : "."}`,
               attachments: evidence
-                ? [
-                    {
-                      type: "file" as const,
-                      mime: evidence.mime,
-                      url: `data:${evidence.mime};base64,${evidence.base64}`,
-                    },
-                  ]
+                ? [{ type: "file" as const, mime: evidence.mime, url: `data:${evidence.mime};base64,${evidence.base64}` }]
                 : undefined,
             }
           }
@@ -150,6 +148,7 @@ export const ComputerClickTool = Tool.define(
             metadata: {
               target: `${params.x},${params.y}`,
               button: params.button ?? "left",
+              mode: "foreground",
               verified: Boolean(evidence),
             },
             output: `Clicked at ${params.x},${params.y}${evidence ? " and captured post-action evidence." : "."}`,
@@ -220,16 +219,24 @@ export const ComputerTypeTool = Tool.define(
   "computer_type",
   Effect.gen(function* () {
     return {
-      description: "Type text into the focused window. Chinese and other Unicode text is supported.",
-      parameters: Schema.Struct({ text: Schema.String.annotate({ description: "Text to type" }) }),
-      execute: (params: { text: string }, ctx: Tool.Context) =>
+      description: "Type text into the focused window, or target a control from the latest computer_snapshot. On Windows, semantic targets try UI Automation ValuePattern first; unsupported controls use foreground typing.",
+      parameters: Schema.Struct({
+        text: Schema.String.annotate({ description: "Text to type" }),
+        window: Schema.optional(Schema.String.annotate({ description: "Target window from computer_snapshot" })),
+        ref: Schema.optional(Schema.String.annotate({ description: "Target editable element ref from computer_snapshot" })),
+      }),
+      execute: (params: { text: string; window?: string; ref?: string }, ctx: Tool.Context) =>
         Effect.gen(function* () {
-          yield* ask(ctx, "type", params.text.slice(0, 40))
-          yield* Effect.promise(() => Computer.type(params.text))
+          if (Boolean(params.window) !== Boolean(params.ref)) throw new Error("Provide both window and ref, or neither")
+          yield* ask(ctx, "type", params.ref ? `${params.window}:${params.ref}` : params.text.slice(0, 40))
+          const result = params.ref && Computer.platform() === "windows"
+            ? yield* Effect.promise(() => Computer.typeElement(params.window!, params.ref!, params.text))
+            : { mode: "foreground" as const }
+          if (result.mode === "foreground") yield* Effect.promise(() => Computer.type(params.text))
           return {
             title: "Typed " + params.text.length + " chars",
-            metadata: { length: params.text.length },
-            output: "Typed text.",
+            metadata: { length: params.text.length, mode: result.mode },
+            output: result.mode === "background" ? "Set text through the target control without using desktop keyboard input." : "Typed text using foreground keyboard input.",
           }
         }),
     }

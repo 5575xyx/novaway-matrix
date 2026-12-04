@@ -159,11 +159,7 @@ const build = (messages: Message[] = [], providers: Provider[] = [], compaction?
 }
 
 /** Compute only the latest context window; use this in live warning UI that doesn't display cost totals. */
-export function getSessionContext(
-  messages: Message[] = [],
-  providers: Provider[] = [],
-  compaction?: CompactionConfig,
-) {
+export function getSessionContext(messages: Message[] = [], providers: Provider[] = [], compaction?: CompactionConfig) {
   return contextFor(messages, providers, compaction)
 }
 

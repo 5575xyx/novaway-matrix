@@ -23,12 +23,21 @@ export function assess(input: {
 }): TrustDecision {
   const reasons: string[] = []
   let host = ""
-  try { host = new URL(input.url).hostname.toLowerCase() } catch { reasons.push("invalid artifact URL") }
+  try {
+    host = new URL(input.url).hostname.toLowerCase()
+  } catch {
+    reasons.push("invalid artifact URL")
+  }
   let officialPath = ""
-  try { officialPath = new URL(input.url).pathname.toLowerCase() } catch {}
-  const officialRepository = (host === "gitee.com" || host === "github.com" || host === "raw.githubusercontent.com") && officialPath.includes("novaway-ai/novaway-plugins")
+  try {
+    officialPath = new URL(input.url).pathname.toLowerCase()
+  } catch {}
+  const officialRepository =
+    (host === "gitee.com" || host === "github.com" || host === "raw.githubusercontent.com") &&
+    officialPath.includes("novaway-ai/novaway-plugins")
   const official = officialRepository && input.sourceId?.startsWith("com.novaway.") === true
-  const verified = input.signatureVerified === true || (typeof input.sha256 === "string" && /^[a-f0-9]{64}$/i.test(input.sha256))
+  const verified =
+    input.signatureVerified === true || (typeof input.sha256 === "string" && /^[a-f0-9]{64}$/i.test(input.sha256))
   const highRisk = (input.permissions ?? []).some((permission) => HIGH_RISK.test(permission))
   if (!verified) reasons.push("artifact has no verifiable SHA-256 or signature")
   if (highRisk) reasons.push("artifact requests high-risk runtime capabilities")
@@ -38,7 +47,12 @@ export function assess(input: {
 }
 
 /** Verify an Ed25519 detached signature over the exact downloaded artifact bytes. */
-export function verifyArtifactSignature(input: { data: Buffer; signature: string; publicKey: string; algorithm?: "ed25519" }): boolean {
+export function verifyArtifactSignature(input: {
+  data: Buffer
+  signature: string
+  publicKey: string
+  algorithm?: "ed25519"
+}): boolean {
   try {
     return verifySignature(null, input.data, input.publicKey, Buffer.from(input.signature, "base64"))
   } catch {

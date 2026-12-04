@@ -13,9 +13,7 @@ export function readVoiceSettingsStorage(): VoiceSettingsStorage {
     const raw = globalThis.localStorage?.getItem(STORAGE_KEY)
     if (!raw) return {}
     const value: unknown = JSON.parse(raw)
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as VoiceSettingsStorage)
-      : {}
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as VoiceSettingsStorage) : {}
   } catch {
     return {}
   }

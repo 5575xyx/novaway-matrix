@@ -232,7 +232,9 @@ export function TeamRunToolComponent(props: {
               <For each={assignments()}>
                 {(assignment) => (
                   <div class="flex w-full min-w-0 max-w-full items-start justify-between gap-2 overflow-hidden rounded-md px-2 py-1 text-11-regular text-foreground-subtle">
-                    <span class="min-w-0" style={{ "overflow-wrap": "anywhere" }}>{assignment.objective ?? assignment.employeeID}</span>
+                    <span class="min-w-0" style={{ "overflow-wrap": "anywhere" }}>
+                      {assignment.objective ?? assignment.employeeID}
+                    </span>
                     <span class="shrink-0">{assignment.status}</span>
                   </div>
                 )}

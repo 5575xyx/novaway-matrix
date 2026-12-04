@@ -19,7 +19,7 @@ export type ExpertTeamCardView = {
 export const ExpertTeamCard: Component<{
   team: ExpertTeamCardView
   selected?: boolean
-  onClick?: () => void
+  onClick?: (trigger: HTMLElement) => void
   onStart?: () => void
   starting?: boolean
   startLabel?: string
@@ -110,13 +110,13 @@ export const ExpertTeamCard: Component<{
       data-executor-kind="team"
       role={props.onClick ? "button" : undefined}
       tabIndex={props.onClick ? 0 : undefined}
-      onClick={props.onClick}
+      onClick={(event) => props.onClick?.(event.currentTarget)}
       onKeyDown={(event) => {
         // Keep keyboard activation of the nested start button from opening team details too.
         if (event.target !== event.currentTarget) return
         if (props.onClick && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault()
-          props.onClick()
+          props.onClick(event.currentTarget)
         }
       }}
     >

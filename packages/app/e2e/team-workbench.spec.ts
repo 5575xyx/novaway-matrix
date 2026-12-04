@@ -9,6 +9,12 @@ function workspaceRootSlug() {
     .replace(/=+$/, "")
 }
 
+function parseRecord(value: string | null) {
+  const parsed: unknown = JSON.parse(value ?? "{}")
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+  return Object.fromEntries(Object.entries(parsed))
+}
+
 test.describe("专家目录入口", () => {
   test("团队导航直接打开专家目录，不再经过空的执行记录页", async ({ page }) => {
     await page.route("**/*", async (route) => {
@@ -26,7 +32,7 @@ test.describe("专家目录入口", () => {
     await sidebar.getByRole("button", { name: /Teams|团队/ }).click()
     const directory = page.locator('[data-component="expert-directory"]')
     await expect(directory).toBeVisible({ timeout: 15_000 })
-    await expect(directory.getByRole("heading", { name: /Experts and expert teams|专家与专家团/ })).toBeVisible()
+    await expect(directory.getByRole("heading", { name: /AI organization|AI 组织/ })).toBeVisible()
     await expect(page.locator('[data-action="workbench-manual-launch"]')).toHaveCount(0)
     await expect(page.locator('[data-action="workbench-open-executors"]')).toHaveCount(0)
   })
@@ -40,11 +46,14 @@ test.describe("专家目录入口", () => {
       const url = new URL(request.url())
       const json = (value: unknown) =>
         route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(value) })
+      if (url.pathname === "/agent" && request.method() === "GET") return json([])
       if (url.pathname === "/team/profile/profile-growth" && request.method() === "GET") {
         const profile = teams.find((item) => item.id === "profile-growth")
         return json({
           profile,
-          members: [{ employeeID: "employee-growth-planner", name: "增长策划", job: "build", role: "captain", order: 0 }],
+          members: [
+            { employeeID: "employee-growth-planner", name: "增长策划", job: "build", role: "captain", order: 0 },
+          ],
         })
       }
       if (url.pathname === "/team/profile/profile-growth" && request.method() === "PATCH") {
@@ -53,7 +62,9 @@ test.describe("专家目录入口", () => {
         if (profile) Object.assign(profile, payload)
         return json({
           profile,
-          members: [{ employeeID: "employee-growth-planner", name: "增长策划", job: "build", role: "captain", order: 0 }],
+          members: [
+            { employeeID: "employee-growth-planner", name: "增长策划", job: "build", role: "captain", order: 0 },
+          ],
         })
       }
       if (url.pathname === "/team/profile" && request.method() === "POST") {
@@ -86,7 +97,7 @@ test.describe("专家目录入口", () => {
       if (url.pathname === "/team" && request.method() === "GET") return json([])
       if (url.pathname === "/team/employee" && request.method() === "GET") return json(employees)
       if (url.pathname === "/team/employee" && request.method() === "POST") {
-        const payload = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>
+        const payload = parseRecord(request.postData())
         const employee = {
           id: "employee-growth-planner",
           name: payload.name,
@@ -118,7 +129,10 @@ test.describe("专家目录入口", () => {
     await expect(directory.locator('[data-action="expert-directory-add-expert"]')).toHaveCount(0)
     await expect(directory.locator('[data-action="expert-directory-manage"]')).toHaveCount(1)
     await page.locator('[data-action="expert-directory-manage"]').click()
-    const employeeDialog = page.getByRole("dialog", { name: /AI employees|AI 员工/ })
+    await page.getByRole("button", { name: /Manage dispatch employees|管理执行员工/ }).click()
+    const employeeDialog = page.getByRole("dialog", {
+      name: /Organization management · Dispatch employees|组织管理 · 执行员工/,
+    })
     await expect(employeeDialog).toBeVisible()
     const employeeName = employeeDialog.getByRole("textbox", { name: /Employee name|员工名称/ })
     await employeeName.fill("增长策划")
@@ -130,18 +144,18 @@ test.describe("专家目录入口", () => {
     )
     await employeeName.press("Enter")
     const employeeRequest = await createEmployee
-    const employeeBody = JSON.parse(employeeRequest.postData() ?? "{}") as Record<string, unknown>
+    const employeeBody = parseRecord(employeeRequest.postData())
     expect(employeeBody.name).toBe("增长策划")
     expect(employeeBody.skills).toEqual(["用户洞察", "SEO"])
     expect(employeeBody.prompt).toBe("负责增长方案和复盘")
     expect(employeeBody.tier).toBe("standard")
     await expect(employeeDialog.getByText("增长策划", { exact: true })).toBeVisible()
-    await employeeDialog.getByRole("button", { name: /Close|关闭/ }).click()
+    await page.keyboard.press("Escape")
     await expect(employeeDialog).toBeHidden()
     await expect(page.locator('[data-executor-kind="expert"]').filter({ hasText: "增长策划" })).toBeVisible()
 
     await page.locator('[data-action="expert-directory-create-team"]').click()
-    const profileDialog = page.getByRole("dialog", { name: /Create expert team|创建专家团/ })
+    const profileDialog = page.getByRole("dialog", { name: /Create team|创建团队/ })
     const teamName = profileDialog.getByRole("textbox", { name: /Name|模板名称/, exact: true })
     await expect(teamName).toBeFocused()
     await teamName.fill("增长研究团")
@@ -161,12 +175,11 @@ test.describe("专家目录入口", () => {
     await expect(teamCard).toBeVisible()
     await teamCard.getByText("增长研究团", { exact: true }).click()
     const details = page.getByRole("complementary")
-    await details.getByRole("button", { name: /Edit expert team|编辑专家团/ }).click()
-    const editDialog = page.getByRole("dialog", { name: /Edit expert team|编辑专家团/ })
+    await details.getByRole("button", { name: /Edit team|编辑团队/ }).click()
+    const editDialog = page.getByRole("dialog", { name: /Edit team|编辑团队/ })
     await expect(editDialog.getByRole("textbox", { name: /Name|名称|模板名称/ })).toHaveValue("增长研究团")
     const updateProfile = page.waitForRequest(
-      (request) =>
-        new URL(request.url()).pathname === "/team/profile/profile-growth" && request.method() === "PATCH",
+      (request) => new URL(request.url()).pathname === "/team/profile/profile-growth" && request.method() === "PATCH",
     )
     await editDialog.getByRole("button", { name: /Save|保存/ }).click()
     expect((await updateProfile).postDataJSON()).toMatchObject({

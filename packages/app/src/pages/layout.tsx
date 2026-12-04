@@ -1310,7 +1310,12 @@ export default function Layout(props: ParentProps) {
       directory,
       sessionID,
       task: (rev) =>
-        retry(() => globalSDK.client.session.messages({ directory, sessionID, limit: prefetchChunk }, { signal: AbortSignal.timeout(15_000) }))
+        retry(() =>
+          globalSDK.client.session.messages(
+            { directory, sessionID, limit: prefetchChunk },
+            { signal: AbortSignal.timeout(15_000) },
+          ),
+        )
           .then((messages) => {
             if (prefetchToken.value !== token) return
             if (!isSessionPrefetchCurrent(directory, sessionID, rev)) return
@@ -1384,14 +1389,16 @@ export default function Layout(props: ParentProps) {
 
     const token = prefetchToken.value
 
-    void globalSync.background.run(() => {
-      if (prefetchToken.value !== token || params.id === sessionID) return
-      return prefetchMessages(directory, sessionID, token)
-    }, 4).finally(() => {
-      q.running -= 1
-      q.inflight.delete(sessionID)
-      pumpPrefetch(directory)
-    })
+    void globalSync.background
+      .run(() => {
+        if (prefetchToken.value !== token || params.id === sessionID) return
+        return prefetchMessages(directory, sessionID, token)
+      }, 4)
+      .finally(() => {
+        q.running -= 1
+        q.inflight.delete(sessionID)
+        pumpPrefetch(directory)
+      })
   }
 
   const prefetchSession = (session: Session, priority: "high" | "low" = "low") => {
@@ -2086,16 +2093,17 @@ export default function Layout(props: ParentProps) {
 
     // Prefer the cached directory lists. On a cold target, reuse the one
     // bounded request already started above, not a full scan of all worktrees.
-    const latest = () => latestRootSession(
-      dirs.map((item) => globalSync.child(item, { bootstrap: false })[0]),
-      Date.now(),
-    )
+    const latest = () =>
+      latestRootSession(
+        dirs.map((item) => globalSync.child(item, { bootstrap: false })[0]),
+        Date.now(),
+      )
     const cached = latest()
-    if (cached && await openSession(cached)) return
+    if (cached && (await openSession(cached))) return
     await primaryList
     if (!stillCurrent()) return
     const fetched = latest()
-    if (fetched && await openSession(fetched)) return
+    if (fetched && (await openSession(fetched))) return
     if (stillCurrent()) navigateWithSidebarReset(`/${base64Encode(root)}/session`)
   }
 
@@ -2672,28 +2680,35 @@ export default function Layout(props: ParentProps) {
 
   // The active workspace gets the foreground lane; at home, show the most
   // recently opened workspace alongside global chat before speculative work.
-  const sessionDirectory = () => isGlobalChatRoute() ? "global-chat" : currentDir()
-  const foregroundDirectories = createMemo(() => {
-    const active = sessionDirectory()
-    const root = active && active !== "global-chat"
-      ? currentProject()?.worktree
-      : layout.projects.list()[0]?.worktree
-    return [...new Set([active, root].filter((dir): dir is string => !!dir).map(pathKey))]
-  }, [], { equals: (a, b) => a.length === b.length && a.every((dir, index) => dir === b[index]) })
-  createEffect(on(foregroundDirectories, (dirs) => {
-    for (const directory of dirs) void globalSync.project.loadSessions(directory)
-  }))
+  const sessionDirectory = () => (isGlobalChatRoute() ? "global-chat" : currentDir())
+  const foregroundDirectories = createMemo(
+    () => {
+      const active = sessionDirectory()
+      const root = active && active !== "global-chat" ? currentProject()?.worktree : layout.projects.list()[0]?.worktree
+      return [...new Set([active, root].filter((dir): dir is string => !!dir).map(pathKey))]
+    },
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((dir, index) => dir === b[index]) },
+  )
+  createEffect(
+    on(foregroundDirectories, (dirs) => {
+      for (const directory of dirs) void globalSync.project.loadSessions(directory)
+    }),
+  )
 
   const firstScreenReady = createMemo(() => {
     if (!pageReady() || !layoutReady() || !globalSync.ready || location.pathname === "/") return false
-    if (foregroundDirectories().some((directory) => {
-      const [child] = globalSync.child(directory, { bootstrap: false })
-      return !child.sessionListAvailable && child.sessionList !== "error"
-    })) return false
+    if (
+      foregroundDirectories().some((directory) => {
+        const [child] = globalSync.child(directory, { bootstrap: false })
+        return !child.sessionListAvailable && child.sessionList !== "error"
+      })
+    )
+      return false
     const id = params.id
     const directory = sessionDirectory()
     if (!directory || !/\/session(?:\/|$)/.test(location.pathname)) return true
-    return globalSync.isSessionViewVisible(directory, id) || !!id && globalSync.messageLoadFailed(directory, id)
+    return globalSync.isSessionViewVisible(directory, id) || (!!id && globalSync.messageLoadFailed(directory, id))
   })
   createEffect(() => globalSync.background.setOpen(firstScreenReady() && interactionIdle()))
 
@@ -2705,44 +2720,63 @@ export default function Layout(props: ParentProps) {
     phase: "loading" as "loading" | "ready" | "error",
   })
   // all() is the persisted open set, not the current mode's filtered sidebar.
-  const startupDirectories = createMemo(() => workspaceHistoryDirectories(
-    layout.projects.all(),
-    isGlobalChatRoute() ? undefined : currentDir(),
-  ))
+  const startupDirectories = createMemo(() =>
+    workspaceHistoryDirectories(layout.projects.all(), isGlobalChatRoute() ? undefined : currentDir()),
+  )
   const needsWorkspaceHistory = () =>
-    platform.platform === "desktop" && !startup.released && isSessionRoute() && startupDirectories().length > 0 &&
+    platform.platform === "desktop" &&
+    !startup.released &&
+    isSessionRoute() &&
+    startupDirectories().length > 0 &&
     (!!startup.scope || !!document.getElementById("startup-splash"))
   const startupHistoryScope = createMemo(() => {
-    if (!needsWorkspaceHistory() || autoselecting.loading || !pageReady() || !layoutReady() || !globalSync.ready) return ""
+    if (!needsWorkspaceHistory() || autoselecting.loading || !pageReady() || !layoutReady() || !globalSync.ready)
+      return ""
     return JSON.stringify(startupDirectories())
   })
   createEffect(() => {
-    if (platform.platform !== "desktop" || startup.released || !isSessionRoute() || !document.getElementById("startup-splash")) return
+    if (
+      platform.platform !== "desktop" ||
+      startup.released ||
+      !isSessionRoute() ||
+      !document.getElementById("startup-splash")
+    )
+      return
     const hasWorkspaces = startupDirectories().length > 0
-    const status = autoselecting.loading || !pageReady() || !layoutReady() || !globalSync.ready
-      ? "workspace"
-      : hasWorkspaces && startup.phase !== "ready"
-        ? "history"
-        : "session-list"
+    const status =
+      autoselecting.loading || !pageReady() || !layoutReady() || !globalSync.ready
+        ? "workspace"
+        : hasWorkspaces && startup.phase !== "ready"
+          ? "history"
+          : "session-list"
     document.dispatchEvent(new CustomEvent("novaway-startup-progress", { detail: { phase: "status", status } }))
   })
-  createEffect(on(() => [startupHistoryScope(), startup.attempt] as const, ([scope]) => {
-    if (!scope) return
-    const abort = new AbortController()
-    onCleanup(() => abort.abort())
-    setStartup({ scope, phase: "loading" })
-    const directories: string[] = JSON.parse(scope)
-    void globalSync.session.preloadWorkspaceHistory(directories, abort.signal, (progress) => {
-      document.dispatchEvent(new CustomEvent("novaway-startup-progress", { detail: progress }))
-    }).then(
-      () => { if (!abort.signal.aborted) setStartup("phase", "ready") },
-      (error) => {
-        if (abort.signal.aborted) return
-        console.warn("Could not preload workspace history", error)
-        setStartup("phase", "error")
+  createEffect(
+    on(
+      () => [startupHistoryScope(), startup.attempt] as const,
+      ([scope]) => {
+        if (!scope) return
+        const abort = new AbortController()
+        onCleanup(() => abort.abort())
+        setStartup({ scope, phase: "loading" })
+        const directories: string[] = JSON.parse(scope)
+        void globalSync.session
+          .preloadWorkspaceHistory(directories, abort.signal, (progress) => {
+            document.dispatchEvent(new CustomEvent("novaway-startup-progress", { detail: progress }))
+          })
+          .then(
+            () => {
+              if (!abort.signal.aborted) setStartup("phase", "ready")
+            },
+            (error) => {
+              if (abort.signal.aborted) return
+              console.warn("Could not preload workspace history", error)
+              setStartup("phase", "error")
+            },
+          )
       },
-    )
-  }))
+    ),
+  )
   const startupHistoryPending = () => {
     if (!needsWorkspaceHistory()) return false
     return !startupHistoryScope() || startup.scope !== startupHistoryScope() || startup.phase !== "ready"
@@ -2752,7 +2786,9 @@ export default function Layout(props: ParentProps) {
   const startupSessionReady = createMemo(() => {
     if (autoselecting.loading || !isSessionRoute() || startupHistoryPending() || !firstScreenReady()) return false
     // Cached sidebar rows can be rendered early, but they do not complete the initial list request.
-    const directories = needsWorkspaceHistory() ? [...startupDirectories(), ...foregroundDirectories()] : foregroundDirectories()
+    const directories = needsWorkspaceHistory()
+      ? [...startupDirectories(), ...foregroundDirectories()]
+      : foregroundDirectories()
     return directories.every((directory) => {
       const [child] = globalSync.child(directory, { bootstrap: false })
       return child.sessionList === "ready" || child.sessionList === "error"
@@ -2767,22 +2803,34 @@ export default function Layout(props: ParentProps) {
   createEffect(() => {
     const projects = layout.projects.list()
     const foreground = new Set(foregroundDirectories())
-    const directories = new Set([
-      ...visibleSessionDirs(),
-      "global-chat",
-      ...projects.flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]),
-    ].filter(Boolean).map(pathKey))
+    const directories = new Set(
+      [
+        ...visibleSessionDirs(),
+        "global-chat",
+        ...projects.flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]),
+      ]
+        .filter(Boolean)
+        .map(pathKey),
+    )
     for (const directory of directories) {
       if (foreground.has(directory) || pendingSidebarLists.has(directory)) continue
       const [child] = globalSync.child(directory, { bootstrap: false })
       if (child.sessionList === "error") continue
       pendingSidebarLists.add(directory)
-      void globalSync.warmResource(`sidebar:${directory}`, `会话列表：${getFilename(directory)}`, async () => {
-        await globalSync.project.loadSessions(directory)
-        if (child.sessionList === "error") throw new Error("Session list unavailable")
-      }, 1).then((success) => {
-        if (success) return globalSync.background.run(() => globalSync.project.loadActivity(directory), 2).catch(() => undefined)
-      })
+      void globalSync
+        .warmResource(
+          `sidebar:${directory}`,
+          `会话列表：${getFilename(directory)}`,
+          async () => {
+            await globalSync.project.loadSessions(directory)
+            if (child.sessionList === "error") throw new Error("Session list unavailable")
+          },
+          1,
+        )
+        .then((success) => {
+          if (success)
+            return globalSync.background.run(() => globalSync.project.loadActivity(directory), 2).catch(() => undefined)
+        })
     }
   })
 
@@ -2791,12 +2839,14 @@ export default function Layout(props: ParentProps) {
     const timer = setInterval(() => void globalSync.background.run(refreshExtensionUpdates, 3), 10 * 60 * 1000)
     onCleanup(() => clearInterval(timer))
   })
-  createEffect(on(currentDir, (directory) => {
-    if (!directory) return
-    void globalSync.background.run(() => {
-      if (untrack(currentDir) === directory) return refreshExtensionUpdates()
-    }, 3)
-  }))
+  createEffect(
+    on(currentDir, (directory) => {
+      if (!directory) return
+      void globalSync.background.run(() => {
+        if (untrack(currentDir) === directory) return refreshExtensionUpdates()
+      }, 3)
+    }),
+  )
 
   function workspaceIds(project: LocalProject | undefined) {
     if (!project) return []
@@ -2892,16 +2942,18 @@ export default function Layout(props: ParentProps) {
   createEffect(() => {
     if (desktopSidebar()) layout.mobileSidebar.hide()
   })
-  createEffect(on(mobileSidebarOpen, (open) => {
-    if (!open) return
-    const active = document.activeElement
-    if (active instanceof HTMLElement && active.getAttribute("aria-controls") === "workspace-mobile-sidebar") {
-      mobileSidebarOpener = active
-      queueMicrotask(() => {
-        if (mobileSidebarOpen()) mobileSidebarNav?.focus({ preventScroll: true })
-      })
-    }
-  }))
+  createEffect(
+    on(mobileSidebarOpen, (open) => {
+      if (!open) return
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.getAttribute("aria-controls") === "workspace-mobile-sidebar") {
+        mobileSidebarOpener = active
+        queueMicrotask(() => {
+          if (mobileSidebarOpen()) mobileSidebarNav?.focus({ preventScroll: true })
+        })
+      }
+    }),
+  )
   const closeMobileDrawer = () => {
     layout.mobileSidebar.hide()
     if (!desktopSidebar() && mobileSidebarOpener?.isConnected) mobileSidebarOpener.focus({ preventScroll: true })
@@ -2990,7 +3042,9 @@ export default function Layout(props: ParentProps) {
     })
     const MergedTaskLists = () => {
       const model = useProjectTaskList({
-        get project() { return mergedProject() },
+        get project() {
+          return mergedProject()
+        },
         filter: taskFilter,
         archived: mergedArchived,
         sortNow,
@@ -3055,7 +3109,12 @@ export default function Layout(props: ParentProps) {
     // 分支隔离提示：只在"当前分支库一条会话都没有"时提醒，正常用起来后不再占位置。
     const branchChannel = createMemo(() => branchChannelOf(server.version()))
     const showLibraryHint = createMemo(
-      () => firstScreenReady() && !!branchChannel() && projectList().length > 0 && taskCounts().all === 0 && taskCounts().archived === 0,
+      () =>
+        firstScreenReady() &&
+        !!branchChannel() &&
+        projectList().length > 0 &&
+        taskCounts().all === 0 &&
+        taskCounts().archived === 0,
     )
 
     const treeDirectory = createMemo(() => resolveWorkspaceTreeDirectory(currentDir(), currentProject()?.worktree))
@@ -3068,10 +3127,14 @@ export default function Layout(props: ParentProps) {
       if (!status.loading && !status.failed.length) return "资源加载完成"
       const progress = status.total > 0 ? `已完成 ${status.completed}/${status.total}` : "正在准备资源"
       const active = status.active.length > 0 ? `\n正在加载：${status.active.join("、")}` : ""
-      const failed = status.failed.length ? `
-加载失败：${status.failed.join("、")}` : ""
-      const queued = status.queued ? `
-待加载：${status.queued} 项` : ""
+      const failed = status.failed.length
+        ? `
+加载失败：${status.failed.join("、")}`
+        : ""
+      const queued = status.queued
+        ? `
+待加载：${status.queued} 项`
+        : ""
       return `${progress}${active}${queued}${failed}`
     })
 
@@ -3179,9 +3242,13 @@ export default function Layout(props: ParentProps) {
             >
               <Show
                 when={globalSync.resourceStatus.loading}
-                fallback={globalSync.resourceStatus.failed.length
-                  ? <Icon name="lu-x" size="small" class="text-icon-critical-base" aria-hidden="true" />
-                  : <Icon name="check" size="small" class="text-icon-success-base" aria-hidden="true" />}
+                fallback={
+                  globalSync.resourceStatus.failed.length ? (
+                    <Icon name="lu-x" size="small" class="text-icon-critical-base" aria-hidden="true" />
+                  ) : (
+                    <Icon name="check" size="small" class="text-icon-success-base" aria-hidden="true" />
+                  )
+                }
               >
                 <Icon name="lu-loader" size="small" class="animate-spin" aria-hidden="true" />
               </Show>
@@ -3626,7 +3693,9 @@ export default function Layout(props: ParentProps) {
                     const warmProject = () => {
                       if (!firstScreenReady() || warmPending) return
                       warmPending = true
-                      void globalSync.background.run(loadProjectSessions, 2).finally(() => { warmPending = false })
+                      void globalSync.background.run(loadProjectSessions, 2).finally(() => {
+                        warmPending = false
+                      })
                     }
                     return (
                       <div class="mt-1">
@@ -4141,7 +4210,9 @@ export default function Layout(props: ParentProps) {
                   aria-label={language.t("sidebar.nav.projectsAndSessions")}
                   id="workspace-mobile-sidebar"
                   data-component="sidebar-nav-mobile"
-                  ref={(el) => { mobileSidebarNav = el }}
+                  ref={(el) => {
+                    mobileSidebarNav = el
+                  }}
                   tabIndex={-1}
                   aria-hidden={!mobileSidebarOpen()}
                   inert={!mobileSidebarOpen()}
@@ -4188,11 +4259,23 @@ export default function Layout(props: ParentProps) {
                 class="size-full overflow-x-hidden flex flex-col items-start min-w-0"
                 data-app-startup-screen={startupSessionReady() ? "ready" : undefined}
               >
-                <Suspense fallback={
-                  <div data-component="route-loading" class="grid size-full place-items-center" role="status" aria-label={language.t("common.loading")}>
-                    <Icon name="lu-loader" size="small" class="animate-spin text-foreground-subtle" aria-hidden="true" />
-                  </div>
-                }>
+                <Suspense
+                  fallback={
+                    <div
+                      data-component="route-loading"
+                      class="grid size-full place-items-center"
+                      role="status"
+                      aria-label={language.t("common.loading")}
+                    >
+                      <Icon
+                        name="lu-loader"
+                        size="small"
+                        class="animate-spin text-foreground-subtle"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  }
+                >
                   <Show when={!autoselecting.loading} fallback={<div class="size-full" />}>
                     <Show
                       when={!startupHistoryPending()}
@@ -4200,8 +4283,17 @@ export default function Layout(props: ParentProps) {
                         <Show
                           when={startupHistoryFailed()}
                           fallback={
-                            <div class="grid size-full place-items-center" role="status" aria-label={language.t("common.loading")}>
-                              <Icon name="lu-loader" size="small" class="animate-spin text-foreground-subtle" aria-hidden="true" />
+                            <div
+                              class="grid size-full place-items-center"
+                              role="status"
+                              aria-label={language.t("common.loading")}
+                            >
+                              <Icon
+                                name="lu-loader"
+                                size="small"
+                                class="animate-spin text-foreground-subtle"
+                                aria-hidden="true"
+                              />
                             </div>
                           }
                         >

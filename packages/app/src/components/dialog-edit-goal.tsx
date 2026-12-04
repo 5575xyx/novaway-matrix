@@ -67,7 +67,9 @@ export function DialogEditGoal(props: {
           onChange={(value) => setStore("title", value)}
         />
         <label class="flex flex-col gap-1.5">
-          <span class="text-12-medium text-foreground-subtle">{language.t("prompt.goal.editDescription" as never)}</span>
+          <span class="text-12-medium text-foreground-subtle">
+            {language.t("prompt.goal.editDescription" as never)}
+          </span>
           <textarea
             class="min-h-28 resize-y rounded-md border border-border bg-background px-3 py-2 text-13-regular text-foreground outline-none focus:border-interactive-base"
             value={store.description}

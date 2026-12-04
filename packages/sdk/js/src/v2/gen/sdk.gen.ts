@@ -707,6 +707,13 @@ import type {
   SettingsAgentListResponses,
   SettingsAgentSaveErrors,
   SettingsAgentSaveResponses,
+  SettingsOrganizationApplyErrors,
+  SettingsOrganizationApplyResponses,
+  SettingsOrganizationDepartmentErrors,
+  SettingsOrganizationDepartmentResponses,
+  SettingsOrganizationRosterResponses,
+  SettingsOrganizationUndoErrors,
+  SettingsOrganizationUndoResponses,
   SettingsProjectInstructionGetResponses,
   SettingsProjectInstructionSaveErrors,
   SettingsProjectInstructionSaveResponses,
@@ -11229,6 +11236,7 @@ export class Session3 extends HeyApiClient {
         mode?: "interactive" | "durable"
         superAgentRunId?: string
       }
+      goalResumeOnly?: boolean
       goalContinuation?: boolean
       messageID?: string
       model?: {
@@ -11257,6 +11265,7 @@ export class Session3 extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "body", key: "goalExecution" },
+            { in: "body", key: "goalResumeOnly" },
             { in: "body", key: "goalContinuation" },
             { in: "body", key: "messageID" },
             { in: "body", key: "model" },
@@ -11792,6 +11801,7 @@ export class Session3 extends HeyApiClient {
         mode?: "interactive" | "durable"
         superAgentRunId?: string
       }
+      goalResumeOnly?: boolean
       goalContinuation?: boolean
       messageID?: string
       model?: {
@@ -11820,6 +11830,7 @@ export class Session3 extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "body", key: "goalExecution" },
+            { in: "body", key: "goalResumeOnly" },
             { in: "body", key: "goalContinuation" },
             { in: "body", key: "messageID" },
             { in: "body", key: "model" },
@@ -12195,6 +12206,157 @@ export class Part extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+}
+
+export class Organization extends HeyApiClient {
+  public roster<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<SettingsOrganizationRosterResponses, unknown, ThrowOnError>({
+      url: "/settings/organization",
+      ...options,
+      ...params,
+    })
+  }
+
+  public department<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      revision?: number
+      department?: {
+        id: string
+        name: string
+        archived: boolean
+        parentId?: string
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "revision" },
+            { in: "body", key: "department" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).put<
+      SettingsOrganizationDepartmentResponses,
+      SettingsOrganizationDepartmentErrors,
+      ThrowOnError
+    >({
+      url: "/settings/organization/department",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  public apply<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      revision?: number
+      rosterVersion?: string
+      batchID?: string
+      suggestionLocale?: "zh" | "en"
+      edits?: Array<{
+        id: string
+        patch: {
+          department?: string
+          position?: string
+        }
+      }>
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "revision" },
+            { in: "body", key: "rosterVersion" },
+            { in: "body", key: "batchID" },
+            { in: "body", key: "suggestionLocale" },
+            { in: "body", key: "edits" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      SettingsOrganizationApplyResponses,
+      SettingsOrganizationApplyErrors,
+      ThrowOnError
+    >({
+      url: "/settings/organization/batch",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  public undo<ThrowOnError extends boolean = false>(
+    parameters: {
+      batchID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "batchID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      SettingsOrganizationUndoResponses,
+      SettingsOrganizationUndoErrors,
+      ThrowOnError
+    >({
+      url: "/settings/organization/batch/{batchID}/undo",
+      ...options,
+      ...params,
     })
   }
 }
@@ -12690,6 +12852,11 @@ export class ProjectInstruction extends HeyApiClient {
 }
 
 export class Settings extends HeyApiClient {
+  private _organization?: Organization
+  get organization(): Organization {
+    return (this._organization ??= new Organization({ client: this.client }))
+  }
+
   private _agent?: Agent
   get agent(): Agent {
     return (this._agent ??= new Agent({ client: this.client }))
@@ -14591,6 +14758,7 @@ export class Goal extends HeyApiClient {
         evidenceMinBytes?: number
         mode?: "interactive" | "durable"
         superAgentRunId?: string
+        pauseRequested?: boolean
       }
     },
     options?: Options<never, ThrowOnError>,
@@ -14645,6 +14813,7 @@ export class Goal extends HeyApiClient {
         evidenceMinBytes?: number
         mode?: "interactive" | "durable"
         superAgentRunId?: string
+        pauseRequested?: boolean
       }
       text?: string
       planningMode?: "deterministic" | "model"
@@ -14799,6 +14968,7 @@ export class Goal extends HeyApiClient {
         evidenceMinBytes?: number
         mode?: "interactive" | "durable"
         superAgentRunId?: string
+        pauseRequested?: boolean
       }
     },
     options?: Options<never, ThrowOnError>,

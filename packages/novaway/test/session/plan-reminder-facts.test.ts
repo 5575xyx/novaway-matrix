@@ -28,9 +28,10 @@ describe("planReminderFacts", () => {
   test("a global session may neither write the plan nor exit planning", () => {
     // global 会话不解析任何工具（registry 直接把列表清空），所以哪怕 agent 声明了
     // 全套写工具，实际一个都下发不到 —— 两个能力都必须关掉。
-    expect(
-      facts({ scope: "global", agent: { tools: ["read", "write", "edit", "bash", "plan_exit"] } }),
-    ).toEqual({ canExitPlan: false, canWritePlan: false })
+    expect(facts({ scope: "global", agent: { tools: ["read", "write", "edit", "bash", "plan_exit"] } })).toEqual({
+      canExitPlan: false,
+      canWritePlan: false,
+    })
   })
 
   test("a global session is still closed off when the agent declares nothing", () => {

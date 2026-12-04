@@ -48,29 +48,31 @@ export async function loadWorkspaceHistory(input: {
     const remaining = sessions.values()
     let completed = 0
     input.onProgress?.({ phase: "sessions", completed, total: sessions.size })
-    await Promise.all(Array.from({ length: Math.min(4, sessions.size) }, async () => {
-      for (const session of remaining) {
-        const items: SessionMessagesResponse = []
-        const cursors = new Set<string>()
-        let before: string | undefined
-        do {
-          signal.throwIfAborted()
-          const page = await input.client.messages(
-            { directory: session.directory, sessionID: session.id, limit: 200, before },
-            { signal: requestSignal() },
-          )
-          if (!page.data) throw new Error("Missing workspace conversation history")
-          for (const item of page.data) items.push(item)
-          before = page.response.headers.get("x-next-cursor") ?? undefined
-          if (!before) break
-          if (cursors.has(before)) throw new Error("Repeated workspace message cursor")
-          cursors.add(before)
-        } while (before)
-        history.set(session.id, items)
-        completed++
-        input.onProgress?.({ phase: "sessions", completed, total: sessions.size })
-      }
-    }))
+    await Promise.all(
+      Array.from({ length: Math.min(4, sessions.size) }, async () => {
+        for (const session of remaining) {
+          const items: SessionMessagesResponse = []
+          const cursors = new Set<string>()
+          let before: string | undefined
+          do {
+            signal.throwIfAborted()
+            const page = await input.client.messages(
+              { directory: session.directory, sessionID: session.id, limit: 200, before },
+              { signal: requestSignal() },
+            )
+            if (!page.data) throw new Error("Missing workspace conversation history")
+            for (const item of page.data) items.push(item)
+            before = page.response.headers.get("x-next-cursor") ?? undefined
+            if (!before) break
+            if (cursors.has(before)) throw new Error("Repeated workspace message cursor")
+            cursors.add(before)
+          } while (before)
+          history.set(session.id, items)
+          completed++
+          input.onProgress?.({ phase: "sessions", completed, total: sessions.size })
+        }
+      }),
+    )
     signal.throwIfAborted()
     return { history, lists }
   } catch (error) {

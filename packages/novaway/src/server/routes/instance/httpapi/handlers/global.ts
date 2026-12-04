@@ -24,9 +24,8 @@ function sessionLibraryID() {
   if (sessionLibrary) return sessionLibrary
   const file = getDatabasePath()
   // Identify the library without returning a filesystem path or opening SQLite.
-  return (sessionLibrary = file === ":memory:"
-    ? randomUUID()
-    : createHash("sha256").update(resolve(file)).digest("hex"))
+  return (sessionLibrary =
+    file === ":memory:" ? randomUUID() : createHash("sha256").update(resolve(file)).digest("hex"))
 }
 
 function eventData(data: unknown): Sse.Event {

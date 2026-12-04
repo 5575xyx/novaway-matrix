@@ -212,10 +212,7 @@ export function createDiscoveredPlugin(input: {
         instance.location.kind === "directory" &&
         instance.location.label === "plugin" &&
         instance.manifest.capabilities?.ui?.includes("office-engine")
-      if (
-        (instance.manifest.contributes.officeEngines?.length ?? 0) > 0 &&
-        !marketplaceOffice
-      ) {
+      if ((instance.manifest.contributes.officeEngines?.length ?? 0) > 0 && !marketplaceOffice) {
         throw pluginError("capability_denied", "Office 引擎必须声明 ui.office-engine 能力；未声明时只允许内置插件", {
           pluginID: instance.id,
         })
@@ -339,7 +336,11 @@ async function loadSuperAgentContribution(input: {
   const root = await fs.realpath(input.root)
   const requested = path.resolve(root, entry)
   const requestedRelative = path.relative(root, requested)
-  if (requestedRelative === ".." || requestedRelative.startsWith(`..${path.sep}`) || path.isAbsolute(requestedRelative)) {
+  if (
+    requestedRelative === ".." ||
+    requestedRelative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(requestedRelative)
+  ) {
     throw pluginError("capability_denied", `Super-Agent ${input.kind} entry 路径越界：${entry}`, {
       pluginID: input.pluginID,
       contributionID: String(input.declaration.id ?? entry),
@@ -376,10 +377,14 @@ async function loadSuperAgentContribution(input: {
   }
   if (typeof candidate === "object" && candidate !== null && ("id" in candidate || "version" in candidate)) {
     if (candidate.id !== input.declaration.id || candidate.version !== input.declaration.version) {
-      throw pluginError("contribution_invalid", `Super-Agent ${input.kind} entry metadata 与 manifest 不一致：${entry}`, {
-        pluginID: input.pluginID,
-        contributionID: String(input.declaration.id),
-      })
+      throw pluginError(
+        "contribution_invalid",
+        `Super-Agent ${input.kind} entry metadata 与 manifest 不一致：${entry}`,
+        {
+          pluginID: input.pluginID,
+          contributionID: String(input.declaration.id),
+        },
+      )
     }
   }
   return merged
@@ -526,12 +531,16 @@ async function loadDeclarativeEntry(input: {
   const declaration = input.value as Record<string, unknown>
   const entry = declaration.entry
   if (typeof entry !== "string") return declaration
-  const values = await loadDeclarativeModule({ root: input.root, declaration: entry, kind: input.kind, pluginID: input.pluginID })
+  const values = await loadDeclarativeModule({
+    root: input.root,
+    declaration: entry,
+    kind: input.kind,
+    pluginID: input.pluginID,
+  })
   const candidate = values[0]
   if (candidate === undefined) return declaration
   return { ...declaration, ...candidate }
 }
-
 
 function registerPreviewers(input: {
   instance: DiscoveredPlugin
@@ -723,10 +732,7 @@ async function loadInterceptorEntries(input: {
   }
   const module = await import(pathToFileURL(resolved).href)
   const exported = module.default ?? module.interceptors
-  const value =
-    typeof exported === "function"
-      ? await exported(input.context)
-      : exported
+  const value = typeof exported === "function" ? await exported(input.context) : exported
   if (value === undefined) return []
   const entries = Array.isArray(value) ? value : [value]
   return entries.map((entry) => {
@@ -738,10 +744,14 @@ async function loadInterceptorEntries(input: {
       typeof entry.hook !== "string" ||
       typeof entry.handler !== "function"
     ) {
-      throw pluginError("contribution_invalid", `Interceptor entry 必须导出 id、hook 和 handler：${input.declaration}`, {
-        pluginID: input.pluginID,
-        contributionID: input.declaration,
-      })
+      throw pluginError(
+        "contribution_invalid",
+        `Interceptor entry 必须导出 id、hook 和 handler：${input.declaration}`,
+        {
+          pluginID: input.pluginID,
+          contributionID: input.declaration,
+        },
+      )
     }
     return entry as InterceptorRegistration
   })

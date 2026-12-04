@@ -8,8 +8,8 @@ describe("agent display localization", () => {
   })
 
   test("uses Chinese summaries for Agency employees", () => {
-    expect(agentDescription("academic/academic-geographer", "An academic geography specialist", { category: "学术研究" })).toContain(
-      "学术研究",
-    )
+    expect(
+      agentDescription("academic/academic-geographer", "An academic geography specialist", { category: "学术研究" }),
+    ).toContain("学术研究")
   })
 })

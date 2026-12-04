@@ -66,7 +66,18 @@ beforeAll(async () => {
   }
   delete env.NOVAWAY_SERVER_PASSWORD
   child = Bun.spawn(
-    [process.execPath, "--env-file=../../.env.local", "run", "--conditions=browser", "./src/index.ts", "serve", "--hostname", "127.0.0.1", "--port", String(port)],
+    [
+      process.execPath,
+      "--env-file=../../.env.local",
+      "run",
+      "--conditions=browser",
+      "./src/index.ts",
+      "serve",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      String(port),
+    ],
     { cwd: root, env, stdout: "inherit", stderr: "inherit" },
   )
   await waitForServer()
@@ -84,21 +95,33 @@ afterAll(async () => {
 
 describe("GitHub webhook raw-body route", () => {
   test("accepts the exact signed body and rejects tampering or missing signatures", async () => {
-    const sessionResponse = await request("/session", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+    const sessionResponse = await request("/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    })
     expect(sessionResponse.status).toBe(200)
     const session = (await sessionResponse.json()) as { id?: string }
     expect(typeof session.id).toBe("string")
 
-    const rawBody = JSON.stringify({ event: "check_run", deliveryID: "route-delivery-1", payload: { action: "completed", check_run: { name: "ci" } } })
+    const rawBody = JSON.stringify({
+      event: "check_run",
+      deliveryID: "route-delivery-1",
+      payload: { action: "completed", check_run: { name: "ci" } },
+    })
     const initialState = await request(`/session/${session.id}/workflow-state`)
     expect(initialState.status).toBe(200)
     expect(await initialState.json()).toBeNull()
 
-
     const pathName = `/session/${session.id}/workflow-webhooks/github`
     const accepted = await request(pathName, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-github-event": "check_run", "x-github-delivery": "route-delivery-1", "x-hub-signature-256": signature(rawBody) },
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "check_run",
+        "x-github-delivery": "route-delivery-1",
+        "x-hub-signature-256": signature(rawBody),
+      },
       body: rawBody,
     })
     const acceptedBody = await accepted.text()
@@ -108,47 +131,78 @@ describe("GitHub webhook raw-body route", () => {
     const eventsResponse = await request(`/session/${session.id}/workflow-events`)
     expect(eventsResponse.status).toBe(200)
     const events = (await eventsResponse.json()) as Array<{ type?: string; payload?: { deliveryID?: string } }>
-    expect(events.filter((event) => event.type === "integration.check" && event.payload?.deliveryID === "route-delivery-1")).toHaveLength(1)
+    expect(
+      events.filter((event) => event.type === "integration.check" && event.payload?.deliveryID === "route-delivery-1"),
+    ).toHaveLength(1)
     expect(events.filter((event) => event.type === "memory.evidence")).toHaveLength(1)
 
     const replay = await request(pathName, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-github-event": "check_run", "x-github-delivery": "route-delivery-1", "x-hub-signature-256": signature(rawBody) },
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "check_run",
+        "x-github-delivery": "route-delivery-1",
+        "x-hub-signature-256": signature(rawBody),
+      },
       body: rawBody,
     })
     expect(replay.status).toBe(200)
 
     const wrongEventHeader = await request(pathName, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-github-event": "push", "x-github-delivery": "route-delivery-2", "x-hub-signature-256": signature(rawBody) },
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "push",
+        "x-github-delivery": "route-delivery-2",
+        "x-hub-signature-256": signature(rawBody),
+      },
       body: rawBody,
     })
     expect(wrongEventHeader.status).toBe(400)
 
     const wrongDeliveryHeader = await request(pathName, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-github-event": "check_run", "x-github-delivery": "route-delivery-2", "x-hub-signature-256": signature(rawBody) },
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "check_run",
+        "x-github-delivery": "route-delivery-2",
+        "x-hub-signature-256": signature(rawBody),
+      },
       body: rawBody,
     })
     expect(wrongDeliveryHeader.status).toBe(400)
 
     const wrongSecret = await request(pathName, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-github-event": "check_run", "x-github-delivery": "route-delivery-2", "x-hub-signature-256": `sha256=${createHmac("sha256", "wrong-secret").update(rawBody).digest("hex")}` },
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "check_run",
+        "x-github-delivery": "route-delivery-2",
+        "x-hub-signature-256": `sha256=${createHmac("sha256", "wrong-secret").update(rawBody).digest("hex")}`,
+      },
       body: rawBody,
     })
     expect(wrongSecret.status).toBe(400)
 
     const tampered = await request(pathName, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-github-event": "check_run", "x-github-delivery": "route-delivery-1", "x-hub-signature-256": signature(rawBody) },
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "check_run",
+        "x-github-delivery": "route-delivery-1",
+        "x-hub-signature-256": signature(rawBody),
+      },
       body: `${rawBody} `,
     })
     expect(tampered.status).toBe(400)
 
     const missing = await request(pathName, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-github-event": "check_run", "x-github-delivery": "route-delivery-1" },
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "check_run",
+        "x-github-delivery": "route-delivery-1",
+      },
       body: rawBody,
     })
     expect(missing.status).toBe(400)

@@ -242,7 +242,9 @@ test("a clean profile opens global chat before background warmup completes", asy
   try {
     await page.goto("/", { waitUntil: "domcontentloaded" })
     await expect(page).toHaveURL(/\/global-chat\/session$/)
-    await expect(page.locator('main[data-app-startup-screen="ready"] [data-component="conv-frame"]')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('main[data-app-startup-screen="ready"] [data-component="conv-frame"]')).toBeVisible({
+      timeout: 30_000,
+    })
   } finally {
     warmup.release()
   }

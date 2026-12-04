@@ -15,7 +15,7 @@ describe("session page stops blanking the whole window", () => {
   // 去掉 Splash 会让时间线未就绪的空档露出来,所以必须就地补上骨架,否则只是把闪烁换成空白。
   test("the timeline gate falls back to a skeleton instead of nothing", () => {
     expect(sessionSource).toMatch(
-      /<Show\s+when=\{timelineReady\(\)\}\s+fallback=\{\s*<Show\s+when=\{[^\n]+messageLoadFailed\([^\n]+\}\s+fallback=\{<MessageTimelineSkeleton \/>\}/,
+      /<Show\s+when=\{timelineReady\(\)\}\s+fallback=\{\s*<Show\s+when=\{\s*params\.id\s*&&\s*globalSync\.messageLoadFailed\(sdk\.directory,\s*params\.id\)\s*\?\s*params\.id\s*:\s*undefined\s*\}\s+fallback=\{<MessageTimelineSkeleton\s*\/>\}/,
     )
   })
 

@@ -1,7 +1,7 @@
 # AI 专家团队产品调研
 
 > 调研日期：2026-11-24
-> 
+>
 > 目的：研究 WorkBuddy、Qoder 的专家团队 / 多 Agent 任务交互，为 NovaWay 团队页和任务入口改造提供依据。
 
 ## 一、结论摘要
@@ -172,17 +172,17 @@ Task
 
 ## 四、竞品交互模型对比
 
-| 维度 | WorkBuddy | Qoder Experts / Quest | NovaWay 应采用 |
-| --- | --- | --- | --- |
-| 第一入口 | 一句话任务 | New Task / 对话输入 | 对话输入 |
-| 是否先选 Agent | 通常不需要 | Experts 是一种模式 | 默认自动选择 |
-| 复杂任务 | 自动规划并行 | Design → Action Flow → Report | Plan → Work → Review → Deliver |
-| 并行协作 | 多 Agent 并行 | Experts Leader 统一协调 | Orchestrator 统一协调 |
-| 用户介入 | 高风险操作 | 计划、障碍、结果 | 决策卡片、权限、风险和验收 |
-| 任务列表 | 隐藏在工作流中 | In Progress / History | 进行中 / 需要处理 / 历史 |
-| 结果展示 | 报告和办公文件 | Summary / Verification / Changes | 结果摘要 / 验收 / 产物 |
-| 内部日志 | 不作为主界面 | 详情中查看 | 执行详情中查看 |
-| 长任务 | 后台执行 | Quest / Remote | Mission / TeamRun |
+| 维度           | WorkBuddy      | Qoder Experts / Quest            | NovaWay 应采用                 |
+| -------------- | -------------- | -------------------------------- | ------------------------------ |
+| 第一入口       | 一句话任务     | New Task / 对话输入              | 对话输入                       |
+| 是否先选 Agent | 通常不需要     | Experts 是一种模式               | 默认自动选择                   |
+| 复杂任务       | 自动规划并行   | Design → Action Flow → Report    | Plan → Work → Review → Deliver |
+| 并行协作       | 多 Agent 并行  | Experts Leader 统一协调          | Orchestrator 统一协调          |
+| 用户介入       | 高风险操作     | 计划、障碍、结果                 | 决策卡片、权限、风险和验收     |
+| 任务列表       | 隐藏在工作流中 | In Progress / History            | 进行中 / 需要处理 / 历史       |
+| 结果展示       | 报告和办公文件 | Summary / Verification / Changes | 结果摘要 / 验收 / 产物         |
+| 内部日志       | 不作为主界面   | 详情中查看                       | 执行详情中查看                 |
+| 长任务         | 后台执行       | Quest / Remote                   | Mission / TeamRun              |
 
 ## 五、NovaWay 当前问题
 

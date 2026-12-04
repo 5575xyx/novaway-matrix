@@ -96,7 +96,10 @@ export class SuperAgentOutboxWorker {
       for (const event of pending) {
         const result = yield* publisher(event).pipe(
           Effect.match({
-            onFailure: (error) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }),
+            onFailure: (error) => ({
+              ok: false as const,
+              error: error instanceof Error ? error.message : String(error),
+            }),
             onSuccess: () => ({ ok: true as const }),
           }),
         )

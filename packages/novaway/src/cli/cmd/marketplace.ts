@@ -31,7 +31,9 @@ const MarketplaceOperationsCommand = effectCmd({
           (operation.requiresRestart ? " restart-required" : ""),
       )
       if (operation.errorCode || operation.recoveryHint) {
-        console.log(`  ${operation.errorCode ?? "failed"}${operation.recoveryHint ? `: ${operation.recoveryHint}` : ""}`)
+        console.log(
+          `  ${operation.errorCode ?? "failed"}${operation.recoveryHint ? `: ${operation.recoveryHint}` : ""}`,
+        )
       }
     }
   }),

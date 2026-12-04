@@ -52,6 +52,9 @@
                   <label class="shortcut"><input type="checkbox" checked /> 创建桌面快捷方式</label>
                 </details>
               </div>
+              <label id="launch-option" class="launch"
+                ><input id="launch" type="checkbox" checked /> 完成后打开 NovaWay</label
+              >
               <div id="remove-notice" class="notice" hidden>
                 <strong>卸载会移除本机应用数据</strong>
                 <p>NovaWay 程序、快捷方式和本机应用数据将从此电脑移除。请先备份需要保留的数据。</p>
@@ -79,9 +82,6 @@
               </div>
               <h1 id="done-title" tabindex="-1"></h1>
               <p class="subtitle" id="done-description"></p>
-              <label id="launch-option" class="launch"
-                ><input id="launch" type="checkbox" checked /> 完成后打开 NovaWay</label
-              >
             </section>
             <section id="failed" class="result" aria-labelledby="failed-title" hidden>
               <div class="stage-mark warning" aria-hidden="true">!</div>
@@ -110,10 +110,9 @@
             </select>
           </label>
           <label
-            >外观
+            >模拟外观
             <select id="theme">
-              <option value="system">跟随系统</option>
-              <option value="light">浅色</option>
+              <option value="light">浅色（默认）</option>
               <option value="dark">深色</option>
             </select>
           </label>

@@ -16,7 +16,6 @@ import { playSoundById } from "@/utils/sound"
 import { shouldNotifyTeamRun } from "./notification.logic"
 import { createAdaptivePoll } from "@/utils/adaptive-poll"
 
-
 type NotificationBase = {
   directory?: string
   session?: string
@@ -154,12 +153,7 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
     const updateUnseen = (scope: "session" | "project", key: string, unseen: Notification[]) => {
       setIndex(scope, "unseen", key, unseen)
       setIndex(scope, "unseenCount", key, unseen.length)
-      setIndex(
-        scope,
-        "unseenHasError",
-        key,
-        unseen.some(isErrorNotification),
-      )
+      setIndex(scope, "unseenHasError", key, unseen.some(isErrorNotification))
     }
 
     const appendToIndex = (notification: Notification) => {
@@ -395,7 +389,8 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
               previous,
               state,
             })
-          ) continue
+          )
+            continue
 
           const kind = state as TeamRunNotification["state"]
           const goal = typeof run.goal === "string" ? run.goal : run.id

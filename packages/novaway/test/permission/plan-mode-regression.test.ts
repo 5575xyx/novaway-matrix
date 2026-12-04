@@ -108,9 +108,7 @@ describe("plan mode read-only boundary", () => {
 
   it.instance("plan mode refuses powershell commands that write", () =>
     Effect.gen(function* () {
-      expectDenied(
-        yield* ask({ mode: "plan", permission: "powershell", patterns: ["Remove-Item -Recurse src"] }),
-      )
+      expectDenied(yield* ask({ mode: "plan", permission: "powershell", patterns: ["Remove-Item -Recurse src"] }))
     }),
   )
 

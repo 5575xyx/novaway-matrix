@@ -177,12 +177,18 @@ function setOptimisticRemove(
 ) {
   const partIDs = store.part[input.messageID]?.map((part) => part.id) ?? []
   if (partIDs.length) {
-    setStore("part_text_accum_delta", produce((draft: Record<string, string>) => {
-      for (const id of partIDs) delete draft[id]
-    }))
-    setStore("part_text_accum_chunks", produce((draft: Record<string, { baseText: string; chunks: string[]; length: number }>) => {
-      for (const id of partIDs) delete draft[id]
-    }))
+    setStore(
+      "part_text_accum_delta",
+      produce((draft: Record<string, string>) => {
+        for (const id of partIDs) delete draft[id]
+      }),
+    )
+    setStore(
+      "part_text_accum_chunks",
+      produce((draft: Record<string, { baseText: string; chunks: string[]; length: number }>) => {
+        for (const id of partIDs) delete draft[id]
+      }),
+    )
   }
   setStore("message", input.sessionID, (messages: Message[] | undefined) => {
     if (!messages) return messages
@@ -331,21 +337,27 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       before?: string
     }) => {
       const messages = await retry(() =>
-        input.client.session.messages({ sessionID: input.sessionID, limit: input.limit, before: input.before }, {
-          signal: AbortSignal.timeout(20_000),
-        }),
+        input.client.session.messages(
+          { sessionID: input.sessionID, limit: input.limit, before: input.before },
+          {
+            signal: AbortSignal.timeout(20_000),
+          },
+        ),
       )
       return messagePage(messages.data ?? [], messages.response.headers.get("x-next-cursor") ?? undefined)
     }
 
     const tracked = (directory: string, sessionID: string) => seen.get(directory)?.has(sessionID) ?? false
 
-    const applyMessagePage = (input: {
-      directory: string
-      setStore: Setter
-      sessionID: string
-      mode?: "replace" | "prepend"
-    }, page: MessagePage) => {
+    const applyMessagePage = (
+      input: {
+        directory: string
+        setStore: Setter
+        sessionID: string
+        mode?: "replace" | "prepend"
+      },
+      page: MessagePage,
+    ) => {
       const key = keyFor(input.directory, input.sessionID)
       const next = mergeOptimisticPage(page, getOptimistic(input.directory, input.sessionID))
       for (const messageID of next.confirmed) {
@@ -358,12 +370,18 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
         input.setStore("message", input.sessionID, reconcile(message, { key: "id" }))
         const authoritativePartIDs = next.part.flatMap((item) => item.part.map((part) => part.id))
         if (authoritativePartIDs.length) {
-          input.setStore("part_text_accum_delta", produce((draft) => {
-            for (const id of authoritativePartIDs) delete draft[id]
-          }))
-          input.setStore("part_text_accum_chunks", produce((draft) => {
-            for (const id of authoritativePartIDs) delete draft[id]
-          }))
+          input.setStore(
+            "part_text_accum_delta",
+            produce((draft) => {
+              for (const id of authoritativePartIDs) delete draft[id]
+            }),
+          )
+          input.setStore(
+            "part_text_accum_chunks",
+            produce((draft) => {
+              for (const id of authoritativePartIDs) delete draft[id]
+            }),
+          )
         }
         for (const p of next.part) {
           const filtered = p.part.filter((x) => !SKIP_PARTS.has(x.type))

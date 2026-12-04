@@ -106,9 +106,12 @@ export function makeSuperAgentToolExecutor(input: {
           toolInstruction.instructionID,
         )
         const leaseMs = input.leaseMs ?? 60_000
-        heartbeatTimer = setInterval(() => {
-          void Effect.runPromise(input.store!.heartbeatOperation(operationID, leaseMs)).catch(() => undefined)
-        }, Math.max(10, Math.floor(leaseMs / 3)))
+        heartbeatTimer = setInterval(
+          () => {
+            void Effect.runPromise(input.store!.heartbeatOperation(operationID, leaseMs)).catch(() => undefined)
+          },
+          Math.max(10, Math.floor(leaseMs / 3)),
+        )
       }
 
       const definition = (await Effect.runPromise(input.registry.all())).find(
@@ -133,7 +136,8 @@ export function makeSuperAgentToolExecutor(input: {
             }, timeoutMs)
       const context = {
         ...baseContext,
-        abort: timeoutMs === undefined ? baseContext.abort : AbortSignal.any([baseContext.abort, timeoutController.signal]),
+        abort:
+          timeoutMs === undefined ? baseContext.abort : AbortSignal.any([baseContext.abort, timeoutController.signal]),
       }
       let result: { output: unknown; metadata?: unknown }
       if (!definition) {
@@ -148,7 +152,7 @@ export function makeSuperAgentToolExecutor(input: {
         const raw = await Effect.runPromise(
           input.mcp!.callTool(toolInstruction.tool, (toolInstruction.input ?? {}) as Record<string, unknown>),
         )
-        result = { output: typeof raw === "string" ? raw : JSON.stringify(raw) ?? String(raw) }
+        result = { output: typeof raw === "string" ? raw : (JSON.stringify(raw) ?? String(raw)) }
       } else {
         const capability = definition.capabilities
         await Effect.runPromise(capability?.validateInput?.(toolInstruction.input, context) ?? Effect.void)
@@ -175,7 +179,11 @@ export function makeSuperAgentToolExecutor(input: {
               permission: "super-agent.external_side_effect",
               patterns: [definition.id],
               always: [],
-              metadata: { tool: definition.id, operationID, nonIdempotent: definition.capabilities?.idempotent === false },
+              metadata: {
+                tool: definition.id,
+                operationID,
+                nonIdempotent: definition.capabilities?.idempotent === false,
+              },
             }),
           )
         }
@@ -199,7 +207,8 @@ export function makeSuperAgentToolExecutor(input: {
       }
       if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
       if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
-      const output = typeof result.output === "string" ? result.output : JSON.stringify(result.output) ?? String(result.output)
+      const output =
+        typeof result.output === "string" ? result.output : (JSON.stringify(result.output) ?? String(result.output))
       const capturedAt = Date.now()
       const evidenceID = `${operationID}:evidence`
       if (input.store) {
@@ -209,9 +218,9 @@ export function makeSuperAgentToolExecutor(input: {
           taskID: toolInstruction.taskID,
           kind: input.evidenceKind ?? "artifact",
           source: definition ? `tool:${toolInstruction.tool}` : `mcp:${toolInstruction.tool}`,
-          acceptanceIDs: run.graph.nodes.find((task) => task.id === toolInstruction.taskID)?.acceptanceCriteria.map(
-            (criterion) => criterion.id,
-          ),
+          acceptanceIDs: run.graph.nodes
+            .find((task) => task.id === toolInstruction.taskID)
+            ?.acceptanceCriteria.map((criterion) => criterion.id),
           contentHash: hash(output),
           measured:
             input.evidenceKind === "test"

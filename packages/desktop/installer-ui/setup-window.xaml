@@ -100,6 +100,7 @@
                 </Expander>
               </Border>
             </StackPanel>
+            <CheckBox x:Name="LaunchApp" Margin="0,16,0,0" />
             <Border x:Name="Notice" Background="{DynamicResource WarningBackground}" CornerRadius="8" Padding="13,10" Margin="0,16,0,0" Visibility="Collapsed">
               <TextBlock x:Name="NoticeText" Foreground="{DynamicResource Warning}" FontSize="13" />
             </Border>
@@ -112,10 +113,9 @@
               </Grid>
             </Border>
             <TextBlock x:Name="StageHeading" FontSize="27" FontWeight="SemiBold" TextAlignment="Center" />
-            <TextBlock x:Name="StageDescription" Foreground="{DynamicResource Muted}" TextAlignment="Center" Margin="0,9,0,0" />
+            <TextBlock x:Name="StageDescription" Foreground="{DynamicResource Muted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,9,0,0" />
             <ProgressBar x:Name="BusyBar" Width="292" Height="5" Margin="0,15,0,0" HorizontalAlignment="Center"
                          Foreground="{DynamicResource Fill}" Background="{DynamicResource Track}" BorderThickness="0" />
-            <CheckBox x:Name="LaunchApp" HorizontalAlignment="Center" Margin="0,16,0,0" />
           </StackPanel>
         </Grid>
       </Grid>

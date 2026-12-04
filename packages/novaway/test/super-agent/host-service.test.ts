@@ -103,7 +103,14 @@ describe("Super-Agent production host lifecycle", () => {
           role: "worker",
           capabilities: ["agent"],
           tools: [],
-          supports: { streaming: true, pause: true, resume: true, cancellation: true, delegation: false, localExecution: true },
+          supports: {
+            streaming: true,
+            pause: true,
+            resume: true,
+            cancellation: true,
+            delegation: false,
+            localExecution: true,
+          },
         },
         execute: async () => {
           dispatches += 1

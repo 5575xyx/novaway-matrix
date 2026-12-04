@@ -167,7 +167,8 @@ export function ProjectTaskList(props: {
 
   const { sessions: allSessions, childrenByParent, listStates, retry } = props.model
   const sessions = () => props.bucketSessions?.() ?? allSessions()
-  const loading = () => props.filter() !== "archived" && listStates().some((state) => state === "idle" || state === "loading")
+  const loading = () =>
+    props.filter() !== "archived" && listStates().some((state) => state === "idle" || state === "loading")
   const failed = () => props.filter() !== "archived" && listStates().includes("error")
 
   // 任务行的三项操作（重命名 / 归档 / 删除）都写回 globalSync 的会话列表。
@@ -283,7 +284,11 @@ export function ProjectTaskList(props: {
         <div class="px-2 py-1.5 text-ui-caption text-foreground-subtle">{language.t("sidebar.filter.empty")}</div>
       </Show>
       <Show when={failed() && !props.bucket}>
-        <button type="button" class="px-2 py-1.5 text-ui-caption text-foreground-subtle hover:text-foreground" onClick={retry}>
+        <button
+          type="button"
+          class="px-2 py-1.5 text-ui-caption text-foreground-subtle hover:text-foreground"
+          onClick={retry}
+        >
           {language.t("sidebar.sessions.retry")}
         </button>
       </Show>
@@ -313,7 +318,9 @@ export function ProjectTaskList(props: {
               {(session) => (
                 <>
                   {rowFor(session, 1)}
-                  <Show when={!props.childCollapsed(session.id) && (childrenByParent().get(session.id) ?? []).length > 0}>
+                  <Show
+                    when={!props.childCollapsed(session.id) && (childrenByParent().get(session.id) ?? []).length > 0}
+                  >
                     <For each={childrenByParent().get(session.id) ?? []}>{(child) => rowFor(child, 2)}</For>
                   </Show>
                 </>
@@ -428,7 +435,10 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
   const requests = new Map<string, Promise<void>>()
   let version = 0
   let disposed = false
-  onCleanup(() => { disposed = true; version++ })
+  onCleanup(() => {
+    disposed = true
+    version++
+  })
 
   const load = (priority: "foreground" | "background" = "foreground") => {
     const current = ++version
@@ -450,13 +460,13 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
     }
     if (priority === "background") {
       for (const directory of directories) {
-        void globalSync.background.run(() => current === version ? run(directory) : undefined, 5)
+        void globalSync.background.run(() => (current === version ? run(directory) : undefined), 5)
       }
     } else {
       // Explicit selection never waits for the idle budget; publish each result
       // as it arrives instead of waiting for the slowest workspace.
       void directories.reduce<Promise<unknown>>(
-        (previous, directory) => previous.then(() => current === version ? run(directory) : undefined),
+        (previous, directory) => previous.then(() => (current === version ? run(directory) : undefined)),
         Promise.resolve(),
       )
     }

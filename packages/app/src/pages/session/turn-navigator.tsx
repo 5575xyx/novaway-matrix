@@ -109,8 +109,9 @@ export function TurnNavigator(props: {
     if (!message) return
     const userText = previewText(
       getMsgParts(message.id)
-        .filter((part): part is Extract<PartType, { type: "text" }> =>
-          part.type === "text" && !part.synthetic && !part.ignored,
+        .filter(
+          (part): part is Extract<PartType, { type: "text" }> =>
+            part.type === "text" && !part.synthetic && !part.ignored,
         )
         .map((part) => part.text),
       "用户输入",
@@ -251,7 +252,9 @@ export function TurnNavigator(props: {
               class="pointer-events-auto absolute left-8 z-50 w-72 -translate-y-1/2 rounded-lg border border-border bg-popover p-2.5 shadow-md"
               style={{ top: `${hoverTop()}px` }}
             >
-              <p class="line-clamp-2 whitespace-pre-line text-12-medium leading-5 text-foreground">{preview().userText}</p>
+              <p class="line-clamp-2 whitespace-pre-line text-12-medium leading-5 text-foreground">
+                {preview().userText}
+              </p>
               <p
                 classList={{
                   "mt-1.5 line-clamp-3 whitespace-pre-line text-12-regular leading-5": true,

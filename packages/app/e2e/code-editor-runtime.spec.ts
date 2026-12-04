@@ -48,7 +48,10 @@ async function openCodeFile(page: import("@playwright/test").Page) {
   const files = page.getByRole("menuitem", { name: /^(Workspace files|工作区文件)$/ }).first()
   const input = page.getByPlaceholder(/Search (?:workspace )?files|搜索(?:工作区)?文件/).first()
   if (!(await input.isVisible())) {
-    await page.getByRole("button", { name: /Add panel tab|新增面板标签/ }).first().click()
+    await page
+      .getByRole("button", { name: /Add panel tab|新增面板标签/ })
+      .first()
+      .click()
     await files.click()
   }
   await expect(input).toBeVisible({ timeout: 15_000 })
@@ -81,7 +84,8 @@ test("代码编辑器运行时：AI 修改、撤销重做、自动保存和冲�
 
     if (url.pathname === "/global/config" || url.pathname === "/config") return json(route, {})
     if (url.pathname === "/project") return json(route, [])
-    if (url.pathname === "/path") return json(route, { directory: DIRECTORY, home: DIRECTORY, state: "", config: "", worktree: "" })
+    if (url.pathname === "/path")
+      return json(route, { directory: DIRECTORY, home: DIRECTORY, state: "", config: "", worktree: "" })
     if (url.pathname === "/provider") {
       return json(route, { all: [provider], default: {}, connected: ["mock-provider"] })
     }
@@ -245,7 +249,9 @@ test("代码编辑器运行时：可以取消进行中的 AI 修改", async ({ p
           },
         ])
       }
-      return json(route, [{ name: "src", path: "src", absolute: `${DIRECTORY}/src`, type: "directory", ignored: false }])
+      return json(route, [
+        { name: "src", path: "src", absolute: `${DIRECTORY}/src`, type: "directory", ignored: false },
+      ])
     }
     if (url.pathname === "/file/content") return json(route, { type: "text", content: diskContent })
     if (url.pathname === "/file/write" && request.method() === "POST") {

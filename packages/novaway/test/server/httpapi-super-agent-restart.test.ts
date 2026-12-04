@@ -76,7 +76,7 @@ afterAll(async () => {
 })
 
 describe("Super-Agent backend restart recovery", () => {
-  test("reloads the durable Run, event outbox, and mutation history after a backend restart", async () => {
+  test("reloads the durable Run and paused interactive Goal after a backend restart", async () => {
     port = await reservePort()
     serverURL = `http://127.0.0.1:${port}`
     await fs.mkdir(tempRoot, { recursive: true })
@@ -106,6 +106,36 @@ describe("Super-Agent backend restart recovery", () => {
     expect(createdEvents.status).toBe(200)
     expect(((await createdEvents.json()) as Array<{ type: string }>).some((event) => event.type === "run_created")).toBe(true)
 
+    const sessionResponse = await request("/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "interactive Goal restart recovery" }),
+    })
+    expect(sessionResponse.status).toBe(200)
+    const session = (await sessionResponse.json()) as { id: string }
+    const goalResponse = await request(`/session/${session.id}/goals`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "Resume after backend restart",
+        description: "Preserve the interactive Goal checkpoint",
+        status: "in_progress",
+        successCriteria: ["The existing session can be resumed without a duplicate user message"],
+        executionConfig: { mode: "interactive", maxIterations: 4, pauseRequested: true },
+      }),
+    })
+    expect(goalResponse.status).toBe(200)
+    const goal = (await goalResponse.json()) as { id: string }
+    const pauseGoalResponse = await request(`/session/${session.id}/goals/${goal.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        status: "paused",
+        executionConfig: { mode: "interactive", maxIterations: 4, pauseRequested: true },
+      }),
+    })
+    expect(pauseGoalResponse.status).toBe(200)
+
     await stopServer()
     startServer()
     await waitForServer()
@@ -121,5 +151,18 @@ describe("Super-Agent backend restart recovery", () => {
     expect(((await mutations.json()) as Array<{ graphVersion: number }>).some((item) => item.graphVersion === 2)).toBe(true)
     const events = await request(`/super-agent/runs/${created.id}/events`)
     expect(events.status).toBe(200)
+
+    const restoredGoalsResponse = await request(`/session/${session.id}/goals`)
+    expect(restoredGoalsResponse.status).toBe(200)
+    const restoredGoals = (await restoredGoalsResponse.json()) as Array<{
+      id: string
+      status: string
+      executionConfig?: { mode?: string; maxIterations?: number; pauseRequested?: boolean }
+      runLeaseUntil?: string | null
+    }>
+    expect(restoredGoals.find((item) => item.id === goal.id)).toMatchObject({
+      status: "paused",
+      executionConfig: { mode: "interactive", maxIterations: 4, pauseRequested: true },
+    })
   }, 90_000)
 })

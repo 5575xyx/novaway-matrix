@@ -4,7 +4,6 @@ import { createSdkForServer } from "./server"
 
 export type ServerHealth = { healthy: boolean; version?: string; sessionLibrary?: string }
 
-
 export function sessionLibraryOf(data: unknown) {
   if (data && typeof data === "object" && "sessionLibrary" in data && typeof data.sessionLibrary === "string") {
     return data.sessionLibrary

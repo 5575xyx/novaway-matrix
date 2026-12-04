@@ -17,7 +17,12 @@ const WorkflowMetricsSchema = Schema.Struct({
   questionBudget: Schema.Number,
   questionMisuseCount: Schema.Number,
   blockedToolCount: Schema.Number,
-  verification: Schema.Struct({ status: Schema.optional(Schema.String), passed: Schema.Number, failed: Schema.Number, unverified: Schema.Number }),
+  verification: Schema.Struct({
+    status: Schema.optional(Schema.String),
+    passed: Schema.Number,
+    failed: Schema.Number,
+    unverified: Schema.Number,
+  }),
   delivery: Schema.Struct({ status: Schema.optional(Schema.String), completed: Schema.Number, blocked: Schema.Number }),
   phaseTransitions: Schema.Number,
   firstEventAt: Schema.optional(Schema.String),
@@ -28,16 +33,29 @@ export const WorkflowApi = HttpApiGroup.make("workflow")
   .add(
     HttpApiEndpoint.post("githubWorkflowWebhook", "/session/:sessionId/workflow-webhooks/github", {
       params: { sessionId: Schema.String },
-      payload: Schema.Struct({ event: Schema.String, deliveryID: Schema.optional(Schema.String), payload: Schema.Record(Schema.String, Schema.Unknown) }),
-      success: Schema.Struct({ accepted: Schema.Boolean, duplicate: Schema.Boolean, memoryID: Schema.optional(Schema.String) }),
+      payload: Schema.Struct({
+        event: Schema.String,
+        deliveryID: Schema.optional(Schema.String),
+        payload: Schema.Record(Schema.String, Schema.Unknown),
+      }),
+      success: Schema.Struct({
+        accepted: Schema.Boolean,
+        duplicate: Schema.Boolean,
+        memoryID: Schema.optional(Schema.String),
+      }),
       error: HttpApiError.BadRequest,
     }),
   )
   .add(
     HttpApiEndpoint.post("recordWorkflowEvidence", "/session/:sessionId/workflow-evidence", {
       params: { sessionId: Schema.String },
-      payload: Schema.Struct({ memoryID: Schema.optional(Schema.String), source: Schema.String, evidence: Schema.Record(Schema.String, Schema.Unknown) }),
-      success: Schema.Any, error: Schema.Never,
+      payload: Schema.Struct({
+        memoryID: Schema.optional(Schema.String),
+        source: Schema.String,
+        evidence: Schema.Record(Schema.String, Schema.Unknown),
+      }),
+      success: Schema.Any,
+      error: Schema.Never,
     }),
   )
   .add(
@@ -54,8 +72,17 @@ export const WorkflowApi = HttpApiGroup.make("workflow")
   .add(
     HttpApiEndpoint.patch("updateWorkflowState", "/session/:sessionId/workflow-state", {
       params: { sessionId: Schema.String },
-      payload: Schema.Struct({ expectedRevision: Schema.Number, patch: Schema.Struct({ route: Schema.optional(Schema.String), phase: Schema.optional(Schema.String), verificationStatus: Schema.optional(Schema.String), deliveryStatus: Schema.optional(Schema.String) }) }),
-      success: Schema.Any, error: HttpApiError.Conflict,
+      payload: Schema.Struct({
+        expectedRevision: Schema.Number,
+        patch: Schema.Struct({
+          route: Schema.optional(Schema.String),
+          phase: Schema.optional(Schema.String),
+          verificationStatus: Schema.optional(Schema.String),
+          deliveryStatus: Schema.optional(Schema.String),
+        }),
+      }),
+      success: Schema.Any,
+      error: HttpApiError.Conflict,
     }),
   )
   .add(

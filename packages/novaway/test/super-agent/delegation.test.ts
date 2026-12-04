@@ -60,7 +60,14 @@ describe("Super-Agent child delegation", () => {
           role: "worker",
           capabilities: ["agent"],
           tools: [],
-          supports: { streaming: true, pause: true, resume: true, cancellation: true, delegation: false, localExecution: true },
+          supports: {
+            streaming: true,
+            pause: true,
+            resume: true,
+            cancellation: true,
+            delegation: false,
+            localExecution: true,
+          },
         },
         execute: async ({ instruction: text }) => ({ text, evidenceIDs: ["child:evidence"] }),
       }),
@@ -112,7 +119,14 @@ describe("Super-Agent child delegation", () => {
           role: "worker",
           capabilities: ["agent"],
           tools: [],
-          supports: { streaming: true, pause: true, resume: true, cancellation: true, delegation: false, localExecution: true },
+          supports: {
+            streaming: true,
+            pause: true,
+            resume: true,
+            cancellation: true,
+            delegation: false,
+            localExecution: true,
+          },
         },
         execute: async () => "persisted child output",
       }),
@@ -159,7 +173,14 @@ describe("Super-Agent child delegation", () => {
           role: "worker",
           capabilities: ["agent"],
           tools: [],
-          supports: { streaming: true, pause: true, resume: true, cancellation: true, delegation: false, localExecution: true },
+          supports: {
+            streaming: true,
+            pause: true,
+            resume: true,
+            cancellation: true,
+            delegation: false,
+            localExecution: true,
+          },
         },
         execute: async ({ instruction: text }) => {
           if (text === "fail") throw new Error("child fixture failed")
@@ -202,12 +223,22 @@ describe("Super-Agent child delegation", () => {
           role: "worker",
           capabilities: ["agent"],
           tools: [],
-          supports: { streaming: true, pause: true, resume: true, cancellation: true, delegation: false, localExecution: true },
+          supports: {
+            streaming: true,
+            pause: true,
+            resume: true,
+            cancellation: true,
+            delegation: false,
+            localExecution: true,
+          },
         },
         execute: async ({ instruction: text }) => ({ answer: text }),
       }),
     )
-    const result = await new SuperAgentDelegationCoordinator({ runtimes: registry, runtimeType: "local-agent" }).executor()(
+    const result = await new SuperAgentDelegationCoordinator({
+      runtimes: registry,
+      runtimeType: "local-agent",
+    }).executor()(
       {
         ...instruction,
         type: "parallel_call_agents",
@@ -239,7 +270,14 @@ describe("Super-Agent child delegation", () => {
           role: "worker",
           capabilities: ["agent"],
           tools: [],
-          supports: { streaming: true, pause: true, resume: true, cancellation: true, delegation: false, localExecution: true },
+          supports: {
+            streaming: true,
+            pause: true,
+            resume: true,
+            cancellation: true,
+            delegation: false,
+            localExecution: true,
+          },
         },
         execute: async () => {
           active += 1
@@ -251,7 +289,11 @@ describe("Super-Agent child delegation", () => {
       }),
     )
     const calls = Array.from({ length: 7 }, (_, index) => ({ agentID: "bounded-agent", instruction: String(index) }))
-    const outcomes = await new SuperAgentDelegationCoordinator({ runtimes: registry, runtimeType: "local-agent", maxParallelism: 2 }).parallel(
+    const outcomes = await new SuperAgentDelegationCoordinator({
+      runtimes: registry,
+      runtimeType: "local-agent",
+      maxParallelism: 2,
+    }).parallel(
       { ...instruction, type: "parallel_call_agents", instructionID: "bounded", idempotencyKey: "bounded", calls },
       run,
     )
@@ -413,18 +455,19 @@ describe("Super-Agent child delegation", () => {
         return Effect.succeed(current)
       },
       appendEvent: (event: { type: string }) => Effect.succeed(event),
-      evidences: () => Effect.succeed([
-        {
-          id: "repair:evidence",
-          runID: run.id,
-          taskID: repair.id,
-          kind: "test" as const,
-          source: "fixture",
-          measured: "pass",
-          acceptanceIDs: ["checks"],
-          capturedAt: Date.now(),
-        },
-      ]),
+      evidences: () =>
+        Effect.succeed([
+          {
+            id: "repair:evidence",
+            runID: run.id,
+            taskID: repair.id,
+            kind: "test" as const,
+            source: "fixture",
+            measured: "pass",
+            acceptanceIDs: ["checks"],
+            capturedAt: Date.now(),
+          },
+        ]),
       verifications: () => Effect.succeed(verifications as never[]),
       verification: (verification: unknown) => {
         verifications.push(verification)
@@ -442,12 +485,13 @@ describe("Super-Agent child delegation", () => {
       coordinator.executeAndVerify({
         runID: run.id,
         taskID: repair.id,
-        executor: () => Effect.succeed({
-          type: "tool_completed" as const,
-          tool: "fixture.echo",
-          output: "repaired",
-          evidenceIDs: ["repair:evidence"],
-        }),
+        executor: () =>
+          Effect.succeed({
+            type: "tool_completed" as const,
+            tool: "fixture.echo",
+            output: "repaired",
+            evidenceIDs: ["repair:evidence"],
+          }),
         verifiers,
         verifierID: "builtin.test",
         summary: "repair passed",

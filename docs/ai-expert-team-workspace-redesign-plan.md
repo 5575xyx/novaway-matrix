@@ -31,6 +31,7 @@ NovaWay 已经具备 TeamRun、RunTeam、Assignment、Acceptance、Verification�
 Qoder 将 Experts 作为任务执行模式，而不是组织管理页。用户描述需求，Experts Leader 自动拆解、安排研究、编码、测试、审查和验证专家并行工作。用户负责定义问题、审核计划和验证结果。
 
 来源：
+
 - https://qoder.com/blog/experts-mode
 - https://qoder.com/blog/experts-mode-tech
 - https://qoder.com/blog/qoder-case-experts
@@ -40,6 +41,7 @@ Qoder 将 Experts 作为任务执行模式，而不是组织管理页。用户�
 Qoder Quest 提供任务列表、搜索、进行中和历史分组、New Task、Add Context、Write Spec First / Execute Directly、Design → Action Flow → Task Report、计划动作、进度、阻碍和最终 Summary / Verification / Changes。
 
 来源：
+
 - https://qoder.com/blog/quest-mode
 - https://qoder.com/blog/quest-remote
 
@@ -65,10 +67,11 @@ NovaWay 应采用：Claude Code 的对话优先、WorkBuddy 的一句话目标�
 一级入口：
 
 专家中心
-  - 任务
-  - 专家团
-  - 专家
-  - 管理
+
+- 任务
+- 专家团
+- 专家
+- 管理
 
 默认打开任务，不是组织图或运行详情。
 
@@ -136,19 +139,19 @@ React · SolidJS · TypeScript · UI 交互
 
 ## 6. 用户层状态和阶段
 
-| 内部状态 | 用户状态 | 文案 |
-| --- | --- | --- |
-| planning | planning | 正在制定计划 |
-| awaiting_approval | needs-you | 等待你确认计划 |
-| running | working | 专家正在工作 |
-| blocked | needs-you | 需要你补充信息 |
-| paused | paused | 任务已暂停 |
-| needs_review | needs-you | 需要你核对一项结果 |
-| done | completed | 已完成并验证 |
-| partial | partial | 部分完成 |
-| failed | failed | 执行失败 |
-| exceeded | stopped | 已达到限制 |
-| cancelled | cancelled | 已取消 |
+| 内部状态          | 用户状态  | 文案               |
+| ----------------- | --------- | ------------------ |
+| planning          | planning  | 正在制定计划       |
+| awaiting_approval | needs-you | 等待你确认计划     |
+| running           | working   | 专家正在工作       |
+| blocked           | needs-you | 需要你补充信息     |
+| paused            | paused    | 任务已暂停         |
+| needs_review      | needs-you | 需要你核对一项结果 |
+| done              | completed | 已完成并验证       |
+| partial           | partial   | 部分完成           |
+| failed            | failed    | 执行失败           |
+| exceeded          | stopped   | 已达到限制         |
+| cancelled         | cancelled | 已取消             |
 
 默认阶段条：理解目标 → 制定计划 → 并行工作 → 汇总验证 → 交付结果。
 
@@ -191,38 +194,38 @@ Artifact 有真实路径时提供真实预览、编辑和导出；没有路径�
 建议增加用户层投影：
 
 export type ExpertCenterTaskView = {
-  id: string
-  goal: string
-  state: planning | needs-you | working | paused | completed | partial | failed
-  phase: understanding | planning | working | reviewing | delivering
-  executor: { mode: auto | expert | team; name?: string; count?: number }
-  nextAction?: { kind: string; label: string }
-  summary?: string
-  progress?: { completed: number; total: number }
-  artifacts: ArtifactSummaryView[]
-  updatedAt: number
+id: string
+goal: string
+state: planning | needs-you | working | paused | completed | partial | failed
+phase: understanding | planning | working | reviewing | delivering
+executor: { mode: auto | expert | team; name?: string; count?: number }
+nextAction?: { kind: string; label: string }
+summary?: string
+progress?: { completed: number; total: number }
+artifacts: ArtifactSummaryView[]
+updatedAt: number
 }
 
 export type ExpertTeamCardView = {
-  id: string
-  name: string
-  description?: string
-  capabilities: string[]
-  scenarios: string[]
-  memberCount: number
-  memberPreview: Array<{ name: string; role: string }>
-  autoEligible: boolean
-  recommended?: boolean
+id: string
+name: string
+description?: string
+capabilities: string[]
+scenarios: string[]
+memberCount: number
+memberPreview: Array<{ name: string; role: string }>
+autoEligible: boolean
+recommended?: boolean
 }
 
 第一阶段可复用现有接口并在前端投影，稳定后再增加：
 
-GET  /expert-center/overview
-GET  /expert-center/tasks
-GET  /expert-center/tasks/:taskID
-GET  /expert-center/teams
-GET  /expert-center/teams/:teamID
-GET  /expert-center/experts
+GET /expert-center/overview
+GET /expert-center/tasks
+GET /expert-center/tasks/:taskID
+GET /expert-center/teams
+GET /expert-center/teams/:teamID
+GET /expert-center/experts
 POST /expert-center/tasks
 POST /expert-center/tasks/:taskID/approve
 POST /expert-center/tasks/:taskID/pause
@@ -401,8 +404,6 @@ packages/app/src/components/task-decision-card.tsx
 
 当时阶段的后续工作项已在最终验收记录中全部完成；在最终验收前不得标记完成。
 
-
-
 ### 最终验收记录（2026-11-24，专家中心范围）
 
 专家中心垂直切片及其直接依赖的验收项已完成并通过：
@@ -422,7 +423,6 @@ packages/app/src/components/task-decision-card.tsx
 - 全量后端 `bun test test` 运行受 10 分钟上限终止；在并行资源受限时仍出现 LSP、实例上下文、平台 WebView、插件市场等测试超时或失败。相关专家中心 HTTP 回归已经单独串行通过，但不能替代全量套件。
 
 因此，第 17 节的“专家中心范围完成定义”成立，但“所有生产级测试和兼容性验收通过”的全仓库完成定义尚未成立。计划状态改为「专家中心范围完成；全仓库最终验收待完成」。
-
 
 - 新增 `ExpertCenterTask` 用户层任务详情壳，阶段条、任务报告与 RunConsole 执行详情分层展示。
 - 新增 `TaskDecisionCard`，将阻塞、确认、补充材料和复核统一成用户可理解的「需要你处理」入口，并可展开技术详情。
@@ -453,8 +453,6 @@ packages/app/src/components/task-decision-card.tsx
 - 浏览器回归已覆盖上述新路径，专家中心 E2E 当前结果为 `2 passed`；应用组件测试为 `156 pass`。
 - 应用、后端、SDK typecheck 通过，应用 production build 通过。
 
-
-
 ## 最终状态
 
 **专家中心范围完成；全仓库最终验收待完成（2026-11-24）。**
@@ -462,4 +460,3 @@ packages/app/src/components/task-decision-card.tsx
 末次专家中心验收证据：应用单元测试 1266 passed / 0 failed；专家中心及后台通知浏览器回归 6 passed；相关 HTTP / 编排回归 73 passed / 0 failed / 514 expect calls；Artifact、Assignment、Blocker、Failure、团队运行、重启和合并冲突回归通过；通知边沿单元回归 2 passed / 18 expect calls；LSP、CORS、GitHub webhook 相关回归单独串行通过；应用、后端和 SDK typecheck 通过；应用与后端 production build 通过；`git diff --check` 通过。
 
 全仓库 Chromium 与后端套件仍存在超时及无关回归失败，故不能声称整份计划已经完成验收。
-

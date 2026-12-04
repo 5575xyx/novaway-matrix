@@ -562,7 +562,9 @@ export async function create(input: {
         if (remaining <= 0) return
         const pushed = await Promise.race([
           pushWait,
-          new Promise<false>((resolve) => setTimeout(() => resolve(false), Math.min(remaining, DIAGNOSTICS_PUSH_SETTLE_TIMEOUT_MS))),
+          new Promise<false>((resolve) =>
+            setTimeout(() => resolve(false), Math.min(remaining, DIAGNOSTICS_PUSH_SETTLE_TIMEOUT_MS)),
+          ),
         ])
         if (pushed) return
         // An empty pull response is often a transient result while the server

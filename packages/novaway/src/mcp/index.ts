@@ -576,9 +576,7 @@ export const layer = Layer.effect(
               ? [
                   process.env.PLAYWRIGHT_MCP_NODE_PATH ?? process.env.NOVAWAY_NODE_PATH ?? "node",
                   process.env.PLAYWRIGHT_MCP_SERVER_PATH,
-                  ...(process.env.PLAYWRIGHT_MCP_BROWSER
-                    ? ["--browser", process.env.PLAYWRIGHT_MCP_BROWSER]
-                    : []),
+                  ...(process.env.PLAYWRIGHT_MCP_BROWSER ? ["--browser", process.env.PLAYWRIGHT_MCP_BROWSER] : []),
                   ...(process.env.PLAYWRIGHT_MCP_HEADLESS === "1" ? ["--headless"] : []),
                 ]
               : item.command

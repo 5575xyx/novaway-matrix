@@ -741,15 +741,27 @@ describe("applyDirectoryEvent", () => {
 
 test("large text streams switch from copied snapshots to append-only chunks", () => {
   const baseText = "a".repeat(16_384)
-  const [store, setStore] = createStore(baseState({
-    part: { msg: [{ ...textPart("prt", "ses", "msg"), text: baseText } as Part] },
-  }))
-  const apply = (type: string, properties: unknown) => applyDirectoryEvent({
-    event: { type, properties }, store, setStore, directory: "/tmp", push() {}, loadLsp() {},
-  })
-  const append = (delta: string) => apply("message.part.delta", {
-    messageID: "msg", partID: "prt", field: "text", delta,
-  })
+  const [store, setStore] = createStore(
+    baseState({
+      part: { msg: [{ ...textPart("prt", "ses", "msg"), text: baseText } as Part] },
+    }),
+  )
+  const apply = (type: string, properties: unknown) =>
+    applyDirectoryEvent({
+      event: { type, properties },
+      store,
+      setStore,
+      directory: "/tmp",
+      push() {},
+      loadLsp() {},
+    })
+  const append = (delta: string) =>
+    apply("message.part.delta", {
+      messageID: "msg",
+      partID: "prt",
+      field: "text",
+      delta,
+    })
   append(" first")
   expect(store.part_text_accum_delta.prt).toBeUndefined()
   expect(store.part_text_accum_chunks.prt).toEqual({ baseText, chunks: [" first"], length: 6 })
@@ -767,15 +779,27 @@ test("large text streams switch from copied snapshots to append-only chunks", ()
 
 test("large text chunks commit at the threshold and idle flushes a short tail", () => {
   const baseText = "a".repeat(16_385)
-  const [store, setStore] = createStore(baseState({
-    part: { msg: [{ ...textPart("prt", "ses", "msg"), text: baseText } as Part] },
-  }))
-  const apply = (type: string, properties: unknown) => applyDirectoryEvent({
-    event: { type, properties }, store, setStore, directory: "/tmp", push() {}, loadLsp() {},
-  })
-  const append = (delta: string) => apply("message.part.delta", {
-    messageID: "msg", partID: "prt", field: "text", delta,
-  })
+  const [store, setStore] = createStore(
+    baseState({
+      part: { msg: [{ ...textPart("prt", "ses", "msg"), text: baseText } as Part] },
+    }),
+  )
+  const apply = (type: string, properties: unknown) =>
+    applyDirectoryEvent({
+      event: { type, properties },
+      store,
+      setStore,
+      directory: "/tmp",
+      push() {},
+      loadLsp() {},
+    })
+  const append = (delta: string) =>
+    apply("message.part.delta", {
+      messageID: "msg",
+      partID: "prt",
+      field: "text",
+      delta,
+    })
 
   append("seed")
   append("x".repeat(32_767))
@@ -795,13 +819,21 @@ test("message removal discards uncommitted chunk text", () => {
   const sessionID = "ses"
   const messageID = "msg"
   const baseText = "a".repeat(16_385)
-  const [store, setStore] = createStore(baseState({
-    message: { [sessionID]: [userMessage(messageID, sessionID)] },
-    part: { [messageID]: [{ ...textPart("prt", sessionID, messageID), text: baseText } as Part] },
-  }))
-  const apply = (type: string, properties: unknown) => applyDirectoryEvent({
-    event: { type, properties }, store, setStore, directory: "/tmp", push() {}, loadLsp() {},
-  })
+  const [store, setStore] = createStore(
+    baseState({
+      message: { [sessionID]: [userMessage(messageID, sessionID)] },
+      part: { [messageID]: [{ ...textPart("prt", sessionID, messageID), text: baseText } as Part] },
+    }),
+  )
+  const apply = (type: string, properties: unknown) =>
+    applyDirectoryEvent({
+      event: { type, properties },
+      store,
+      setStore,
+      directory: "/tmp",
+      push() {},
+      loadLsp() {},
+    })
   apply("message.part.delta", { messageID, partID: "prt", field: "text", delta: "seed" })
   apply("message.part.delta", { messageID, partID: "prt", field: "text", delta: "stale" })
   apply("message.removed", { sessionID, messageID })
@@ -832,7 +864,10 @@ test("the first non-empty text delta mounts an initially blank part", () => {
   const blank = { ...textPart("prt", "ses", "msg"), text: "" }
   const [store, setStore] = createStore(baseState({ part: { msg: [blank] } }))
   applyDirectoryEvent({
-    event: { type: "message.part.delta", properties: { messageID: "msg", partID: "prt", field: "text", delta: "hello" } },
+    event: {
+      type: "message.part.delta",
+      properties: { messageID: "msg", partID: "prt", field: "text", delta: "hello" },
+    },
     store,
     setStore,
     directory: "/tmp",
@@ -845,12 +880,22 @@ test("the first non-empty text delta mounts an initially blank part", () => {
 
 test("text deltas update the narrow overlay and reset on authoritative snapshots", () => {
   const [store, setStore] = createStore(baseState({ part: { msg: [textPart("prt", "ses", "msg")] } }))
-  const apply = (type: string, properties: unknown) => applyDirectoryEvent({
-    event: { type, properties }, store, setStore, directory: "/tmp", push() {}, loadLsp() {},
-  })
-  const append = (delta: string) => apply("message.part.delta", {
-    messageID: "msg", partID: "prt", field: "text", delta,
-  })
+  const apply = (type: string, properties: unknown) =>
+    applyDirectoryEvent({
+      event: { type, properties },
+      store,
+      setStore,
+      directory: "/tmp",
+      push() {},
+      loadLsp() {},
+    })
+  const append = (delta: string) =>
+    apply("message.part.delta", {
+      messageID: "msg",
+      partID: "prt",
+      field: "text",
+      delta,
+    })
   append(" existing suffix")
   expect(store.part.msg?.[0]).toMatchObject({ text: "prt" })
   expect(store.part_text_accum_delta.prt).toBe("prt existing suffix")

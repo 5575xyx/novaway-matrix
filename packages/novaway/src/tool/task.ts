@@ -352,10 +352,13 @@ export const TaskTool = Tool.define(
               runID: teamScope.runID,
               taskID: teamScope.taskID,
               attempt: teamScope.attempt ?? 0,
-              discriminator: ctx.callID ?? `${params.description}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+              discriminator:
+                ctx.callID ?? `${params.description}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
             })
           : undefined)
-      const workerDispatch = resumedScope?.dispatchID ?? (workerAssignment ? EmployeePromptAssembler.dispatchID(workerAssignment) : undefined)
+      const workerDispatch =
+        resumedScope?.dispatchID ??
+        (workerAssignment ? EmployeePromptAssembler.dispatchID(workerAssignment) : undefined)
 
       const nextSession =
         session ??
@@ -614,7 +617,8 @@ export const TaskTool = Tool.define(
             : Effect.void
       }
 
-      yield* hooks.trigger({
+      yield* hooks
+        .trigger({
           event: "SubagentStart",
           sessionID: nextSession.id,
           cwd: nextSession.directory,
@@ -670,7 +674,7 @@ export const TaskTool = Tool.define(
         const parts = yield* ops.resolvePromptParts(
           forkMode
             ? forkDirective(params.prompt)
-            : assembledPrompt?.prompt ?? TeamEffective.compose(person, params.prompt),
+            : (assembledPrompt?.prompt ?? TeamEffective.compose(person, params.prompt)),
         )
         const result = yield* ops.prompt({
           messageID: MessageID.ascending(),

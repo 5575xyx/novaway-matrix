@@ -315,7 +315,9 @@ function inspectCentralDirectory(buffer: Buffer) {
     const nameLength = buffer.readUInt16LE(offset + 28)
     const extraLength = buffer.readUInt16LE(offset + 30)
     const commentLength = buffer.readUInt16LE(offset + 32)
-    const name = new TextDecoder().decode(buffer.subarray(offset + 46, offset + 46 + nameLength)).replaceAll("\\\\", "/")
+    const name = new TextDecoder()
+      .decode(buffer.subarray(offset + 46, offset + 46 + nameLength))
+      .replaceAll("\\\\", "/")
     if (names.has(name)) throw new Error(`zip archive contains duplicate entry: ${name}`)
     names.add(name)
     const uncompressed = buffer.readUInt32LE(offset + 24)
@@ -609,12 +611,22 @@ async function installZipUnlocked(input: InstallZipInput, target: string): Promi
   const name = safeSegment(input.name)
 
   if (input.sourceId) {
-    const trust = assessTrust({ url: input.url, sourceId: input.sourceId, sha256: input.sha256, permissions: input.permissions, signatureVerified: Boolean(input.signature && input.publicKey) })
+    const trust = assessTrust({
+      url: input.url,
+      sourceId: input.sourceId,
+      sha256: input.sha256,
+      permissions: input.permissions,
+      signatureVerified: Boolean(input.signature && input.publicKey),
+    })
     if (!trust.allowed) throw new Error(`extension trust policy rejected ${input.name}: ${trust.reasons.join("; ")}`)
   }
   const buffer = await download(input.url, input.signal, input.onProgress)
   verify(buffer, input.sha256)
-  if (input.signature && input.publicKey && !verifyArtifactSignature({ data: buffer, signature: input.signature, publicKey: input.publicKey }))
+  if (
+    input.signature &&
+    input.publicKey &&
+    !verifyArtifactSignature({ data: buffer, signature: input.signature, publicKey: input.publicKey })
+  )
     throw new Error(`artifact signature verification failed: ${input.name}`)
 
   const siblings = await sameNameInstalls(config, input.name, target)
@@ -731,7 +743,11 @@ async function cloneRepository(input: InstallGitInput, target: string) {
 async function checkoutArchive(input: InstallGitInput, target: string): Promise<{ root: string; etag?: string }> {
   const archive = await fetchArchive(input.url, input.ref, input.signal)
   verify(archive.buffer, input.sha256)
-  if (input.signature && input.publicKey && !verifyArtifactSignature({ data: archive.buffer, signature: input.signature, publicKey: input.publicKey }))
+  if (
+    input.signature &&
+    input.publicKey &&
+    !verifyArtifactSignature({ data: archive.buffer, signature: input.signature, publicKey: input.publicKey })
+  )
     throw new Error(`artifact signature verification failed: ${input.name}`)
   await extractArchive(archive.buffer, target, input.subdir ? { prefix: input.subdir } : {})
   return { root: target, ...(archive.etag ? { etag: archive.etag } : {}) }
@@ -757,7 +773,12 @@ async function installGitUnlocked(input: InstallGitInput, target: string, config
   if (!/^https?:\/\//i.test(input.url) && !input.url.startsWith("git@")) throw new Error("unsupported git url")
 
   if (input.sourceId) {
-    const trust = assessTrust({ url: input.url, sourceId: input.sourceId, sha256: input.sha256, permissions: input.permissions })
+    const trust = assessTrust({
+      url: input.url,
+      sourceId: input.sourceId,
+      sha256: input.sha256,
+      permissions: input.permissions,
+    })
     if (!trust.allowed) throw new Error(`extension trust policy rejected ${input.name}: ${trust.reasons.join("; ")}`)
   }
 
@@ -930,7 +951,10 @@ export async function rollback(nameOrRoot: string, config = Global.Path.config):
     // same-version checkpoints exist; if there is no different version, retain
     // the physical checkpoint and use the newest one.
     const revision =
-      revisions.slice().reverse().find((item) => item.version !== current?.version) ?? revisions.at(-1)
+      revisions
+        .slice()
+        .reverse()
+        .find((item) => item.version !== current?.version) ?? revisions.at(-1)
     if (!current || !revision?.backupPath) throw new Error("这个扩展没有可回滚的历史版本")
 
     const historical = validBackupPath(config, revision.backupPath)

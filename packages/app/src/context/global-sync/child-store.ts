@@ -181,9 +181,10 @@ export function createChildStoreManager(input: {
       // Keep a small directory-scoped session summary cache. It contains only
       // sidebar rows, never messages or tool parts, so a hard refresh can paint
       // the workspace immediately while the server performs its consistency refresh.
-      const makeSessionCache = (scope: string) => runWithOwner(input.owner, () =>
-        persisted(Persist.workspace(directory, `sessions.v2:${scope}`), createStore({ value: [] as Session[] })),
-      )
+      const makeSessionCache = (scope: string) =>
+        runWithOwner(input.owner, () =>
+          persisted(Persist.workspace(directory, `sessions.v2:${scope}`), createStore({ value: [] as Session[] })),
+        )
       const scope = untrack(() => input.sessionCacheScope?.())
       const sessions = scope ? makeSessionCache(scope) : undefined
       if (sessions) sessionCache.set(key, sessions[1])
@@ -263,10 +264,12 @@ export function createChildStoreManager(input: {
 
           const onPersistedInit = (init: Promise<string> | string | null, run: () => void) => {
             if (!(init instanceof Promise)) return
-            void init.then(() => {
-              if (children[key] !== child) return
-              run()
-            }).catch(() => undefined)
+            void init
+              .then(() => {
+                if (children[key] !== child) return
+                run()
+              })
+              .catch(() => undefined)
           }
 
           onPersistedInit(vcs[2], () => {

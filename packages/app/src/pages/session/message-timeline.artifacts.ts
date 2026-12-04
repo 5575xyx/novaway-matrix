@@ -28,16 +28,20 @@ export function previewCandidatesForTurn(
 
   // HTML/Markdown cards need write evidence from either the turn diff or the write tool.
   // Non-Git workspaces can still supply the second kind of evidence.
-  const changedFilePaths = [...new Set([
-    ...uniqueSummaryDiffs(message.summary?.diffs).map((diff) => resolveWorkspacePath(diff.file, directory)),
-    ...collectTurnWrittenPaths(parts, directory),
-  ])].filter((path) => !!path && !isExcludedPath(path))
-  const candidates = selectPrimaryDeliverables(buildPreviewCardCandidates({
-    turnText: text.join("\n\n"),
-    workspacePath: directory,
-    changedFilePaths,
-    bashUrls: [...urls],
-  })).filter((candidate) => !candidate.path || !isExcludedPath(candidate.path))
+  const changedFilePaths = [
+    ...new Set([
+      ...uniqueSummaryDiffs(message.summary?.diffs).map((diff) => resolveWorkspacePath(diff.file, directory)),
+      ...collectTurnWrittenPaths(parts, directory),
+    ]),
+  ].filter((path) => !!path && !isExcludedPath(path))
+  const candidates = selectPrimaryDeliverables(
+    buildPreviewCardCandidates({
+      turnText: text.join("\n\n"),
+      workspacePath: directory,
+      changedFilePaths,
+      bashUrls: [...urls],
+    }),
+  ).filter((candidate) => !candidate.path || !isExcludedPath(candidate.path))
   if (!candidates.length) return
   return { signature: JSON.stringify([directory, candidates]), candidates }
 }

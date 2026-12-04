@@ -651,6 +651,48 @@ test("辅助对话：从空态入口创建并落在 Side Pane 标签里", async 
   await expect(frame.locator("[data-component='side-pane-empty']")).toBeVisible()
 })
 
+test("设置侧栏滚动不会把菜单带到返回栏上方", async ({ page }) => {
+  const slug = workspaceRootSlug()
+  await page.setViewportSize({ width: 1200, height: 600 })
+  await page.goto(`/${slug}/session`)
+  await openSettings(page)
+
+  const sidebar = page.locator('[data-slot="settings-sidebar"]')
+  const header = sidebar.locator('[data-slot="settings-sidebar-header"]')
+  const list = sidebar.getByRole("tablist")
+  const back = header.getByRole("button", { name: /^(Back|Navigate back|返回)$/ })
+  await expect(back).toBeVisible()
+  await sidebar.evaluate((el) =>
+    Promise.all(
+      el
+        .closest("[data-panel-transition]")!
+        .getAnimations()
+        .map((animation) => animation.finished),
+    ),
+  )
+
+  const before = (await back.boundingBox())!
+  const sidebarBox = (await sidebar.boundingBox())!
+  expect(before.y - sidebarBox.y).toBeLessThanOrEqual(12)
+  await expect(list.getByRole("tab", { name: /^(Back|Navigate back|返回)$/ })).toHaveCount(0)
+
+  await list.hover()
+  await page.mouse.wheel(0, 600)
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+  expect((await back.boundingBox())!.y).toBeCloseTo(before.y, 0)
+  const headerBox = (await header.boundingBox())!
+  expect((await list.boundingBox())!.y).toBeCloseTo(headerBox.y + headerBox.height, 0)
+  expect(
+    await header.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(box.left + 24, box.top + 2))
+    }),
+  ).toBe(true)
+
+  await back.click()
+  await expect(sidebar).toBeHidden()
+})
+
 test("运行中的提交行为可以切成「排队」（设置持久化）", async ({ page }) => {
   const slug = workspaceRootSlug()
   await page.setViewportSize({ width: 1440, height: 900 })

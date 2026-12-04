@@ -1073,12 +1073,14 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         }
 
         const projectID = project.id
-        void globalSync.background.run(() => {
-          if (colorRequested.get(worktree) !== color) return
-          return globalSdk.client.project.update({ projectID, directory: worktree, icon: { color } })
-        }, 4).catch(() => {
-          if (colorRequested.get(worktree) === color) colorRequested.delete(worktree)
-        })
+        void globalSync.background
+          .run(() => {
+            if (colorRequested.get(worktree) !== color) return
+            return globalSdk.client.project.update({ projectID, directory: worktree, icon: { color } })
+          }, 4)
+          .catch(() => {
+            if (colorRequested.get(worktree) === color) colorRequested.delete(worktree)
+          })
       }
     })
 
@@ -1124,7 +1126,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       for (const directory of knownDirectories()) {
         if (workbenchRequested.has(directory)) continue
         workbenchRequested.add(directory)
-        void globalSync.background.run(() => globalSync.warmAgents(directory), 2)
+        void globalSync.background
+          .run(() => globalSync.warmAgents(directory), 2)
           .catch(() => workbenchRequested.delete(directory))
       }
     })

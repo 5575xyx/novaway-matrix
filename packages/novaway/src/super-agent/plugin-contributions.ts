@@ -69,7 +69,6 @@ export type KernelContributionBindings = {
   dispose(): void
 }
 
-
 /**
  * Binds executable plugin contributions to the kernel registries. Manifest-only
  * declarations remain visible to the plugin host but are deliberately skipped
@@ -84,9 +83,10 @@ export function bindExecutableSuperAgentContributions(
   const disposables: Array<{ dispose(): void }> = []
 
   for (const contribution of contributions?.agentRuntimes.list() ?? []) {
-    const candidate = contribution as AgentRuntimeContribution & Partial<AgentRuntimeAdapter> & {
-      adapter?: AgentRuntimeAdapter
-    }
+    const candidate = contribution as AgentRuntimeContribution &
+      Partial<AgentRuntimeAdapter> & {
+        adapter?: AgentRuntimeAdapter
+      }
     const adapter = candidate.adapter ?? candidate
     if (
       typeof adapter.discover === "function" &&
@@ -113,7 +113,9 @@ export function bindExecutableSuperAgentContributions(
   for (const contribution of contributions?.repairStrategies.list() ?? []) {
     const candidate = contribution as RepairStrategyContribution & Partial<RepairStrategy>
     if (typeof candidate.create === "function") {
-      disposables.push(repairStrategies.register({ id: candidate.id, version: candidate.version, create: candidate.create }))
+      disposables.push(
+        repairStrategies.register({ id: candidate.id, version: candidate.version, create: candidate.create }),
+      )
     }
   }
 

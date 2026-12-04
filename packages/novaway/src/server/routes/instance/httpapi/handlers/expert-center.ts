@@ -11,6 +11,7 @@ import { Service as AgentService } from "@/agent/agent"
 import { Service as VerificationService } from "@/team/verification"
 import { Service as OperationLog } from "@/team/op-log"
 import * as InstanceState from "@/effect/instance-state"
+import { organizationScope, readOrganization } from "@/team/organization-store"
 import * as TeamDispatchDirectory from "@/team/dispatch-directory"
 
 const userState = (state: string) => {
@@ -134,13 +135,20 @@ export const expertCenterHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
             mode: "auto",
           }),
         ])
+        const organization = readOrganization(yield* organizationScope)
+        const assignments = new Map(organization.assignments)
+        const departments = new Map(
+          organization.departments.filter((item) => !item.archived).map((item) => [item.id, item]),
+        )
         const autoEligibleExperts = new Set(autoCatalog.experts.map((employee) => employee.id))
         const agentByName = new Map(agentList.map((agent) => [agent.name, agent]))
         return list.map((employee) => {
           const agent = agentByName.get(employee.job)
           const displayName = agent?.options.displayName
           const category = agent?.options.category
-          return expertCard(
+          const assignment = agent ? assignments.get(`agent:${agent.name}`)?.value : undefined
+          const department = assignment?.department ? departments.get(assignment.department) : undefined
+          const card = expertCard(
             expertExecutor({
               source: "employee",
               id: employee.id,
@@ -156,6 +164,11 @@ export const expertCenterHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
               autoEligible: !employee.archived && autoEligibleExperts.has(employee.id),
             }),
           )
+          return {
+            ...card,
+            ...(assignment?.position ? { position: assignment.position } : {}),
+            ...(department ? { department: { id: department.id, name: department.name } } : {}),
+          }
         })
       })
 

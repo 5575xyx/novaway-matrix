@@ -130,11 +130,13 @@ const createEmbeddedSkillAssetsBundle = async () => {
     { name: "humanize-writing", dir: path.join(dir, "src/skill/prompt/humanize-writing") },
     { name: "account-review", dir: path.join(dir, "src/skill/prompt/account-review") },
   ]
-  const entries = [{
-    key: "office-renderer/pptx-worker/worker.mjs",
-    spec: `./${path.relative(dir, pptxWorkerAssetPath).replaceAll("\\", "/")}`,
-    idx: 0,
-  }]
+  const entries = [
+    {
+      key: "office-renderer/pptx-worker/worker.mjs",
+      spec: `./${path.relative(dir, pptxWorkerAssetPath).replaceAll("\\", "/")}`,
+      idx: 0,
+    },
+  ]
   let fileIdx = 1
   for (const { name, dir: skillDir } of SKILL_DIRS) {
     const exists = await fs.promises.stat(skillDir).then(

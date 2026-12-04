@@ -80,9 +80,11 @@ function allowedPaths(input: Invocation, config: Config, platform: string) {
     if (platform !== process.platform) {
       if (process.platform === "win32" && platform === "linux") {
         const hostPath = value.replaceAll("/", path.sep)
-        if (!statSync(hostPath).isDirectory()) throw new Error(`Sandbox allow_paths entry must be a directory: ${value}`)
+        if (!statSync(hostPath).isDirectory())
+          throw new Error(`Sandbox allow_paths entry must be a directory: ${value}`)
       }
-      if (pathApi.parse(resolved).root === resolved) throw new Error(`Sandbox allow_paths entry cannot be a filesystem root: ${value}`)
+      if (pathApi.parse(resolved).root === resolved)
+        throw new Error(`Sandbox allow_paths entry cannot be a filesystem root: ${value}`)
       if (pathContains(resolved, workspace, platform) || pathContains(workspace, resolved, platform)) {
         throw new Error(`Sandbox allow_paths entry overlaps the workspace: ${value}`)
       }
@@ -91,7 +93,8 @@ function allowedPaths(input: Invocation, config: Config, platform: string) {
     if (!statSync(resolved).isDirectory()) {
       throw new Error(`Sandbox allow_paths entry must be a directory: ${value}`)
     }
-    if (pathApi.parse(resolved).root === resolved) throw new Error(`Sandbox allow_paths entry cannot be a filesystem root: ${value}`)
+    if (pathApi.parse(resolved).root === resolved)
+      throw new Error(`Sandbox allow_paths entry cannot be a filesystem root: ${value}`)
     if (pathContains(resolved, workspace, platform) || pathContains(workspace, resolved, platform)) {
       throw new Error(`Sandbox allow_paths entry overlaps the workspace: ${value}`)
     }
@@ -146,7 +149,6 @@ export function wrap(
   if (!config.enabled) return input
 
   const backend = resolveBackend(config, platform, probe)
-
 
   if (backend === "bwrap") {
     if (platform !== "linux") throw new UnsupportedBackendError(backend, platform)

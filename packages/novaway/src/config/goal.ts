@@ -9,16 +9,19 @@ export const Info = Schema.Struct({
       "启用目标驱动的自主执行:Agent 持续规划、执行并验证活动目标,未达成则继续迭代,直到目标完成或达到最大轮数。默认 false。",
   }),
   max_iterations: Schema.optional(NonNegativeInt).annotate({
-    description: "普通目标循环的最大追加轮数。交互式目标模式可传 0 表示自动模式；配置值为 0 仍表示关闭后台自动追加。默认 20。",
+    description:
+      "普通目标循环的最大追加轮数。交互式目标模式可传 0 表示自动模式；配置值为 0 仍表示关闭后台自动追加。默认 20。",
   }),
   judge_model: Schema.optional(Schema.String).annotate({
     description: '裁判模型,格式 "providerID/modelID"。省略则复用当轮 assistant 模型。',
   }),
   max_tokens: Schema.optional(NonNegativeInt).annotate({
-    description: "单个目标的累计 token 预算(跨重启持久计数)。达到上限即停止追加并暂停目标。默认不限制。",
+    description:
+      "单个目标的累计已报告 token 用量(跨重启持久，含目标会话及其子会话/子代理和裁判模型)。每轮边界检查；单个进行中的请求可能超过上限，不能视为精确费用硬上限。默认不限制。",
   }),
   max_active_ms: Schema.optional(NonNegativeInt).annotate({
-    description: "单个目标从创建起的累计执行时长预算(毫秒)。达到上限即停止追加并暂停目标。默认不限制。",
+    description:
+      "单个目标预算启动后的执行时长(毫秒)，明确暂停区间不计入；在轮次边界检查，单个进行中的请求可能超时。默认不限制。",
   }),
   verifier: Schema.optional(Schema.Literals(["judge", "agent"])).annotate({
     description:

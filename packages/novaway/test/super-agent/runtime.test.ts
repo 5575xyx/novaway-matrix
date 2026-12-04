@@ -27,7 +27,6 @@ async function settleRoot(runtime: SuperAgentRuntime, runID: string) {
   })
 }
 
-
 describe("SuperAgentRuntime", () => {
   test("creates a durable-shaped run and emits ordered events", () => {
     const { runtime, journal } = SuperAgentRuntime.create({ id: "run-1", goal })

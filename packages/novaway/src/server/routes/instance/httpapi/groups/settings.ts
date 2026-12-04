@@ -4,6 +4,7 @@ import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
 import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
 import { described } from "./metadata"
+import { organizationEndpoints } from "./organization"
 
 const root = "/settings"
 
@@ -71,6 +72,7 @@ export const SettingsPaths = {
 export const SettingsApi = HttpApi.make("settings")
   .add(
     HttpApiGroup.make("settings")
+      .add(...organizationEndpoints)
       .add(
         HttpApiEndpoint.get("agentList", SettingsPaths.agents, {
           query: WorkspaceRoutingQuery,

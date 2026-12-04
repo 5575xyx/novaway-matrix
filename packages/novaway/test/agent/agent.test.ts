@@ -223,12 +223,7 @@ it.instance("compaction agent denies all permissions", () =>
 it.instance("all built-in agents allow every built-in skill", () =>
   Effect.gen(function* () {
     const agents = yield* load((svc) => svc.list())
-    const skills = [
-      "customize-novaway",
-      "find-skills",
-      "skill-creator",
-      "dynamic-workflows",
-    ]
+    const skills = ["customize-novaway", "find-skills", "skill-creator", "dynamic-workflows"]
 
     for (const agent of agents) {
       if (!agent.native) continue

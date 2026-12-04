@@ -59,31 +59,34 @@ describe("run assignment HTTP API", () => {
       const assignmentID = `assignment_http_${now}`
       yield* Effect.sync(() =>
         Database.use((db) =>
-          db.insert(TeamAssignmentTable).values({
-            id: assignmentID,
-            run_id: created.run.id,
-            task_id: "task-http",
-            session_id: null,
-            dispatch_id: `dispatch_http_${now}`,
-            attempt: 1,
-            status: "running",
-            objective: "API assignment",
-            scope: null,
-            acceptance_ids: [],
-            worktree: null,
-            prompt_hash: null,
-            skill_manifest_hash: null,
-            permission_hash: null,
-            idempotency_key: `idempotency_http_${now}`,
-            lease_until: now + 60_000,
-            last_heartbeat_at: null,
-            heartbeat_misses: 0,
-            report: null,
-            verification: null,
-            error: null,
-            time_created: now,
-            time_updated: now,
-          }).run(),
+          db
+            .insert(TeamAssignmentTable)
+            .values({
+              id: assignmentID,
+              run_id: created.run.id,
+              task_id: "task-http",
+              session_id: null,
+              dispatch_id: `dispatch_http_${now}`,
+              attempt: 1,
+              status: "running",
+              objective: "API assignment",
+              scope: null,
+              acceptance_ids: [],
+              worktree: null,
+              prompt_hash: null,
+              skill_manifest_hash: null,
+              permission_hash: null,
+              idempotency_key: `idempotency_http_${now}`,
+              lease_until: now + 60_000,
+              last_heartbeat_at: null,
+              heartbeat_misses: 0,
+              report: null,
+              verification: null,
+              error: null,
+              time_created: now,
+              time_updated: now,
+            })
+            .run(),
         ),
       )
 
@@ -151,11 +154,7 @@ describe("run assignment HTTP API", () => {
       // A run that is ready but has not entered a dispatch phase is also safe.
       yield* Effect.sync(() =>
         Database.use((db) =>
-          db
-            .update(TeamRunTable)
-            .set({ state: "running", phase: null })
-            .where(eq(TeamRunTable.id, runID))
-            .run(),
+          db.update(TeamRunTable).set({ state: "running", phase: null }).where(eq(TeamRunTable.id, runID)).run(),
         ),
       )
       const pausedReady = yield* post(directory, `/run/${runID}/pause`, {})

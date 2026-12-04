@@ -23,7 +23,7 @@ describe("team assignment durable state machine", () => {
     expect(AssignmentReport.parse("{}")).toMatchObject({ status: "needs_review", structured: true })
     expect(AssignmentReport.parse("{}").blockers).toContainEqual({ kind: "missing_report_status" })
     expect(
-      AssignmentReport.parse("{\"summary\":\"done\"}", {
+      AssignmentReport.parse('{"summary":"done"}', {
         assignmentID: "current",
         dispatchID: "current-dispatch",
         attempt: 1,
@@ -46,7 +46,6 @@ describe("team assignment durable state machine", () => {
       ),
     ).toMatchObject({ status: "succeeded", identityMismatch: false })
   })
-
 
   test("keeps the legacy done flag compatible when no identity is required", () => {
     expect(AssignmentReport.parse('{"summary":"done","claims":[],"done":true}').status).toBe("succeeded")

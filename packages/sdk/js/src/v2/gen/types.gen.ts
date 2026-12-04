@@ -3483,6 +3483,11 @@ export type SubtaskPartInput = {
   command?: string
 }
 
+export type OrganizationWriteConflict = {
+  reason: "stale" | "batch-id" | "unknown-batch" | "undo-conflict" | "department-in-use" | "roster-changed"
+  ids: Array<string>
+}
+
 export type V2SessionsResponse = {
   items: Array<SessionInfo>
   cursor: {
@@ -4115,6 +4120,12 @@ export type ExpertTeamCardView = {
 export type ExpertCardView = {
   id: string
   name: string
+  position?: string
+  department?: {
+    id: string
+    name: string
+  }
+  capabilities?: Array<string>
   role?: string
   category?: string
   description?: string
@@ -16096,6 +16107,7 @@ export type SessionPromptData = {
       mode?: "interactive" | "durable"
       superAgentRunId?: string
     }
+    goalResumeOnly?: boolean
     goalContinuation?: boolean
     messageID?: string
     model?: {
@@ -16876,6 +16888,7 @@ export type SessionPromptAsyncData = {
       mode?: "interactive" | "durable"
       superAgentRunId?: string
     }
+    goalResumeOnly?: boolean
     goalContinuation?: boolean
     messageID?: string
     model?: {
@@ -17271,6 +17284,197 @@ export type PartUpdateResponses = {
 }
 
 export type PartUpdateResponse = PartUpdateResponses[keyof PartUpdateResponses]
+
+export type SettingsOrganizationRosterData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/settings/organization"
+}
+
+export type SettingsOrganizationRosterResponses = {
+  /**
+   * Success
+   */
+  200: {
+    revision: number
+    rosterVersion: string
+    departmentHierarchy?: boolean
+    departments: Array<{
+      id: string
+      name: string
+      archived: boolean
+      parentId?: string
+    }>
+    rows: Array<{
+      id: string
+      name: string
+      source: "built-in" | "custom"
+      platform: boolean
+      assignment: {
+        department?: string
+        position?: string
+      }
+      suggestion?: {
+        status: "suggested" | "manual" | "review" | "platform"
+        reason: string
+        proposed?: {
+          department?: string
+          position?: string
+        }
+      }
+    }>
+    batches: Array<{
+      id: string
+      undone: boolean
+      count: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    }>
+    orphanAssignments?: Array<{
+      id: string
+      assignment: {
+        department?: string
+        position?: string
+      }
+    }>
+  }
+}
+
+export type SettingsOrganizationRosterResponse =
+  SettingsOrganizationRosterResponses[keyof SettingsOrganizationRosterResponses]
+
+export type SettingsOrganizationDepartmentData = {
+  body?: {
+    revision: number
+    department: {
+      id: string
+      name: string
+      archived: boolean
+      parentId?: string
+    }
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/settings/organization/department"
+}
+
+export type SettingsOrganizationDepartmentErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * OrganizationWriteConflict
+   */
+  409: OrganizationWriteConflict
+}
+
+export type SettingsOrganizationDepartmentError =
+  SettingsOrganizationDepartmentErrors[keyof SettingsOrganizationDepartmentErrors]
+
+export type SettingsOrganizationDepartmentResponses = {
+  /**
+   * Success
+   */
+  200: {
+    changed: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    revision: number
+  }
+}
+
+export type SettingsOrganizationDepartmentResponse =
+  SettingsOrganizationDepartmentResponses[keyof SettingsOrganizationDepartmentResponses]
+
+export type SettingsOrganizationApplyData = {
+  body?: {
+    revision: number
+    rosterVersion: string
+    batchID: string
+    suggestionLocale?: "zh" | "en"
+    edits: Array<{
+      id: string
+      patch: {
+        department?: string
+        position?: string
+      }
+    }>
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/settings/organization/batch"
+}
+
+export type SettingsOrganizationApplyErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * OrganizationWriteConflict
+   */
+  409: OrganizationWriteConflict
+}
+
+export type SettingsOrganizationApplyError = SettingsOrganizationApplyErrors[keyof SettingsOrganizationApplyErrors]
+
+export type SettingsOrganizationApplyResponses = {
+  /**
+   * Success
+   */
+  200: {
+    changed: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    revision: number
+  }
+}
+
+export type SettingsOrganizationApplyResponse =
+  SettingsOrganizationApplyResponses[keyof SettingsOrganizationApplyResponses]
+
+export type SettingsOrganizationUndoData = {
+  body?: never
+  path: {
+    batchID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/settings/organization/batch/{batchID}/undo"
+}
+
+export type SettingsOrganizationUndoErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * OrganizationWriteConflict
+   */
+  409: OrganizationWriteConflict
+}
+
+export type SettingsOrganizationUndoError = SettingsOrganizationUndoErrors[keyof SettingsOrganizationUndoErrors]
+
+export type SettingsOrganizationUndoResponses = {
+  /**
+   * Success
+   */
+  200: {
+    changed: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    revision: number
+  }
+}
+
+export type SettingsOrganizationUndoResponse =
+  SettingsOrganizationUndoResponses[keyof SettingsOrganizationUndoResponses]
 
 export type SettingsAgentListData = {
   body?: never
@@ -19449,6 +19653,7 @@ export type GoalCreateGoalData = {
       evidenceMinBytes?: number
       mode?: "interactive" | "durable"
       superAgentRunId?: string
+      pauseRequested?: boolean
     }
   }
   path: {
@@ -19492,6 +19697,7 @@ export type GoalCreateAndLaunchGoalData = {
       evidenceMinBytes?: number
       mode?: "interactive" | "durable"
       superAgentRunId?: string
+      pauseRequested?: boolean
     }
     text?: string
     planningMode?: "deterministic" | "model"
@@ -19624,6 +19830,7 @@ export type GoalUpdateGoalData = {
       evidenceMinBytes?: number
       mode?: "interactive" | "durable"
       superAgentRunId?: string
+      pauseRequested?: boolean
     }
   }
   path: {

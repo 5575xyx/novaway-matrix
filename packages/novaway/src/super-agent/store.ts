@@ -386,7 +386,7 @@ function synchronizeLinkedGoal(db: TxOrDb, run: StoredSuperAgentRun, at: number)
     db.update(GoalTable)
       .set({ status: nextStatus, progress, updated_at: new Date(at) })
       .where(and(eq(GoalTable.id, row.id), inArray(GoalTable.status, allowedStatuses)))
-      .run();
+      .run()
   }
 }
 
@@ -443,7 +443,7 @@ export const defaultLayer = Layer.effect(
               time_updated: run.updatedAt,
             })
             .where(eq(SuperAgentRunTable.id, run.id))
-            .run();
+            .run()
           synchronizeLinkedGoal(db, run, run.updatedAt)
         }),
       )
@@ -532,8 +532,7 @@ export const defaultLayer = Layer.effect(
         const run: StoredSuperAgentRun = { ...created, directory: input.directory }
         yield* Effect.sync(() =>
           Database.transaction((db) => {
-            db
-              .insert(SuperAgentRunTable)
+            db.insert(SuperAgentRunTable)
               .values({
                 id: run.id,
                 directory: run.directory,
@@ -603,8 +602,7 @@ export const defaultLayer = Layer.effect(
                 mode: "durable",
                 superAgentRunId: candidate.id,
               }
-              db
-                .insert(SuperAgentRunTable)
+              db.insert(SuperAgentRunTable)
                 .values({
                   id: candidate.id,
                   directory: candidate.directory,
@@ -617,17 +615,16 @@ export const defaultLayer = Layer.effect(
                   time_created: candidate.createdAt,
                   time_updated: candidate.updatedAt,
                 })
-                .run();
+                .run()
               projectTaskGraph(db, candidate.id, candidate.graph, candidate.updatedAt)
-              db
-                .update(GoalTable)
+              db.update(GoalTable)
                 .set({
                   status: "in_progress",
                   execution_config: JSON.stringify(nextConfig),
                   updated_at: new Date(),
                 })
                 .where(and(eq(GoalTable.id, input.goalId), eq(GoalTable.session_id, input.sessionId)))
-                .run();
+                .run()
               return candidate
             },
             { behavior: "immediate" },
@@ -682,8 +679,7 @@ export const defaultLayer = Layer.effect(
                 mode: "durable",
                 superAgentRunId: candidate.id,
               }
-              db
-                .insert(GoalTable)
+              db.insert(GoalTable)
                 .values({
                   id: input.goalId,
                   session_id: input.sessionId,
@@ -699,9 +695,8 @@ export const defaultLayer = Layer.effect(
                   created_at: new Date(candidate.createdAt),
                   updated_at: new Date(candidate.createdAt),
                 })
-                .run();
-              db
-                .insert(SuperAgentRunTable)
+                .run()
+              db.insert(SuperAgentRunTable)
                 .values({
                   id: candidate.id,
                   directory: candidate.directory,
@@ -714,7 +709,7 @@ export const defaultLayer = Layer.effect(
                   time_created: candidate.createdAt,
                   time_updated: candidate.updatedAt,
                 })
-                .run();
+                .run()
               projectTaskGraph(db, candidate.id, candidate.graph, candidate.updatedAt)
               return candidate
             },
@@ -838,7 +833,7 @@ export const defaultLayer = Layer.effect(
                 payload_json: event.payload,
                 time_created: event.at,
               })
-              .run();
+              .run()
             db.insert(SuperAgentEventOutboxTable)
               .values({
                 event_id: eventID,
@@ -851,7 +846,7 @@ export const defaultLayer = Layer.effect(
                 time_created: event.at,
                 time_updated: event.at,
               })
-              .run();
+              .run()
             return {
               ...event,
               eventID,
@@ -1015,11 +1010,11 @@ export const defaultLayer = Layer.effect(
                 snapshot_json: checkpoint.run,
                 time_created: checkpoint.createdAt,
               })
-              .run();
+              .run()
             db.update(SuperAgentRunTable)
               .set({ checkpoint_id: checkpoint.id, time_updated: checkpoint.createdAt })
               .where(eq(SuperAgentRunTable.id, runID))
-              .run();
+              .run()
           }),
         )
         return checkpoint
@@ -1065,7 +1060,7 @@ export const defaultLayer = Layer.effect(
                       lt(SuperAgentOperationTable.lease_until, startedAt),
                     ),
                   )
-                  .run();
+                  .run()
                 const reclaimed = db
                   .select()
                   .from(SuperAgentOperationTable)
@@ -1088,7 +1083,7 @@ export const defaultLayer = Layer.effect(
                 time_started: startedAt,
                 time_updated: startedAt,
               })
-              .run();
+              .run()
             return {
               id: input.id,
               runID: input.runID,
@@ -1216,7 +1211,7 @@ export const defaultLayer = Layer.effect(
                 db.update(SuperAgentOperationTable)
                   .set({ status: "unknown", reason: "operation lease expired", time_updated: at })
                   .where(eq(SuperAgentOperationTable.id, row.id))
-                  .run();
+                  .run()
             }),
           )
         return rows.map((row) => ({
@@ -1315,11 +1310,11 @@ export const defaultLayer = Layer.effect(
             db.update(SuperAgentBudgetReservationTable)
               .set({ settled_json: settled, status: "settled", time_updated: timestamp })
               .where(eq(SuperAgentBudgetReservationTable.id, reservationID))
-              .run();
+              .run()
             db.update(SuperAgentRunTable)
               .set({ usage_json: usage, time_updated: timestamp })
               .where(eq(SuperAgentRunTable.id, reservation.run_id))
-              .run();
+              .run()
             return true
           }),
         )
@@ -1632,7 +1627,7 @@ export const defaultLayer = Layer.effect(
                 time_updated: next.updatedAt,
               })
               .where(eq(SuperAgentRunTable.id, runID))
-              .run();
+              .run()
             synchronizeLinkedGoal(db, next, next.updatedAt)
             const sequence =
               (db
@@ -1653,7 +1648,7 @@ export const defaultLayer = Layer.effect(
                 payload_json: event.payload,
                 time_created: event.at,
               })
-              .run();
+              .run()
             db.insert(SuperAgentEventOutboxTable)
               .values({
                 event_id: eventID,
@@ -1666,7 +1661,7 @@ export const defaultLayer = Layer.effect(
                 time_created: event.at,
                 time_updated: event.at,
               })
-              .run();
+              .run()
             return { ...event, runID, eventID, protocolVersion: SUPER_AGENT_EVENT_VERSION, idempotencyKey, sequence }
           }),
         )
@@ -1683,8 +1678,7 @@ export const defaultLayer = Layer.effect(
         })
         yield* Effect.sync(() =>
           Database.transaction((db) => {
-            db
-              .update(SuperAgentRunTable)
+            db.update(SuperAgentRunTable)
               .set({ graph_json: nextGraph, graph_version: nextGraph.version, time_updated: updatedAt })
               .where(and(eq(SuperAgentRunTable.id, runID), eq(SuperAgentRunTable.graph_version, expectedVersion)))
               .run()
@@ -1695,11 +1689,7 @@ export const defaultLayer = Layer.effect(
               .limit(1)
               .all()[0]?.version
             if (persistedGraphVersion !== nextGraph.version) return false
-            synchronizeLinkedGoal(
-              db,
-              { ...current, graph: nextGraph, updatedAt } as StoredSuperAgentRun,
-              updatedAt,
-            )
+            synchronizeLinkedGoal(db, { ...current, graph: nextGraph, updatedAt } as StoredSuperAgentRun, updatedAt)
             for (const mutation of mutations) {
               db.insert(SuperAgentTaskMutationTable)
                 .values({
@@ -1712,7 +1702,7 @@ export const defaultLayer = Layer.effect(
                   after_json: mutation.task,
                   time_created: updatedAt,
                 })
-                .run();
+                .run()
             }
             projectTaskGraph(db, runID, nextGraph, updatedAt)
             return true
@@ -1754,7 +1744,8 @@ export const defaultLayer = Layer.effect(
         )
         yield* Effect.sync(() =>
           Database.transaction((db) => {
-            for (const row of rows) projectTaskGraph(db, row.id, row.graph_json as SuperAgentRun["graph"], row.time_updated)
+            for (const row of rows)
+              projectTaskGraph(db, row.id, row.graph_json as SuperAgentRun["graph"], row.time_updated)
           }),
         )
         return rows.length

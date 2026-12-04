@@ -10,7 +10,10 @@ export const TaskStageBar: Component<{ phase: ExpertCenterTaskPhase }> = (props)
   const current = () => phases.indexOf(props.phase)
 
   return (
-    <div class="flex shrink-0 items-center gap-1 border-b border-border px-4 py-2 text-ui-xs" aria-label={language.t(taskPhaseLabelKey(props.phase) as never)}>
+    <div
+      class="flex shrink-0 items-center gap-1 border-b border-border px-4 py-2 text-ui-xs"
+      aria-label={language.t(taskPhaseLabelKey(props.phase) as never)}
+    >
       <For each={phases}>
         {(phase, index) => (
           <>

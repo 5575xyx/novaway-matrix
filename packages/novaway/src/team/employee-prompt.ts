@@ -68,7 +68,13 @@ function stable(value: unknown): string {
 }
 
 function hash(value: unknown): string {
-  return "sha256:" + createHash("sha256").update(typeof value === "string" ? value : stable(value)).digest("hex").slice(0, 32)
+  return (
+    "sha256:" +
+    createHash("sha256")
+      .update(typeof value === "string" ? value : stable(value))
+      .digest("hex")
+      .slice(0, 32)
+  )
 }
 
 /**

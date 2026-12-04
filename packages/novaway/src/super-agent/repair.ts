@@ -104,7 +104,12 @@ export class SuperAgentRepairCoordinator {
         run.graph.nodes.find((item) => item.id === failed[0]?.taskID) ??
         run.graph.nodes.find((item) => item.id === run.graph.rootTaskID)
       if (!source) return yield* Effect.fail(new Error("repair source task not found"))
-      const task = strategies.create(input.strategyID, { runID: run.id, failed, sourceTask: source, ...(input.input !== undefined ? { input: input.input } : {}) })
+      const task = strategies.create(input.strategyID, {
+        runID: run.id,
+        failed,
+        sourceTask: source,
+        ...(input.input !== undefined ? { input: input.input } : {}),
+      })
       const graph = {
         ...run.graph,
         version: run.graph.version + 1,
@@ -122,13 +127,14 @@ export class SuperAgentRepairCoordinator {
       // Creating a repair task is an explicit recovery action. Move only this
       // newly repaired run back to running; review-gated runs without an
       // explicit repair remain stopped and cannot be resumed by a worker scan.
-      const resumed = updated.status === "needs_review"
-        ? yield* store.transitionWithEvent(updated.id, "running", {
-            type: "run_status_changed",
-            at: Date.now(),
-            payload: { from: "needs_review", to: "running", source: "repair-request" },
-          })
-        : undefined
+      const resumed =
+        updated.status === "needs_review"
+          ? yield* store.transitionWithEvent(updated.id, "running", {
+              type: "run_status_changed",
+              at: Date.now(),
+              payload: { from: "needs_review", to: "running", source: "repair-request" },
+            })
+          : undefined
       return { run: resumed?.run ?? updated, task }
     })
   }
@@ -166,9 +172,9 @@ export class SuperAgentRepairCoordinator {
     return Effect.gen(function* () {
       const run = yield* store.get(input.runID)
       if (!run) return yield* Effect.fail(new Error(`run not found: ${input.runID}`))
-      const instruction = new DeterministicSupervisor().decide(run).instructions.find(
-        (candidate) => "taskID" in candidate && candidate.taskID === input.taskID,
-      )
+      const instruction = new DeterministicSupervisor()
+        .decide(run)
+        .instructions.find((candidate) => "taskID" in candidate && candidate.taskID === input.taskID)
       if (!instruction || instruction.type === "checkpoint" || !("taskID" in instruction))
         return yield* Effect.fail(new Error(`repair task is not ready: ${input.taskID ?? "any"}`))
       const scheduler = new TaskScheduler(run)

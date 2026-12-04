@@ -58,6 +58,9 @@ export const ExpertTeamCardView = Schema.Struct({
 export const ExpertCardView = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  position: Schema.optional(Schema.String),
+  department: Schema.optional(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  capabilities: Schema.optional(Schema.Array(Schema.String)),
   role: Schema.optional(Schema.String),
   category: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),

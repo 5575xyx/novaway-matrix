@@ -43,7 +43,9 @@ test("后台任务状态变化在离开任务页面后持久化通知并按状�
     if (url.pathname === "/run" && request.method() === "GET") {
       listCalls += 1
       const state = listCalls <= 3 ? "running" : "terminal"
-      const runs = states.map((item) => runView(`run-notification-${item}`, state === "running" ? "running" : item, directory))
+      const runs = states.map((item) =>
+        runView(`run-notification-${item}`, state === "running" ? "running" : item, directory),
+      )
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(runs) })
     }
     return route.continue()
@@ -70,8 +72,8 @@ test("后台任务状态变化在离开任务页面后持久化通知并按状�
   for (const state of states) expect(persisted).toContain(`run-notification-${state}`)
 
   // The same terminal state is returned repeatedly; each run remains represented once.
-  const notificationStore = await page.evaluate(() =>
-    Object.values(localStorage).find((value) => value.includes("run-notification-done")) ?? "",
+  const notificationStore = await page.evaluate(
+    () => Object.values(localStorage).find((value) => value.includes("run-notification-done")) ?? "",
   )
   const parsedStore = JSON.parse(notificationStore) as { list?: Array<{ runID?: string }> }
   for (const state of states) {

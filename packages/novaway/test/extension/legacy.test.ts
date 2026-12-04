@@ -16,10 +16,17 @@ describe("legacy marketplace migration inventory", () => {
     await fs.writeFile(path.join(old, "plugin.json"), JSON.stringify({ name: "old-plugin", version: "1.0.0" }))
 
     const installed = await Legacy.list(config)
-    expect(installed).toContainEqual(expect.objectContaining({ name: "old-plugin", runtime: "legacy", preserved: true }))
+    expect(installed).toContainEqual(
+      expect.objectContaining({ name: "old-plugin", runtime: "legacy", preserved: true }),
+    )
     const plan = await Legacy.migrationPlan(installed, new Set(["old-plugin"]))
     expect(plan[0]).toMatchObject({ conflict: "marketplace-id", root: old })
-    expect(await fs.access(old).then(() => true, () => false)).toBe(true)
+    expect(
+      await fs.access(old).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(true)
   })
   test("explicit migration moves the live copy and rollback restores it", async () => {
     const config = await tmp()
@@ -30,13 +37,23 @@ describe("legacy marketplace migration inventory", () => {
 
     const migration = await Legacy.migrate("migratable", config)
     expect(migration.state).toBe("migrated")
-    expect(await fs.access(old).then(() => true, () => false)).toBe(false)
+    expect(
+      await fs.access(old).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false)
     expect(await fs.readFile(path.join(migration.managedRoot, "skills", "SKILL.md"), "utf8")).toBe("# legacy")
     expect(await Legacy.migrations(config)).toHaveLength(1)
 
     await Legacy.rollbackMigration(migration.migrationId, config)
     expect(await fs.readFile(path.join(old, "plugin.json"), "utf8")).toContain("migratable")
-    expect(await fs.access(migration.managedRoot).then(() => true, () => false)).toBe(false)
+    expect(
+      await fs.access(migration.managedRoot).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false)
     expect(await Legacy.migrations(config)).toEqual([])
   })
 })

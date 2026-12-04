@@ -13,12 +13,25 @@ const textPart = "part_perf_31_b"
 
 const now = Date.now()
 const task = (id: string, title: string, parentID?: string) => ({
-  id, title, parentID, directory, projectID: "performance", scope: "project",
-  slug: id, version: "test", time: { created: now, updated: now },
+  id,
+  title,
+  parentID,
+  directory,
+  projectID: "performance",
+  scope: "project",
+  slug: id,
+  version: "test",
+  time: { created: now, updated: now },
 })
 const rootTask = task(sessionID, "Performance task")
 const childTask = task(childID, "Child performance task", sessionID)
-const project = { id: "performance", worktree: directory, sandboxes: [], time: { created: now }, icon: { color: "blue" } }
+const project = {
+  id: "performance",
+  worktree: directory,
+  sandboxes: [],
+  time: { created: now },
+  icon: { color: "blue" },
+}
 const messages = Array.from({ length: turnCount }, (_, index) => {
   const key = `perf_${String(index).padStart(2, "0")}`
   const user = `msg_${key}_a`
@@ -27,25 +40,62 @@ const messages = Array.from({ length: turnCount }, (_, index) => {
   const running = index === turnCount - 1
   return [
     {
-      info: { id: user, sessionID, role: "user", agent: "build", time: { created }, model: { providerID: "test", modelID: "test" } },
+      info: {
+        id: user,
+        sessionID,
+        role: "user",
+        agent: "build",
+        time: { created },
+        model: { providerID: "test", modelID: "test" },
+      },
       parts: [{ id: `part_${key}_a`, messageID: user, sessionID, type: "text", text: `Historical question ${index}` }],
     },
     {
       info: {
-        id: assistant, sessionID, role: "assistant", parentID: user, agent: "build", mode: "build", modelID: "test", providerID: "test",
-        time: { created, completed: running ? undefined : created + 100 }, path: { cwd: directory, root: directory },
-        cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        id: assistant,
+        sessionID,
+        role: "assistant",
+        parentID: user,
+        agent: "build",
+        mode: "build",
+        modelID: "test",
+        providerID: "test",
+        time: { created, completed: running ? undefined : created + 100 },
+        path: { cwd: directory, root: directory },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       },
       parts: [
         {
-          id: `part_${key}_b`, messageID: assistant, sessionID, type: "text",
-          text: running ? "An answer in progress" : Array.from({ length: 7 }, (_, line) => `Historical answer ${index}, paragraph ${line}.`).join("\n\n"),
+          id: `part_${key}_b`,
+          messageID: assistant,
+          sessionID,
+          type: "text",
+          text: running
+            ? "An answer in progress"
+            : Array.from({ length: 7 }, (_, line) => `Historical answer ${index}, paragraph ${line}.`).join("\n\n"),
         },
         {
-          id: `part_${key}_c`, callID: `call_${key}`, messageID: assistant, sessionID, type: "tool", tool: "bash",
+          id: `part_${key}_c`,
+          callID: `call_${key}`,
+          messageID: assistant,
+          sessionID,
+          type: "tool",
+          tool: "bash",
           state: running
-            ? { status: "running", title: "Wait for fixture", input: { description: "Wait for fixture" }, time: { start: created } }
-            : { status: "completed", title: "Historical tool", input: {}, output: `history-preview-probe-${index}`, time: { start: created, end: created + 100 } },
+            ? {
+                status: "running",
+                title: "Wait for fixture",
+                input: { description: "Wait for fixture" },
+                time: { start: created },
+              }
+            : {
+                status: "completed",
+                title: "Historical tool",
+                input: {},
+                output: `history-preview-probe-${index}`,
+                time: { start: created, end: created + 100 },
+              },
         },
       ],
     },
@@ -66,27 +116,39 @@ async function openFixture(
   previews?: Record<string, () => Promise<string>>,
 ) {
   let archiveCalls = 0
-  await page.addInitScript(({ mock, directory }) => {
-    localStorage.setItem("novaway.settings.dat:defaultServerUrl", mock)
-    localStorage.setItem("novaway.global.dat:server", JSON.stringify({
-      list: [{ type: "http", http: { url: mock } }],
-      projects: { local: [{ worktree: directory, expanded: true }] },
-    }))
-    // Drive the generated SDK and real event reducer, without a backend or reconnect timer.
-    const originalFetch = window.fetch.bind(window)
-    window.fetch = (input, init) => {
-      const url = input instanceof Request ? input.url : String(input)
-      if (url !== `${mock}/global/event`) return originalFetch(input, init)
-      return Promise.resolve(new Response(new ReadableStream<Uint8Array>({
-        start(controller) {
-          const encode = new TextEncoder()
-          window.interactionFixture = {
-            push: (payload) => controller.enqueue(encode.encode(`data: ${JSON.stringify({ directory, payload })}\n\n`)),
-          }
-        },
-      }), { headers: { "Content-Type": "text/event-stream" } }))
-    }
-  }, { mock, directory })
+  await page.addInitScript(
+    ({ mock, directory }) => {
+      localStorage.setItem("novaway.settings.dat:defaultServerUrl", mock)
+      localStorage.setItem(
+        "novaway.global.dat:server",
+        JSON.stringify({
+          list: [{ type: "http", http: { url: mock } }],
+          projects: { local: [{ worktree: directory, expanded: true }] },
+        }),
+      )
+      // Drive the generated SDK and real event reducer, without a backend or reconnect timer.
+      const originalFetch = window.fetch.bind(window)
+      window.fetch = (input, init) => {
+        const url = input instanceof Request ? input.url : String(input)
+        if (url !== `${mock}/global/event`) return originalFetch(input, init)
+        return Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                const encode = new TextEncoder()
+                window.interactionFixture = {
+                  push: (payload) =>
+                    controller.enqueue(encode.encode(`data: ${JSON.stringify({ directory, payload })}\n\n`)),
+                }
+              },
+            }),
+            { headers: { "Content-Type": "text/event-stream" } },
+          ),
+        )
+      }
+    },
+    { mock, directory },
+  )
   await page.route(`${mock}/**`, async (route) => {
     const url = new URL(route.request().url())
     const headers = {
@@ -97,33 +159,53 @@ async function openFixture(
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers })
     const json = (data: unknown) => route.fulfill({ headers, json: data })
     switch (url.pathname) {
-      case "/global/health": return json({ healthy: true, version: "0.0.0-test", sessionLibrary: "perf" })
-      case "/project": return json([project])
-      case "/project/current": return json(project)
-      case "/session": return json((url.searchParams.get("directory") ?? route.request().headers()["x-novaway-directory"]) === directory ? [rootTask, childTask] : [])
+      case "/global/health":
+        return json({ healthy: true, version: "0.0.0-test", sessionLibrary: "perf" })
+      case "/project":
+        return json([project])
+      case "/project/current":
+        return json(project)
+      case "/session":
+        return json(
+          (url.searchParams.get("directory") ?? route.request().headers()["x-novaway-directory"]) === directory
+            ? [rootTask, childTask]
+            : [],
+        )
       case "/experimental/session":
         if (url.searchParams.get("archived") === "true") archiveCalls++
         return json([])
-      case `/session/${sessionID}`: return json(rootTask)
-      case `/session/${childID}`: return json(childTask)
-      case `/session/${sessionID}/message`: return json(longChat ? history : [])
+      case `/session/${sessionID}`:
+        return json(rootTask)
+      case `/session/${childID}`:
+        return json(childTask)
+      case `/session/${sessionID}/message`:
+        return json(longChat ? history : [])
       case `/session/${sessionID}/team`:
-      case `/session/${childID}/team`: return json({ members: [], tasks: [] })
-      case "/path": return json({ home: "/", config: "/", state: "/", worktree: directory, directory })
-      case "/provider": return json({ all: [], connected: [], default: {} })
-      case "/session/status": return json(longChat ? { [sessionID]: { type: "busy" } } : {})
+      case `/session/${childID}/team`:
+        return json({ members: [], tasks: [] })
+      case "/path":
+        return json({ home: "/", config: "/", state: "/", worktree: directory, directory })
+      case "/provider":
+        return json({ all: [], connected: [], default: {} })
+      case "/session/status":
+        return json(longChat ? { [sessionID]: { type: "busy" } } : {})
       case "/config":
       case "/global/config":
       case "/mcp":
-      case "/vcs": return json({})
-      case "/git": return route.fulfill({ status: 404, headers, json: { message: "Not a git repository" } })
-      case "/file": return json(listFiles ? await listFiles(url.searchParams.get("path") ?? "") : [])
-      case "/api/fs/find": return json({ data: Object.keys(previews ?? {}).map((path) => ({ path, type: "file" })) })
+      case "/vcs":
+        return json({})
+      case "/git":
+        return route.fulfill({ status: 404, headers, json: { message: "Not a git repository" } })
+      case "/file":
+        return json(listFiles ? await listFiles(url.searchParams.get("path") ?? "") : [])
+      case "/api/fs/find":
+        return json({ data: Object.keys(previews ?? {}).map((path) => ({ path, type: "file" })) })
       case "/file/content": {
         const read = previews?.[url.searchParams.get("path") ?? ""]
         return read ? json({ type: "text", content: await read() }) : json([])
       }
-      default: return json([])
+      default:
+        return json([])
     }
   })
   await page.goto(`/${slug}/session/${sessionID}`, { waitUntil: "domcontentloaded" })
@@ -132,7 +214,9 @@ async function openFixture(
 
 const taskRow = '[data-component="task-row"]'
 
-test("only the visible sidebar mounts its tasks; drawer and desktop share collapse and archive state", async ({ page }) => {
+test("only the visible sidebar mounts its tasks; drawer and desktop share collapse and archive state", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const fixture = await openFixture(page)
   const desktop = page.locator('[data-component="sidebar-nav-desktop"]')
@@ -183,13 +267,16 @@ test("only the visible sidebar mounts its tasks; drawer and desktop share collap
 
 async function streamText(page: Page, marker: string) {
   await expect.poll(() => page.evaluate(() => !!window.interactionFixture)).toBe(true)
-  await page.evaluate(({ lastAssistant, textPart, marker }) => {
-    const delta = Array.from({ length: 10 }, (_, n) => `\n\n${marker} paragraph ${n}.`).join("")
-    window.interactionFixture!.push({
-      type: "message.part.delta",
-      properties: { messageID: lastAssistant, partID: textPart, field: "text", delta },
-    })
-  }, { lastAssistant, textPart, marker })
+  await page.evaluate(
+    ({ lastAssistant, textPart, marker }) => {
+      const delta = Array.from({ length: 10 }, (_, n) => `\n\n${marker} paragraph ${n}.`).join("")
+      window.interactionFixture!.push({
+        type: "message.part.delta",
+        properties: { messageID: lastAssistant, partID: textPart, field: "text", delta },
+      })
+    },
+    { lastAssistant, textPart, marker },
+  )
 }
 
 test("streaming follows new content, quiet tool work stays idle, and scrolling up pauses follow", async ({ page }) => {
@@ -205,22 +292,29 @@ test("streaming follows new content, quiet tool work stays idle, and scrolling u
 
   await expect(page.locator(`${taskRow} [data-task-status="running"]`)).toHaveCount(1)
   const idle = await viewport.evaluate(async (el) => {
-    const sample = (frames: number) => new Promise<number[]>((resolve) => {
-      const gaps: number[] = []
-      let previous = performance.now()
-      const tick = (now: number) => {
-        gaps.push(now - previous)
-        previous = now
-        if (gaps.length === frames) resolve(gaps)
-        else requestAnimationFrame(tick)
-      }
-      requestAnimationFrame(tick)
-    })
+    const sample = (frames: number) =>
+      new Promise<number[]>((resolve) => {
+        const gaps: number[] = []
+        let previous = performance.now()
+        const tick = (now: number) => {
+          gaps.push(now - previous)
+          previous = now
+          if (gaps.length === frames) resolve(gaps)
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      })
     // Allow initial virtual measurements and panel recovery timers to settle.
     await new Promise((resolve) => setTimeout(resolve, 1200))
     const getHeight = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!.get!
     let reads = 0
-    Object.defineProperty(el, "scrollHeight", { configurable: true, get() { reads++; return getHeight.call(el) } })
+    Object.defineProperty(el, "scrollHeight", {
+      configurable: true,
+      get() {
+        reads++
+        return getHeight.call(el)
+      },
+    })
     try {
       const gaps = (await sample(45)).sort((a, b) => a - b)
       return { reads, frames: gaps.length, p95FrameMs: gaps[Math.floor(gaps.length * 0.95)] }
@@ -234,36 +328,40 @@ test("streaming follows new content, quiet tool work stays idle, and scrolling u
   await viewport.focus()
   await viewport.press("PageUp")
   await expect.poll(bottomGap).toBeGreaterThan(250)
-  const readingTop = await viewport.evaluate((el) => new Promise<number>((resolve) => {
-    let top = el.scrollTop
-    let stable = 0
-    const tick = () => {
-      stable = top === el.scrollTop ? stable + 1 : 0
-      top = el.scrollTop
-      if (stable >= 3) resolve(top)
-      else requestAnimationFrame(tick)
-    }
-    requestAnimationFrame(tick)
-  }))
+  const readingTop = await viewport.evaluate(
+    (el) =>
+      new Promise<number>((resolve) => {
+        let top = el.scrollTop
+        let stable = 0
+        const tick = () => {
+          stable = top === el.scrollTop ? stable + 1 : 0
+          top = el.scrollTop
+          if (stable >= 3) resolve(top)
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      }),
+  )
   await streamText(page, "Second streamed block")
   // The active turn remains mounted while reading earlier turns; an SSE update must not jump to it.
   await expect(page.getByText("Second streamed block paragraph 9.", { exact: true })).toBeAttached()
   await expect.poll(bottomGap).toBeGreaterThan(350)
-  expect(Math.abs(await viewport.evaluate((el) => el.scrollTop) - readingTop)).toBeLessThan(80)
+  expect(Math.abs((await viewport.evaluate((el) => el.scrollTop)) - readingTop)).toBeLessThan(80)
 
   const pane = page.locator('[data-component="side-pane-frame"]')
   const open = page.getByTitle(/Toggle side pane|切换 Side Pane/)
   const close = pane.getByRole("button", { name: /Collapse side pane|折叠侧栏/ })
-  if (await pane.getAttribute("data-open") === "true") await close.click()
+  if ((await pane.getAttribute("data-open")) === "true") await close.click()
   await open.click()
   await expect(pane).toHaveAttribute("data-open", "true")
-  const visibleHistory = () => viewport.evaluate((el) => {
-    const rect = el.getBoundingClientRect()
-    return Array.from(el.querySelectorAll('[data-timeline-row="UserMessage"]')).some((row) => {
-      const bounds = row.getBoundingClientRect()
-      return bounds.top < rect.bottom && bounds.bottom > rect.top
+  const visibleHistory = () =>
+    viewport.evaluate((el) => {
+      const rect = el.getBoundingClientRect()
+      return Array.from(el.querySelectorAll('[data-timeline-row="UserMessage"]')).some((row) => {
+        const bounds = row.getBoundingClientRect()
+        return bounds.top < rect.bottom && bounds.bottom > rect.top
+      })
     })
-  })
   await expect.poll(visibleHistory).toBe(true)
   await expect.poll(bottomGap).toBeGreaterThan(150)
   await close.click()
@@ -271,7 +369,6 @@ test("streaming follows new content, quiet tool work stays idle, and scrolling u
   await expect.poll(visibleHistory).toBe(true)
   await expect.poll(bottomGap).toBeGreaterThan(150)
 })
-
 
 test("opening a file preview keeps chat readable without another scroll", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 })
@@ -306,15 +403,22 @@ test("opening a file preview keeps chat readable without another scroll", async 
 
     // Simulate the layout clamp arriving without a native scroll notification. The virtual list
     // is still rendering the old, offscreen range; file completion must recover without a wheel.
-    const clamped = await viewport.evaluate((root) => new Promise<boolean>((resolve) => {
-      root.addEventListener("scroll", (event) => {
-        event.stopImmediatePropagation()
-        const bounds = root.getBoundingClientRect()
-        const mounted = root.querySelector('[data-timeline-row="AssistantPart"]')
-        resolve(root.scrollTop === 0 && !!mounted && mounted.getBoundingClientRect().top >= bounds.bottom)
-      }, { capture: true, once: true })
-      root.scrollTop = 0
-    }))
+    const clamped = await viewport.evaluate(
+      (root) =>
+        new Promise<boolean>((resolve) => {
+          root.addEventListener(
+            "scroll",
+            (event) => {
+              event.stopImmediatePropagation()
+              const bounds = root.getBoundingClientRect()
+              const mounted = root.querySelector('[data-timeline-row="AssistantPart"]')
+              resolve(root.scrollTop === 0 && !!mounted && mounted.getBoundingClientRect().top >= bounds.bottom)
+            },
+            { capture: true, once: true },
+          )
+          root.scrollTop = 0
+        }),
+    )
     expect(clamped).toBe(true)
     pendingFile.resolve('{"second": true}')
     await expect(pane.locator('[data-component="file-preview-header"]')).toContainText("second.json")
@@ -359,11 +463,14 @@ test("completing a turn does not rescan old artifacts or clone the composer DOM 
   await editor.fill(Array.from({ length: 80 }, (_, i) => `Draft line ${i}`).join("\n"))
   await editor.press("Control+End")
   const completed = { ...messages.at(-1)!.info, time: { ...messages.at(-1)!.info.time, completed: now + 1000 } }
-  await page.evaluate(({ completed, sessionID }) => {
-    document.dispatchEvent(new Event("performance-probe-reset"))
-    window.interactionFixture!.push({ type: "message.updated", properties: { info: completed } })
-    window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type: "idle" } } })
-  }, { completed, sessionID })
+  await page.evaluate(
+    ({ completed, sessionID }) => {
+      document.dispatchEvent(new Event("performance-probe-reset"))
+      window.interactionFixture!.push({ type: "message.updated", properties: { info: completed } })
+      window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+    },
+    { completed, sessionID },
+  )
   await page.keyboard.insertText(" — draft continues")
   await expect(editor).toContainText("Draft line 79 — draft continues")
   await expect(page.locator(`${taskRow} [data-task-status="running"]`)).toHaveCount(0)
@@ -378,52 +485,97 @@ test("completing a turn does not rescan old artifacts or clone the composer DOM 
 test("artifact correction ignores late file verification and keeps the verification screenshot", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   let allowOld!: () => void
-  const old = new Promise<void>((resolve) => { allowOld = resolve })
+  const old = new Promise<void>((resolve) => {
+    allowOld = resolve
+  })
   const requested: string[] = []
   const older = ".proof-old/first.pdf"
   const newer = ".proof-new/final.pdf"
   const card = (path: string) => page.locator(`[data-preview-kind="file"][title="${directory}/${path}"]`)
-  const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="
+  const image =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="
   try {
     await openFixture(page, true, async (directoryPath) => {
       const path = directoryPath.endsWith("/") ? directoryPath.slice(0, -1) : directoryPath
       requested.push(path)
       if (path === ".proof-old") await old
       const file = path === ".proof-old" ? older : path === ".proof-new" ? newer : undefined
-      return file ? [{ name: file.split("/").at(-1), path: file, absolute: `${directory}/${file}`, type: "file", ignored: false }] : []
+      return file
+        ? [{ name: file.split("/").at(-1), path: file, absolute: `${directory}/${file}`, type: "file", ignored: false }]
+        : []
     })
     await expect(page.getByText("An answer in progress", { exact: true })).toBeVisible({ timeout: 40_000 })
     const completed = { ...messages.at(-1)!.info, time: { ...messages.at(-1)!.info.time, completed: now + 1000 } }
-    await page.evaluate(({ completed, older, sessionID, lastAssistant, textPart, image, now }) => {
-      const push = window.interactionFixture!.push
-      push({ type: "message.updated", properties: { info: completed } })
-      push({ type: "session.status", properties: { sessionID, status: { type: "idle" } } })
-      push({ type: "message.part.updated", properties: { part: {
-        id: textPart, messageID: lastAssistant, sessionID, type: "text", text: `Delivery ${older}`,
-      } } })
-      push({ type: "message.part.updated", properties: { part: {
-        id: "part_perf_31_d", callID: "call_perf_screenshot", messageID: lastAssistant, sessionID,
-        type: "tool", tool: "browser_screenshot", state: {
-          status: "completed", input: {}, title: "Verification", output: "Screen captured", metadata: {},
-          attachments: [{ type: "file", mime: "image/png", url: image, filename: "proof.png" }],
-          time: { start: now, end: now + 100 },
-        },
-      } } })
-    }, { completed, older, sessionID, lastAssistant, textPart, image, now })
+    await page.evaluate(
+      ({ completed, older, sessionID, lastAssistant, textPart, image, now }) => {
+        const push = window.interactionFixture!.push
+        push({ type: "message.updated", properties: { info: completed } })
+        push({ type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+        push({
+          type: "message.part.updated",
+          properties: {
+            part: {
+              id: textPart,
+              messageID: lastAssistant,
+              sessionID,
+              type: "text",
+              text: `Delivery ${older}`,
+            },
+          },
+        })
+        push({
+          type: "message.part.updated",
+          properties: {
+            part: {
+              id: "part_perf_31_d",
+              callID: "call_perf_screenshot",
+              messageID: lastAssistant,
+              sessionID,
+              type: "tool",
+              tool: "browser_screenshot",
+              state: {
+                status: "completed",
+                input: {},
+                title: "Verification",
+                output: "Screen captured",
+                metadata: {},
+                attachments: [{ type: "file", mime: "image/png", url: image, filename: "proof.png" }],
+                time: { start: now, end: now + 100 },
+              },
+            },
+          },
+        })
+      },
+      { completed, older, sessionID, lastAssistant, textPart, image, now },
+    )
     await expect.poll(() => requested.includes(".proof-old")).toBe(true)
     await expect(card(older)).toHaveCount(0)
     await expect(page.locator('[data-component="tool-evidence"] img')).toHaveAttribute("src", image)
 
-    await page.evaluate(({ newer, sessionID, lastAssistant, textPart }) => {
-      window.interactionFixture!.push({ type: "message.part.updated", properties: { part: {
-        id: textPart, messageID: lastAssistant, sessionID, type: "text", text: `Corrected delivery ${newer}`,
-      } } })
-    }, { newer, sessionID, lastAssistant, textPart })
+    await page.evaluate(
+      ({ newer, sessionID, lastAssistant, textPart }) => {
+        window.interactionFixture!.push({
+          type: "message.part.updated",
+          properties: {
+            part: {
+              id: textPart,
+              messageID: lastAssistant,
+              sessionID,
+              type: "text",
+              text: `Corrected delivery ${newer}`,
+            },
+          },
+        })
+      },
+      { newer, sessionID, lastAssistant, textPart },
+    )
     await expect(card(newer)).toBeVisible()
     const oldResponse = page.waitForResponse((res) => new URL(res.url()).searchParams.get("path") === ".proof-old/")
     allowOld()
     await (await oldResponse).finished()
-    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+    )
     await expect(card(newer)).toBeVisible()
     await expect(card(older)).toHaveCount(0)
     expect(requested.filter((path) => path === ".proof-new")).toHaveLength(1)
@@ -432,7 +584,9 @@ test("artifact correction ignores late file verification and keeps the verificat
   }
 })
 
-test("an SSE burst preserves the authoritative snapshot and its entire tail without resetting the heartbeat per token", async ({ page }) => {
+test("an SSE burst preserves the authoritative snapshot and its entire tail without resetting the heartbeat per token", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => {
     const original = window.setTimeout.bind(window)
@@ -449,20 +603,42 @@ test("an SSE burst preserves the authoritative snapshot and its entire tail with
   await expect.poll(() => page.evaluate(() => !!window.interactionFixture)).toBe(true)
   const chunks = Array.from({ length: 160 }, (_, index) => ` token-${index};`)
   const snapshot = "Authoritative answer:"
-  await page.evaluate(({ lastAssistant, sessionID, textPart, snapshot, chunks }) => {
-    document.documentElement.dataset.heartbeatTimers = "0"
-    const push = window.interactionFixture!.push
-    const replace = (text: string) => push({ type: "message.part.updated", properties: { sessionID, part: {
-      id: textPart, messageID: lastAssistant, sessionID, type: "text", text,
-    } } })
-    const append = (delta: string) => push({ type: "message.part.delta", properties: {
-      messageID: lastAssistant, sessionID, partID: textPart, field: "text", delta,
-    } })
-    replace("Temporary answer:")
-    append(" obsolete text;")
-    replace(snapshot)
-    for (const chunk of chunks) append(chunk)
-  }, { lastAssistant, sessionID, textPart, snapshot, chunks })
+  await page.evaluate(
+    ({ lastAssistant, sessionID, textPart, snapshot, chunks }) => {
+      document.documentElement.dataset.heartbeatTimers = "0"
+      const push = window.interactionFixture!.push
+      const replace = (text: string) =>
+        push({
+          type: "message.part.updated",
+          properties: {
+            sessionID,
+            part: {
+              id: textPart,
+              messageID: lastAssistant,
+              sessionID,
+              type: "text",
+              text,
+            },
+          },
+        })
+      const append = (delta: string) =>
+        push({
+          type: "message.part.delta",
+          properties: {
+            messageID: lastAssistant,
+            sessionID,
+            partID: textPart,
+            field: "text",
+            delta,
+          },
+        })
+      replace("Temporary answer:")
+      append(" obsolete text;")
+      replace(snapshot)
+      for (const chunk of chunks) append(chunk)
+    },
+    { lastAssistant, sessionID, textPart, snapshot, chunks },
+  )
   // This checks the actual visible reply, not an internal accumulator.
   const text = page.locator(`[data-timeline-part-id="${textPart}"] [data-component="markdown"]`)
   await expect(text).toHaveText(snapshot + chunks.join(""), { timeout: 10_000 })
@@ -475,12 +651,17 @@ const cpuThrottleRate = Number(process.env.PERF_CPU_RATE ?? 4)
 const streamPaceMs = Number(process.env.PERF_STREAM_PACE_MS ?? 12)
 const streamChunkSize = Math.max(0, Number(process.env.PERF_STREAM_CHUNK_SIZE ?? 0))
 
-test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU throttling with 400 turns loaded`, async ({ page }) => {
+test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU throttling with 400 turns loaded`, async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const count = 400
   const timestamp = Date.now()
-  const accumulatedAnswer = Array.from({ length: 40 }, (_, index) => `Completed response paragraph ${index}: a previously streamed paragraph remains unchanged.`)
-    .join("\n\n") + "\n\nLong session streaming answer"
+  const accumulatedAnswer =
+    Array.from(
+      { length: 40 },
+      (_, index) => `Completed response paragraph ${index}: a previously streamed paragraph remains unchanged.`,
+    ).join("\n\n") + "\n\nLong session streaming answer"
   const history = Array.from({ length: count }, (_, index) => {
     const userID = `msg_long_${index}_u`
     const assistantID = `msg_long_${index}_a`
@@ -496,13 +677,15 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
           time: { created },
           model: { providerID: "test", modelID: "test" },
         },
-        parts: [{
-          id: `part_long_${index}_u`,
-          messageID: userID,
-          sessionID,
-          type: "text",
-          text: `Long history request ${index}: inspect and improve the project carefully.`,
-        }],
+        parts: [
+          {
+            id: `part_long_${index}_u`,
+            messageID: userID,
+            sessionID,
+            type: "text",
+            text: `Long history request ${index}: inspect and improve the project carefully.`,
+          },
+        ],
       },
       {
         info: {
@@ -519,13 +702,15 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
           cost: 0,
           tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
         },
-        parts: [{
-          id: `part_long_${index}_a`,
-          messageID: assistantID,
-          sessionID,
-          type: "text",
-          text: active ? accumulatedAnswer : `Historical response ${index}: completed successfully.`,
-        }],
+        parts: [
+          {
+            id: `part_long_${index}_a`,
+            messageID: assistantID,
+            sessionID,
+            type: "text",
+            text: active ? accumulatedAnswer : `Historical response ${index}: completed successfully.`,
+          },
+        ],
       },
     ]
   }).flat()
@@ -540,135 +725,163 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
   const cpu = await page.context().newCDPSession(page)
   await cpu.send("Emulation.setCPUThrottlingRate", { rate: cpuThrottleRate })
 
-  const sample = await page.evaluate(async ({ sessionID, latestAssistant, latestPart, streamPaceMs, streamChunkSize }) => {
-    const longTasks: Array<{ startTime: number; duration: number; attribution: Array<{ name: string; containerType: string; containerName: string }> }> = []
-    const longFrames: Array<{ startTime: number; duration: number; blockingDuration?: number; scripts: Array<{ invoker: string; functionName: string; sourceURL: string; duration: number }> }> = []
-    const observer = new PerformanceObserver((entries) => {
-      for (const entry of entries.getEntries()) {
-        const task = entry as PerformanceLongTaskTiming
-        longTasks.push({
-          startTime: task.startTime,
-          duration: task.duration,
-          attribution: task.attribution.map((item) => ({
-            name: item.name,
-            containerType: item.containerType,
-            containerName: item.containerName,
-          })),
-        })
-      }
-    })
-    observer.observe({ type: "longtask", buffered: false })
-    let longFrameObserver: PerformanceObserver | undefined
-    if (PerformanceObserver.supportedEntryTypes.includes("long-animation-frame")) {
-      longFrameObserver = new PerformanceObserver((entries) => {
+  const sample = await page.evaluate(
+    async ({ sessionID, latestAssistant, latestPart, streamPaceMs, streamChunkSize }) => {
+      const longTasks: Array<{
+        startTime: number
+        duration: number
+        attribution: Array<{ name: string; containerType: string; containerName: string }>
+      }> = []
+      const longFrames: Array<{
+        startTime: number
+        duration: number
+        blockingDuration?: number
+        scripts: Array<{ invoker: string; functionName: string; sourceURL: string; duration: number }>
+      }> = []
+      const observer = new PerformanceObserver((entries) => {
         for (const entry of entries.getEntries()) {
-          const frame = entry as PerformanceEntry & {
-            blockingDuration?: number
-            scripts?: Array<{ invoker?: string; functionName?: string; sourceURL?: string; duration?: number }>
-          }
-          longFrames.push({
-            startTime: frame.startTime,
-            duration: frame.duration,
-            blockingDuration: frame.blockingDuration,
-            scripts: (frame.scripts ?? []).map((script) => ({
-              invoker: script.invoker ?? "",
-              functionName: script.functionName ?? "",
-              sourceURL: script.sourceURL ?? "",
-              duration: script.duration ?? 0,
+          const task = entry as PerformanceLongTaskTiming
+          longTasks.push({
+            startTime: task.startTime,
+            duration: task.duration,
+            attribution: task.attribution.map((item) => ({
+              name: item.name,
+              containerType: item.containerType,
+              containerName: item.containerName,
             })),
           })
         }
       })
-      longFrameObserver.observe({ type: "long-animation-frame", buffered: false } as PerformanceObserverInit)
-    }
-    const gaps: number[] = []
-    let previous = performance.now()
-    let frames = 0
-    let maxFrameGapMs = 0
-    let maxFrameGapAtMs = 0
-    const chunks = Array.from({ length: streamChunkSize >= 1_024 ? 64 : 80 }, (_, index) => ` streamed-${index};${"x".repeat(streamChunkSize)}`)
-    const finalTail = streamChunkSize >= 1_024 ? "z".repeat(32_768) : ""
-    const expectedTail = chunks.join("") + finalTail
-    const injectionStarted = performance.now()
-    let lastDeltaSentAt = injectionStarted
-    const tailRendered = new Promise<{ time: number; finalDeltaToPaintMs: number }>((resolve) => {
-      const finish = (time: number) => {
-        observer.disconnect()
-        longFrameObserver?.disconnect()
-        clearTimeout(timeout)
-        resolve({ time, finalDeltaToPaintMs: time - lastDeltaSentAt })
+      observer.observe({ type: "longtask", buffered: false })
+      let longFrameObserver: PerformanceObserver | undefined
+      if (PerformanceObserver.supportedEntryTypes.includes("long-animation-frame")) {
+        longFrameObserver = new PerformanceObserver((entries) => {
+          for (const entry of entries.getEntries()) {
+            const frame = entry as PerformanceEntry & {
+              blockingDuration?: number
+              scripts?: Array<{ invoker?: string; functionName?: string; sourceURL?: string; duration?: number }>
+            }
+            longFrames.push({
+              startTime: frame.startTime,
+              duration: frame.duration,
+              blockingDuration: frame.blockingDuration,
+              scripts: (frame.scripts ?? []).map((script) => ({
+                invoker: script.invoker ?? "",
+                functionName: script.functionName ?? "",
+                sourceURL: script.sourceURL ?? "",
+                duration: script.duration ?? 0,
+              })),
+            })
+          }
+        })
+        longFrameObserver.observe({ type: "long-animation-frame", buffered: false } as PerformanceObserverInit)
       }
-      const check = () => {
-        const part = document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)
-        if (part?.textContent?.includes(expectedTail)) finish(performance.now())
-      }
-      const observer = new MutationObserver(check)
-      observer.observe(document.body, { subtree: true, childList: true, characterData: true })
-      const timeout = setTimeout(() => finish(Number.NaN), 15_000)
-      check()
-    })
-    const framesDone = new Promise<void>((resolve) => {
-      const tick = (now: number) => {
-        const gap = now - previous
-        gaps.push(gap)
-        if (gap > maxFrameGapMs) {
-          maxFrameGapMs = gap
-          maxFrameGapAtMs = now - injectionStarted
+      const gaps: number[] = []
+      let previous = performance.now()
+      let frames = 0
+      let maxFrameGapMs = 0
+      let maxFrameGapAtMs = 0
+      const chunks = Array.from(
+        { length: streamChunkSize >= 1_024 ? 64 : 80 },
+        (_, index) => ` streamed-${index};${"x".repeat(streamChunkSize)}`,
+      )
+      const finalTail = streamChunkSize >= 1_024 ? "z".repeat(32_768) : ""
+      const expectedTail = chunks.join("") + finalTail
+      const injectionStarted = performance.now()
+      let lastDeltaSentAt = injectionStarted
+      const tailRendered = new Promise<{ time: number; finalDeltaToPaintMs: number }>((resolve) => {
+        const finish = (time: number) => {
+          observer.disconnect()
+          longFrameObserver?.disconnect()
+          clearTimeout(timeout)
+          resolve({ time, finalDeltaToPaintMs: time - lastDeltaSentAt })
         }
-        previous = now
-        frames++
-        if (frames >= 60) resolve()
-        else requestAnimationFrame(tick)
+        const check = () => {
+          const part = document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)
+          if (part?.textContent?.includes(expectedTail)) finish(performance.now())
+        }
+        const observer = new MutationObserver(check)
+        observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+        const timeout = setTimeout(() => finish(Number.NaN), 15_000)
+        check()
+      })
+      const framesDone = new Promise<void>((resolve) => {
+        const tick = (now: number) => {
+          const gap = now - previous
+          gaps.push(gap)
+          if (gap > maxFrameGapMs) {
+            maxFrameGapMs = gap
+            maxFrameGapAtMs = now - injectionStarted
+          }
+          previous = now
+          frames++
+          if (frames >= 60) resolve()
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      })
+      for (const delta of chunks) {
+        window.interactionFixture!.push({
+          type: "message.part.delta",
+          properties: { messageID: latestAssistant, sessionID, partID: latestPart, field: "text", delta },
+        })
+        if (streamPaceMs > 0) await new Promise((resolve) => setTimeout(resolve, streamPaceMs))
       }
-      requestAnimationFrame(tick)
-    })
-    for (const delta of chunks) {
-      window.interactionFixture!.push({
-        type: "message.part.delta",
-        properties: { messageID: latestAssistant, sessionID, partID: latestPart, field: "text", delta },
-      })
-      if (streamPaceMs > 0) await new Promise((resolve) => setTimeout(resolve, streamPaceMs))
-    }
-    if (finalTail) {
-      lastDeltaSentAt = performance.now()
-      window.interactionFixture!.push({
-        type: "message.part.delta",
-        properties: { messageID: latestAssistant, sessionID, partID: latestPart, field: "text", delta: finalTail },
-      })
-    } else {
-      lastDeltaSentAt = performance.now()
-    }
-    const injectionMs = performance.now() - injectionStarted
-    const tail = await tailRendered
-    const streamToTailMs = tail.time - injectionStarted
-    await framesDone
-    observer.disconnect()
-    longFrameObserver?.disconnect()
-    gaps.sort((a, b) => a - b)
-    return {
-      turns: 400,
-      frames: gaps.length,
-      p50FrameMs: gaps[Math.floor(gaps.length * 0.5)],
-      p95FrameMs: gaps[Math.floor(gaps.length * 0.95)],
-      maxFrameMs: gaps[gaps.length - 1],
-      maxFrameGapAtMs,
-      longTasks,
-      longFrames,
-      injectionMs,
-      streamToTailMs,
-      finalDeltaToPaintMs: tail.finalDeltaToPaintMs,
-      expectedTail,
-      renderedLength: document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)?.textContent?.length ?? 0,
-      renderedTail: document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)?.textContent?.slice(-64) ?? "",
-    }
-  }, { sessionID, latestAssistant, latestPart, streamPaceMs, streamChunkSize })
+      if (finalTail) {
+        lastDeltaSentAt = performance.now()
+        window.interactionFixture!.push({
+          type: "message.part.delta",
+          properties: { messageID: latestAssistant, sessionID, partID: latestPart, field: "text", delta: finalTail },
+        })
+      } else {
+        lastDeltaSentAt = performance.now()
+      }
+      const injectionMs = performance.now() - injectionStarted
+      const tail = await tailRendered
+      const streamToTailMs = tail.time - injectionStarted
+      await framesDone
+      observer.disconnect()
+      longFrameObserver?.disconnect()
+      gaps.sort((a, b) => a - b)
+      return {
+        turns: 400,
+        frames: gaps.length,
+        p50FrameMs: gaps[Math.floor(gaps.length * 0.5)],
+        p95FrameMs: gaps[Math.floor(gaps.length * 0.95)],
+        maxFrameMs: gaps[gaps.length - 1],
+        maxFrameGapAtMs,
+        longTasks,
+        longFrames,
+        injectionMs,
+        streamToTailMs,
+        finalDeltaToPaintMs: tail.finalDeltaToPaintMs,
+        expectedTail,
+        renderedLength:
+          document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)?.textContent
+            ?.length ?? 0,
+        renderedTail:
+          document
+            .querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)
+            ?.textContent?.slice(-64) ?? "",
+      }
+    },
+    { sessionID, latestAssistant, latestPart, streamPaceMs, streamChunkSize },
+  )
 
-  console.info("render-debug", { expectedLength: sample.expectedTail.length, renderedLength: sample.renderedLength, renderedTail: sample.renderedTail })
-  await expect(page.locator(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`))
-    .toContainText(sample.expectedTail, { timeout: 15_000 })
+  console.info("render-debug", {
+    expectedLength: sample.expectedTail.length,
+    renderedLength: sample.renderedLength,
+    renderedTail: sample.renderedTail,
+  })
+  await expect(page.locator(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)).toContainText(
+    sample.expectedTail,
+    { timeout: 15_000 },
+  )
   const streamToTailMs = sample.streamToTailMs
   await cpu.send("Emulation.setCPUThrottlingRate", { rate: 1 })
-  const bottomGap = await viewport.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)
+  const bottomGap = await viewport.evaluate(
+    (element) => element.scrollHeight - element.clientHeight - element.scrollTop,
+  )
   console.info("long-session-bottom-gap", bottomGap)
   expect(bottomGap).toBeLessThan(8)
   console.info("long-session-streaming", {

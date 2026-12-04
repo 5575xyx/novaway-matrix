@@ -30,7 +30,10 @@ export const TaskReport: Component<{
 
   return (
     <Show when={finished()}>
-      <section class="shrink-0 border-b border-border bg-background px-4 py-3" aria-label={language.t("taskReport.title" as never)}>
+      <section
+        class="shrink-0 border-b border-border bg-background px-4 py-3"
+        aria-label={language.t("taskReport.title" as never)}
+      >
         <div class="mb-2 flex items-center gap-2">
           <span class="text-ui-sm font-medium text-foreground">{language.t("taskReport.title" as never)}</span>
           <Tag class={verified() ? "text-success-base" : "text-warning-base"}>{stateLabel()}</Tag>
@@ -42,12 +45,16 @@ export const TaskReport: Component<{
           </div>
           <div class="rounded-lg border border-border px-3 py-2">
             <div class="text-ui-xs text-foreground-subtle">{language.t("taskReport.verification" as never)}</div>
-            <div class="mt-1 text-ui-xs" classList={{ "text-success-base": verified(), "text-warning-base": !verified() }}>
+            <div
+              class="mt-1 text-ui-xs"
+              classList={{ "text-success-base": verified(), "text-warning-base": !verified() }}
+            >
               {verificationLabel()}
               <Show when={props.verification}>
                 {(verification) => (
                   <span class="ml-1 text-foreground-subtlest">
-                    ({verification().passed}/{verification().passed + verification().failed + verification().unverified + verification().stale})
+                    ({verification().passed}/
+                    {verification().passed + verification().failed + verification().unverified + verification().stale})
                   </span>
                 )}
               </Show>
@@ -56,7 +63,9 @@ export const TaskReport: Component<{
           <div class="rounded-lg border border-border px-3 py-2">
             <div class="text-ui-xs text-foreground-subtle">{language.t("taskReport.changes" as never)}</div>
             <div class="mt-1 text-ui-xs text-foreground">
-              {language.t("taskReport.artifacts", { count: String(props.changeCount ?? props.artifactCount ?? 0) } as never)}
+              {language.t("taskReport.artifacts", {
+                count: String(props.changeCount ?? props.artifactCount ?? 0),
+              } as never)}
             </div>
           </div>
         </div>

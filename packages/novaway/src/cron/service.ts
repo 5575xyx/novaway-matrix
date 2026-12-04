@@ -171,8 +171,7 @@ export const layer = Layer.effect(
             const priority = { high: 0, medium: 1, low: 2 } as const
             return (
               (priority[a.priority as keyof typeof priority] ?? 1) -
-                (priority[b.priority as keyof typeof priority] ?? 1) ||
-              a.updatedAt.getTime() - b.updatedAt.getTime()
+                (priority[b.priority as keyof typeof priority] ?? 1) || a.updatedAt.getTime() - b.updatedAt.getTime()
             )
           })
         for (const active of activeGoals) {
@@ -233,7 +232,9 @@ export const layer = Layer.effect(
           })
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.sync(() => log.warn("durable goal resume failed", { sessionID: session.id, cause: String(cause) })),
+              Effect.sync(() =>
+                log.warn("durable goal resume failed", { sessionID: session.id, cause: String(cause) }),
+              ),
             ),
             Effect.forkDetach,
           )

@@ -106,7 +106,9 @@ export const layer = Layer.effect(
           item.adapter === "v2" &&
           item.status === "installed" &&
           (item.scope === "builtin" ||
-            (item.scope === "global" && !disabled.includes(item.id) && !disabled.includes(`${item.scope}:${item.id}`)) ||
+            (item.scope === "global" &&
+              !disabled.includes(item.id) &&
+              !disabled.includes(`${item.scope}:${item.id}`)) ||
             enabled.includes(`${item.scope}:${item.id}`)),
       )
       yield* Effect.forEach(
@@ -139,17 +141,23 @@ export const layer = Layer.effect(
             ...(provider && sessions
               ? {
                   recover: (runID: string) =>
-                    Effect.runPromise(startSuperAgentRun({ store: superAgentStore, sessions, provider, toolRegistry }, runID)),
+                    Effect.runPromise(
+                      startSuperAgentRun({ store: superAgentStore, sessions, provider, toolRegistry }, runID),
+                    ),
                   judge: async ({ run, criterion, evidence }) => {
                     try {
-                      const session = await Effect.runPromise(sessions.get(run.goal.sessionId as SessionID).pipe(Effect.orDie))
+                      const session = await Effect.runPromise(
+                        sessions.get(run.goal.sessionId as SessionID).pipe(Effect.orDie),
+                      )
                       const configured = run.goal.executionConfig?.judgeModel?.trim()
                       const selected = configured?.includes("/")
                         ? Provider.parseModel(configured)
                         : session.model
                           ? { providerID: session.model.providerID, modelID: session.model.id }
                           : await Effect.runPromise(provider.defaultModel())
-                      const model = await Effect.runPromise(provider.getModel(ProviderID.make(selected.providerID), selected.modelID))
+                      const model = await Effect.runPromise(
+                        provider.getModel(ProviderID.make(selected.providerID), selected.modelID),
+                      )
                       const language = await Effect.runPromise(provider.getLanguage(model))
                       return await createModelVerifier({
                         model: language,
@@ -165,14 +173,18 @@ export const layer = Layer.effect(
                     }
                   },
                   replan: async ({ run, reason }) => {
-                    const session = await Effect.runPromise(sessions.get(run.goal.sessionId as SessionID).pipe(Effect.orDie))
+                    const session = await Effect.runPromise(
+                      sessions.get(run.goal.sessionId as SessionID).pipe(Effect.orDie),
+                    )
                     const configured = run.goal.executionConfig?.judgeModel?.trim()
                     const selected = configured?.includes("/")
                       ? Provider.parseModel(configured)
                       : session.model
                         ? { providerID: session.model.providerID, modelID: session.model.id }
                         : await Effect.runPromise(provider.defaultModel())
-                    const model = await Effect.runPromise(provider.getModel(ProviderID.make(selected.providerID), selected.modelID))
+                    const model = await Effect.runPromise(
+                      provider.getModel(ProviderID.make(selected.providerID), selected.modelID),
+                    )
                     const language = await Effect.runPromise(provider.getLanguage(model))
                     const definitions = await Effect.runPromise(toolRegistry.all())
                     const plan = await planGoalWithModel({

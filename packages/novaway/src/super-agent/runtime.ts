@@ -111,7 +111,11 @@ export class SuperAgentRuntime {
     }
     this.emit("instruction_issued", { instruction }, instruction.idempotencyKey)
     if (!this.executor) throw new Error("Super-Agent executor is not configured")
-    if (instruction.type === "run_tool" || instruction.type === "call_agent" || instruction.type === "parallel_call_agents")
+    if (
+      instruction.type === "run_tool" ||
+      instruction.type === "call_agent" ||
+      instruction.type === "parallel_call_agents"
+    )
       this.startTask(instruction.taskID)
     const result = await this.executor(instruction, this.snapshot())
     this.instructionResults.set(instruction.idempotencyKey, result)

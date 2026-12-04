@@ -507,7 +507,10 @@ describe("LSPClient interop", () => {
       path.join(tmp.path, "Cargo.toml"),
       '[package]\nname = "novaway_lsp_smoke"\nversion = "0.1.0"\nedition = "2021"\n',
     )
-    await Bun.write(file, 'fn greet(name: &str) -> String { format!("Hello, {}", name) }\nfn main() { println!("{}", missing); }\n')
+    await Bun.write(
+      file,
+      'fn greet(name: &str) -> String { format!("Hello, {}", name) }\nfn main() { println!("{}", missing); }\n',
+    )
 
     const handle = {
       process: spawn(binary, [], { cwd: tmp.path, stdio: "pipe" }),

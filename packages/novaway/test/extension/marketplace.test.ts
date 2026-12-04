@@ -351,7 +351,10 @@ describe("extension marketplace", () => {
     const original = globalThis.fetch
     try {
       globalThis.fetch = (async () =>
-        new Response(null, { status: 302, headers: { location: "https://127.0.0.1/private.zip" } })) as unknown as typeof fetch
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://127.0.0.1/private.zip" },
+        })) as unknown as typeof fetch
       await expect(download("https://example.com/start.zip")).rejects.toThrow(/private/)
 
       globalThis.fetch = (async () =>

@@ -36,7 +36,9 @@ describe("marketplace sources", () => {
 
   test("rejects credentials and duplicate URLs", async () => {
     const config = await tmp()
-    await expect(add({ name: "Bad", type: "auto", url: "https://user:pass@example.com/catalog.json" }, config)).rejects.toThrow()
+    await expect(
+      add({ name: "Bad", type: "auto", url: "https://user:pass@example.com/catalog.json" }, config),
+    ).rejects.toThrow()
     await add({ name: "One", type: "auto", url: "https://example.com/catalog.json" }, config)
     await expect(add({ name: "Two", type: "auto", url: "https://example.com/catalog.json" }, config)).rejects.toThrow(
       /already exists/,
@@ -46,7 +48,9 @@ describe("marketplace sources", () => {
   test("does not allow removing or editing the official source", async () => {
     const config = await tmp()
     await expect(remove(official.id, config)).rejects.toThrow(/builtin|official/)
-    await expect(update(official.id, { url: "https://example.com/other.json" }, config)).rejects.toThrow(/official|NovaWay/)
+    await expect(update(official.id, { url: "https://example.com/other.json" }, config)).rejects.toThrow(
+      /official|NovaWay/,
+    )
     expect((await update(official.id, { enabled: false }, config)).enabled).toBe(false)
     expect((await list(config)).find((item) => item.id === official.id)?.enabled).toBe(false)
   })

@@ -23,6 +23,9 @@ export const GoalTable = sqliteTable("goal", {
   tags: text({ mode: "json" }).$type<string[]>().default([]),
   /** 目标循环的持久执行参数，跨进程恢复时继续使用同一套边界。 */
   execution_config: text("execution_config"),
+  /** 目标暂停区间；用于从执行时长预算中排除人工等待。 */
+  paused_at: integer("paused_at", { mode: "timestamp_ms" }),
+  paused_duration_ms: integer("paused_duration_ms").notNull().default(0),
   /** 跨进程目标执行租约；过期后其他实例才可接管。 */
   run_owner: text("run_owner"),
   run_lease_until: integer("run_lease_until", { mode: "timestamp_ms" }),
@@ -40,6 +43,7 @@ export const GoalBudgetTable = sqliteTable(
     session_id: text("session_id").notNull(),
     turns: integer("turns").notNull().default(0),
     tokens: integer("tokens").notNull().default(0),
+    session_tokens_total: integer("session_tokens_total").notNull().default(0),
     started_at: integer("started_at", { mode: "timestamp_ms" }).notNull(),
     updated_at: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },

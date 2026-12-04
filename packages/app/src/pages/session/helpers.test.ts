@@ -191,12 +191,21 @@ describe("resolveFileHostCleanup", () => {
   }
 
   test("opening the first workspace file does not replace the tree-only host", () => {
-    expect(resolveFileHostCleanup({ ...base, count: 1, previous: 0, workspaceFileCount: 1, treeOpen: true })).toBe("none")
+    expect(resolveFileHostCleanup({ ...base, count: 1, previous: 0, workspaceFileCount: 1, treeOpen: true })).toBe(
+      "none",
+    )
   })
 
   test("opening the first office file from a tree-only preview host keeps both hosts", () => {
     expect(
-      resolveFileHostCleanup({ ...base, count: 1, previous: 0, activeTab: "preview", officeFileCount: 1, treeOpen: true }),
+      resolveFileHostCleanup({
+        ...base,
+        count: 1,
+        previous: 0,
+        activeTab: "preview",
+        officeFileCount: 1,
+        treeOpen: true,
+      }),
     ).toBe("none")
     expect(resolveFileHostCleanup({ ...base, count: 1, previous: 0, activeTab: "office", officeFileCount: 1 })).toBe(
       "none",

@@ -1,13 +1,21 @@
-import type { Agent, TeamEmployeeRecordView, TeamEmployeeUsageView, TeamEmployeeView, TeamProfileDetail, TeamProfileView } from "@novaway/sdk/v2"
+import type {
+  Agent,
+  TeamEmployeeRecordView,
+  TeamEmployeeUsageView,
+  TeamEmployeeView,
+  TeamProfileDetail,
+  TeamProfileView,
+} from "@novaway/sdk/v2"
 import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
 import { Tag } from "@novaway/ui/tag"
 import { Dialog } from "@novaway/ui/dialog"
 import { useDialog } from "@novaway/ui/context/dialog"
-import { createSignal, For, onMount, Show, type Component } from "solid-js"
+import { createMemo, createSignal, For, onMount, Show, type Component } from "solid-js"
 import { ExecutorAvatar } from "@/components/executor-avatar"
 import { TeamModelPicker } from "@/components/team-model-picker"
 import { ExpertDirectory } from "@/components/expert-directory"
+import { OrganizationManagement } from "@/components/organization-management"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useLanguage } from "@/context/language"
 import { agentDisplayName } from "@/utils/agent"
@@ -52,6 +60,7 @@ export const TeamPage: Component<TeamPageProps> = (props) => {
   const sdk = useGlobalSDK()
   const dialog = useDialog()
   const [directoryAgents, setDirectoryAgents] = createSignal<Agent[]>([])
+  const directoryAgentOptions = createMemo(() => new Map(directoryAgents().map((agent) => [agent.name, agent.options])))
 
   const loadDirectoryAgents = async () => {
     try {
@@ -67,24 +76,34 @@ export const TeamPage: Component<TeamPageProps> = (props) => {
 
   const manageExperts = async (onChanged: () => void) => {
     const agents = await loadDirectoryAgents()
-    dialog.show(() => (
-      <DialogEmployees
-        directory={props.directory}
-        agents={agents}
-        onChanged={onChanged}
-      />
-    ))
+    dialog.show(() => <DialogEmployees directory={props.directory} agents={agents} onChanged={onChanged} />)
   }
 
   return (
     <ExpertDirectory
       directory={props.directory}
       onBack={props.onBack}
-      onManage={(onChanged) => void manageExperts(onChanged)}
+      onManage={(onChanged) => {
+        void loadDirectoryAgents()
+        dialog.show(() => (
+          <OrganizationManagement
+            directory={props.directory}
+            onChanged={onChanged}
+            onDispatch={() => void manageExperts(onChanged)}
+            avatarForAgent={(name) => agentAvatar(name, directoryAgentOptions().get(name))}
+          />
+        ))
+      }}
       onCreateTeam={(onChanged) => {
         void loadDirectoryAgents().then((agents) =>
           dialog.show(() => (
-            <DialogProfiles directory={props.directory} agents={agents} employees={[]} createOnly onChanged={onChanged} />
+            <DialogProfiles
+              directory={props.directory}
+              agents={agents}
+              employees={[]}
+              createOnly
+              onChanged={onChanged}
+            />
           )),
         )
       }}

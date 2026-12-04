@@ -72,7 +72,9 @@ test("Markdown does not redecorate the previous HTML while a new parse is pendin
   const decorations = async () => Number(await page.locator("html").getAttribute("data-markdown-decorations"))
   await expect(reply.locator("[data-paint-probe]")).toHaveText("Visible reply", { timeout: 45_000 })
   expect(await decorations()).toBeGreaterThan(0)
-  await page.evaluate(() => { document.documentElement.dataset.markdownDecorations = "0" })
+  await page.evaluate(() => {
+    document.documentElement.dataset.markdownDecorations = "0"
+  })
   await page.getByRole("button", { name: "Update text" }).click()
   await expect(reply).toHaveText("Visible reply")
   const whilePending = await decorations()

@@ -841,7 +841,12 @@ export function WorkspaceFileTree(props: {
                         onSelect={() => openParentInTerminal(p.entry)}
                       >
                         <Show when={systemAppIcons()[terminalApp()]} fallback={<Icon name="terminal" size="small" />}>
-                          <img src={systemAppIcons()[terminalApp()]} alt="" class="size-4 shrink-0 object-contain" draggable={false} />
+                          <img
+                            src={systemAppIcons()[terminalApp()]}
+                            alt=""
+                            class="size-4 shrink-0 object-contain"
+                            draggable={false}
+                          />
                         </Show>
                         {language.t(
                           platform.os === "windows"
@@ -869,7 +874,12 @@ export function WorkspaceFileTree(props: {
               onSelect={() => revealInExplorer(p.entry)}
             >
               <Show when={systemAppIcons()["explorer.exe"]} fallback={<Icon name="folder" size="small" />}>
-                <img src={systemAppIcons()["explorer.exe"]} alt="" class="size-4 shrink-0 object-contain" draggable={false} />
+                <img
+                  src={systemAppIcons()["explorer.exe"]}
+                  alt=""
+                  class="size-4 shrink-0 object-contain"
+                  draggable={false}
+                />
               </Show>
               {language.t("session.filePreview.revealInExplorer")}
             </ContextMenu.Item>
@@ -879,7 +889,12 @@ export function WorkspaceFileTree(props: {
                 onSelect={() => openInTerminal(p.entry)}
               >
                 <Show when={systemAppIcons()[terminalApp()]} fallback={<Icon name="terminal" size="small" />}>
-                  <img src={systemAppIcons()[terminalApp()]} alt="" class="size-4 shrink-0 object-contain" draggable={false} />
+                  <img
+                    src={systemAppIcons()[terminalApp()]}
+                    alt=""
+                    class="size-4 shrink-0 object-contain"
+                    draggable={false}
+                  />
                 </Show>
                 {language.t("sidebar.tree.openTerminal")}
               </ContextMenu.Item>

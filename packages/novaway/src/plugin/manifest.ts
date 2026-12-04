@@ -794,7 +794,8 @@ function readCapabilities(value: unknown, issues: Issue[]) {
   const process = strings(value.process)
   if (process !== undefined) out.process = process.filter((item) => item === "spawn")
   for (const key of Object.keys(value)) {
-    if (["fs", "network", "secrets", "tools", "providers", "publishDrivers", "ui", "shell", "process"].includes(key)) continue
+    if (["fs", "network", "secrets", "tools", "providers", "publishDrivers", "ui", "shell", "process"].includes(key))
+      continue
     issues.push(warning("capability_unknown", `capabilities.${key} 不是已知权限，已丢弃`, `capabilities.${key}`))
   }
   return out

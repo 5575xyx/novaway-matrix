@@ -72,8 +72,7 @@ export async function run(input: {
       void killTree(child, { exited: () => child.exitCode !== null })
     }, timeoutMs)
 
-    const abort = () =>
-      void killTree(child, { exited: () => child.exitCode !== null })
+    const abort = () => void killTree(child, { exited: () => child.exitCode !== null })
     input.signal?.addEventListener("abort", abort, { once: true })
 
     const finish = (code: number | null, extra = "") => {

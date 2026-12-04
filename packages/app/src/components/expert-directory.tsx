@@ -34,6 +34,7 @@ export const ExpertDirectory: Component<{
   const [teams, setTeams] = createSignal<ExpertTeamCardView[]>([])
   const [experts, setExperts] = createSignal<ExpertCardView[]>([])
   const [query, setQuery] = createSignal("")
+  const [department, setDepartment] = createSignal("")
   const [loading, setLoading] = createSignal(true)
   const [starting, setStarting] = createSignal<string>()
   const [selected, setSelected] = createSignal<Selected>()
@@ -44,6 +45,18 @@ export const ExpertDirectory: Component<{
   onCleanup(() => {
     disposed = true
   })
+
+  const [detailsTrigger, setDetailsTrigger] = createSignal<HTMLElement>()
+  const openDetails = (item: Selected, trigger: HTMLElement) => {
+    setDetailsTrigger(trigger)
+    setSelected(item)
+  }
+  const closeDetails = () => {
+    const trigger = detailsTrigger()
+    setSelected(undefined)
+    setDetailsTrigger(undefined)
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+  }
 
   const load = async () => {
     if (disposed) return
@@ -86,13 +99,23 @@ export const ExpertDirectory: Component<{
     )
   })
 
+  const departments = createMemo(() =>
+    [
+      ...new Map(
+        experts().flatMap((expert) => (expert.department ? [[expert.department.id, expert.department] as const] : [])),
+      ).values(),
+    ].sort((a, b) => a.name.localeCompare(b.name)),
+  )
+  const departmentFilter = () => (departments().some((item) => item.id === department()) ? department() : "")
   const filteredExperts = createMemo(() => {
     const needle = query().trim().toLocaleLowerCase()
-    return experts().filter((expert) =>
-      [expert.name, expert.role ?? "", expert.category ?? "", expert.description ?? "", ...(expert.capabilities ?? [])]
-        .join(" ")
-        .toLocaleLowerCase()
-        .includes(needle),
+    return experts().filter(
+      (expert) =>
+        (!departmentFilter() || expert.department?.id === departmentFilter()) &&
+        [expert.name, expert.position || expert.role || "", expert.description ?? "", ...(expert.capabilities ?? [])]
+          .join(" ")
+          .toLocaleLowerCase()
+          .includes(needle),
     )
   })
   const startConversation = async (kind: ExecutorKind, id: string, name: string) => {
@@ -214,7 +237,10 @@ export const ExpertDirectory: Component<{
                   "bg-background text-foreground shadow-sm ring-1 ring-border/80": section() === value,
                   "text-foreground-subtle hover:bg-hover hover:text-foreground": section() !== value,
                 }}
-                onClick={() => setSection(value)}
+                onClick={() => {
+                  setSection(value)
+                  if (value !== "experts") setDepartment("")
+                }}
               >
                 <span>{t(label)}</span>
                 <span
@@ -230,6 +256,20 @@ export const ExpertDirectory: Component<{
             )}
           </For>
         </div>
+        <Show when={departments().length > 0}>
+          <select
+            aria-label={t("organization.department")}
+            value={departmentFilter()}
+            class="h-8 min-w-0 rounded-md border border-border bg-background px-2 text-ui-xs text-foreground"
+            onChange={(event) => {
+              setDepartment(event.currentTarget.value)
+              if (event.currentTarget.value) setSection("experts")
+            }}
+          >
+            <option value="">{t("organization.department")}</option>
+            <For each={departments()}>{(item) => <option value={item.id}>{item.name}</option>}</For>
+          </select>
+        </Show>
         <div class="relative w-full @2xl:ml-auto @2xl:w-64">
           <span class="pointer-events-none absolute left-2 top-1/2 flex -translate-y-1/2" aria-hidden="true">
             <Icon name="magnifying-glass" size="small" />
@@ -269,8 +309,15 @@ export const ExpertDirectory: Component<{
               <Show when={loadFailures().length === 0}>
                 <div class="flex flex-col items-center gap-2 py-8 text-center text-ui-xs text-foreground-subtle">
                   {t("expertCenter.directory.empty")}
-                  <Show when={query().trim()}>
-                    <Button variant="ghost" size="small" onClick={() => setQuery("")}>
+                  <Show when={query().trim() || departmentFilter()}>
+                    <Button
+                      variant="ghost"
+                      size="small"
+                      onClick={() => {
+                        setQuery("")
+                        setDepartment("")
+                      }}
+                    >
                       {t("expertCenter.directory.resetFilters")}
                     </Button>
                   </Show>
@@ -292,7 +339,7 @@ export const ExpertDirectory: Component<{
                   {(team) => (
                     <ExpertTeamCard
                       team={team}
-                      onClick={() => setSelected({ kind: "teams", id: team.id, name: team.name, team })}
+                      onClick={(trigger) => openDetails({ kind: "teams", id: team.id, name: team.name, team }, trigger)}
                       onStart={() => void startConversation("teams", team.id, team.name)}
                       starting={starting() === team.id}
                       startLabel={t("expertCenter.directory.invoke")}
@@ -312,10 +359,12 @@ export const ExpertDirectory: Component<{
                   {(expert) => (
                     <ExpertCard
                       expert={expert}
-                      onClick={() => setSelected({ kind: "experts", id: expert.id, name: expert.name, expert })}
+                      onClick={(trigger) =>
+                        openDetails({ kind: "experts", id: expert.id, name: expert.name, expert }, trigger)
+                      }
                       onStart={() => void startConversation("experts", expert.id, expert.name)}
                       starting={starting() === expert.id}
-                      startLabel={t("expertCenter.directory.invoke")}
+                      startLabel={t("expertCenter.directory.start")}
                       loadingLabel={t("workbench.loading")}
                     />
                   )}
@@ -330,10 +379,18 @@ export const ExpertDirectory: Component<{
           <div
             class="absolute inset-0 z-20 flex justify-end bg-black/20 backdrop-blur-[2px]"
             onClick={(event) => {
-              if (event.target === event.currentTarget) setSelected(undefined)
+              if (event.target === event.currentTarget) closeDetails()
             }}
           >
-            <aside class="flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-border bg-background p-5 shadow-2xl">
+            <aside
+              class="flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-border bg-background p-5 shadow-2xl"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return
+                event.preventDefault()
+                event.stopPropagation()
+                closeDetails()
+              }}
+            >
               <div class="flex items-center justify-between">
                 <span class="text-ui-xs font-medium uppercase tracking-[0.12em] text-foreground-subtlest">
                   {t("expertCenter.directory.details")}
@@ -343,7 +400,12 @@ export const ExpertDirectory: Component<{
                   size="small"
                   aria-label={t("expertCenter.directory.close")}
                   title={t("expertCenter.directory.close")}
-                  onClick={() => setSelected(undefined)}
+                  ref={(button: HTMLButtonElement) =>
+                    queueMicrotask(() => {
+                      if (button.isConnected) button.focus({ preventScroll: true })
+                    })
+                  }
+                  onClick={closeDetails}
                 >
                   <Icon name="close" size="small" />
                 </Button>
@@ -388,6 +450,7 @@ export const ExpertDirectory: Component<{
                         </Button>
                       </Show>
                     </div>
+                    <p class="mt-2 text-ui-xs text-foreground-subtle">{t("expertCenter.directory.launchHint")}</p>
                     <div class="mt-5 grid grid-cols-2 gap-2">
                       <div class="rounded-xl border border-border bg-surface/70 px-3 py-2">
                         <div class="text-[10px] text-foreground-subtlest">{t("expertCenter.detail.members")}</div>
@@ -444,10 +507,13 @@ export const ExpertDirectory: Component<{
                           {expert().name}
                         </h2>
                         <p class="mt-1 truncate text-ui-xs text-foreground-subtle">
-                          {expert().role || expert().category || t("expertCenter.expert.fallback")}
+                          {expert().position || expert().role || t("expertCenter.expert.fallback")}
                         </p>
                       </div>
                     </div>
+                    <Show when={expert().department}>
+                      {(item) => <p class="mt-2 text-ui-xs text-foreground-subtle">{item().name}</p>}
+                    </Show>
                     <p class="mt-5 text-ui-sm leading-6 text-foreground-subtle">
                       {expert().description || t("expertCenter.expert.ready")}
                     </p>
@@ -458,8 +524,9 @@ export const ExpertDirectory: Component<{
                       onClick={() => void startConversation("experts", expert().id, expert().name)}
                     >
                       <Icon name="arrow-right" size="small" />
-                      {starting() === expert().id ? t("workbench.loading") : t("expertCenter.directory.invoke")}
+                      {starting() === expert().id ? t("workbench.loading") : t("expertCenter.directory.start")}
                     </Button>
+                    <p class="mt-2 text-ui-xs text-foreground-subtle">{t("expertCenter.directory.launchHint")}</p>
                     <div class="mt-6 rounded-2xl border border-border bg-surface p-4">
                       <div class="flex items-center gap-2 text-ui-xs font-medium text-foreground">
                         <span
@@ -475,12 +542,6 @@ export const ExpertDirectory: Component<{
                       </div>
                       <div class="mt-2 text-ui-xs leading-5 text-foreground-subtle">
                         {t("expertCenter.expert.ready")}
-                      </div>
-                      <div class="mt-3 flex items-center justify-between border-t border-border/70 pt-3 text-[11px]">
-                        <span class="text-foreground-subtlest">{t("expertCenter.detail.category")}</span>
-                        <span class="font-medium text-foreground">
-                          {expert().category || t("expertCenter.expert.fallback")}
-                        </span>
                       </div>
                     </div>
                   </div>

@@ -148,102 +148,102 @@ export function PlanApprovalCard(props: ToolProps) {
 
           <Show when={actionable()}>
             <div data-slot="plan-approval-card-action-layer">
-            <Show
-              when={feedbackOpen()}
-              fallback={
-                <div data-slot="plan-approval-card-actions">
-                  <Button
-                    data-action="plan-approve-standard"
-                    variant="primary"
-                    size="large"
-                    class="plan-approval-action plan-approval-action-standard"
-                    onClick={() => reply(true, "standard")}
-                  >
-                    <Icon name="play" size="small" />
-                    <span class="plan-approval-action-copy">
-                      <span class="plan-approval-action-label">{t("planApproval.startExecution")}</span>
-                      <span class="plan-approval-action-hint">{t("planApproval.startExecutionHint")}</span>
-                    </span>
-                  </Button>
-                  <Button
-                    data-action="plan-approve-goal"
-                    variant="secondary"
-                    size="large"
-                    class="plan-approval-action plan-approval-action-goal"
-                    onClick={() => reply(true, "goal")}
-                  >
-                    <Icon name="target" size="small" />
-                    <span class="plan-approval-action-copy">
-                      <span class="plan-approval-action-label">{t("planApproval.goalExecution")}</span>
-                      <span class="plan-approval-action-hint">{t("planApproval.goalExecutionHint")}</span>
-                    </span>
-                  </Button>
-                  <Button
-                    data-action="plan-approve-long-task"
-                    variant="secondary"
-                    size="large"
-                    class="plan-approval-action plan-approval-action-long-task"
-                    onClick={() => reply(true, "long_task")}
-                  >
-                    <Icon name="task" size="small" />
-                    <span class="plan-approval-action-copy">
-                      <span class="plan-approval-action-label">{t("planApproval.longTaskExecution")}</span>
-                      <span class="plan-approval-action-hint">{t("planApproval.longTaskExecutionHint")}</span>
-                    </span>
-                  </Button>
-                  <Button
-                    data-action="plan-continue"
-                    variant="ghost"
-                    size="large"
-                    class="plan-approval-action plan-approval-action-continue"
-                    onClick={() => {
-                      setFeedback("")
-                      setFeedbackOpen(true)
-                    }}
-                  >
-                    <Icon name="edit" size="small" />
-                    <span class="plan-approval-action-copy">
-                      <span class="plan-approval-action-label">{t("planApproval.continuePlanning")}</span>
-                      <span class="plan-approval-action-hint">{t("planApproval.continuePlanningHint")}</span>
-                    </span>
-                  </Button>
-                </div>
-              }
-            >
-              <form
-                data-slot="plan-approval-card-feedback"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  const value = feedback().trim()
-                  if (!value) return
-                  reply(false, undefined, value)
-                }}
+              <Show
+                when={feedbackOpen()}
+                fallback={
+                  <div data-slot="plan-approval-card-actions">
+                    <Button
+                      data-action="plan-approve-standard"
+                      variant="primary"
+                      size="large"
+                      class="plan-approval-action plan-approval-action-standard"
+                      onClick={() => reply(true, "standard")}
+                    >
+                      <Icon name="play" size="small" />
+                      <span class="plan-approval-action-copy">
+                        <span class="plan-approval-action-label">{t("planApproval.startExecution")}</span>
+                        <span class="plan-approval-action-hint">{t("planApproval.startExecutionHint")}</span>
+                      </span>
+                    </Button>
+                    <Button
+                      data-action="plan-approve-goal"
+                      variant="secondary"
+                      size="large"
+                      class="plan-approval-action plan-approval-action-goal"
+                      onClick={() => reply(true, "goal")}
+                    >
+                      <Icon name="target" size="small" />
+                      <span class="plan-approval-action-copy">
+                        <span class="plan-approval-action-label">{t("planApproval.goalExecution")}</span>
+                        <span class="plan-approval-action-hint">{t("planApproval.goalExecutionHint")}</span>
+                      </span>
+                    </Button>
+                    <Button
+                      data-action="plan-approve-long-task"
+                      variant="secondary"
+                      size="large"
+                      class="plan-approval-action plan-approval-action-long-task"
+                      onClick={() => reply(true, "long_task")}
+                    >
+                      <Icon name="task" size="small" />
+                      <span class="plan-approval-action-copy">
+                        <span class="plan-approval-action-label">{t("planApproval.longTaskExecution")}</span>
+                        <span class="plan-approval-action-hint">{t("planApproval.longTaskExecutionHint")}</span>
+                      </span>
+                    </Button>
+                    <Button
+                      data-action="plan-continue"
+                      variant="ghost"
+                      size="large"
+                      class="plan-approval-action plan-approval-action-continue"
+                      onClick={() => {
+                        setFeedback("")
+                        setFeedbackOpen(true)
+                      }}
+                    >
+                      <Icon name="edit" size="small" />
+                      <span class="plan-approval-action-copy">
+                        <span class="plan-approval-action-label">{t("planApproval.continuePlanning")}</span>
+                        <span class="plan-approval-action-hint">{t("planApproval.continuePlanningHint")}</span>
+                      </span>
+                    </Button>
+                  </div>
+                }
               >
-                <label for="plan-approval-feedback" class="text-12-medium text-foreground-subtle">
-                  {t("planApproval.feedbackLabel")}
-                </label>
-                <textarea
-                  id="plan-approval-feedback"
-                  autofocus
-                  rows={3}
-                  value={feedback()}
-                  placeholder={t("planApproval.feedbackPlaceholder")}
-                  class="min-h-20 w-full resize-y rounded-md border border-border bg-background px-3 py-2 text-13-regular text-foreground outline-none transition-colors placeholder:text-foreground-subtlest focus:border-interactive-base"
-                  onInput={(event) => setFeedback(event.currentTarget.value)}
-                />
-                <div class="flex flex-wrap justify-end gap-2">
-                  <Button type="button" variant="ghost" size="small" onClick={() => setFeedbackOpen(false)}>
-                    {t("planApproval.cancelFeedback")}
-                  </Button>
-                  <Button type="submit" variant="primary" size="small" disabled={!feedback().trim()}>
-                    {t("planApproval.submitFeedback")}
-                  </Button>
-                </div>
-              </form>
-            </Show>
-          </div>
-        </Show>
-      </div>
+                <form
+                  data-slot="plan-approval-card-feedback"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const value = feedback().trim()
+                    if (!value) return
+                    reply(false, undefined, value)
+                  }}
+                >
+                  <label for="plan-approval-feedback" class="text-12-medium text-foreground-subtle">
+                    {t("planApproval.feedbackLabel")}
+                  </label>
+                  <textarea
+                    id="plan-approval-feedback"
+                    autofocus
+                    rows={3}
+                    value={feedback()}
+                    placeholder={t("planApproval.feedbackPlaceholder")}
+                    class="min-h-20 w-full resize-y rounded-md border border-border bg-background px-3 py-2 text-13-regular text-foreground outline-none transition-colors placeholder:text-foreground-subtlest focus:border-interactive-base"
+                    onInput={(event) => setFeedback(event.currentTarget.value)}
+                  />
+                  <div class="flex flex-wrap justify-end gap-2">
+                    <Button type="button" variant="ghost" size="small" onClick={() => setFeedbackOpen(false)}>
+                      {t("planApproval.cancelFeedback")}
+                    </Button>
+                    <Button type="submit" variant="primary" size="small" disabled={!feedback().trim()}>
+                      {t("planApproval.submitFeedback")}
+                    </Button>
+                  </div>
+                </form>
+              </Show>
+            </div>
+          </Show>
+        </div>
       </Show>
     </div>
   )

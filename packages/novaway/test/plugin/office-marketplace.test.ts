@@ -35,7 +35,8 @@ const run = archivePath || realUrl ? test : test.skip
 run(
   "Office archive installs, reaches Agent/Skill consumers, releases and cold-loads",
   async () => {
-    if (!archivePath && !realUrl) throw new Error("NOVAWAY_OFFICE_PLUGIN_ARCHIVE or NOVAWAY_OFFICE_PLUGIN_URL is required")
+    if (!archivePath && !realUrl)
+      throw new Error("NOVAWAY_OFFICE_PLUGIN_ARCHIVE or NOVAWAY_OFFICE_PLUGIN_URL is required")
     await using tmp = await tmpdir()
     const config = path.join(tmp.path, "config")
     const home = path.join(tmp.path, "home")
@@ -100,7 +101,9 @@ run(
       expect(host.registries.agents.list()).toHaveLength(9)
       expect(host.registries.skills.list()).toHaveLength(14)
       expect(host.registries.tools.list().map((entry) => entry.name)).toEqual(["office-suite_workbench-status"])
-      expect(host.registries.commands.list().map((entry) => entry.name)).toEqual(["office-suite_office-workbench-check"])
+      expect(host.registries.commands.list().map((entry) => entry.name)).toEqual([
+        "office-suite_office-workbench-check",
+      ])
       const layer = Layer.mergeAll(
         Agent.defaultLayer,
         Skill.defaultLayer,
@@ -209,7 +212,9 @@ run(
             if (!official) throw new Error(`Missing official Office skill: ${name}`)
             expect(official.location.startsWith(installed.root)).toBe(true)
             expect(official.content.length).toBeGreaterThan(200)
-            expect(yield* Effect.promise(() => Bun.file(path.join(official.location, "LICENSE.txt")).exists())).toBe(true)
+            expect(yield* Effect.promise(() => Bun.file(path.join(official.location, "LICENSE.txt")).exists())).toBe(
+              true,
+            )
           }
           host.deactivate(instance.id, instance.scope)
           expect(yield* agents.get("office-suite_office-ppt")).toBeUndefined()

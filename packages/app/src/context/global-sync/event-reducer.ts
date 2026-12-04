@@ -95,15 +95,21 @@ function clearPartTextDelta(setStore: SetStoreFunction<State>, partID: string) {
   if (!partID) return
   discardPendingText(setStore, partID)
   clearSmallTextOverlay(setStore, partID)
-  setStore("part_text_accum_chunks", produce((draft) => {
-    delete draft[partID]
-  }))
+  setStore(
+    "part_text_accum_chunks",
+    produce((draft) => {
+      delete draft[partID]
+    }),
+  )
 }
 
 function clearSmallTextOverlay(setStore: SetStoreFunction<State>, partID: string) {
-  setStore("part_text_accum_delta", produce((draft) => {
-    delete draft[partID]
-  }))
+  setStore(
+    "part_text_accum_delta",
+    produce((draft) => {
+      delete draft[partID]
+    }),
+  )
 }
 
 export function applyGlobalEvent(input: {
@@ -412,9 +418,14 @@ export function applyDirectoryEvent(input: {
         const next = accumulated + props.delta
         // Mount a previously empty body once so timeline grouping can create its row.
         if (!baseText.trim() && next.trim()) {
-          input.setStore("part", props.messageID, result.index, produce((draft) => {
-            ;(draft as unknown as Record<string, unknown>).text = next
-          }))
+          input.setStore(
+            "part",
+            props.messageID,
+            result.index,
+            produce((draft) => {
+              ;(draft as unknown as Record<string, unknown>).text = next
+            }),
+          )
         }
         if (next.length > 16_384) {
           // The first non-empty delta is copied into the part to mount its row.
@@ -440,9 +451,14 @@ export function applyDirectoryEvent(input: {
       const field = props.field as keyof Part
       const current = part[field]
       const next = (typeof current === "string" ? current : "") + props.delta
-      input.setStore("part", props.messageID, result.index, produce((draft) => {
-        ;(draft as unknown as Record<string, unknown>)[props.field] = next
-      }))
+      input.setStore(
+        "part",
+        props.messageID,
+        result.index,
+        produce((draft) => {
+          ;(draft as unknown as Record<string, unknown>)[props.field] = next
+        }),
+      )
       break
     }
     case "vcs.branch.updated": {

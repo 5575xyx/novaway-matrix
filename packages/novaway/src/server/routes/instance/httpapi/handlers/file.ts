@@ -53,7 +53,9 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       return yield* lsp.diagnostics()
     })
 
-    const lspDocumentSymbols = Effect.fn("FileHttpApi.lspDocumentSymbols")(function* (ctx: { query: { path: string } }) {
+    const lspDocumentSymbols = Effect.fn("FileHttpApi.lspDocumentSymbols")(function* (ctx: {
+      query: { path: string }
+    }) {
       const directory = (yield* InstanceState.context).directory
       const absolute = path.resolve(directory, ctx.query.path)
       return yield* lsp.documentSymbol(pathToFileURL(absolute).href)
@@ -84,7 +86,6 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       yield* lsp.touchFile(absolute, "document", ctx.payload.text)
       return yield* lsp.definition({ file: absolute, line: ctx.payload.line, character: ctx.payload.character })
     })
-
 
     const list = Effect.fn("FileHttpApi.list")(function* (ctx: { query: { path: string } }) {
       return yield* svc.list(ctx.query.path)

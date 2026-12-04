@@ -46,7 +46,6 @@ export type OfficePptCustomTemplate = {
 }
 export type OfficePptTemplateChoice = OfficePptTemplateID | "auto" | OfficePptCustomTemplate
 
-
 const encoder = new TextEncoder()
 
 export function createOfficeExportFile(
@@ -503,8 +502,6 @@ function wordTextRuns(text: string, baseRunProps?: string): string {
     })
     .join("")
 }
-
-
 
 export function officePptTemplateDescription(value: OfficePptTemplateChoice) {
   if (typeof value === "object") return value.description

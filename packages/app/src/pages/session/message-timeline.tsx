@@ -88,11 +88,7 @@ import { approveTurn, isTurnApproved, undoTurnApproval } from "@/pages/session/m
 import { previewCandidatesForTurn } from "./message-timeline.artifacts"
 import { isBareFileName, matchUniqueFileName } from "./output-file-path"
 import { TurnFoldView } from "./turn-fold-view"
-import {
-  normalizePathForCompare,
-  PREVIEW_CARD_VISIBLE_LIMIT,
-  projectCitationText,
-} from "./preview-card-extract"
+import { normalizePathForCompare, PREVIEW_CARD_VISIBLE_LIMIT, projectCitationText } from "./preview-card-extract"
 import { usePreview } from "@/context/preview"
 import { useDevServers } from "@/context/dev-server"
 import { makeTimer } from "@solid-primitives/timer"
@@ -334,9 +330,11 @@ function sameStableTimelineRow(a: TimelineRow.TimelineRow, b: TimelineRow.Timeli
       return a.label === (b as typeof a).label
     case "AssistantPart": {
       const next = b as typeof a
-      return a.group.key === next.group.key &&
+      return (
+        a.group.key === next.group.key &&
         a.previousAssistantPart === next.previousAssistantPart &&
         a.lastAssistantPart === next.lastAssistantPart
+      )
     }
     case "TurnActions": {
       const next = b as typeof a
@@ -349,16 +347,18 @@ function sameStableTimelineRow(a: TimelineRow.TimelineRow, b: TimelineRow.Timeli
 
 function reuseTimelineRows(previous: TimelineRow.TimelineRow[] | undefined, rows: TimelineRow.TimelineRow[]) {
   if (!previous?.length) return rows
-  const sameKeysInOrder = previous.length === rows.length && rows.every(
-    (row, index) => TimelineRow.key(previous[index]!) === TimelineRow.key(row),
-  )
+  const sameKeysInOrder =
+    previous.length === rows.length &&
+    rows.every((row, index) => TimelineRow.key(previous[index]!) === TimelineRow.key(row))
   if (sameKeysInOrder) {
     const reused = rows.map((row, index) => {
       const existing = previous[index]!
       if (existing === row || sameStableTimelineRow(existing, row)) return existing
       return TimelineRow.equals(existing, row) ? existing : row
     })
-    return reused.length === previous.length && reused.every((row, index) => row === previous[index]) ? previous : reused
+    return reused.length === previous.length && reused.every((row, index) => row === previous[index])
+      ? previous
+      : reused
   }
   const byKey = new Map(previous.map((row) => [TimelineRow.key(row), row] as const))
   const reused = rows.map((row) => {
@@ -1193,7 +1193,9 @@ export function MessageTimeline(props: {
   })
 
   const lastUserMessageID = createMemo(() => props.userMessages.at(-1)?.id)
-  const [verifiedPreviewPaths, setVerifiedPreviewPaths] = createStore<Record<string, ReadonlySet<string> | undefined>>({})
+  const [verifiedPreviewPaths, setVerifiedPreviewPaths] = createStore<Record<string, ReadonlySet<string> | undefined>>(
+    {},
+  )
   const messageTurns = createMemo(
     mapArray(
       () => props.userMessages,
@@ -1229,11 +1231,14 @@ export function MessageTimeline(props: {
         )
         const evidence = createMemo(() => {
           const images = assistants().flatMap((message) =>
-            collectEvidenceImages(getMsgParts(message.id).filter(
-              (part): part is ToolPart => part.type === "tool" && isVerificationTool(part.tool),
-            )),
+            collectEvidenceImages(
+              getMsgParts(message.id).filter(
+                (part): part is ToolPart => part.type === "tool" && isVerificationTool(part.tool),
+              ),
+            ),
           )
-          if (images.length > 0) return new TimelineRow.ToolEvidence({ userMessageID: userMessage.id, images: images.slice(-12) })
+          if (images.length > 0)
+            return new TimelineRow.ToolEvidence({ userMessageID: userMessage.id, images: images.slice(-12) })
         })
         const artifact = createMemo(() => {
           const entry = preview()
@@ -1275,14 +1280,16 @@ export function MessageTimeline(props: {
   // corrected candidate, and unrelated updates don't clear already-verified cards.
   const previewStatInflight = new Set<string>()
   let previewValidationDisposed = false
-  onCleanup(() => { previewValidationDisposed = true })
+  onCleanup(() => {
+    previewValidationDisposed = true
+  })
   createEffect(() => {
     const pending = new Map<string, string[]>()
     for (const turn of messageTurns()) {
       const entry = turn.preview()
       if (!entry || previewStatInflight.has(entry.signature) || pending.has(entry.signature)) continue
       if (untrack(() => verifiedPreviewPaths[entry.signature]) !== undefined) continue
-      const paths = [...new Set(entry.candidates.flatMap((candidate) => candidate.path ? [candidate.path] : []))]
+      const paths = [...new Set(entry.candidates.flatMap((candidate) => (candidate.path ? [candidate.path] : [])))]
       if (paths.length > 0) pending.set(entry.signature, paths)
     }
     if (!pending.size) return
@@ -1303,7 +1310,9 @@ export function MessageTimeline(props: {
             if (!names) {
               try {
                 const response = await client.file.list({ path: dir })
-                names = new Set((response.data ?? []).map((node) => normalizePathForCompare(node.absolute || node.path)))
+                names = new Set(
+                  (response.data ?? []).map((node) => normalizePathForCompare(node.absolute || node.path)),
+                )
               } catch {
                 names = new Set()
               }
@@ -1345,11 +1354,10 @@ export function MessageTimeline(props: {
   // 每轮的起止时间(用户消息/首条助手消息 time.created → 最后 completed),
   // 给按轮折叠的"已工作 X"和运行中的实时计时用。
 
-
   const timelineRows = createMemo((previous: TimelineRow.TimelineRow[] | undefined) => {
     const hasTodoTool = sessionHasTodoTool()
     const turns = messageTurns()
-    const rows = turns.flatMap((turn) => hasTodoTool ? turn.withArtifacts() : turn.foldedRows())
+    const rows = turns.flatMap((turn) => (hasTodoTool ? turn.withArtifacts() : turn.foldedRows()))
     const last = props.userMessages.at(-1)
     const fallback = sessionDiffFallback()
     if (last && fallback.length > 0) {

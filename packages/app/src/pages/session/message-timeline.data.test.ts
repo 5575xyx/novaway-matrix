@@ -45,13 +45,10 @@ describe("TodoGrouping.latestSnapshot", () => {
 
   test("stops at the newest non-empty snapshot instead of scanning older messages", () => {
     const calls: string[] = []
-    const result = TodoGrouping.latestSnapshot(
-      [{ id: "old" }, { id: "middle" }, { id: "latest" }],
-      (id) => {
-        calls.push(id)
-        return id === "latest" ? [snapshot("current task")] : [snapshot("stale task")]
-      },
-    )
+    const result = TodoGrouping.latestSnapshot([{ id: "old" }, { id: "middle" }, { id: "latest" }], (id) => {
+      calls.push(id)
+      return id === "latest" ? [snapshot("current task")] : [snapshot("stale task")]
+    })
 
     expect(result.map((todo) => todo.content)).toEqual(["current task"])
     expect(calls).toEqual(["latest"])
@@ -59,27 +56,24 @@ describe("TodoGrouping.latestSnapshot", () => {
 
   test("skips empty newer snapshots and falls back to the newest prior non-empty snapshot", () => {
     const calls: string[] = []
-    const result = TodoGrouping.latestSnapshot(
-      [{ id: "old" }, { id: "latest" }],
-      (id) => {
-        calls.push(id)
-        if (id === "latest")
-          return [
-            {
-              ...snapshot(""),
-              state: {
-                status: "completed",
-                input: { todos: [] },
-                output: "",
-                metadata: {},
-                title: "todowrite",
-                time: { start: 1, end: 2 },
-              },
-            } as Part,
-          ]
-        return [snapshot("previous task")]
-      },
-    )
+    const result = TodoGrouping.latestSnapshot([{ id: "old" }, { id: "latest" }], (id) => {
+      calls.push(id)
+      if (id === "latest")
+        return [
+          {
+            ...snapshot(""),
+            state: {
+              status: "completed",
+              input: { todos: [] },
+              output: "",
+              metadata: {},
+              title: "todowrite",
+              time: { start: 1, end: 2 },
+            },
+          } as Part,
+        ]
+      return [snapshot("previous task")]
+    })
 
     expect(result.map((todo) => todo.content)).toEqual(["previous task"])
     expect(calls).toEqual(["latest", "old"])
@@ -282,10 +276,12 @@ describe("TurnFold.fold", () => {
     expect(folded.durationMs).toBe(5000)
     expect(folded.bare).toBeUndefined()
     expect(folded.active).toBeUndefined()
-    expect(TurnFold.fold(rows, {
-      getPart: fixtureMap(parts),
-      turnTime: () => ({ start: 1000, end: 6000 }),
-    })[1]).toBe(folded)
+    expect(
+      TurnFold.fold(rows, {
+        getPart: fixtureMap(parts),
+        turnTime: () => ({ start: 1000, end: 6000 }),
+      })[1],
+    ).toBe(folded)
     const changedTiming = TurnFold.fold(rows, {
       getPart: fixtureMap(parts),
       turnTime: () => ({ start: 1000, end: 9000 }),

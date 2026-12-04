@@ -14,7 +14,12 @@ export function createStreamEventQueue() {
         if (payload.type === "message.part.delta" && previous.type === "message.part.delta") {
           const a = previous.properties
           const b = payload.properties
-          if (a.sessionID === b.sessionID && a.messageID === b.messageID && a.partID === b.partID && a.field === b.field) {
+          if (
+            a.sessionID === b.sessionID &&
+            a.messageID === b.messageID &&
+            a.partID === b.partID &&
+            a.field === b.field
+          ) {
             const chunks = (last.chunks ??= [a.delta])
             chunks.push(b.delta)
             return
@@ -22,7 +27,8 @@ export function createStreamEventQueue() {
         }
         if (
           (payload.type === "lsp.updated" && previous.type === "lsp.updated") ||
-          (payload.type === "message.part.updated" && previous.type === "message.part.updated" &&
+          (payload.type === "message.part.updated" &&
+            previous.type === "message.part.updated" &&
             payload.properties.part.sessionID === previous.properties.part.sessionID &&
             payload.properties.part.messageID === previous.properties.part.messageID &&
             payload.properties.part.id === previous.properties.part.id)
@@ -123,11 +129,14 @@ export function createStreamHeartbeat(input: {
   const remaining = () => input.timeoutMs - (now() - lastActivity)
   const expired = () => remaining() <= 0
   const arm = () => {
-    cancel = schedule(() => {
-      cancel = undefined
-      if (expired()) input.onTimeout()
-      else arm()
-    }, Math.min(input.timeoutMs, Math.max(1, remaining())))
+    cancel = schedule(
+      () => {
+        cancel = undefined
+        if (expired()) input.onTimeout()
+        else arm()
+      },
+      Math.min(input.timeoutMs, Math.max(1, remaining())),
+    )
   }
   return {
     received() {

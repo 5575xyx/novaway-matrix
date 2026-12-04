@@ -1,20 +1,8 @@
 import type { RunView } from "@novaway/sdk/v2"
 
-export type ExpertCenterTaskState =
-  | "planning"
-  | "needs-you"
-  | "working"
-  | "paused"
-  | "completed"
-  | "partial"
-  | "failed"
+export type ExpertCenterTaskState = "planning" | "needs-you" | "working" | "paused" | "completed" | "partial" | "failed"
 
-export type ExpertCenterTaskPhase =
-  | "understanding"
-  | "planning"
-  | "working"
-  | "reviewing"
-  | "delivering"
+export type ExpertCenterTaskPhase = "understanding" | "planning" | "working" | "reviewing" | "delivering"
 
 export type ArtifactSummaryView = {
   id: string

@@ -145,10 +145,7 @@ export class SuperAgentVerificationCoordinator {
           }
         }
       }
-      const completionGuard = canCompleteRun(
-        { ...verificationRun, status: "verifying" },
-        verifications,
-      )
+      const completionGuard = canCompleteRun({ ...verificationRun, status: "verifying" }, verifications)
       const completed = passed && completionGuard.ok
       const finalStatus = completed ? "completed" : "needs_review"
       const final = yield* store.transitionWithEvent(run.id, finalStatus, {

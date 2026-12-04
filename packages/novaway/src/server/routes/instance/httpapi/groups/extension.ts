@@ -374,12 +374,16 @@ export const ExtensionApi = HttpApi.make("extension")
             description: "Explicitly move a legacy package into the managed marketplace with a physical rollback copy.",
           }),
         ),
-        HttpApiEndpoint.post("marketplaceLegacyRollback", `${root}/marketplace/legacy/migrations/:migrationId/rollback`, {
-          params: { migrationId: Schema.String },
-          query: WorkspaceRoutingQuery,
-          success: described(MarketplaceLegacyMigration, "Rolled back legacy migration"),
-          error: [HttpApiError.BadRequest, HttpApiError.NotFound],
-        }).annotateMerge(
+        HttpApiEndpoint.post(
+          "marketplaceLegacyRollback",
+          `${root}/marketplace/legacy/migrations/:migrationId/rollback`,
+          {
+            params: { migrationId: Schema.String },
+            query: WorkspaceRoutingQuery,
+            success: described(MarketplaceLegacyMigration, "Rolled back legacy migration"),
+            error: [HttpApiError.BadRequest, HttpApiError.NotFound],
+          },
+        ).annotateMerge(
           OpenApi.annotations({
             identifier: "extension.marketplaceLegacyRollback",
             summary: "Roll back a legacy migration",

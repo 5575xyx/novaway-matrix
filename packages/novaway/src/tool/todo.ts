@@ -136,7 +136,9 @@ export const TodoEditParameters = Schema.Struct({
     Schema.Literal("focus"),
     Schema.Literal("cancel"),
     Schema.Literal("remove"),
-  ]).annotate({ description: "The single change to apply: add, edit, complete, reopen, progress, focus, cancel or remove" }),
+  ]).annotate({
+    description: "The single change to apply: add, edit, complete, reopen, progress, focus, cancel or remove",
+  }),
   position: Schema.optional(Schema.Number).annotate({
     description:
       "0-based index of the item to change, exactly as numbered in the current list. Required for every action except add.",

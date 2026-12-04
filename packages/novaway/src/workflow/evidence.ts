@@ -1,7 +1,11 @@
 import type { AddInput } from "@/memory/schema"
 import type { SessionID } from "@/session/schema"
 
-export function memoryInput(input: { sessionID: SessionID; source: string; evidence: Record<string, unknown> }): AddInput {
+export function memoryInput(input: {
+  sessionID: SessionID
+  source: string
+  evidence: Record<string, unknown>
+}): AddInput {
   return {
     sessionID: input.sessionID,
     scope: "session",

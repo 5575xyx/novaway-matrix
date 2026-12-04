@@ -107,7 +107,10 @@ async function children(root: string) {
     const entries = await fs.readdir(root, { withFileTypes: true })
     return entries
       .filter((entry) => entry.isDirectory())
-      .filter((entry) => !["node_modules", ".git", "dist", "build", ".cache", ".backups", ".legacy-backups"].includes(entry.name))
+      .filter(
+        (entry) =>
+          !["node_modules", ".git", "dist", "build", ".cache", ".backups", ".legacy-backups"].includes(entry.name),
+      )
       .filter((entry) => !entry.name.startsWith(".staging-"))
       .map((entry) => path.join(root, entry.name))
   } catch {

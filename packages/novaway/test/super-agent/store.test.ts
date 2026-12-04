@@ -80,16 +80,14 @@ describe("SuperAgentStore", () => {
     const pendingOutbox = await run(SuperAgentStore.use((store) => store.outbox(created.id)))
     expect(pendingOutbox).toHaveLength(2)
     expect(pendingOutbox.every((event) => event.status === "pending")).toBe(true)
-    const acknowledged = await run(
-      SuperAgentStore.use((store) => store.ackOutbox(pendingOutbox[0]!.eventID)),
-    )
+    const acknowledged = await run(SuperAgentStore.use((store) => store.ackOutbox(pendingOutbox[0]!.eventID)))
     expect(acknowledged?.status).toBe("acked")
     expect(acknowledged?.attempts).toBe(1)
     const duplicateAck = await run(SuperAgentStore.use((store) => store.ackOutbox(pendingOutbox[0]!.eventID)))
     expect(duplicateAck?.attempts).toBe(1)
-    expect((await run(SuperAgentStore.use((store) => store.outbox(created.id)))).map((event) => event.eventID)).toEqual([
-      pendingOutbox[1]!.eventID,
-    ])
+    expect((await run(SuperAgentStore.use((store) => store.outbox(created.id)))).map((event) => event.eventID)).toEqual(
+      [pendingOutbox[1]!.eventID],
+    )
 
     const verifications = await run(SuperAgentStore.use((store) => store.verifications(created.id)))
     expect(verifications).toHaveLength(1)
@@ -103,7 +101,11 @@ describe("SuperAgentStore", () => {
       ),
     )
     const projected = Database.use((db) =>
-      db.select().from(AgentTaskTable).where(eq(AgentTaskTable.team_id, `super-agent:${created.id}`)).all(),
+      db
+        .select()
+        .from(AgentTaskTable)
+        .where(eq(AgentTaskTable.team_id, `super-agent:${created.id}`))
+        .all(),
     )
     expect(projected).toHaveLength(created.graph.nodes.length)
     expect(projected[0]?.metadata).toMatchObject({
@@ -122,17 +124,30 @@ describe("SuperAgentStore", () => {
     }
     await run(SuperAgentStore.use((store) => store.updateGraph(created.id, nextGraph, created.graph.version)))
     const updated = Database.use((db) =>
-      db.select().from(AgentTaskTable).where(eq(AgentTaskTable.id, `sa:${created.id}:${node.id}`)).get(),
+      db
+        .select()
+        .from(AgentTaskTable)
+        .where(eq(AgentTaskTable.id, `sa:${created.id}:${node.id}`))
+        .get(),
     )
     expect(updated?.status).toBe("in_progress")
     expect((updated?.metadata as Record<string, unknown>).sourceStatus).toBe("running")
 
-    Database.use((db) => db.delete(AgentTaskTable).where(eq(AgentTaskTable.team_id, `super-agent:${created.id}`)).run())
+    Database.use((db) =>
+      db
+        .delete(AgentTaskTable)
+        .where(eq(AgentTaskTable.team_id, `super-agent:${created.id}`))
+        .run(),
+    )
     expect(
       await run(SuperAgentStore.use((store) => store.rebuildTaskProjections("/tmp/super-agent"))),
     ).toBeGreaterThanOrEqual(1)
     const repaired = Database.use((db) =>
-      db.select().from(AgentTaskTable).where(eq(AgentTaskTable.id, `sa:${created.id}:${node.id}`)).get(),
+      db
+        .select()
+        .from(AgentTaskTable)
+        .where(eq(AgentTaskTable.id, `sa:${created.id}:${node.id}`))
+        .get(),
     )
     expect(repaired?.status).toBe("in_progress")
   })

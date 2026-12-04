@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { eq } from "drizzle-orm"
 import { Goal } from "../../src/session/goal"
 import { allowGoalContinuation } from "../../src/session/goal-budget"
 import { GoalBudgetTable, GoalTable } from "../../src/session/goal.sql"
@@ -7,6 +8,7 @@ import { ProjectID } from "../../src/project/schema"
 import { ProjectTable } from "../../src/project/project.sql"
 import { SessionID } from "../../src/session/schema"
 import { SessionTable } from "../../src/session/session.sql"
+import { SessionUsage } from "../../src/session/usage"
 import { Database } from "../../src/storage/db"
 
 const runGoal = <A>(effect: Effect.Effect<A, unknown, Goal.Service>) =>
@@ -87,6 +89,118 @@ describe("GoalService", () => {
     expect(afterRelease).toBe(true)
   })
 
+  test("renews before expiry and allows recovery immediately after the renewed lease expires", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2X")
+    const goalId = "goal-lease-renewal-window"
+    seedGoal(sessionId, goalId, "in_progress")
+
+    await runGoal(
+      Effect.gen(function* () {
+        const goal = yield* Goal.Service
+        const now = Date.now()
+        const worker = { goalId, sessionId, owner: "worker-a" }
+        expect(yield* goal.claimRun({ ...worker, now, leaseMs: 60_000 })).toBe(true)
+        expect(yield* goal.claimRun({ ...worker, owner: "worker-b", now: now + 59_000 })).toBe(false)
+        expect(yield* goal.renewRun({ ...worker, now: now + 20_000, leaseMs: 60_000 })).toBe(true)
+        expect((yield* goal.list(sessionId)).find((item) => item.id === goalId)?.runLeaseUntil?.getTime()).toBe(now + 80_000)
+        expect(yield* goal.claimRun({ ...worker, owner: "worker-b", now: now + 79_000 })).toBe(false)
+        expect(yield* goal.claimRun({ ...worker, owner: "worker-b", now: now + 80_001 })).toBe(true)
+      }),
+    )
+  })
+  test("recovers an expired in-progress lease through paused state and excludes outage time from active budget", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJJ6P4C3P5V2Y")
+    const goalId = "goal-expired-lease-resume"
+    seedGoal(sessionId, goalId, "in_progress")
+    const startedAt = Date.now() - 120_000
+
+    await runGoal(
+      Effect.gen(function* () {
+        const goal = yield* Goal.Service
+        expect(
+          yield* goal.claimRun({ goalId, sessionId, owner: "crashed-worker", now: startedAt, leaseMs: 60_000 }),
+        ).toBe(true)
+        expect(
+          yield* goal.claimRun({
+            goalId,
+            sessionId,
+            owner: "recovery-worker",
+            now: startedAt + 90_000,
+            allowPaused: true,
+          }),
+        ).toBe(true)
+        const recovered = yield* goal.get({ goalId, sessionId })
+        expect(recovered?.status).toBe("paused")
+        expect(recovered?.runLeaseUntil?.getTime()).toBe(startedAt + 150_000)
+        expect(
+          Database.use((db) => db.select().from(GoalTable).where(eq(GoalTable.id, goalId)).get())?.paused_at,
+        ).toEqual(new Date(startedAt + 60_000))
+        const resumed = yield* goal.update({
+          goalId,
+          sessionId,
+          status: "in_progress",
+          runGuard: { owner: "recovery-worker" },
+        })
+        expect(resumed.status).toBe("in_progress")
+        expect(
+          Database.use((db) => db.select().from(GoalTable).where(eq(GoalTable.id, goalId)).get())?.paused_duration_ms,
+        ).toBeGreaterThanOrEqual(30_000)
+        expect(yield* goal.renewRun({ goalId, sessionId, owner: "crashed-worker", now: startedAt + 90_000 })).toBe(
+          false,
+        )
+      }),
+    )
+  })
+
+  test("rejects worker transitions after expiry, takeover, or cancellation", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2W")
+    const goalId = "goal-lease-fencing"
+    seedGoal(sessionId, goalId, "in_progress")
+
+    await runGoal(
+      Effect.gen(function* () {
+        const goal = yield* Goal.Service
+        const worker = { goalId, sessionId, owner: "worker-a" }
+        const next = { ...worker, owner: "worker-b" }
+        const now = Date.now()
+        expect(yield* goal.claimRun({ ...worker, now: now - 30_000, leaseMs: 30_000 })).toBe(true)
+        expect(yield* goal.renewRun({ ...worker, now })).toBe(false)
+        expect((yield* goal.update({ goalId, sessionId, status: "completed", runGuard: worker })).status).toBe(
+          "in_progress",
+        )
+        expect(yield* goal.claimRun({ ...next, now })).toBe(true)
+        expect((yield* goal.update({ goalId, sessionId, status: "paused", runGuard: {} })).status).toBe("in_progress")
+        expect((yield* goal.update({ goalId, sessionId, status: "paused", runGuard: worker })).status).toBe(
+          "in_progress",
+        )
+        expect((yield* goal.update({ goalId, sessionId, status: "paused", runGuard: next })).status).toBe("paused")
+        yield* goal.update({ goalId, sessionId, status: "cancelled" })
+        expect((yield* goal.update({ goalId, sessionId, status: "paused", runGuard: next })).status).toBe("cancelled")
+      }),
+    )
+  })
+
+  test("renews a paused goal while its owner is waiting for resume", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJJ6P4C3P5VX")
+    seedGoal(sessionId, "goal-lease-paused", "in_progress")
+    const worker = { goalId: "goal-lease-paused", sessionId, owner: "worker-paused" }
+
+    await runGoal(
+      Effect.gen(function* () {
+        const goal = yield* Goal.Service
+        expect(yield* goal.claimRun(worker)).toBe(true)
+        yield* goal.update({
+          goalId: worker.goalId,
+          sessionId,
+          status: "paused",
+          executionConfig: { maxIterations: 2, pauseRequested: true },
+        })
+        expect(yield* goal.renewRun(worker)).toBe(true)
+        expect(yield* goal.renewRun({ ...worker, owner: "other-worker" })).toBe(false)
+      }),
+    )
+  })
+
   test("ignores malformed persisted execution configuration", async () => {
     const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2V")
     Database.use((db) =>
@@ -148,7 +262,6 @@ describe("GoalService", () => {
   })
 })
 
-
 describe("GoalBudget", () => {
   test("allows continuation without limits", () => {
     expect(
@@ -174,9 +287,45 @@ describe("GoalBudget", () => {
     expect(permit).toEqual({ allowed: false, reason: "max_active_ms", detail: "已执行 3s，上限 2s" })
   })
 
+  test("excludes explicitly paused time from the active-time limit", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2Y")
+    seedGoal(sessionId, "goal-budget-paused-time", "in_progress")
+    await runGoal(
+      Goal.Service.use((goal) => goal.budget({ goalId: "goal-budget-paused-time", sessionId, startedAt: 1_000 })),
+    )
+
+    Database.use((db) =>
+      db
+        .update(GoalTable)
+        .set({ status: "paused", paused_at: new Date(Date.now() - 5_000), paused_duration_ms: 3_000 })
+        .where(eq(GoalTable.id, "goal-budget-paused-time"))
+        .run(),
+    )
+    const pausedBudget = await runGoal(
+      Goal.Service.use((goal) => goal.budget({ goalId: "goal-budget-paused-time", sessionId, startedAt: 1_000 })),
+    )
+    const permit = allowGoalContinuation({
+      budget: pausedBudget,
+      limits: { maxActiveMs: 2_000 },
+      now: 10_000,
+    })
+
+    expect(permit).toEqual({ allowed: true })
+
+    await runGoal(
+      Goal.Service.use((goal) => goal.update({ goalId: "goal-budget-paused-time", sessionId, status: "in_progress" })),
+    )
+    const resumed = Database.use((db) =>
+      db.select().from(GoalTable).where(eq(GoalTable.id, "goal-budget-paused-time")).get(),
+    )
+    expect(resumed?.paused_at).toBeNull()
+    expect(resumed?.paused_duration_ms).toBeGreaterThanOrEqual(7_000)
+  })
+
   test("persists the budget across reads and accumulates charges", async () => {
     const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2S")
     seedGoal(sessionId, "goal-budget-persist", "in_progress")
+    Database.use((db) => db.update(SessionTable).set({ tokens_input: 100 }).where(eq(SessionTable.id, sessionId)).run())
 
     const created = await runGoal(
       Goal.Service.use((goal) => goal.budget({ goalId: "goal-budget-persist", sessionId, startedAt: 1_000 })),
@@ -188,13 +337,100 @@ describe("GoalBudget", () => {
     )
     expect(reread.startedAt).toBe(1_000)
 
-    await runGoal(
-      Goal.Service.use((goal) => goal.chargeBudget({ goalId: "goal-budget-persist", sessionId, tokens: 30 })),
-    )
+    Database.use((db) => db.update(SessionTable).set({ tokens_input: 130 }).where(eq(SessionTable.id, sessionId)).run())
     const charged = await runGoal(
-      Goal.Service.use((goal) => goal.chargeBudget({ goalId: "goal-budget-persist", sessionId, tokens: 12 })),
+      Goal.Service.use((goal) =>
+        goal.syncBudget({ goalId: "goal-budget-persist", sessionId, sessionTokensTotal: 130, completedTurn: true }),
+      ),
     )
-    expect(charged).toEqual({ turns: 2, tokens: 42, startedAt: 1_000 })
+    expect(charged).toEqual({ turns: 1, tokens: 30, startedAt: 1_000 })
+    const rereadSameTotal = await runGoal(
+      Goal.Service.use((goal) =>
+        goal.syncBudget({ goalId: "goal-budget-persist", sessionId, sessionTokensTotal: 130 }),
+      ),
+    )
+    expect(rereadSameTotal?.tokens).toBe(30)
+
+    Database.use((db) => db.update(SessionTable).set({ tokens_input: 155 }).where(eq(SessionTable.id, sessionId)).run())
+    const recoveredAfterUncommittedTurn = await runGoal(
+      Goal.Service.use((goal) =>
+        goal.syncBudget({ goalId: "goal-budget-persist", sessionId, sessionTokensTotal: 155 }),
+      ),
+    )
+    expect(recoveredAfterUncommittedTurn).toEqual({ turns: 1, tokens: 55, startedAt: 1_000 })
+  })
+
+  test("fences token accounting to the current active lease owner", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2Y")
+    const goalId = "goal-budget-lease-fence"
+    seedGoal(sessionId, goalId, "in_progress")
+
+    await runGoal(
+      Effect.gen(function* () {
+        const goal = yield* Goal.Service
+        expect(yield* goal.claimRun({ goalId, sessionId, owner: "worker-a" })).toBe(true)
+        yield* goal.budget({ goalId, sessionId, startedAt: Date.now() })
+        expect(
+          yield* goal.syncBudget({
+            goalId,
+            sessionId,
+            sessionTokensTotal: 50,
+            completedTurn: true,
+            runGuard: { owner: "worker-b" },
+          }),
+        ).toBeNull()
+        expect(
+          yield* goal.syncBudget({
+            goalId,
+            sessionId,
+            sessionTokensTotal: 50,
+            completedTurn: true,
+            runGuard: { owner: "worker-a" },
+          }),
+        ).toMatchObject({ turns: 1, tokens: 50 })
+      }),
+    )
+  })
+
+  test("accounts for descendant subagent usage without double-charging its baseline", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2Z")
+    const childId = SessionID.make("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V30")
+    const goalId = "goal-budget-session-tree"
+    seedGoal(sessionId, goalId, "in_progress")
+    Database.use((db) =>
+      db
+        .insert(SessionTable)
+        .values({
+          id: childId,
+          project_id: ProjectID.global,
+          parent_id: sessionId,
+          slug: childId,
+          directory: "",
+          title: "subagent",
+          version: "test",
+          tokens_input: 30,
+        })
+        .run(),
+    )
+    Database.use((db) => db.update(SessionTable).set({ tokens_input: 100 }).where(eq(SessionTable.id, sessionId)).run())
+
+    await runGoal(
+      Effect.gen(function* () {
+        const goal = yield* Goal.Service
+        const baseline = yield* goal.budget({ goalId, sessionId, startedAt: 1_000 })
+        expect(baseline.tokens).toBe(0)
+        Database.use((db) =>
+          db.update(SessionTable).set({ tokens_input: 50 }).where(eq(SessionTable.id, childId)).run(),
+        )
+        const tree = yield* SessionUsage.tree(sessionId)
+        const charged = yield* goal.syncBudget({
+          goalId,
+          sessionId,
+          sessionTokensTotal: tree.total.tokens.total,
+        })
+        expect(charged?.tokens).toBe(20)
+      }),
+    )
   })
 
   test("drops the budget row when the goal is deleted", async () => {

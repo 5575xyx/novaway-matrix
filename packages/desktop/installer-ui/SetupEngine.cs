@@ -11,6 +11,7 @@ namespace NovaWay.Setup
     {
         private readonly string exe = Read("EXE");
         private readonly string appExe = Read("APP_EXE");
+        private readonly string appId = Read("APP_ID");
         private readonly string regKey = Read("REG_KEY");
         private readonly string uninstallKey = Read("UNINSTALL_KEY");
         internal readonly string Name = Read("PRODUCT");
@@ -36,6 +37,24 @@ namespace NovaWay.Setup
         internal bool Ready { get { return File.Exists(exe) && regKey.StartsWith(@"Software\", StringComparison.Ordinal) && Guid.Length > 0 && FolderName.Length > 0; } }
 
         internal string Existing(bool machine) { return ReadRegistration(machine, regKey, "InstallLocation"); }
+
+        internal bool UseDarkTheme()
+        {
+            // Installation paths and NSIS registration GUIDs are not the desktop profile ID.
+            // A fresh install is light even if a removed copy left a preference behind.
+            if (!System.Text.RegularExpressions.Regex.IsMatch(appId, @"\A[a-zA-Z0-9][a-zA-Z0-9._-]*\z")) return false;
+            try
+            {
+                if (Existing(false) == "" && Existing(true) == "") return false;
+                var profile = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                if (profile == "") return false;
+                var file = new FileInfo(Path.Combine(profile, appId, "installer-theme"));
+                return file.Exists && file.Length == 4 && File.ReadAllText(file.FullName) == "dark";
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
+        }
 
         private static string ReadRegistration(bool machine, string subKey, string field)
         {
@@ -93,6 +112,41 @@ namespace NovaWay.Setup
             return directory;
         }
 
+        private static bool IsElevated()
+        {
+            using (var identity = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+
+        internal void OpenApp(string directory, bool machine)
+        {
+            var application = Path.Combine(directory, appExe);
+            if (!SamePath(directory, Existing(machine)) || !File.Exists(application))
+                throw new InvalidOperationException(Text("找不到已安装的 NovaWay 程序。", "The installed NovaWay executable could not be found."));
+
+            var args = IsUpdate ? "--updated" : "";
+            if (IsElevated())
+            {
+                // Use the interactive Explorer desktop to launch as the signed-in user.
+                // Do not fall back to starting the app with the setup process's elevated token.
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+                dynamic windows = shell.Windows();
+                object location = 0, root = Type.Missing;
+                int hwnd;
+                const int desktopWindow = 8, needDispatch = 1;
+                dynamic desktop = windows.FindWindowSW(ref location, ref root, desktopWindow, out hwnd, needDispatch);
+                if (desktop == null) throw new InvalidOperationException(Text("找不到 Windows 桌面。", "The Windows desktop shell is unavailable."));
+                desktop.Document.Application.ShellExecute(application, args, directory, "open", 1);
+                return;
+            }
+
+            using (var app = Process.Start(new ProcessStartInfo(application, args) {
+                WorkingDirectory = directory,
+                UseShellExecute = false,
+            }))
+                if (app == null) throw new InvalidOperationException(Text("Windows 未能启动 NovaWay。", "Windows could not start NovaWay."));
+        }
+
         internal string Execute(string directory, bool machine, bool shortcut)
         {
             // /D and _?= are NSIS raw path suffixes. They must be last and must not be quoted.
@@ -107,21 +161,30 @@ namespace NovaWay.Setup
                 if (packageFile != "") args += " \"--package-file=" + packageFile.Replace("\"", "") + "\"";
                 args += " /D=" + directory;
             }
-            using (var identity = WindowsIdentity.GetCurrent())
+            var start = new ProcessStartInfo(exe, args) {
+                WorkingDirectory = Environment.SystemDirectory,
+                UseShellExecute = machine && !IsElevated(),
+            };
+            if (start.UseShellExecute) start.Verb = "runas";
+            for (var attempt = 0; ; attempt++)
             {
-                var elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-                var start = new ProcessStartInfo(exe, args) {
-                    WorkingDirectory = Environment.SystemDirectory,
-                    UseShellExecute = machine && !elevated,
-                };
-                if (start.UseShellExecute) start.Verb = "runas";
+                int code;
                 using (var worker = Process.Start(start))
                 {
                     if (worker == null) return Text("无法启动安装引擎。", "Could not start the setup engine.");
                     worker.WaitForExit();
-                    if (worker.ExitCode != 0)
-                        return Text("安装引擎退出代码：", "Setup engine exit code: ") + worker.ExitCode.ToString(CultureInfo.InvariantCulture);
+                    code = worker.ExitCode;
                 }
+                if (code == 0) break;
+                if (code != -1)
+                    return Text("安装引擎退出代码：", "Setup engine exit code: ") + code.ToString(CultureInfo.InvariantCulture);
+                // Retry an unexpected exit once, without another UAC prompt or repeating a removal.
+                // Revalidate the destination in case the first worker changed it before exiting.
+                if (attempt != 0 || IsRemoval || start.UseShellExecute)
+                    return Text("安装引擎意外退出（-1）。如果问题持续，请关闭 NovaWay 和其他安装窗口，再重试。",
+                        "The setup engine exited unexpectedly (-1). If the problem persists, close NovaWay and any other setup windows, then retry.");
+                System.Threading.Thread.Sleep(750);
+                ValidateLocation(directory, machine);
             }
             var filePresent = File.Exists(Path.Combine(directory, appExe));
             var registered = SamePath(directory, Existing(machine));

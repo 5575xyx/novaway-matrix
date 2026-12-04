@@ -137,10 +137,11 @@ function warmSessions(input: {
   const ids = [...new Set(input.ids)].filter((id) => !!id && !known.has(id))
   if (ids.length === 0) return Promise.resolve()
   return ids.reduce<Promise<void>>(
-    (previous, sessionID) => previous.then(async () => {
-      const session = (await retry(() => input.sdk.session.get({ sessionID }))).data
-      if (session?.id) mergeSession(input.setStore, session)
-    }),
+    (previous, sessionID) =>
+      previous.then(async () => {
+        const session = (await retry(() => input.sdk.session.get({ sessionID }))).data
+        if (session?.id) mergeSession(input.setStore, session)
+      }),
     Promise.resolve(),
   )
 }
@@ -159,7 +160,14 @@ export async function loadSessionActivity(input: {
       if (!grouped[id]) input.setStore("permission", id, [])
     }
     for (const [id, items] of Object.entries(grouped)) {
-      input.setStore("permission", id, reconcile(items.sort((a, b) => cmp(a.id, b.id)), { key: "id" }))
+      input.setStore(
+        "permission",
+        id,
+        reconcile(
+          items.sort((a, b) => cmp(a.id, b.id)),
+          { key: "id" },
+        ),
+      )
     }
   })
   await warmSessions({ ...input, ids: Object.keys(grouped) })
@@ -174,7 +182,8 @@ export const loadPluginContributionsQuery = (directory: string, sdk: NovawayClie
 export const loadProvidersQuery = (directory: string | null, sdk: NovawayClient) =>
   queryOptions({
     queryKey: [directory, "providers"],
-    queryFn: () => retry(() => sdk.provider.list(undefined, requestDeadline(45_000)).then((x) => normalizeProviderList(x.data!))),
+    queryFn: () =>
+      retry(() => sdk.provider.list(undefined, requestDeadline(45_000)).then((x) => normalizeProviderList(x.data!))),
   })
 
 /**

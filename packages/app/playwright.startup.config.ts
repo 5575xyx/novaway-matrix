@@ -8,7 +8,12 @@ const command = process.env.PLAYWRIGHT_STARTUP_COMMAND ?? `bun run dev -- --host
 
 export default defineConfig({
   testDir: "e2e",
-  testMatch: ["startup-priority.spec.ts", "interaction-performance.spec.ts", "chat-scroll-performance.spec.ts"],
+  testMatch: [
+    "startup-priority.spec.ts",
+    "interaction-performance.spec.ts",
+    "chat-scroll-performance.spec.ts",
+    "organization-management.spec.ts",
+  ],
   outputDir: ".artifacts/startup-playwright",
   // Vite may need to transform dependencies on a cold test run.
   timeout: 120_000,

@@ -125,7 +125,9 @@ export const workflowHandlers = HttpApiBuilder.group(InstanceHttpApi, "workflow"
             ),
           ),
       )
-      .handle("getWorkflowState", (ctx) => workflowPolicy.get(SessionID.make(ctx.params.sessionId)).pipe(Effect.map((state) => state ?? null)))
+      .handle("getWorkflowState", (ctx) =>
+        workflowPolicy.get(SessionID.make(ctx.params.sessionId)).pipe(Effect.map((state) => state ?? null)),
+      )
       .handle("listWorkflowEvents", (ctx) =>
         workflowPolicy
           .events(SessionID.make(ctx.params.sessionId), 1000)

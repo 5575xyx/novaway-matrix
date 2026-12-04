@@ -14,7 +14,12 @@ export type DelegationOutcome =
 
 export type DelegationAggregate =
   | { status: "completed"; outcomes: readonly DelegationOutcome[]; output: readonly unknown[] }
-  | { status: "partial_failure"; outcomes: readonly DelegationOutcome[]; output: readonly unknown[]; failures: readonly DelegationOutcome[] }
+  | {
+      status: "partial_failure"
+      outcomes: readonly DelegationOutcome[]
+      output: readonly unknown[]
+      failures: readonly DelegationOutcome[]
+    }
   | { status: "conflict"; outcomes: readonly DelegationOutcome[]; output: readonly unknown[]; reason: string }
 
 function stableValue(value: unknown): string {
@@ -46,10 +51,8 @@ export function aggregateDelegationOutcomes(
       output,
       reason: "successful child Agent outputs conflict; explicit parent resolution is required",
     }
-  if (failures.length > 0 && completed.length > 0)
-    return { status: "partial_failure", outcomes, output, failures }
-  if (failures.length > 0)
-    return { status: "partial_failure", outcomes, output, failures }
+  if (failures.length > 0 && completed.length > 0) return { status: "partial_failure", outcomes, output, failures }
+  if (failures.length > 0) return { status: "partial_failure", outcomes, output, failures }
   return { status: "completed", outcomes, output }
 }
 
@@ -116,7 +119,9 @@ export class SuperAgentDelegationCoordinator {
         : await collect
       if (this.input.store) {
         await this.persistChildTask(run.id, instruction.taskID, childTaskID, "succeeded", output)
-        await Effect.runPromise(this.input.store.settleBudget(reservationID, { childAgents: 1, ...(this.input.childBudget ?? {}) }))
+        await Effect.runPromise(
+          this.input.store.settleBudget(reservationID, { childAgents: 1, ...(this.input.childBudget ?? {}) }),
+        )
       }
       return { status: "completed", agentID: instruction.agentID, output } satisfies DelegationOutcome
     } catch (error) {
@@ -150,7 +155,8 @@ export class SuperAgentDelegationCoordinator {
         }
       }
       if (handle) await adapter.cancel(handle).catch(() => undefined)
-      if (this.input.store && reserved) await Effect.runPromise(this.input.store.releaseBudget(reservationID)).catch(() => undefined)
+      if (this.input.store && reserved)
+        await Effect.runPromise(this.input.store.releaseBudget(reservationID)).catch(() => undefined)
       return {
         status: "failed",
         agentID: instruction.agentID,
@@ -162,10 +168,7 @@ export class SuperAgentDelegationCoordinator {
     }
   }
 
-  async parallel(
-    instruction: Extract<AgentInstruction, { type: "parallel_call_agents" }>,
-    run: SuperAgentRun,
-  ) {
+  async parallel(instruction: Extract<AgentInstruction, { type: "parallel_call_agents" }>, run: SuperAgentRun) {
     const limit = Math.max(1, Math.min(8, this.input.maxParallelism ?? 8))
     const outcomes: DelegationOutcome[] = []
     for (let offset = 0; offset < instruction.calls.length; offset += limit) {
@@ -212,7 +215,10 @@ export class SuperAgentDelegationCoordinator {
             type: "agent_failed",
             agentID: "parallel-agents",
             code: aggregate.status === "conflict" ? "child_agent_conflict" : "child_agent_partial_failure",
-            message: aggregate.status === "conflict" ? aggregate.reason : `${aggregate.failures.length} child Agent call(s) failed`,
+            message:
+              aggregate.status === "conflict"
+                ? aggregate.reason
+                : `${aggregate.failures.length} child Agent call(s) failed`,
             outcomes,
           }
         return { type: "agent_completed", agentID: "parallel-agents", output: aggregate.output }
@@ -266,8 +272,12 @@ export class SuperAgentDelegationCoordinator {
           }
       const graph = {
         ...current.graph,
-        nodes: existing ? current.graph.nodes.map((task) => (task.id === childTaskID ? child : task)) : [...current.graph.nodes, child],
-        edges: current.graph.edges.some((edge) => edge.from === parentTaskID && edge.to === childTaskID && edge.kind === "delegates_to")
+        nodes: existing
+          ? current.graph.nodes.map((task) => (task.id === childTaskID ? child : task))
+          : [...current.graph.nodes, child],
+        edges: current.graph.edges.some(
+          (edge) => edge.from === parentTaskID && edge.to === childTaskID && edge.kind === "delegates_to",
+        )
           ? current.graph.edges
           : [...current.graph.edges, { from: parentTaskID, to: childTaskID, kind: "delegates_to" as const }],
       }
@@ -299,19 +309,27 @@ export class SuperAgentDelegationCoordinator {
         })
       : undefined
     const heartbeatTimer = adapter.heartbeat
-      ? setInterval(() => {
-          void adapter.heartbeat!(handle).catch((error) => {
-            rejectHeartbeat?.(new Error(`child agent heartbeat failed: ${error instanceof Error ? error.message : String(error)}`))
-            void adapter.cancel(handle).catch(() => undefined)
-          })
-        }, Math.max(100, Math.min(5_000, Math.floor(this.input.timeoutMs / 3))))
+      ? setInterval(
+          () => {
+            void adapter.heartbeat!(handle).catch((error) => {
+              rejectHeartbeat?.(
+                new Error(`child agent heartbeat failed: ${error instanceof Error ? error.message : String(error)}`),
+              )
+              void adapter.cancel(handle).catch(() => undefined)
+            })
+          },
+          Math.max(100, Math.min(5_000, Math.floor(this.input.timeoutMs / 3))),
+        )
       : undefined
     try {
       return await Promise.race([
         events,
         ...(heartbeatFailure ? [heartbeatFailure] : []),
         new Promise<unknown>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`child agent timed out after ${this.input.timeoutMs}ms`)), this.input.timeoutMs)
+          timer = setTimeout(
+            () => reject(new Error(`child agent timed out after ${this.input.timeoutMs}ms`)),
+            this.input.timeoutMs,
+          )
         }),
       ])
     } finally {

@@ -110,14 +110,17 @@ export function createNativeToolExecutorEffect(input: NativeToolExecutorInput) {
           payload: { operationID, tool: instruction.tool },
         })
         const leaseMs = input.leaseMs ?? 60_000
-        heartbeatTimer = setInterval(() => {
-          void Effect.runPromise(input.store!.heartbeatOperation(operationID, leaseMs)).catch(() => undefined)
-        }, Math.max(10, Math.floor(leaseMs / 3)))
+        heartbeatTimer = setInterval(
+          () => {
+            void Effect.runPromise(input.store!.heartbeatOperation(operationID, leaseMs)).catch(() => undefined)
+          },
+          Math.max(10, Math.floor(leaseMs / 3)),
+        )
       }
       const definition = (yield* input.registry.all()).find((item) => item.id === instruction.tool)
       const complete = (rawOutput: unknown, rawMetadata?: unknown) =>
         Effect.gen(function* () {
-          const output = typeof rawOutput === "string" ? rawOutput : JSON.stringify(rawOutput) ?? String(rawOutput)
+          const output = typeof rawOutput === "string" ? rawOutput : (JSON.stringify(rawOutput) ?? String(rawOutput))
           if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
           if (!input.store) return { type: "tool_completed" as const, tool: instruction.tool, output }
           const evidenceID = `${operationID}:evidence`
@@ -126,11 +129,7 @@ export function createNativeToolExecutorEffect(input: NativeToolExecutorInput) {
               ? Number((rawMetadata as { exit?: unknown }).exit)
               : undefined
           const measured =
-            input.evidenceKind === "test"
-              ? exitCode === 0
-                ? "pass"
-                : "fail"
-              : "tool execution completed"
+            input.evidenceKind === "test" ? (exitCode === 0 ? "pass" : "fail") : "tool execution completed"
           yield* input.store.evidence({
             id: evidenceID,
             runID: run.id,
@@ -142,7 +141,12 @@ export function createNativeToolExecutorEffect(input: NativeToolExecutorInput) {
             measured,
             capturedAt: Date.now(),
           })
-          const completed = { type: "tool_completed" as const, tool: instruction.tool, output, evidenceIDs: [evidenceID] }
+          const completed = {
+            type: "tool_completed" as const,
+            tool: instruction.tool,
+            output,
+            evidenceIDs: [evidenceID],
+          }
           yield* input.store.resolveOperation(operationID, "succeeded", completed)
           if (reservationID) yield* input.store.settleBudget(reservationID, { toolCalls: 1 })
           yield* input.store.appendEvent({
@@ -170,7 +174,8 @@ export function createNativeToolExecutorEffect(input: NativeToolExecutorInput) {
       const timeoutController = new AbortController()
       const context = {
         ...baseContext,
-        abort: timeoutMs === undefined ? baseContext.abort : AbortSignal.any([baseContext.abort, timeoutController.signal]),
+        abort:
+          timeoutMs === undefined ? baseContext.abort : AbortSignal.any([baseContext.abort, timeoutController.signal]),
       }
       yield* definition.capabilities?.validateInput?.(instruction.input, context) ?? Effect.void
       const decision = yield* definition.capabilities?.checkPermissions?.(instruction.input, context) ??

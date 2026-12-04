@@ -139,10 +139,7 @@ export class NativeVoiceRuntime {
     void this.finishStream()
   }
 
-  private scheduleFallbackPartial(
-    modelId: string,
-    api: NonNullable<typeof window.api>,
-  ) {
+  private scheduleFallbackPartial(modelId: string, api: NonNullable<typeof window.api>) {
     const samples = this.chunks.reduce((total, chunk) => total + chunk.length, 0)
     if (this.partialInFlight || samples < 24_000 || samples - this.lastPartialSamples < 24_000) return
     this.lastPartialSamples = samples

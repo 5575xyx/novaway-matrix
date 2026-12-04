@@ -167,16 +167,7 @@ describe("plan mode verdict", () => {
   })
 
   test("read-only permissions stay in the normal flow", () => {
-    for (const permission of [
-      "read",
-      "glob",
-      "grep",
-      "websearch",
-      "webfetch",
-      "todowrite",
-      "question",
-      "plan_exit",
-    ]) {
+    for (const permission of ["read", "glob", "grep", "websearch", "webfetch", "todowrite", "question", "plan_exit"]) {
       expect(ask(permission, ["*"]).allowed).toBe(true)
     }
   })

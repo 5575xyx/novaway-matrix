@@ -127,8 +127,14 @@ describe("Super-Agent execution loop", () => {
     const persisted = await runStore(SuperAgentStore.use((service) => service.get(id)))
     expect(persisted?.graph.nodes[0]?.status).toBe("ready")
     expect(persisted?.graph.nodes[0]?.retryAt).toBeDefined()
-    expect((await runStore(SuperAgentStore.use((service) => service.events(id)))).some((event) => event.type === "task_retry_scheduled")).toBe(true)
+    expect(
+      (await runStore(SuperAgentStore.use((service) => service.events(id)))).some(
+        (event) => event.type === "task_retry_scheduled",
+      ),
+    ).toBe(true)
     await loop.step()
-    expect((await runStore(SuperAgentStore.use((service) => service.get(id))))?.graph.nodes[0]?.status).toBe("succeeded")
+    expect((await runStore(SuperAgentStore.use((service) => service.get(id))))?.graph.nodes[0]?.status).toBe(
+      "succeeded",
+    )
   })
 })

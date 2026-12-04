@@ -27,7 +27,9 @@ export const QuestionTool = Tool.define<typeof Parameters, Metadata, Question.Se
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context<Metadata>) =>
         Effect.gen(function* () {
-          const budget = workflowPolicy ? yield* workflowPolicy.consumeQuestion(ctx.sessionID) : { allowed: true, state: undefined }
+          const budget = workflowPolicy
+            ? yield* workflowPolicy.consumeQuestion(ctx.sessionID)
+            : { allowed: true, state: undefined }
           if (!budget.allowed) {
             return {
               title: `Skipped ${params.questions.length} question${params.questions.length > 1 ? "s" : ""}`,

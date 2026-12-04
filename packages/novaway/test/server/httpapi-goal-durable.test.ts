@@ -167,7 +167,8 @@ async function recordExplicitPassAndFinish(runID: string, taskID: string, accept
     const response = await request(`/super-agent/runs/${runID}`)
     if (response.ok) {
       const run = (await response.json()) as { graph?: { nodes?: Array<{ id: string; status: string }> } }
-      if (run.graph?.nodes?.some((task) => task.id === taskID && ["succeeded", "completed"].includes(task.status))) break
+      if (run.graph?.nodes?.some((task) => task.id === taskID && ["succeeded", "completed"].includes(task.status)))
+        break
     }
     await Bun.sleep(250)
   }
@@ -192,7 +193,8 @@ async function recordExplicitPassAndFinish(runID: string, taskID: string, accept
   })
   expect(finished.status).toBe(200)
   const finishedBody = (await finished.json()) as { completed: boolean; run?: unknown; verifications?: unknown }
-  if (!finishedBody.completed) throw new Error(`explicit verification did not complete: ${JSON.stringify(finishedBody)}`)
+  if (!finishedBody.completed)
+    throw new Error(`explicit verification did not complete: ${JSON.stringify(finishedBody)}`)
 }
 
 async function waitForRunEvent(runID: string, type: string) {
@@ -324,10 +326,16 @@ describe("durable Goal end-to-end lifecycle", () => {
     })
     expect(first.status).toBe(200)
     const launched = (await first.json()) as {
-      goal: { id: string; status: string; executionConfig?: { mode?: string; superAgentRunId?: string } }
-      run: { id: string; status: string }
+      goal: { id: string; status: string; successCriteria?: string[]; executionConfig?: { mode?: string; superAgentRunId?: string } }
+      run: { id: string; status: string; goal: { acceptanceCriteria: Array<{ id: string; text: string; required: boolean }> }; budget: { toolCalls: number } }
     }
     expect(launched.run.status).toBe("running")
+    expect(launched.goal.successCriteria).toEqual(["the durable run is linked"])
+    expect(launched.goal.executionConfig).toMatchObject({ mode: "durable", superAgentRunId: launched.run.id })
+    expect(launched.run.goal.acceptanceCriteria).toEqual([
+      { id: "criterion-1", text: "the durable run is linked", required: true },
+    ])
+    expect(launched.run.budget).toMatchObject({ toolCalls: 1 })
     expect(launched.goal).toMatchObject({
       status: "in_progress",
       executionConfig: { mode: "durable", superAgentRunId: launched.run.id },

@@ -30,7 +30,9 @@ const textPart = (messageID: string, text: string, synthetic: boolean) => ({
 
 const userMessage = (id: string, options: { synthetic?: boolean; text?: string } = {}): AnyWithParts => ({
   info: { id, sessionID, role: "user", time: { created: 1 } },
-  parts: [textPart(id, options.text ?? (options.synthetic ? "The plan has been approved." : "go ahead"), !!options.synthetic)],
+  parts: [
+    textPart(id, options.text ?? (options.synthetic ? "The plan has been approved." : "go ahead"), !!options.synthetic),
+  ],
 })
 
 const assistantMessage = (id: string, parts: AnyWithParts[]): AnyWithParts => ({
@@ -83,8 +85,7 @@ const otherToolPart = (): AnyWithParts => ({
   state: { status: "completed", input: {}, output: "ok", title: "read", metadata: {}, time: { start: 1, end: 2 } },
 })
 
-const check = (messages: AnyWithParts[], target: AnyWithParts) =>
-  approvedByPlanExit(messages as never, target as never)
+const check = (messages: AnyWithParts[], target: AnyWithParts) => approvedByPlanExit(messages as never, target as never)
 
 describe("approvedByPlanExit", () => {
   test("a standard approval hands the turn to implementation", () => {

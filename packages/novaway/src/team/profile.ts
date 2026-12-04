@@ -226,10 +226,30 @@ const builtinPresets = [
     autoEligible: true,
     captain: "emp_builtin_ops_lead",
     employees: [
-      { id: "emp_builtin_ops_lead", name: "运营策略师", job: "plan", prompt: "明确运营目标、拆解增长路径，协调成员形成可执行方案。" },
-      { id: "emp_builtin_ops_content", name: "内容运营", job: "general", prompt: "规划内容主题、渠道和发布节奏，产出可直接执行的内容方案。" },
-      { id: "emp_builtin_ops_growth", name: "增长分析师", job: "general", prompt: "分析转化漏斗、用户行为和增长机会，提出可验证的实验。" },
-      { id: "emp_builtin_ops_research", name: "用户研究员", job: "general", prompt: "整理用户反馈和竞品信息，提炼真实需求与优先级。" },
+      {
+        id: "emp_builtin_ops_lead",
+        name: "运营策略师",
+        job: "plan",
+        prompt: "明确运营目标、拆解增长路径，协调成员形成可执行方案。",
+      },
+      {
+        id: "emp_builtin_ops_content",
+        name: "内容运营",
+        job: "general",
+        prompt: "规划内容主题、渠道和发布节奏，产出可直接执行的内容方案。",
+      },
+      {
+        id: "emp_builtin_ops_growth",
+        name: "增长分析师",
+        job: "general",
+        prompt: "分析转化漏斗、用户行为和增长机会，提出可验证的实验。",
+      },
+      {
+        id: "emp_builtin_ops_research",
+        name: "用户研究员",
+        job: "general",
+        prompt: "整理用户反馈和竞品信息，提炼真实需求与优先级。",
+      },
     ],
     duties: {
       emp_builtin_ops_content: "内容规划 / 渠道 / 发布",
@@ -244,10 +264,30 @@ const builtinPresets = [
     autoEligible: true,
     captain: "emp_builtin_office_lead",
     employees: [
-      { id: "emp_builtin_office_lead", name: "办公协调员", job: "general", prompt: "理解办公目标，安排文档、数据和会议任务，汇总成最终交付。" },
-      { id: "emp_builtin_office_docs", name: "文档助手", job: "general", prompt: "撰写、整理和校对文档，保持结构清晰、信息完整、格式统一。" },
-      { id: "emp_builtin_office_data", name: "表格分析师", job: "general", prompt: "清洗表格、提取关键指标，制作可解释的分析结果和图表。" },
-      { id: "emp_builtin_office_meeting", name: "会议秘书", job: "general", prompt: "整理会议材料、纪要、决策和待办，明确负责人和截止时间。" },
+      {
+        id: "emp_builtin_office_lead",
+        name: "办公协调员",
+        job: "general",
+        prompt: "理解办公目标，安排文档、数据和会议任务，汇总成最终交付。",
+      },
+      {
+        id: "emp_builtin_office_docs",
+        name: "文档助手",
+        job: "general",
+        prompt: "撰写、整理和校对文档，保持结构清晰、信息完整、格式统一。",
+      },
+      {
+        id: "emp_builtin_office_data",
+        name: "表格分析师",
+        job: "general",
+        prompt: "清洗表格、提取关键指标，制作可解释的分析结果和图表。",
+      },
+      {
+        id: "emp_builtin_office_meeting",
+        name: "会议秘书",
+        job: "general",
+        prompt: "整理会议材料、纪要、决策和待办，明确负责人和截止时间。",
+      },
     ],
     duties: {
       emp_builtin_office_docs: "文档 / 报告 / 校对",
@@ -262,11 +302,36 @@ const builtinPresets = [
     autoEligible: true,
     captain: "emp_builtin_dev_lead",
     employees: [
-      { id: "emp_builtin_dev_lead", name: "研发队长", job: "build", prompt: "拆解开发目标，安排实现、测试和审查工作，汇总可交付结果。" },
-      { id: "emp_builtin_dev_frontend", name: "前端工程师", job: "build", prompt: "负责界面、交互和前端状态逻辑，保证响应式体验与可维护性。" },
-      { id: "emp_builtin_dev_backend", name: "后端工程师", job: "build", prompt: "负责 API、数据模型和服务逻辑，关注边界、错误处理与兼容性。" },
-      { id: "emp_builtin_dev_test", name: "测试工程师", job: "general", prompt: "补充关键测试和回归验证，用证据确认功能真正可用。" },
-      { id: "emp_builtin_dev_security", name: "安全工程师", job: "general", prompt: "检查权限、输入、敏感数据和外部副作用，给出可复现的风险。" },
+      {
+        id: "emp_builtin_dev_lead",
+        name: "研发队长",
+        job: "build",
+        prompt: "拆解开发目标，安排实现、测试和审查工作，汇总可交付结果。",
+      },
+      {
+        id: "emp_builtin_dev_frontend",
+        name: "前端工程师",
+        job: "build",
+        prompt: "负责界面、交互和前端状态逻辑，保证响应式体验与可维护性。",
+      },
+      {
+        id: "emp_builtin_dev_backend",
+        name: "后端工程师",
+        job: "build",
+        prompt: "负责 API、数据模型和服务逻辑，关注边界、错误处理与兼容性。",
+      },
+      {
+        id: "emp_builtin_dev_test",
+        name: "测试工程师",
+        job: "general",
+        prompt: "补充关键测试和回归验证，用证据确认功能真正可用。",
+      },
+      {
+        id: "emp_builtin_dev_security",
+        name: "安全工程师",
+        job: "general",
+        prompt: "检查权限、输入、敏感数据和外部副作用，给出可复现的风险。",
+      },
     ],
     duties: {
       emp_builtin_dev_frontend: "界面 / 交互 / 状态",
@@ -282,10 +347,30 @@ const builtinPresets = [
     autoEligible: true,
     captain: "emp_builtin_product_lead",
     employees: [
-      { id: "emp_builtin_product_lead", name: "产品负责人", job: "plan", prompt: "澄清用户问题和产品目标，拆解需求并协调研究、设计和验证。" },
-      { id: "emp_builtin_product_ux", name: "体验设计师", job: "general", prompt: "设计用户流程、交互方案和体验细节，指出可用性问题。" },
-      { id: "emp_builtin_product_research", name: "竞品研究员", job: "general", prompt: "对比竞品能力、定位和体验，提炼可验证的产品机会。" },
-      { id: "emp_builtin_product_spec", name: "产品文档师", job: "general", prompt: "把方案整理成清晰的需求、验收标准和交付说明。" },
+      {
+        id: "emp_builtin_product_lead",
+        name: "产品负责人",
+        job: "plan",
+        prompt: "澄清用户问题和产品目标，拆解需求并协调研究、设计和验证。",
+      },
+      {
+        id: "emp_builtin_product_ux",
+        name: "体验设计师",
+        job: "general",
+        prompt: "设计用户流程、交互方案和体验细节，指出可用性问题。",
+      },
+      {
+        id: "emp_builtin_product_research",
+        name: "竞品研究员",
+        job: "general",
+        prompt: "对比竞品能力、定位和体验，提炼可验证的产品机会。",
+      },
+      {
+        id: "emp_builtin_product_spec",
+        name: "产品文档师",
+        job: "general",
+        prompt: "把方案整理成清晰的需求、验收标准和交付说明。",
+      },
     ],
     duties: {
       emp_builtin_product_lead: "目标 / 需求 / 优先级",
@@ -301,10 +386,30 @@ const builtinPresets = [
     autoEligible: true,
     captain: "emp_builtin_data_lead",
     employees: [
-      { id: "emp_builtin_data_lead", name: "数据负责人", job: "plan", prompt: "明确分析问题、口径和交付形式，安排数据整理与洞察验证。" },
-      { id: "emp_builtin_data_clean", name: "数据整理师", job: "general", prompt: "清洗数据、处理缺失和异常，记录数据来源与处理过程。" },
-      { id: "emp_builtin_data_insight", name: "指标洞察师", job: "general", prompt: "定义关键指标，分析趋势、差异和可能原因，避免过度推断。" },
-      { id: "emp_builtin_data_report", name: "报告可视化师", job: "general", prompt: "把分析结果整理成清晰的图表、结论和行动建议。" },
+      {
+        id: "emp_builtin_data_lead",
+        name: "数据负责人",
+        job: "plan",
+        prompt: "明确分析问题、口径和交付形式，安排数据整理与洞察验证。",
+      },
+      {
+        id: "emp_builtin_data_clean",
+        name: "数据整理师",
+        job: "general",
+        prompt: "清洗数据、处理缺失和异常，记录数据来源与处理过程。",
+      },
+      {
+        id: "emp_builtin_data_insight",
+        name: "指标洞察师",
+        job: "general",
+        prompt: "定义关键指标，分析趋势、差异和可能原因，避免过度推断。",
+      },
+      {
+        id: "emp_builtin_data_report",
+        name: "报告可视化师",
+        job: "general",
+        prompt: "把分析结果整理成清晰的图表、结论和行动建议。",
+      },
     ],
     duties: {
       emp_builtin_data_clean: "清洗 / 异常 / 口径",
@@ -319,10 +424,30 @@ const builtinPresets = [
     autoEligible: true,
     captain: "emp_builtin_marketing_lead",
     employees: [
-      { id: "emp_builtin_marketing_lead", name: "市场策略师", job: "plan", prompt: "明确目标人群、市场定位和活动目标，形成可执行的营销计划。" },
-      { id: "emp_builtin_marketing_campaign", name: "活动运营", job: "general", prompt: "策划活动流程、传播节奏和执行清单，关注转化与复盘。" },
-      { id: "emp_builtin_marketing_copy", name: "营销文案师", job: "general", prompt: "根据受众和渠道撰写有说服力的标题、文案和传播素材。" },
-      { id: "emp_builtin_marketing_channel", name: "渠道分析师", job: "general", prompt: "比较渠道表现、成本和转化，提出下一轮投放优化建议。" },
+      {
+        id: "emp_builtin_marketing_lead",
+        name: "市场策略师",
+        job: "plan",
+        prompt: "明确目标人群、市场定位和活动目标，形成可执行的营销计划。",
+      },
+      {
+        id: "emp_builtin_marketing_campaign",
+        name: "活动运营",
+        job: "general",
+        prompt: "策划活动流程、传播节奏和执行清单，关注转化与复盘。",
+      },
+      {
+        id: "emp_builtin_marketing_copy",
+        name: "营销文案师",
+        job: "general",
+        prompt: "根据受众和渠道撰写有说服力的标题、文案和传播素材。",
+      },
+      {
+        id: "emp_builtin_marketing_channel",
+        name: "渠道分析师",
+        job: "general",
+        prompt: "比较渠道表现、成本和转化，提出下一轮投放优化建议。",
+      },
     ],
     duties: {
       emp_builtin_marketing_campaign: "活动 / 节奏 / 执行",
@@ -337,10 +462,30 @@ const builtinPresets = [
     autoEligible: true,
     captain: "emp_builtin_content_lead",
     employees: [
-      { id: "emp_builtin_content_lead", name: "内容主编", job: "general", prompt: "明确受众和内容目标，安排研究、写作和校对，保持整体调性。" },
-      { id: "emp_builtin_content_research", name: "选题研究员", job: "general", prompt: "搜集可信资料和案例，整理背景、事实与可引用证据。" },
-      { id: "emp_builtin_content_writer", name: "内容写作者", job: "general", prompt: "根据目标受众完成文章、脚本或营销文案，保证表达自然有说服力。" },
-      { id: "emp_builtin_content_editor", name: "编辑校对", job: "general", prompt: "检查结构、事实、语气和错漏，给出可直接发布的修订稿。" },
+      {
+        id: "emp_builtin_content_lead",
+        name: "内容主编",
+        job: "general",
+        prompt: "明确受众和内容目标，安排研究、写作和校对，保持整体调性。",
+      },
+      {
+        id: "emp_builtin_content_research",
+        name: "选题研究员",
+        job: "general",
+        prompt: "搜集可信资料和案例，整理背景、事实与可引用证据。",
+      },
+      {
+        id: "emp_builtin_content_writer",
+        name: "内容写作者",
+        job: "general",
+        prompt: "根据目标受众完成文章、脚本或营销文案，保证表达自然有说服力。",
+      },
+      {
+        id: "emp_builtin_content_editor",
+        name: "编辑校对",
+        job: "general",
+        prompt: "检查结构、事实、语气和错漏，给出可直接发布的修订稿。",
+      },
     ],
     duties: {
       emp_builtin_content_research: "资料 / 案例 / 事实",

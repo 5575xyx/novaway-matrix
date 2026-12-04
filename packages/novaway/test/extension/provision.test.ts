@@ -129,7 +129,8 @@ describe("extension.provision", () => {
     const current: Installed = {
       name: target.name,
       kind: "zip",
-      source: "https://gitee.com/NovaWay-AI/novaway-plugins/releases/download/com.novaway.demo-v1.0.0/com.novaway.demo-1.0.0.zip",
+      source:
+        "https://gitee.com/NovaWay-AI/novaway-plugins/releases/download/com.novaway.demo-v1.0.0/com.novaway.demo-1.0.0.zip",
       version: "1.0.0",
       sourceId: target.sourceId,
       sha256: "a".repeat(64),
@@ -185,5 +186,4 @@ describe("extension.provision", () => {
     const report = await provisionBuiltins({ names: ["other-extension"], deps: fake })
     expect(report.entries.map((item) => item.name)).toEqual(["other-extension"])
   })
-
 })

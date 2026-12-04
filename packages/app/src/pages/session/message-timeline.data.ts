@@ -874,7 +874,8 @@ export namespace TurnFold {
         cached.rows.every((row, index) => row === body[index]) &&
         cached.turnStart === turnTime.start &&
         cached.turnEnd === turnTime.end
-      ) return cached.folded
+      )
+        return cached.folded
 
       const remember = (folded: TimelineRow.TimelineRow[]) => {
         if (cacheKey && !active) {
@@ -1028,7 +1029,10 @@ export namespace TodoGrouping {
   }
 
   const assistantHasTodoTool = new WeakMap<TimelineRow.AssistantPart, boolean>()
-  const rowHasTodoTool = (row: TimelineRow.AssistantPart, getPart: (messageID: string, partID: string) => Part | undefined) => {
+  const rowHasTodoTool = (
+    row: TimelineRow.AssistantPart,
+    getPart: (messageID: string, partID: string) => Part | undefined,
+  ) => {
     const cached = assistantHasTodoTool.get(row)
     if (cached !== undefined) return cached
     const result = groupPartsOf(row.group, getPart).some(isTodoToolPart)

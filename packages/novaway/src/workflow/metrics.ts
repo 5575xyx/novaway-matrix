@@ -26,7 +26,11 @@ export type WorkflowMetrics = {
 }
 
 /** Derive dashboard metrics from the durable state/event stream. Unknown events are ignored. */
-export function summarize(sessionID: string, state: State | undefined, events: readonly WorkflowEvent[]): WorkflowMetrics {
+export function summarize(
+  sessionID: string,
+  state: State | undefined,
+  events: readonly WorkflowEvent[],
+): WorkflowMetrics {
   const routeDistribution: Record<string, number> = {}
   const phaseDistribution: Record<string, number> = {}
   let escalationCount = 0
@@ -46,7 +50,8 @@ export function summarize(sessionID: string, state: State | undefined, events: r
     if (event.type === "question.consumed") questionCalls++
     if (event.type === "phase.changed") phaseTransitions++
     if (event.type === "tool.blocked") blockedToolCount++
-    const payload = event.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : undefined
+    const payload =
+      event.payload && typeof event.payload === "object" ? (event.payload as Record<string, unknown>) : undefined
     if (payload?.reason === "naked-question" || event.type === "question.misused") questionMisuseCount++
     if (event.type === "verification.changed") {
       if (payload?.status === "passed") passed++
@@ -73,6 +78,8 @@ export function summarize(sessionID: string, state: State | undefined, events: r
     delivery: { status: state?.deliveryStatus, completed, blocked },
     phaseTransitions,
     ...(events[0] && "created_at" in events[0] ? { firstEventAt: String((events[0] as any).created_at) } : {}),
-    ...(events.at(-1) && "created_at" in events.at(-1)! ? { lastEventAt: String((events.at(-1) as any).created_at) } : {}),
+    ...(events.at(-1) && "created_at" in events.at(-1)!
+      ? { lastEventAt: String((events.at(-1) as any).created_at) }
+      : {}),
   }
 }

@@ -9,6 +9,8 @@ export type ExpertCardView = {
   id: string
   name: string
   role?: string
+  position?: string
+  department?: { id: string; name: string }
   category?: string
   description?: string
   capabilities?: string[]
@@ -19,7 +21,7 @@ export type ExpertCardView = {
 /** Compact catalog card: identity first, short pitch second, action last. */
 export const ExpertCard: Component<{
   expert: ExpertCardView
-  onClick?: () => void
+  onClick?: (trigger: HTMLElement) => void
   onStart?: () => void
   starting?: boolean
   startLabel?: string
@@ -54,13 +56,20 @@ export const ExpertCard: Component<{
             </Show>
           </div>
           <span class="mt-0.5 block truncate text-[11px] text-foreground-subtle">
-            {props.expert.role || props.expert.category || language.t("expertCenter.expert.fallback" as never)}
+            {props.expert.position || props.expert.role || language.t("expertCenter.expert.fallback" as never)}
           </span>
         </div>
         <Show when={props.expert.available === false}>
           <Tag>{language.t("expertCenter.expert.unavailable" as never)}</Tag>
         </Show>
       </div>
+      <Show when={props.expert.department}>
+        {(department) => (
+          <div class="mt-2">
+            <Tag>{department().name}</Tag>
+          </div>
+        )}
+      </Show>
       <div class="mt-3 line-clamp-2 min-h-8 text-ui-xs leading-4 text-foreground-subtle">
         {props.expert.description || language.t("expertCenter.expert.ready" as never)}
       </div>
@@ -69,10 +78,7 @@ export const ExpertCard: Component<{
           <For each={props.expert.capabilities?.slice(0, 3)}>{(capability) => <Tag>{capability}</Tag>}</For>
         </div>
       </Show>
-      <div class="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2.5">
-        <span class="min-w-0 truncate text-[11px] text-foreground-subtlest">
-          {props.expert.category || language.t("expertCenter.expert.ready" as never)}
-        </span>
+      <div class="mt-3 flex items-center justify-end gap-2 border-t border-border/70 pt-2.5">
         <Show
           when={props.onStart}
           fallback={
@@ -107,14 +113,14 @@ export const ExpertCard: Component<{
       data-executor-kind="expert"
       role={props.onClick ? "button" : undefined}
       tabIndex={props.onClick ? 0 : undefined}
-      onClick={props.onClick}
+      onClick={(event) => props.onClick?.(event.currentTarget)}
       onKeyDown={(event) => {
         // The card has a nested call-to-action. Keyboard activation on that button must not
         // also activate the card's details surface.
         if (event.target !== event.currentTarget) return
         if (props.onClick && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault()
-          props.onClick()
+          props.onClick(event.currentTarget)
         }
       }}
     >

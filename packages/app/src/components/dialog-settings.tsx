@@ -167,21 +167,21 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
         class="h-full settings-drawer"
         style={{ "--settings-accent": "var(--icon-interactive-base)" }}
       >
-        <Tabs.List>
-          <div class="flex flex-col h-full w-full gap-4 pb-[50px]">
-            <div class="sticky top-0 z-10 isolate flex flex-col gap-3 w-full bg-background pb-3">
+        <aside data-slot="settings-sidebar">
+          <div data-slot="settings-sidebar-header">
+            <div class="flex items-center justify-between gap-2 pb-2">
               <Button
                 variant="ghost"
                 icon="arrow-left"
-                class="w-full justify-start rounded-md"
+                class="shrink-0 justify-start rounded-md"
                 onClick={props.onBack}
                 aria-label={language.t("common.goBack")}
               >
                 {language.t("common.goBack")}
               </Button>
-              {/* 写入回执：保存中 → 已保存，1.6s 后自动淡出。 */}
+              {/* 写入回执和返回按钮共用一行，空闲时不占额外高度。 */}
               <div
-                class="flex h-4 items-center gap-1.5 px-2 text-11-regular transition-opacity duration-200"
+                class="flex min-w-0 items-center gap-1.5 text-11-regular transition-opacity duration-200"
                 classList={{ "opacity-0": saveState() === "idle" }}
                 aria-live="polite"
               >
@@ -200,8 +200,10 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
                       : ""}
                 </span>
               </div>
-              <div class="h-px w-full bg-border" />
             </div>
+            <div class="h-px w-full bg-border" />
+          </div>
+          <Tabs.List>
             {/*
                 导航按三组组织（基础设置 / Agent 能力 / 数据与统计）：
                 之前是十几个触发器的平铺列表，找不到"这属于哪一类"。
@@ -295,8 +297,8 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
                 </Tabs.Trigger>
               </div>
             </div>
-          </div>
-        </Tabs.List>
+          </Tabs.List>
+        </aside>
         <Tabs.Content forceMount value="general" class="no-scrollbar">
           <Suspense fallback={<SettingsPanelFallback />}>
             <SettingsGeneral />

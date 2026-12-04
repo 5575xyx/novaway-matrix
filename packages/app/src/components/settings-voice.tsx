@@ -98,13 +98,13 @@ export const SettingsVoice: Component = () => {
         return result
       })
       .catch((cause) => {
-      // Keep the local optimistic state so the user can still test the microphone
-      // when the settings API is temporarily offline. The error remains visible
-      // and the next successful config refresh will reconcile the persisted value.
-      if (changingEnabled) setEnabledOverride(patch.enabled as boolean)
-      setSaveError(cause instanceof Error ? cause.message : "语音设置保存失败")
-      return undefined
-    })
+        // Keep the local optimistic state so the user can still test the microphone
+        // when the settings API is temporarily offline. The error remains visible
+        // and the next successful config refresh will reconcile the persisted value.
+        if (changingEnabled) setEnabledOverride(patch.enabled as boolean)
+        setSaveError(cause instanceof Error ? cause.message : "语音设置保存失败")
+        return undefined
+      })
   }
   const [downloads, setDownloads] = createSignal<Record<string, VoiceModelDownloadStatus>>({})
   const [nativeModels, setNativeModels] = createSignal<readonly NativeVoiceModel[]>([])
@@ -146,10 +146,7 @@ export const SettingsVoice: Component = () => {
           ...Object.fromEntries(
             models
               .filter((model) => model.downloaded)
-              .map((model) => [
-                model.id,
-                { state: "ready", type: "status", status: "ready", device: "native-gpu" },
-              ]),
+              .map((model) => [model.id, { state: "ready", type: "status", status: "ready", device: "native-gpu" }]),
           ),
         }))
       })
@@ -192,7 +189,9 @@ export const SettingsVoice: Component = () => {
       .downloadNativeSpeechModel(item.id)
       .then(() => {
         setNativeModels((models) =>
-          models.map((model) => (model.id === item.id ? { ...model, downloaded: true, bytes: model.sizeBytes } : model)),
+          models.map((model) =>
+            model.id === item.id ? { ...model, downloaded: true, bytes: model.sizeBytes } : model,
+          ),
         )
         setDownloads((current) => ({
           ...current,
@@ -338,7 +337,8 @@ export const SettingsVoice: Component = () => {
           </Show>
           <Show when={endpoint().trim()}>
             <div class="rounded-lg border border-warning-base/30 bg-surface-warning-base px-3 py-2 text-12-regular text-warning-base">
-              当前填写了本地服务地址，测试麦克风会把录音发送到该地址，不会使用下方 Native GPU 模型。要使用本机 GPU，请清空此地址，再点击 Native 模型的“选择”按钮。
+              当前填写了本地服务地址，测试麦克风会把录音发送到该地址，不会使用下方 Native GPU 模型。要使用本机
+              GPU，请清空此地址，再点击 Native 模型的“选择”按钮。
             </div>
           </Show>
         </Show>
@@ -422,7 +422,8 @@ export const SettingsVoice: Component = () => {
         <div>
           <div class="text-15-medium text-foreground">Native 语音模型</div>
           <p class="mt-1 text-12-regular text-foreground-subtle">
-            桌面端模型下载到本机，由 Native transcribe-cpp 推理；支持 GPU/Vulkan，GPU 不可用时回退 CPU。下载完成后点击“选择”即可切换当前模型。
+            桌面端模型下载到本机，由 Native transcribe-cpp 推理；支持 GPU/Vulkan，GPU 不可用时回退
+            CPU。下载完成后点击“选择”即可切换当前模型。
           </p>
         </div>
         <SettingsGroup>

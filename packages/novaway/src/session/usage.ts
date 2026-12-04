@@ -177,6 +177,28 @@ export namespace SessionUsage {
     }
   }
 
+  export const tree = (sessionID: SessionID): Effect.Effect<Tree> =>
+    Effect.sync(() => {
+      const entries: Entry[] = []
+      const seen = new Set<string>()
+      let frontier: SessionID[] = [sessionID]
+      while (frontier.length > 0) {
+        const level = frontier.filter((id) => !seen.has(id))
+        if (level.length === 0) break
+        const rows = Database.use((db) => db.select().from(SessionTable).where(inArray(SessionTable.id, level)).all())
+        for (const row of rows) {
+          if (seen.has(row.id)) continue
+          seen.add(row.id)
+          entries.push(toEntry(row))
+        }
+        const children = Database.use((db) =>
+          db.select({ id: SessionTable.id }).from(SessionTable).where(inArray(SessionTable.parent_id, level)).all(),
+        )
+        frontier = children.map((row) => row.id).filter((id) => !seen.has(id))
+      }
+      return { total: sum(entries), sessions: entries }
+    })
+
   export const layer = Layer.succeed(
     Service,
     Service.of({
@@ -195,28 +217,7 @@ export namespace SessionUsage {
           return row ? toEntry(row) : undefined
         }),
 
-      tree: (sessionID) =>
-        Effect.sync(() => {
-          const entries: Entry[] = []
-          const seen = new Set<string>()
-          let frontier: SessionID[] = [sessionID]
-          while (frontier.length > 0) {
-            const level = frontier
-            const ids = level.filter((id) => !seen.has(id))
-            if (ids.length === 0) break
-            const rows = Database.use((db) => db.select().from(SessionTable).where(inArray(SessionTable.id, ids)).all())
-            for (const row of rows) {
-              if (seen.has(row.id)) continue
-              seen.add(row.id)
-              entries.push(toEntry(row))
-            }
-            const children = Database.use((db) =>
-              db.select({ id: SessionTable.id }).from(SessionTable).where(inArray(SessionTable.parent_id, ids)).all(),
-            )
-            frontier = children.map((row) => row.id).filter((id) => !seen.has(id))
-          }
-          return { total: sum(entries), sessions: entries }
-        }),
+      tree,
     }),
   )
 

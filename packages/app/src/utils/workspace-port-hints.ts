@@ -10,7 +10,11 @@ export function rememberWorkspacePort(directory: string, session: string, input:
   } catch {
     return
   }
-  if (!["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"].includes(url.hostname) && !/^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(url.hostname)) return
+  if (
+    !["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"].includes(url.hostname) &&
+    !/^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(url.hostname)
+  )
+    return
   const port = Number(url.port || (url.protocol === "https:" ? 443 : 80))
   if (!Number.isInteger(port) || port < 1 || port > 65535) return
   const hint = { directory, session, port, url: url.origin, seenAt: now }

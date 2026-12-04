@@ -1,13 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import { applyInlineReplacement, inlineReplacementOf } from "./code-inline-edit"
-import {
-  canRedoText,
-  canUndoText,
-  redoText,
-  recordTextChange,
-  resetTextHistory,
-  undoText,
-} from "./text-history"
+import { canRedoText, canUndoText, redoText, recordTextChange, resetTextHistory, undoText } from "./text-history"
 
 beforeEach(() => resetTextHistory())
 
@@ -46,11 +39,13 @@ describe("code inline edit", () => {
     )
 
     expect(canUndoText(path)).toBe(true)
-    expect(undoText(path, { text: edit.text, anchor: edit.start, head: edit.start + edit.replacement.length })).toEqual({
-      text: before,
-      anchor: edit.start,
-      head: edit.end,
-    })
+    expect(undoText(path, { text: edit.text, anchor: edit.start, head: edit.start + edit.replacement.length })).toEqual(
+      {
+        text: before,
+        anchor: edit.start,
+        head: edit.end,
+      },
+    )
     expect(canRedoText(path)).toBe(true)
     expect(redoText(path, { text: before, anchor: edit.start, head: edit.end })).toEqual({
       text: edit.text,

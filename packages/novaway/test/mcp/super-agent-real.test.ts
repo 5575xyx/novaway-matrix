@@ -9,34 +9,23 @@ import type { Config as ConfigNamespace } from "@/config/config"
  */
 if (process.env.NOVAWAY_REAL_MCP_CHILD !== "1") {
   describe("real MCP Super-Agent execution", () => {
-    test(
-      "connects to a real stdio MCP server and executes it through the durable executor",
-      async () => {
-        const child = Bun.spawn(
-          [
-            process.execPath,
-            "test",
-            "--max-concurrency=1",
-            "--timeout",
-            "120000",
-            "test/mcp/super-agent-real.test.ts",
-          ],
-          {
-            cwd: path.resolve(import.meta.dir, "../.."),
-            env: { ...process.env, NOVAWAY_REAL_MCP_CHILD: "1" },
-            stdout: "pipe",
-            stderr: "pipe",
-          },
-        )
-        const [exitCode, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ])
-        expect(exitCode, `${stdout}\n${stderr}`).toBe(0)
-      },
-      180_000,
-    )
+    test("connects to a real stdio MCP server and executes it through the durable executor", async () => {
+      const child = Bun.spawn(
+        [process.execPath, "test", "--max-concurrency=1", "--timeout", "120000", "test/mcp/super-agent-real.test.ts"],
+        {
+          cwd: path.resolve(import.meta.dir, "../.."),
+          env: { ...process.env, NOVAWAY_REAL_MCP_CHILD: "1" },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      )
+      const [exitCode, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+      expect(exitCode, `${stdout}\n${stderr}`).toBe(0)
+    }, 180_000)
   })
 } else {
   const { Effect, Layer } = await import("effect")

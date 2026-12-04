@@ -37,6 +37,7 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
             progress: g.progress,
             tags: g.tags,
             executionConfig: g.executionConfig ?? undefined,
+            runLeaseUntil: g.runLeaseUntil?.toISOString(),
             createdAt: g.createdAt.toISOString(),
             updatedAt: g.updatedAt.toISOString(),
           }))
@@ -72,6 +73,7 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
             progress: created.progress,
             tags: created.tags,
             executionConfig: created.executionConfig ?? undefined,
+            runLeaseUntil: created.runLeaseUntil?.toISOString(),
             createdAt: created.createdAt.toISOString(),
             updatedAt: created.updatedAt.toISOString(),
           }
@@ -148,9 +150,8 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
             maxIterations: current.executionConfig?.maxIterations ?? 20,
             mode: "durable" as const,
           }
-          const acceptanceCriteria = (current.successCriteria?.length
-            ? current.successCriteria
-            : ["完成目标，并提供可以复核的执行结果和证据。"]
+          const acceptanceCriteria = (
+            current.successCriteria?.length ? current.successCriteria : ["完成目标，并提供可以复核的执行结果和证据。"]
           ).map((text, index) => ({ id: `criterion-${index + 1}`, text, required: true }))
           const runID = `sa_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
           const sessionInfo = yield* sessions.get(sessionId).pipe(Effect.orDie)
@@ -209,6 +210,7 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
             progress: g.progress,
             tags: g.tags,
             executionConfig: g.executionConfig ?? undefined,
+            runLeaseUntil: g.runLeaseUntil?.toISOString(),
             createdAt: g.createdAt.toISOString(),
             updatedAt: g.updatedAt.toISOString(),
           }
@@ -245,6 +247,7 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
             progress: updated.progress,
             tags: updated.tags,
             executionConfig: updated.executionConfig ?? undefined,
+            runLeaseUntil: updated.runLeaseUntil?.toISOString(),
             createdAt: updated.createdAt.toISOString(),
             updatedAt: updated.updatedAt.toISOString(),
           }

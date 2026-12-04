@@ -344,7 +344,9 @@ describe("deferred tools", () => {
       expect(legacyIDs).not.toContain("team_create")
 
       const automatic = yield* session.create({ title: "automatic", teamMode: "auto" })
-      const automaticIDs = (yield* registry.tools({ ...ref, agent: build, sessionID: automatic.id })).map((tool) => tool.id)
+      const automaticIDs = (yield* registry.tools({ ...ref, agent: build, sessionID: automatic.id })).map(
+        (tool) => tool.id,
+      )
       expect(automaticIDs).toContain("team_run")
       expect(automaticIDs).toContain("team_create")
     }),

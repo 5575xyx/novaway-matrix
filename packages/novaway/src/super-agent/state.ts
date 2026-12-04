@@ -51,7 +51,9 @@ export function canCompleteRun(
       (edge) =>
         edge.kind === "repairs" &&
         edge.to === task.id &&
-        run.graph.nodes.some((candidate) => candidate.id === edge.from && ["succeeded", "completed"].includes(candidate.status)),
+        run.graph.nodes.some(
+          (candidate) => candidate.id === edge.from && ["succeeded", "completed"].includes(candidate.status),
+        ),
     )
     return !repaired
   })

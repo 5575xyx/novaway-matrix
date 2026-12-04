@@ -57,7 +57,6 @@ function builtInSkillFromMarkdown(input: string) {
   }
 }
 
-
 const resolveSkillLocation = () => "<built-in>"
 
 const BUILT_IN_SKILLS = [

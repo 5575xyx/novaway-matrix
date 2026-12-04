@@ -85,18 +85,21 @@ export class SuperAgentWatchdogHost {
 
   start() {
     if (this.timer) return
-    this.timer = setInterval(() => {
-      if (this.running) return
-      this.running = true
-      void Effect.runPromise(
-        this.options.directory === undefined ? this.store.listAll() : this.store.list(this.options.directory),
-      )
-        .then((runs) => Promise.all(runs.map((run) => this.watchdog.tick(run.id))))
-        .catch((error) => this.options.onError?.(error))
-        .finally(() => {
-          this.running = false
-        })
-    }, Math.max(50, this.options.intervalMs ?? 1_000))
+    this.timer = setInterval(
+      () => {
+        if (this.running) return
+        this.running = true
+        void Effect.runPromise(
+          this.options.directory === undefined ? this.store.listAll() : this.store.list(this.options.directory),
+        )
+          .then((runs) => Promise.all(runs.map((run) => this.watchdog.tick(run.id))))
+          .catch((error) => this.options.onError?.(error))
+          .finally(() => {
+            this.running = false
+          })
+      },
+      Math.max(50, this.options.intervalMs ?? 1_000),
+    )
   }
 
   stop() {

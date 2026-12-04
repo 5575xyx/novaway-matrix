@@ -137,9 +137,11 @@ export const Client = Object.assign(
 
     const db = init(dbPath)
 
+    // Configure lock waiting before journal-mode negotiation: multiple processes
+    // may open the same database concurrently during startup.
+    db.run("PRAGMA busy_timeout = 5000")
     db.run("PRAGMA journal_mode = WAL")
     db.run("PRAGMA synchronous = NORMAL")
-    db.run("PRAGMA busy_timeout = 5000")
     db.run("PRAGMA cache_size = -64000")
     db.run("PRAGMA foreign_keys = ON")
     db.run("PRAGMA wal_checkpoint(PASSIVE)")

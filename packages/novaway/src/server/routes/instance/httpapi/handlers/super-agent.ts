@@ -43,7 +43,8 @@ export const superAgentHandlers = HttpApiBuilder.group(InstanceHttpApi, "super-a
           execution: {
             registry: toolRegistry,
             permission,
-            recover: (runID) => Effect.runPromise(startSuperAgentRun({ store, sessions, provider, toolRegistry }, runID)),
+            recover: (runID) =>
+              Effect.runPromise(startSuperAgentRun({ store, sessions, provider, toolRegistry }, runID)),
           },
         })
     })
@@ -134,10 +135,7 @@ export const superAgentHandlers = HttpApiBuilder.group(InstanceHttpApi, "super-a
       )
       .handle("startSuperAgentRun", (ctx) =>
         Effect.gen(function* () {
-          const started = yield* startSuperAgentRun(
-            { store, sessions, provider, toolRegistry },
-            ctx.params.runID,
-          )
+          const started = yield* startSuperAgentRun({ store, sessions, provider, toolRegistry }, ctx.params.runID)
           if (!started) return yield* notFound(`没有 Super-Agent run ${ctx.params.runID}`)
           return view(started)
         }),

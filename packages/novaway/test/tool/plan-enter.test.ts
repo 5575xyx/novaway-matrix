@@ -139,7 +139,11 @@ describe("tool.plan_enter", () => {
         } satisfies MessageV2.User)
 
         // 上一轮已经把 phase 判成某个值（真实会话每轮都会走 beginTurn）。
-        const before = yield* workflow.beginTurn({ sessionID: chat.id, turnID: "turn_before", text: "帮我看看这个仓库" })
+        const before = yield* workflow.beginTurn({
+          sessionID: chat.id,
+          turnID: "turn_before",
+          text: "帮我看看这个仓库",
+        })
         expect(before.phase).not.toBe("plan")
 
         const info = yield* PlanEnterTool

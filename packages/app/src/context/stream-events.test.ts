@@ -10,9 +10,17 @@ const delta = (text: string, partID = "part", field = "text"): Event => ({
 const snapshot = (text: string): Event => ({
   id: text,
   type: "message.part.updated",
-  properties: { sessionID: "session", time: 0, part: {
-    sessionID: "session", messageID: "message", id: "part", type: "text", text,
-  } },
+  properties: {
+    sessionID: "session",
+    time: 0,
+    part: {
+      sessionID: "session",
+      messageID: "message",
+      id: "part",
+      type: "text",
+      text,
+    },
+  },
 })
 
 function packetText(event: Event) {
@@ -36,7 +44,14 @@ describe("SSE event batching", () => {
 
   test("compacts snapshots only when adjacent and keeps deltas before and after a correction in order", () => {
     const queue = createStreamEventQueue()
-    for (const event of [snapshot("draft"), snapshot("first"), delta(" old"), snapshot("corrected"), delta(" new"), delta(" tail")]) {
+    for (const event of [
+      snapshot("draft"),
+      snapshot("first"),
+      delta(" old"),
+      snapshot("corrected"),
+      delta(" new"),
+      delta(" tail"),
+    ]) {
       queue.push("/repo", event)
     }
     expect(queue.take().map((item) => packetText(item.payload))).toEqual(["first", " old", "corrected", " new tail"])
@@ -44,8 +59,16 @@ describe("SSE event batching", () => {
 
   test("keeps busy and idle transitions for completion notifications", () => {
     const queue = createStreamEventQueue()
-    queue.push("/repo", { id: "started", type: "session.status", properties: { sessionID: "session", status: { type: "busy" } } })
-    queue.push("/repo", { id: "stopped", type: "session.status", properties: { sessionID: "session", status: { type: "idle" } } })
+    queue.push("/repo", {
+      id: "started",
+      type: "session.status",
+      properties: { sessionID: "session", status: { type: "busy" } },
+    })
+    queue.push("/repo", {
+      id: "stopped",
+      type: "session.status",
+      properties: { sessionID: "session", status: { type: "idle" } },
+    })
     expect(queue.take().map(({ payload }) => payload.id)).toEqual(["started", "stopped"])
   })
 
@@ -55,11 +78,24 @@ describe("SSE event batching", () => {
     queue.push("/other", delta("b"))
     queue.push("/other", delta("c", "another-part"))
     queue.push("/other", delta("d", "another-part", "output"))
-    queue.push("/other", { id: "removed", type: "message.part.removed", properties: {
-      sessionID: "session", messageID: "message", partID: "another-part",
-    } })
+    queue.push("/other", {
+      id: "removed",
+      type: "message.part.removed",
+      properties: {
+        sessionID: "session",
+        messageID: "message",
+        partID: "another-part",
+      },
+    })
     queue.push("/other", delta("e", "another-part", "output"))
-    expect(queue.take().map((item) => packetText(item.payload))).toEqual(["a", "b", "c", "d", "message.part.removed", "e"])
+    expect(queue.take().map((item) => packetText(item.payload))).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "message.part.removed",
+      "e",
+    ])
     queue.push("/other", delta("f", "another-part", "output"))
     expect(queue.take().map((item) => packetText(item.payload))).toEqual(["f"])
   })
@@ -72,11 +108,15 @@ function fakeWatchdog(timeoutMs = 100) {
   const heartbeat = createStreamHeartbeat({
     timeoutMs,
     now: () => now,
-    onTimeout: () => { fired++ },
+    onTimeout: () => {
+      fired++
+    },
     schedule(callback, delay) {
       const job = { at: now + delay, callback, cancelled: false }
       jobs.push(job)
-      return () => { job.cancelled = true }
+      return () => {
+        job.cancelled = true
+      }
     },
   })
   return {

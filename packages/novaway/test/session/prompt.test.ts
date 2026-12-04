@@ -34,7 +34,7 @@ import { Instruction } from "../../src/session/instruction"
 import { SessionProcessor } from "../../src/session/processor"
 import { SessionPrompt, resetBackgroundNotifications } from "../../src/session/prompt"
 import { Goal } from "../../src/session/goal"
-import { GoalBudgetTable } from "../../src/session/goal.sql"
+import { GoalBudgetTable, GoalTable } from "../../src/session/goal.sql"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
@@ -497,6 +497,60 @@ it.instance(
 )
 
 it.instance(
+  "automatic goal execution claims and releases a lease without an explicit goalExecution input",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        goal: { enabled: true, max_iterations: 1 },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Automatic goal lease" })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Verify the automatic goal lease",
+        status: "in_progress",
+        successCriteria: ["The goal is verified"],
+      })
+      yield* llm.textMatch((hit) => hit.body.response_format === undefined, "The goal is verified with evidence.")
+      yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+        id: "chatcmpl-auto-goal-judge",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "test-model",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                goalMet: true,
+                reasoning: "The evidence verifies the success criterion.",
+                completedGoalIds: [created.id],
+              }),
+            },
+            finish_reason: "stop",
+          },
+        ],
+      })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        parts: [{ type: "text", text: "Verify the goal" }],
+      })
+
+      expect(yield* llm.calls).toBe(2)
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("completed")
+      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable).get())?.owner).toBeNull()
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
   "goal execution runs another turn when the judge says the goal is incomplete",
   () =>
     Effect.gen(function* () {
@@ -636,7 +690,127 @@ it.instance(
       expect(
         (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
       ).toHaveLength(3)
-      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("in_progress")
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
+      yield* goal.update({ goalId: created.id, sessionId: chat.id, status: "in_progress" })
+      expect(yield* goal.claimRun({ goalId: created.id, sessionId: chat.id, owner: "next-run" })).toBe(true)
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
+  "interactive Goal survives a bounded multi-round continuation soak with stable accounting",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        memory: { enabled: false },
+        evolution: { enabled: false },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Interactive Goal bounded soak" })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Complete twelve verification rounds",
+        status: "in_progress",
+        successCriteria: ["The loop remains bounded and every continuation is accounted"],
+      })
+      const rounds = 12
+      for (let round = 0; round < rounds; round++) {
+        yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+          id: `chatcmpl-goal-soak-judge-${round}`,
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: "test-model",
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: JSON.stringify({
+                  goalMet: false,
+                  reasoning: `Verification round ${round + 1} still needs one more check.`,
+                  nextAction: `Perform verification round ${round + 1}.`,
+                  completedGoalIds: [],
+                }),
+              },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+        })
+      }
+      for (let attempt = 0; attempt <= rounds; attempt++) {
+        yield* llm.textMatch((hit) => hit.body.response_format === undefined, `Checkpoint response ${attempt}`, {
+          usage: { input: 20, output: 10 },
+        })
+      }
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        goalExecution: { goalId: created.id, maxIterations: rounds, maxTokens: 100_000, maxActiveMs: 60 * 60 * 1_000 },
+        parts: [{ type: "text", text: "Complete the twelve-round verification soak." }],
+      })
+
+      expect(yield* llm.calls).toBe(rounds * 2 + 1)
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
+      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable).get()?.owner)).toBeNull()
+
+      const userMessages = (yield* sessions.messages({ sessionID: chat.id })).filter(
+        (message) => message.info.role === "user",
+      )
+      expect(userMessages).toHaveLength(rounds + 1)
+      for (let round = 0; round < rounds; round++) {
+        expect(
+          userMessages[round + 1]?.parts.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+        ).toContain(`Perform verification round ${round + 1}.`)
+      }
+      const budget = Database.use((db) => db.select().from(GoalBudgetTable).all()).find(
+        (row) => row.goal_id === created.id,
+      )
+      expect(budget?.turns).toBe(rounds)
+      expect(budget?.tokens).toBeGreaterThanOrEqual(rounds * 30)
+    }),
+  { git: true },
+  90_000,
+)
+
+it.instance(
+  "goal execution pauses when the initial assistant turn fails",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({
+        title: "Goal execution failure",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Complete the task",
+        status: "in_progress",
+        successCriteria: ["The task is verified"],
+      })
+      yield* llm.pushMatch((hit) => hit.body.response_format === undefined, {
+        type: "http-error",
+        status: 500,
+        body: { error: { message: "provider unavailable" } },
+      })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        goalExecution: { goalId: created.id, maxIterations: 3 },
+        parts: [{ type: "text", text: "Complete the task" }],
+      })
+
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
+      expect(yield* llm.pending).toBe(0)
     }),
   { git: true },
   30_000,
@@ -809,17 +983,493 @@ it.instance(
         parts: [{ type: "text", text: "Complete the task" }],
       })
 
-      // 首轮 + 一次续跑;第二次续跑前预算门禁命中,不再调用裁判。
-      expect(yield* llm.calls).toBe(3)
+      // 裁判用量已耗尽预算，不再启动续跑。
+      expect(yield* llm.calls).toBe(2)
       expect(
         (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
-      ).toHaveLength(2)
+      ).toHaveLength(1)
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
       const budget = Database.use((db) => db.select().from(GoalBudgetTable).all()).find(
         (row) => row.goal_id === created.id,
       )
-      expect(budget?.turns).toBe(1)
-      expect(budget?.tokens ?? 0).toBeGreaterThanOrEqual(10)
+      expect(budget?.turns).toBe(0)
+      expect(budget?.tokens ?? 0).toBeGreaterThanOrEqual(40)
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
+  "goal pause persistence failure is reported without claiming the goal was paused",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const bus = yield* Bus.Service
+      const chat = yield* sessions.create({ title: "Goal pause persistence failure" })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Persist a recoverable pause",
+        status: "in_progress",
+        successCriteria: ["The pause state is persisted"],
+      })
+      Database.use((db) =>
+        db.run(`
+          CREATE TRIGGER reject_goal_pause
+          BEFORE UPDATE OF status ON goal
+          WHEN NEW.id = '${created.id}' AND NEW.status = 'paused'
+          BEGIN SELECT RAISE(ABORT, 'pause denied'); END
+        `),
+      )
+      const pauseFailure = defer<string>()
+      yield* bus.subscribeCallback(Session.Event.Error, (event) => {
+        if (event.properties.sessionID === chat.id) pauseFailure.resolve(JSON.stringify(event.properties.error))
+      })
+      yield* llm.textMatch((hit) => hit.body.response_format === undefined, "Initial attempt")
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        goalExecution: { goalId: created.id, maxIterations: 1, maxTokens: 0 },
+        parts: [{ type: "text", text: "Persist a recoverable pause" }],
+      })
+
+      expect(
+        yield* awaitWithTimeout(
+          Effect.promise(() => pauseFailure.promise),
+          "pause failure event was not published",
+        ),
+      ).toContain("暂停状态未能持久化")
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("in_progress")
+      expect(yield* llm.calls).toBe(1)
+      Database.use((db) => db.run("DROP TRIGGER reject_goal_pause"))
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
+  "goal completion persistence failure can be recovered without losing the checkpoint",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        goal: { enabled: true, max_iterations: 3 },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const bus = yield* Bus.Service
+      const chat = yield* sessions.create({ title: "Goal completion persistence failure" })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Persist verified completion",
+        status: "in_progress",
+        successCriteria: ["The goal completion is persisted"],
+      })
+      Database.use((db) =>
+        db.run(`
+          CREATE TRIGGER reject_goal_completion
+          BEFORE UPDATE OF status ON goal
+          WHEN NEW.id = '${created.id}' AND NEW.status = 'completed'
+          BEGIN SELECT RAISE(ABORT, 'completion denied'); END
+        `),
+      )
+      const persistenceError = defer<string>()
+      yield* bus.subscribeCallback(Session.Event.Error, (event) => {
+        if (event.properties.sessionID === chat.id) persistenceError.resolve(JSON.stringify(event.properties.error))
+      })
+      yield* llm.textMatch((hit) => hit.body.response_format === undefined, "The work is complete")
+      yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+        id: "chatcmpl-goal-completion-persistence-failure",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "test-model",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                goalMet: true,
+                reasoning: "The acceptance criterion is satisfied.",
+                completedGoalIds: [created.id],
+              }),
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+      })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        goalExecution: { goalId: created.id, maxIterations: 3 },
+        parts: [{ type: "text", text: "Complete the task" }],
+      })
+
+      expect(
+        yield* awaitWithTimeout(
+          Effect.promise(() => persistenceError.promise),
+          "goal completion persistence error was not published",
+        ),
+      ).toContain("完成状态无法持久化")
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("in_progress")
+      expect(yield* llm.calls).toBe(2)
+      Database.use((db) => db.run("DROP TRIGGER reject_goal_completion"))
+      yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+        id: "chatcmpl-goal-completion-recovery",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "test-model",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                goalMet: true,
+                reasoning: "The persisted checkpoint contains sufficient completion evidence.",
+                completedGoalIds: [created.id],
+              }),
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+      })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        goalResumeOnly: true,
+        goalExecution: { goalId: created.id, maxIterations: 3 },
+        parts: [],
+      })
+
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("completed")
+      expect(yield* llm.calls).toBe(3)
+      expect(
+        (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
+      ).toHaveLength(1)
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
+  "goal lease heartbeat renews ownership during a long-running assistant request",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Goal lease heartbeat" })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Keep ownership while working",
+        status: "in_progress",
+        successCriteria: ["Finish without losing the lease"],
+      })
+      const requestStarted = defer<void>()
+      const releaseRequest = defer<void>()
+      yield* llm.pushMatch((hit) => hit.body.response_format === undefined, {
+        type: "json",
+        body: {
+          id: "chatcmpl-held-goal-heartbeat",
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: "test-model",
+          choices: [
+            { index: 0, message: { role: "assistant", content: "The work is now verifiable." }, finish_reason: "stop" },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+        },
+        wait: releaseRequest.promise,
+        started: () => requestStarted.resolve(undefined),
+      })
+      yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+        id: "chatcmpl-goal-heartbeat-judge",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "test-model",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                goalMet: true,
+                reasoning: "The completed work satisfies the criterion.",
+                completedGoalIds: [created.id],
+              }),
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+      })
+
+      const running = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          goalExecution: { goalId: created.id, maxIterations: 2 },
+          parts: [{ type: "text", text: "Keep working until the criterion is met." }],
+        })
+        .pipe(Effect.forkChild)
+      yield* awaitWithTimeout(
+        Effect.promise(() => requestStarted.promise),
+        "goal assistant request did not start",
+        "10 seconds",
+      )
+      const initialLeaseUntil = Database.use((db) =>
+        db.select({ run_lease_until: GoalTable.run_lease_until }).from(GoalTable).get()?.run_lease_until?.getTime(),
+      )
+      if (initialLeaseUntil === undefined || initialLeaseUntil <= Date.now()) {
+        throw new Error("goal run did not acquire a lease before starting the assistant request")
+      }
+
+      const renewedLease = yield* pollWithTimeout(
+        Effect.sync(() => {
+          const current = Database.use((db) =>
+            db
+              .select({ run_owner: GoalTable.run_owner, run_lease_until: GoalTable.run_lease_until })
+              .from(GoalTable)
+              .get(),
+          )
+          if (!current?.run_owner || !current.run_lease_until) return undefined
+          return current.run_lease_until.getTime() > initialLeaseUntil + 10_000
+            ? current.run_lease_until.getTime()
+            : undefined
+        }),
+        "goal lease heartbeat did not extend the active lease",
+        "50 seconds",
+      )
+      expect(renewedLease).toBeGreaterThan(initialLeaseUntil + 10_000)
+      releaseRequest.resolve(undefined)
+      yield* awaitWithTimeout(
+        Fiber.await(running),
+        "goal did not finish after the held request was released",
+        "30 seconds",
+      )
+
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("completed")
+      expect(
+        (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
+      ).toHaveLength(1)
+      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable).get()?.owner)).toBeNull()
+    }),
+  { git: true },
+  90_000,
+)
+
+it.instance(
+  "goal lease takeover cancels an in-flight assistant request before it can judge or continue",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const bus = yield* Bus.Service
+      const chat = yield* sessions.create({
+        title: "Goal lease loss",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Complete the task",
+        status: "in_progress",
+        successCriteria: ["The task is verified"],
+      })
+      const requestStarted = defer<void>()
+      const leaseError = defer<string>()
+      yield* bus.subscribeCallback(Session.Event.Error, (event) => {
+        if (event.properties.sessionID === chat.id) leaseError.resolve(JSON.stringify(event.properties.error))
+      })
+      const neverRespond = defer<void>()
+      yield* llm.pushMatch((hit) => hit.body.response_format === undefined, {
+        type: "json",
+        body: {
+          id: "chatcmpl-held-goal-turn",
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: "test-model",
+          choices: [{ index: 0, message: { role: "assistant", content: "started" }, finish_reason: "stop" }],
+        },
+        wait: {
+          then: (resolve) => {
+            requestStarted.resolve(undefined)
+            return neverRespond.promise.then(resolve)
+          },
+        },
+        started: () => requestStarted.resolve(undefined),
+      })
+
+      const running = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          agent: "build",
+          goalExecution: { goalId: created.id, maxIterations: 3 },
+          parts: [{ type: "text", text: "Complete the task" }],
+        })
+        .pipe(Effect.forkChild)
+      yield* awaitWithTimeout(
+        Effect.promise(() => requestStarted.promise),
+        "assistant request did not start",
+        "10 seconds",
+      )
+      const takenOver = yield* goal.claimRun({
+        goalId: created.id,
+        sessionId: chat.id,
+        owner: "replacement-worker",
+        now: Date.now() + 10 * 60_000,
+      })
+      expect(takenOver).toBe(true)
+
+      yield* awaitWithTimeout(
+        Fiber.await(running),
+        "lease loss did not interrupt the in-flight assistant request",
+        "90 seconds",
+      )
+      expect(yield* llm.calls).toBe(1)
+      const message = yield* awaitWithTimeout(
+        Effect.promise(() => leaseError.promise),
+        "lease loss error was not reported",
+        "1 second",
+      )
+      expect(message).toContain("目标执行租约已丢失")
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("in_progress")
+    }),
+  { git: true },
+  90_000,
+)
+it.instance(
+  "goal-only recovery resumes the existing conversation without adding a synthetic restart message",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Goal recovery" })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Continue the task",
+        status: "in_progress",
+        successCriteria: ["The task is verified"],
+      })
+      Database.use((db) =>
+        db
+          .update(GoalTable)
+          .set({ created_at: new Date(Date.now() - 24 * 60 * 60 * 1_000) })
+          .where(Database.eq(GoalTable.id, created.id))
+          .run(),
+      )
+      yield* seed(chat.id)
+      yield* goal.update({ goalId: created.id, sessionId: chat.id, status: "paused" })
+      yield* llm.textMatch((hit) => hit.body.response_format === undefined, "Continue from the previous work")
+      yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+        id: "chatcmpl-recovery-judge",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "test-model",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                goalMet: false,
+                reasoning: "The existing evidence does not prove completion.",
+                nextAction: "Continue with a verifiable check.",
+                completedGoalIds: [],
+              }),
+            },
+            finish_reason: "stop",
+          },
+        ],
+      })
+      yield* llm.textMatch((hit) => hit.body.response_format === undefined, "A follow-up verification attempt")
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        goalResumeOnly: true,
+        goalExecution: { goalId: created.id, maxIterations: 1, maxActiveMs: 60 * 60 * 1_000 },
+        parts: [],
+      })
+
+      expect(yield* llm.calls).toBe(3)
+      const userMessages = (yield* sessions.messages({ sessionID: chat.id })).filter(
+        (message) => message.info.role === "user",
+      )
+      expect(userMessages).toHaveLength(2)
+      expect(userMessages[1].parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")).toBe(
+        "Continue with a verifiable check.",
+      )
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
+      const budget = Database.use((db) => db.select().from(GoalBudgetTable).all()).find(
+        (row) => row.goal_id === created.id,
+      )
+      expect(budget?.started_at?.getTime()).toBeGreaterThan(Date.now() - 60 * 60 * 1_000)
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
+  "goal-only recovery does not append a duplicate user message when a prior lease is still live",
+  () =>
+    Effect.gen(function* () {
+      yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Goal recovery lease collision" })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Continue the task",
+        status: "in_progress",
+        successCriteria: ["The task is verified"],
+      })
+      yield* goal.update({ goalId: created.id, sessionId: chat.id, status: "paused" })
+      yield* seed(chat.id)
+      expect(
+        yield* goal.claimRun({
+          goalId: created.id,
+          sessionId: chat.id,
+          owner: "previous-process",
+          allowPaused: true,
+        }),
+      ).toBe(true)
+
+      const exit = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          goalResumeOnly: true,
+          goalExecution: { goalId: created.id, maxIterations: 3 },
+          parts: [],
+        })
+        .pipe(Effect.exit)
+
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
+      expect(
+        (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
+      ).toHaveLength(1)
+
+      const manualResume = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          goalExecution: { goalId: created.id, maxIterations: 3 },
+          parts: [{ type: "text", text: "Continue this paused goal" }],
+        })
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(manualResume)).toBe(true)
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
     }),
   { git: true },
   30_000,

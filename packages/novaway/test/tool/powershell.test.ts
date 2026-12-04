@@ -154,7 +154,14 @@ describe("tool.powershell", () => {
               expect(result.metadata.exit).not.toBe(0)
             }),
           )
-          expect(yield* Effect.promise(() => fs.access(marker).then(() => true, () => false))).toBe(false)
+          expect(
+            yield* Effect.promise(() =>
+              fs.access(marker).then(
+                () => true,
+                () => false,
+              ),
+            ),
+          ).toBe(false)
         }),
       )
     },

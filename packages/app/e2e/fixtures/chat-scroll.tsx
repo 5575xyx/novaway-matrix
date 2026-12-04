@@ -58,7 +58,9 @@ render(
         {location.search === "?pending-parse" ? (
           <MarkdownStreamPaintDemo />
         ) : (
-          <MarkedProvider><Fixture /></MarkedProvider>
+          <MarkedProvider>
+            <Fixture />
+          </MarkedProvider>
         )}
       </DialogProvider>
     </ThemeProvider>

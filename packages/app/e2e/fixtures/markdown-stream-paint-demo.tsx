@@ -3,7 +3,9 @@ import { MarkedProvider } from "@novaway/ui/context/marked"
 import { Markdown } from "@novaway/ui/markdown"
 
 let release!: () => void
-const pending = new Promise<void>((resolve) => { release = resolve })
+const pending = new Promise<void>((resolve) => {
+  release = resolve
+})
 
 async function nativeParser(text: string) {
   if (text === "New reply") await pending
@@ -21,4 +23,3 @@ export function MarkdownStreamPaintDemo() {
     </MarkedProvider>
   )
 }
-

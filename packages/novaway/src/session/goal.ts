@@ -1,11 +1,12 @@
 import { Context, Effect, Layer, Schema } from "effect"
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm"
+import { and, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm"
 import { Database } from "@/storage/db"
 import { GoalBudgetTable, GoalTable, type GoalProgress } from "./goal.sql"
 import { TodoTable as GoalTodoTable } from "./session.sql"
 import { NotFoundError } from "@/storage/storage"
 import { SessionID } from "./schema"
 import type { Budget } from "./goal-budget"
+import { SessionUsage } from "./usage"
 
 export type GoalExecutionConfig = {
   readonly maxIterations: number
@@ -61,6 +62,7 @@ export interface Goal {
   readonly executionConfig: GoalExecutionConfig | null
   readonly createdAt: Date
   readonly updatedAt: Date
+  readonly runLeaseUntil?: Date | null
 }
 
 export interface Interface {
@@ -92,6 +94,7 @@ export interface Interface {
     deadline?: Date
     tags?: string[]
     executionConfig?: GoalExecutionConfig
+    runGuard?: { owner?: string }
   }) => Effect.Effect<Goal, NotFoundError>
 
   readonly delete: (input: { goalId: string; sessionId: SessionID }) => Effect.Effect<void, NotFoundError>
@@ -104,7 +107,14 @@ export interface Interface {
   readonly budget: (input: { goalId: string; sessionId: SessionID; startedAt: number }) => Effect.Effect<Budget>
 
   /** 记一轮续跑，并把本轮消耗的 token 增量累加进预算。 */
-  readonly chargeBudget: (input: { goalId: string; sessionId: SessionID; tokens: number }) => Effect.Effect<Budget>
+  readonly syncBudget: (input: {
+    goalId: string
+    sessionId: SessionID
+    sessionTokensTotal: number
+    additionalTokens?: number
+    completedTurn?: boolean
+    runGuard?: { owner: string }
+  }) => Effect.Effect<Budget | null>
 
   /** 原子获取跨进程执行租约；已被其他活动实例持有时返回 false。 */
   readonly claimRun: (input: {
@@ -113,6 +123,7 @@ export interface Interface {
     owner: string
     now?: number
     leaseMs?: number
+    allowPaused?: boolean
   }) => Effect.Effect<boolean>
 
   /** 续租；只有当前 owner 可以延长租约。 */
@@ -151,6 +162,7 @@ export const layer = Layer.effect(
       executionConfig: parseExecutionConfig(row.execution_config),
       createdAt: new Date(row.created_at),
       updatedAt: new Date(row.updated_at),
+      runLeaseUntil: row.run_lease_until ? new Date(row.run_lease_until) : null,
     })
 
     const create = Effect.fn("GoalService.create")(function* (input: {
@@ -243,6 +255,7 @@ export const layer = Layer.effect(
               progress: GoalTable.progress,
               tags: GoalTable.tags,
               execution_config: GoalTable.execution_config,
+              run_lease_until: GoalTable.run_lease_until,
               created_at: GoalTable.created_at,
               updated_at: GoalTable.updated_at,
               todo_total: sql<number>`count(${GoalTodoTable.session_id})`,
@@ -295,6 +308,7 @@ export const layer = Layer.effect(
       deadline?: Date
       tags?: string[]
       executionConfig?: GoalExecutionConfig
+      runGuard?: { owner?: string }
     }) {
       const now = new Date()
       const executionConfig = input.executionConfig ? decodeExecutionConfig(input.executionConfig) : undefined
@@ -306,6 +320,17 @@ export const layer = Layer.effect(
               ...(input.title && { title: input.title }),
               ...(input.description !== undefined && { description: input.description }),
               ...(input.status && { status: input.status }),
+              ...(input.status === "paused" && {
+                paused_at: sql`case when ${GoalTable.status} = 'in_progress' then ${now.getTime()} else ${GoalTable.paused_at} end`,
+              }),
+              ...(input.status === "in_progress" && {
+                paused_duration_ms: sql`${GoalTable.paused_duration_ms} + case when ${GoalTable.status} = 'paused' and ${GoalTable.paused_at} is not null then max(0, ${now.getTime()} - ${GoalTable.paused_at}) else 0 end`,
+                paused_at: null,
+              }),
+              ...(input.status === "completed" && {
+                paused_duration_ms: sql`${GoalTable.paused_duration_ms} + case when ${GoalTable.status} = 'paused' and ${GoalTable.paused_at} is not null then max(0, ${now.getTime()} - ${GoalTable.paused_at}) else 0 end`,
+                paused_at: null,
+              }),
               ...(input.priority && { priority: input.priority }),
               ...(input.successCriteria !== undefined && {
                 success_criteria: input.successCriteria ? JSON.stringify(input.successCriteria) : null,
@@ -323,6 +348,16 @@ export const layer = Layer.effect(
               and(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
+                input.runGuard
+                  ? and(
+                      input.status === "in_progress"
+                        ? inArray(GoalTable.status, ["in_progress", "paused"])
+                        : eq(GoalTable.status, "in_progress"),
+                      input.runGuard.owner
+                        ? and(eq(GoalTable.run_owner, input.runGuard.owner), gt(GoalTable.run_lease_until, now))
+                        : or(isNull(GoalTable.run_lease_until), lte(GoalTable.run_lease_until, now)),
+                    )
+                  : undefined,
                 ...(input.status === "completed" || input.status === "cancelled"
                   ? [
                       input.status === "completed"
@@ -434,8 +469,27 @@ export const layer = Layer.effect(
       startedAt: number
     }) {
       const existing = yield* readBudget(input.goalId)
-      if (existing) return existing
+      const activeClock = Effect.fnUntraced(function* () {
+        const goal = yield* Effect.sync(() =>
+          Database.use((db) =>
+            db
+              .select({
+                paused_at: GoalTable.paused_at,
+                paused_duration_ms: GoalTable.paused_duration_ms,
+              })
+              .from(GoalTable)
+              .where(and(eq(GoalTable.id, input.goalId), eq(GoalTable.session_id, input.sessionId)))
+              .get(),
+          ),
+        )
+        if (!goal) return input.startedAt
+        const pausedMs =
+          goal.paused_duration_ms + (goal.paused_at ? Math.max(0, Date.now() - Number(goal.paused_at)) : 0)
+        return (existing?.startedAt ?? input.startedAt) + pausedMs
+      })
+      if (existing) return { ...existing, startedAt: yield* activeClock() }
       const now = new Date()
+      const sessionTokensTotal = (yield* SessionUsage.tree(input.sessionId)).total.tokens.total
       yield* Effect.sync(() =>
         Database.use((db) =>
           db
@@ -445,6 +499,7 @@ export const layer = Layer.effect(
               session_id: input.sessionId,
               turns: 0,
               tokens: 0,
+              session_tokens_total: sessionTokensTotal,
               started_at: new Date(input.startedAt),
               updated_at: now,
             })
@@ -452,30 +507,52 @@ export const layer = Layer.effect(
             .run(),
         ),
       )
-      return (yield* readBudget(input.goalId)) ?? { turns: 0, tokens: 0, startedAt: input.startedAt }
+      const result = (yield* readBudget(input.goalId)) ?? { turns: 0, tokens: 0, startedAt: input.startedAt }
+      return { ...result, startedAt: yield* activeClock() }
     })
 
-    const chargeBudget = Effect.fn("GoalService.chargeBudget")(function* (input: {
+    const syncBudget = Effect.fn("GoalService.syncBudget")(function* (input: {
       goalId: string
       sessionId: SessionID
-      tokens: number
+      sessionTokensTotal: number
+      completedTurn?: boolean
+      additionalTokens?: number
+      runGuard?: { owner: string }
     }) {
-      const delta = Math.max(0, Math.floor(input.tokens))
-      const now = new Date()
-      yield* Effect.sync(() =>
+      const sessionTokensTotal = Math.max(0, Math.floor(input.sessionTokensTotal))
+      const additionalTokens = Math.max(0, Math.floor(input.additionalTokens ?? 0))
+      const rows = yield* Effect.sync(() =>
         Database.use((db) =>
           db
             .update(GoalBudgetTable)
             .set({
-              turns: sql`${GoalBudgetTable.turns} + 1`,
-              tokens: sql`${GoalBudgetTable.tokens} + ${delta}`,
-              updated_at: now,
+              turns: sql`${GoalBudgetTable.turns} + ${input.completedTurn ? 1 : 0}`,
+              tokens: sql`${GoalBudgetTable.tokens} + max(0, ${sessionTokensTotal} - ${GoalBudgetTable.session_tokens_total}) + ${additionalTokens}`,
+              session_tokens_total: sql`max(${GoalBudgetTable.session_tokens_total}, ${sessionTokensTotal})`,
+              updated_at: new Date(),
             })
-            .where(eq(GoalBudgetTable.goal_id, input.goalId))
-            .run(),
+            .where(
+              and(
+                eq(GoalBudgetTable.goal_id, input.goalId),
+                eq(GoalBudgetTable.session_id, input.sessionId),
+                input.runGuard
+                  ? sql`exists (
+                      select 1 from ${GoalTable}
+                      where ${GoalTable.id} = ${input.goalId}
+                        and ${GoalTable.session_id} = ${input.sessionId}
+                        and ${GoalTable.status} = 'in_progress'
+                        and ${GoalTable.run_owner} = ${input.runGuard.owner}
+                        and ${GoalTable.run_lease_until} > ${Date.now()}
+                    )`
+                  : undefined,
+              ),
+            )
+            .returning({ goalId: GoalBudgetTable.goal_id })
+            .all(),
         ),
       )
-      return (yield* readBudget(input.goalId)) ?? { turns: 0, tokens: delta, startedAt: 0 }
+      if (input.runGuard && rows.length === 0) return null
+      return (yield* readBudget(input.goalId)) ?? { turns: 0, tokens: 0, startedAt: 0 }
     })
 
     const releaseRun = Effect.fn("GoalService.releaseRun")(function* (input: {
@@ -506,20 +583,48 @@ export const layer = Layer.effect(
       owner: string
       now?: number
       leaseMs?: number
+      allowPaused?: boolean
     }) {
       const now = input.now ?? Date.now()
-      const leaseUntil = new Date(now + Math.max(30_000, Math.min(input.leaseMs ?? 5 * 60_000, 30 * 60_000)))
+      const leaseUntil = new Date(now + Math.max(30_000, Math.min(input.leaseMs ?? 60_000, 30 * 60_000)))
       const rows = yield* Effect.sync(() =>
         Database.use((db) =>
           db
             .update(GoalTable)
-            .set({ run_owner: input.owner, run_lease_until: leaseUntil })
+            .set({
+              run_owner: input.owner,
+              run_lease_until: leaseUntil,
+              ...(input.allowPaused && {
+                status: sql`case
+                  when ${GoalTable.status} = 'in_progress'
+                    and ${GoalTable.run_owner} is not null
+                    and ${GoalTable.run_lease_until} is not null
+                    and ${GoalTable.run_lease_until} <= ${now}
+                  then 'paused'
+                  else ${GoalTable.status}
+                end`,
+                paused_at: sql`case
+                  when ${GoalTable.status} = 'in_progress'
+                    and ${GoalTable.run_owner} is not null
+                    and ${GoalTable.run_lease_until} is not null
+                    and ${GoalTable.run_lease_until} <= ${now}
+                  then ${GoalTable.run_lease_until}
+                  else ${GoalTable.paused_at}
+                end`,
+              }),
+            })
             .where(
               and(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
-                eq(GoalTable.status, "in_progress"),
-                or(isNull(GoalTable.run_lease_until), lt(GoalTable.run_lease_until, new Date(now)), eq(GoalTable.run_owner, input.owner)),
+                input.allowPaused
+                  ? inArray(GoalTable.status, ["in_progress", "paused"])
+                  : eq(GoalTable.status, "in_progress"),
+                or(
+                  isNull(GoalTable.run_lease_until),
+                  lte(GoalTable.run_lease_until, new Date(now)),
+                  eq(GoalTable.run_owner, input.owner),
+                ),
               ),
             )
             .returning({ id: GoalTable.id })
@@ -537,7 +642,7 @@ export const layer = Layer.effect(
       leaseMs?: number
     }) {
       const now = input.now ?? Date.now()
-      const leaseUntil = new Date(now + Math.max(30_000, Math.min(input.leaseMs ?? 5 * 60_000, 30 * 60_000)))
+      const leaseUntil = new Date(now + Math.max(30_000, Math.min(input.leaseMs ?? 60_000, 30 * 60_000)))
       const rows = yield* Effect.sync(() =>
         Database.use((db) =>
           db
@@ -547,8 +652,9 @@ export const layer = Layer.effect(
               and(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
-                eq(GoalTable.status, "in_progress"),
+                inArray(GoalTable.status, ["in_progress", "paused"]),
                 eq(GoalTable.run_owner, input.owner),
+                gt(GoalTable.run_lease_until, new Date(now)),
               ),
             )
             .returning({ id: GoalTable.id })
@@ -567,7 +673,7 @@ export const layer = Layer.effect(
       getProgress,
       updateProgress,
       budget,
-      chargeBudget,
+      syncBudget,
       claimRun,
       renewRun,
       releaseRun,

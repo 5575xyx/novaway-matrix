@@ -4,18 +4,18 @@
 
 ## 1. 发布阻断条件
 
-| 类别 | 必须满足的条件 | 验证方式 |
-| --- | --- | --- |
-| 构建 | Backend、App TypeScript 检查通过；生产构建成功 | `bun run typecheck`、`bun run build` |
-| 数据库 | 全量迁移成功；重启后 schema 和数据可读 | 独立临时 DB 启动两次 |
-| 安全 | 配置密码时未认证请求拒绝；正确凭证可访问；Token 不进入日志 | HTTP auth smoke、日志扫描 |
-| MCP | 真实 stdio 或 remote MCP Server 可发现、调用、失败和断开 | `test/mcp/super-agent-real.test.ts` |
-| 插件 Tool | 安装、启用、禁用、卸载期间不会执行已释放 Tool | 插件生命周期 E2E |
-| Durable Run | Worker 自动执行，不允许测试手动调用 execute-tool 代替调度 | HTTP E2E、事件审计 |
-| 恢复 | 重启、Operation Lease 过期、Permission waiting、Graph 冲突均有确定终态 | Durable E2E |
-| 副作用 | 非幂等/危险 Tool 必须经过独立副作用权限门；未知 Operation 不自动重放 | side-effect gate 测试 |
-| 并发 | 至少 100 和 500 Durable Run 通过；多进程抢占无重复副作用 | `NOVAWAY_DURABLE_LOAD_RUNS=500` |
-| 稳定性 | 连续小时级运行无失败、死锁、无限 pending 或进程泄漏 | 40 轮 soak test |
+| 类别        | 必须满足的条件                                                         | 验证方式                             |
+| ----------- | ---------------------------------------------------------------------- | ------------------------------------ |
+| 构建        | Backend、App TypeScript 检查通过；生产构建成功                         | `bun run typecheck`、`bun run build` |
+| 数据库      | 全量迁移成功；重启后 schema 和数据可读                                 | 独立临时 DB 启动两次                 |
+| 安全        | 配置密码时未认证请求拒绝；正确凭证可访问；Token 不进入日志             | HTTP auth smoke、日志扫描            |
+| MCP         | 真实 stdio 或 remote MCP Server 可发现、调用、失败和断开               | `test/mcp/super-agent-real.test.ts`  |
+| 插件 Tool   | 安装、启用、禁用、卸载期间不会执行已释放 Tool                          | 插件生命周期 E2E                     |
+| Durable Run | Worker 自动执行，不允许测试手动调用 execute-tool 代替调度              | HTTP E2E、事件审计                   |
+| 恢复        | 重启、Operation Lease 过期、Permission waiting、Graph 冲突均有确定终态 | Durable E2E                          |
+| 副作用      | 非幂等/危险 Tool 必须经过独立副作用权限门；未知 Operation 不自动重放   | side-effect gate 测试                |
+| 并发        | 至少 100 和 500 Durable Run 通过；多进程抢占无重复副作用               | `NOVAWAY_DURABLE_LOAD_RUNS=500`      |
+| 稳定性      | 连续小时级运行无失败、死锁、无限 pending 或进程泄漏                    | 40 轮 soak test                      |
 
 ## 1.1 Goal 与 Durable Run 的原子启动契约
 
@@ -36,7 +36,6 @@ Durable Run 创建和 `executionConfig.superAgentRunId` 绑定；重复请求返
 的 Goal Run，并重新执行统一启动流程；模型规划失败会持久化为 `failed`，不会留下永久
 `draft`。该行为仍需要目标 Runner 的进程终止/重启 Smoke 覆盖，才能作为发布证据，而不能
 仅凭代码路径视为已验收。
-
 
 Run 不允许无限停留在以下状态：
 
@@ -174,6 +173,7 @@ NOVAWAY_BINARY_ABI=musl bun run script/production-deployment-smoke.ts
 - Health 和认证结果；
 - Durable completion 结果；
 - 重启恢复结果。
+
 ## 8. 当前平台证据状态
 
 本地 Windows Runner 已完成生产业务 Smoke。当前工作站还完成了使用目标 Bun Runtime 的跨平台编译和文件格式校验：
@@ -206,6 +206,7 @@ SHA-256: 31e921bcf939d75000371608fdcfa7f6471266476cceda14a4800090a639b1a0
 ```
 
 由于当前开发机是 Windows，Linux/macOS 二进制尚未在原生目标 Runner 上完成启动、认证、迁移和 Durable Run 重启 Smoke。因此它们仍不能标记为“目标平台生产验收通过”。发布必须等待 `.github/workflows/production-readiness.yml` 在对应 Runner 完成全部业务 Smoke。
+
 ## 9. 生产部署前完整 Smoke 清单
 
 除自动化脚本外，正式发布还必须确认：
@@ -242,7 +243,6 @@ PRODUCTION_LOG_BYTES>0
 
 该脚本只能证明目标 Runner 上的可重复运维流程，不能替代正式环境的证书、反向代理、日志
 采集和备份系统配置验收。
-
 
 ## 10. SA-G12 人工发布记录门禁
 

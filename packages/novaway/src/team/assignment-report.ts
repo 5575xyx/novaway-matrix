@@ -56,7 +56,8 @@ export function parse(text: string, expected?: ReportIdentity): Parsed {
   const reportedAssignmentID = typeof raw.assignmentID === "string" ? raw.assignmentID : undefined
   const reportedDispatchID = typeof raw.dispatchID === "string" ? raw.dispatchID : undefined
   const reportedAttempt = typeof raw.attempt === "number" ? raw.attempt : undefined
-  const hasIdentity = reportedAssignmentID !== undefined || reportedDispatchID !== undefined || reportedAttempt !== undefined
+  const hasIdentity =
+    reportedAssignmentID !== undefined || reportedDispatchID !== undefined || reportedAttempt !== undefined
   // Once an expected identity is available, omitting it is just as unsafe as
   // returning another assignment's identity: a late generic response must not
   // be accepted by the current attempt.

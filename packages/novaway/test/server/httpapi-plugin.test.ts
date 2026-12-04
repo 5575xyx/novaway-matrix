@@ -153,13 +153,15 @@ async function executablePlugin(
       apiVersion: 2,
       kind: "declarative",
       contributes: {
-        tools: [{
-          id: "hello",
-          description: "Executable fixture",
-          parameters: { type: "object" },
-          entry: "hello.mjs",
-          ...(safety ? { safety } : {}),
-        }],
+        tools: [
+          {
+            id: "hello",
+            description: "Executable fixture",
+            parameters: { type: "object" },
+            entry: "hello.mjs",
+            ...(safety ? { safety } : {}),
+          },
+        ],
       },
     }),
   )
@@ -330,9 +332,7 @@ describe("plugin HttpApi", () => {
               source: { text: "Marketplace skill is active." },
             },
           ],
-          officeEngines: [
-            { format: "marketplace-text", kind: "plaintext", extensions: ["mkt"], entry: "office.mjs" },
-          ],
+          officeEngines: [{ format: "marketplace-text", kind: "plaintext", extensions: ["mkt"], entry: "office.mjs" }],
         },
       }),
     )
@@ -419,7 +419,9 @@ describe("plugin HttpApi", () => {
       })
       const operationHistory = await request("/extension/marketplace/operations", tmp.path)
       expect(operationHistory.status).toBe(200)
-      expect(await operationHistory.json()).toContainEqual(expect.objectContaining({ operationId: installed.operationId }))
+      expect(await operationHistory.json()).toContainEqual(
+        expect.objectContaining({ operationId: installed.operationId }),
+      )
       const preview = await request(`/extension/marketplace/${packageId}/update/preview`, tmp.path, { method: "POST" })
       expect(preview.status).toBe(200)
       expect(await preview.json()).toMatchObject({
@@ -452,17 +454,15 @@ describe("plugin HttpApi", () => {
       })
 
       const office = (
-        (await runtimeHost(tmp.path) as { registries: { office?: { resolve: (id: string) => unknown } } }).registries.office?.resolve(
-          "marketplace-text",
-        ) as
-          | {
-              format: string
-              kind: string
-              extensions: string[]
-              engine: { open: (bytes: Uint8Array) => Promise<unknown> }
-            }
-          | undefined
-      )
+        (await runtimeHost(tmp.path)) as { registries: { office?: { resolve: (id: string) => unknown } } }
+      ).registries.office?.resolve("marketplace-text") as
+        | {
+            format: string
+            kind: string
+            extensions: string[]
+            engine: { open: (bytes: Uint8Array) => Promise<unknown> }
+          }
+        | undefined
       expect(office).toMatchObject({ format: "marketplace-text", kind: "plaintext", extensions: ["mkt"] })
       const opened = await office!.engine.open(new TextEncoder().encode("marketplace office"))
       expect(opened).toMatchObject({ ok: true, data: { text: "marketplace office" } })
@@ -1531,12 +1531,12 @@ describe("plugin HttpApi", () => {
           },
         },
       })
-      await executablePlugin(
-        tmp.path,
-        "hot",
-        `export default () => ({ execute: async () => "plugin-pong" })`,
-        { readOnly: true, concurrencySafe: true, destructive: false, idempotent: true },
-      )
+      await executablePlugin(tmp.path, "hot", `export default () => ({ execute: async () => "plugin-pong" })`, {
+        readOnly: true,
+        concurrencySafe: true,
+        destructive: false,
+        idempotent: true,
+      })
       const toggle = (enabled: boolean) =>
         request("/plugin/hot", tmp.path, {
           method: "PATCH",

@@ -221,15 +221,14 @@ export const pluginHandlers = HttpApiBuilder.group(InstanceHttpApi, "plugin", (h
             const events = instance.manifest.activationEvents
             if (!Array.isArray(events)) return false
             const viewIDs = new Set(
-              (Array.isArray(instance.manifest.contributes.surfaces) ? instance.manifest.contributes.surfaces : []).flatMap(
-                (declaration) => {
-                  const raw = declaration as unknown
-                  if (!isRecord(raw) || !isRecord(raw.action)) return []
-                  return raw.action.type === "view" && typeof raw.action.viewId === "string"
-                    ? [raw.action.viewId]
-                    : []
-                },
-              ),
+              (Array.isArray(instance.manifest.contributes.surfaces)
+                ? instance.manifest.contributes.surfaces
+                : []
+              ).flatMap((declaration) => {
+                const raw = declaration as unknown
+                if (!isRecord(raw) || !isRecord(raw.action)) return []
+                return raw.action.type === "view" && typeof raw.action.viewId === "string" ? [raw.action.viewId] : []
+              }),
             )
             return [...viewIDs].some((viewID) => events.includes(`onView:${viewID}`))
           })

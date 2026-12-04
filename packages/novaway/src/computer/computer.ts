@@ -27,6 +27,7 @@ export type ComputerStatus = {
     windows: boolean
     semanticSnapshot: boolean
     actionVerification: boolean
+    backgroundActions: boolean
   }
   reason?: string
 }
@@ -46,6 +47,7 @@ export type Screenshot = {
 }
 export type WindowInfo = { title: string; id?: string; pid?: number }
 export type MouseButton = "left" | "right" | "middle"
+export type ActionResult = { mode: "background" | "foreground"; reason?: string }
 
 /**
  * 可操作桌面元素。坐标始终是屏幕绝对坐标，避免截图坐标和窗口坐标混用。
@@ -106,6 +108,7 @@ export async function status(): Promise<ComputerStatus> {
         windows: true,
         semanticSnapshot: true,
         actionVerification: true,
+        backgroundActions: true,
       },
     }
   } else if (current === "macos") {
@@ -120,6 +123,7 @@ export async function status(): Promise<ComputerStatus> {
         windows: true,
         semanticSnapshot: true,
         actionVerification: true,
+        backgroundActions: false,
       },
       ...(cliclick ? {} : { reason: "Scrolling needs cliclick (brew install cliclick); other actions work." }),
     }
@@ -139,6 +143,7 @@ export async function status(): Promise<ComputerStatus> {
         windows: xdotool,
         semanticSnapshot: atspi,
         actionVerification: atspi,
+        backgroundActions: atspi,
       },
       ...(!xdotool && atspi
         ? { reason: "Wayland-safe semantic actions are available; coordinate mouse actions need xdotool or XWayland." }
@@ -159,6 +164,7 @@ export async function status(): Promise<ComputerStatus> {
         windows: false,
         semanticSnapshot: false,
         actionVerification: false,
+        backgroundActions: false,
       },
       reason: "Unsupported platform",
     }
@@ -198,6 +204,32 @@ const MOUSE_FLAGS: Record<MouseButton, { down: number; up: number }> = {
   left: { down: 2, up: 4 },
   right: { down: 8, up: 16 },
   middle: { down: 32, up: 64 },
+}
+
+async function windowsBackgroundClick(windowHandle: string | undefined, element: ComputerElement) {
+  const nl = String.fromCharCode(10)
+  const output = await powershell([
+    "Add-Type -AssemblyName UIAutomationClient",
+    "Add-Type -AssemblyName UIAutomationTypes",
+    "$handle = [IntPtr]::new(" + Number(windowHandle ?? 0) + ")",
+    "$root = [Windows.Automation.AutomationElement]::FromHandle($handle)",
+    "if (-not $root) { Write-Output 'NOVA_BG_UNSUPPORTED'; return }",
+    "$condition = [Windows.Automation.Condition]::TrueCondition",
+    "$items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)",
+    "$target = $null",
+    "foreach ($item in $items) { try { $c = $item.Current; if ($c.Name -eq " + psQuote(element.name) + " -and $c.ControlType.ProgrammaticName -eq " + psQuote("ControlType." + element.role) + " -and [math]::Abs($c.BoundingRectangle.X - " + Math.round(element.x) + ") -lt 8 -and [math]::Abs($c.BoundingRectangle.Y - " + Math.round(element.y) + ") -lt 8) { $target = $item; break } } catch {} }",
+    "if (-not $target) { Write-Output 'NOVA_BG_UNSUPPORTED'; return }",
+    "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
+    "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $pattern.Select(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
+    "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
+    "Write-Output 'NOVA_BG_UNSUPPORTED'",
+  ].join(nl))
+  if (output.includes("NOVA_BG_OK")) return { mode: "background" as const }
+  return undefined
+}
+
+function psQuote(value: string) {
+  return "'" + value.replace(/'/g, "''") + "'"
 }
 
 async function windowsClick(x: number, y: number, button: MouseButton) {
@@ -516,6 +548,32 @@ function elementFromSnapshot(window: string, ref: string) {
   return entry.snapshot.elements.find((element) => element.ref === ref)
 }
 
+export async function typeElement(window: string, ref: string, text: string) {
+  const element = elementFromSnapshot(window, ref)
+  if (!element) throw new Error(`Element ${ref} is stale; take computer_snapshot again`)
+  const liveSnapshot = await windowsSnapshot(window).catch(() => undefined)
+  const live = liveSnapshot?.elements.find((candidate) =>
+    element.automationId && candidate.automationId
+      ? candidate.automationId === element.automationId && candidate.role === element.role
+      : candidate.role === element.role && candidate.name === element.name &&
+        Math.abs(candidate.x - element.x) < 8 && Math.abs(candidate.y - element.y) < 8,
+  )
+  if (!liveSnapshot || !live || !live.enabled) throw new Error(`Element ${ref} changed or is disabled; take computer_snapshot again`)
+  const encodedText = Buffer.from(text, "utf8").toString("base64")
+  const output = await powershell([
+    "Add-Type -AssemblyName UIAutomationClient",
+    "Add-Type -AssemblyName UIAutomationTypes",
+    "$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new(" + Number(liveSnapshot.window.id) + "))",
+    "$items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)",
+    "$target = $null",
+    "foreach ($item in $items) { try { $c = $item.Current; if ($c.Name -eq " + psQuote(live.name) + " -and $c.ControlType.ProgrammaticName -eq " + psQuote("ControlType." + live.role) + " -and [math]::Abs($c.BoundingRectangle.X - " + Math.round(live.x) + ") -lt 8 -and [math]::Abs($c.BoundingRectangle.Y - " + Math.round(live.y) + ") -lt 8) { $target = $item; break } } catch {} }",
+    "$value = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psQuote(encodedText) + "))",
+    "$pattern = $null; if ($target -and $target.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and -not $pattern.Current.IsReadOnly) { $pattern.SetValue($value); Write-Output 'NOVA_BG_OK' } else { Write-Output 'NOVA_BG_UNSUPPORTED' }",
+  ].join(String.fromCharCode(10)))
+  if (output.includes("NOVA_BG_OK")) return { mode: "background" as const }
+  return { mode: "foreground" as const, reason: "This control does not support background text entry." }
+}
+
 export async function clickElement(window: string, ref: string, button: MouseButton = "left") {
   const element = elementFromSnapshot(window, ref)
   if (!element) throw new Error(`Element ${ref} is stale; take computer_snapshot again`)
@@ -538,9 +596,20 @@ export async function clickElement(window: string, ref: string, button: MouseBut
   )
   if (!live) throw new Error(`Element ${ref} changed; take computer_snapshot again`)
   if (!live.enabled) throw new Error(`Element ${ref} is disabled`)
+  if (platform() === "windows" && button === "left") {
+    const result = await windowsBackgroundClick(liveSnapshot?.window.id, live)
+    if (result) {
+      try {
+        return { ...result, evidence: await screenshotWindow(window) }
+      } catch {
+        return result
+      }
+    }
+  }
   if (platform() === "linux" && button === "left") {
     try {
       await linuxAccessibilityAction(window, live)
+      return { mode: "background" as const }
     } catch {
       await click({ x: live.x + live.width / 2, y: live.y + live.height / 2, button })
     }
@@ -551,9 +620,10 @@ export async function clickElement(window: string, ref: string, button: MouseBut
   // dialog may close the old window, so verification is best-effort and never hides
   // a successful click behind a screenshot error.
   try {
-    return await screenshotWindow(window)
+    const evidence = await screenshotWindow(window)
+    return { mode: "foreground" as const, evidence }
   } catch {
-    return undefined
+    return { mode: "foreground" as const, reason: "post-action screenshot unavailable" }
   }
 }
 

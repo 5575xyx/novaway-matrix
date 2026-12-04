@@ -1,6 +1,7 @@
 interface ImportMetaEnv {
   readonly VITE_NOVAWAY_SERVER_HOST: string
   readonly VITE_NOVAWAY_SERVER_PORT: string
+  readonly VITE_NOVAWAY_SERVER_URL?: string
   readonly VITE_NOVAWAY_CHANNEL?: "dev" | "beta" | "prod"
 
   readonly VITE_SENTRY_DSN?: string

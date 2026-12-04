@@ -2,10 +2,19 @@
 export type ContentOrigin = "system" | "user" | "project" | "skill" | "repository" | "web" | "mcp" | "tool"
 
 const rank: Record<ContentOrigin, number> = {
-  system: 100, user: 90, project: 70, skill: 60, repository: 40, web: 30, mcp: 30, tool: 20,
+  system: 100,
+  user: 90,
+  project: 70,
+  skill: 60,
+  repository: 40,
+  web: 30,
+  mcp: 30,
+  tool: 20,
 }
 
-export function trustRank(origin: ContentOrigin) { return rank[origin] }
+export function trustRank(origin: ContentOrigin) {
+  return rank[origin]
+}
 export function canOverride(source: ContentOrigin, target: ContentOrigin) {
   return trustRank(source) >= trustRank(target)
 }

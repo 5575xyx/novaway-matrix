@@ -12,9 +12,19 @@ const pluginsRoot = process.env.NOVAWAY_PLUGINS_ROOT ?? path.resolve(import.meta
 const routingPath = path.join(pluginsRoot, "plugins/com.novaway.powersnexus/skills/using-powersnexus/SKILL.md")
 const brainstormingPath = path.join(pluginsRoot, "plugins/com.novaway.powersnexus/skills/brainstorming/SKILL.md")
 const taskSizePath = path.join(pluginsRoot, "plugins/com.novaway.powersnexus/skills/task-size-assessor/SKILL.md")
-const l1TemplatePath = path.join(pluginsRoot, "plugins/com.novaway.powersnexus/skills/openspec/templates/L1-quick-fix.md")
+const l1TemplatePath = path.join(
+  pluginsRoot,
+  "plugins/com.novaway.powersnexus/skills/openspec/templates/L1-quick-fix.md",
+)
 const pluginReadmePath = path.join(pluginsRoot, "plugins/com.novaway.powersnexus/skills/README.md")
-const pluginGolden = existsSync(routingPath) && existsSync(brainstormingPath) && existsSync(taskSizePath) && existsSync(l1TemplatePath) && existsSync(pluginReadmePath) ? test : test.skip
+const pluginGolden =
+  existsSync(routingPath) &&
+  existsSync(brainstormingPath) &&
+  existsSync(taskSizePath) &&
+  existsSync(l1TemplatePath) &&
+  existsSync(pluginReadmePath)
+    ? test
+    : test.skip
 
 describe("workflow golden eval", () => {
   test("keeps the host interaction contract stable", async () => {
@@ -37,7 +47,7 @@ describe("workflow golden eval", () => {
     expect(question).not.toContain("Batch all clarifying questions into one ask up front")
     expect(question).not.toContain("Once a todo list has been created, do NOT ask further questions")
 
-    expect(llm).toContain('const INTERACTIVE_QUESTION_DIRECTIVE')
+    expect(llm).toContain("const INTERACTIVE_QUESTION_DIRECTIVE")
     expect(llm).toContain("必须调用 question 工具")
     expect(llm).toContain("powersnexus_grill-me")
     expect(llm).toContain("需求清晰时零提问")

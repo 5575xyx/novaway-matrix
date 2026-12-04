@@ -33,24 +33,24 @@
 
 ## 3. 现有 API 能力映射
 
-| 移动能力 | 现有路由/操作 | 判断 | 工作项 |
-|---|---|---|---|
-| 服务健康 | `GET /global/health` | 可复用 | 补充主机可用状态/版本兼容策略；不将健康检查等同于配对 |
-| 项目列表 | `GET /project`、`GET /project/current` | 可复用 | 需限制为已授权项目；当前 workspace/directory 路由语义需要客户端适配 |
-| 会话列表 | `GET /session`；另有 v2 `GET /api/session` | 需选型 | 评估分页、排序、消息模型和兼容策略；不让客户端混用两套会话协议 |
-| 会话详情/消息历史 | `GET /session/:sessionID`、`GET /session/:sessionID/message`；v2 有 context 路由 | 可复用但需裁剪 | 确认列表分页、历史游标、附件/大型 tool payload 的响应体积 |
-| 创建会话 | `POST /session` | 可复用 | 明确移动端创建所需默认值及项目路由参数 |
-| 发送任务 | `POST /session/:sessionID/message`；`prompt_async`；v2 `POST /api/session/:sessionID/prompt` | 需选型 | 选一条移动主路径；定义服务端接受回执和幂等键，验证超时重试 |
-| 实时执行事件 | `GET /event`（SSE）；另有 global event | 可复用但恢复能力待验证 | 确认事件过滤、游标、重放、断线补拉和多 workspace 订阅行为 |
-| 权限待办 | `GET /permission`、`POST /permission/:requestID/reply` | 可复用 | 确认回复的单次性、过期行为、请求详情充分性和设备审计 |
-| 会话级权限 | session permission route；v2 有 saved permission 查询 | 需限制 | MVP 只开放一次性批准/拒绝，不将永久规则管理暴露给手机 |
-| 计划/文档审批 | session plan approval、document review 路由 | 可复用候选 | 确认产品是否纳入移动 MVP、流程状态与超时语义 |
-| 代码改动 | `GET /:sessionID/diff`；`GET /vcs/status`、`GET /vcs/diff` | 可复用 | 确认移动端只读；增加分页/大小限制或摘要策略 |
-| 文件预览 | `GET /file/content` | 可复用但需白名单 | 限定目录、大小、MIME/二进制预览，避免小程序直接访问任意本地路径 |
-| 设备配对/管理 | 未发现移动设备配对和令牌管理 API | 缺失 | 新增短时配对 challenge、主机确认、设备列表/撤销、令牌轮换 |
-| 用户/账号绑定 | 未发现 NovaWay 移动账号身份 API；`packages/identity` 当前仅有品牌图标资源 | 缺失/待盘点 | Relay / 小程序生产版前决定账号体系、微信身份绑定和主机归属模型 |
-| 外网接入 | 未发现面向移动设备的 Relay 注册/路由协议 | 缺失 | 若用户离开局域网仍需工作，新增 Relay 主机连接、设备路由和在线状态 |
-| 推送注册 | 未发现移动推送设备 token / subscription API | 缺失 | 依发布平台新增 APNs/FCM 或小程序订阅消息流程；推送只触发拉取，不承载授权 |
+| 移动能力          | 现有路由/操作                                                                                | 判断                   | 工作项                                                                   |
+| ----------------- | -------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------ |
+| 服务健康          | `GET /global/health`                                                                         | 可复用                 | 补充主机可用状态/版本兼容策略；不将健康检查等同于配对                    |
+| 项目列表          | `GET /project`、`GET /project/current`                                                       | 可复用                 | 需限制为已授权项目；当前 workspace/directory 路由语义需要客户端适配      |
+| 会话列表          | `GET /session`；另有 v2 `GET /api/session`                                                   | 需选型                 | 评估分页、排序、消息模型和兼容策略；不让客户端混用两套会话协议           |
+| 会话详情/消息历史 | `GET /session/:sessionID`、`GET /session/:sessionID/message`；v2 有 context 路由             | 可复用但需裁剪         | 确认列表分页、历史游标、附件/大型 tool payload 的响应体积                |
+| 创建会话          | `POST /session`                                                                              | 可复用                 | 明确移动端创建所需默认值及项目路由参数                                   |
+| 发送任务          | `POST /session/:sessionID/message`；`prompt_async`；v2 `POST /api/session/:sessionID/prompt` | 需选型                 | 选一条移动主路径；定义服务端接受回执和幂等键，验证超时重试               |
+| 实时执行事件      | `GET /event`（SSE）；另有 global event                                                       | 可复用但恢复能力待验证 | 确认事件过滤、游标、重放、断线补拉和多 workspace 订阅行为                |
+| 权限待办          | `GET /permission`、`POST /permission/:requestID/reply`                                       | 可复用                 | 确认回复的单次性、过期行为、请求详情充分性和设备审计                     |
+| 会话级权限        | session permission route；v2 有 saved permission 查询                                        | 需限制                 | MVP 只开放一次性批准/拒绝，不将永久规则管理暴露给手机                    |
+| 计划/文档审批     | session plan approval、document review 路由                                                  | 可复用候选             | 确认产品是否纳入移动 MVP、流程状态与超时语义                             |
+| 代码改动          | `GET /:sessionID/diff`；`GET /vcs/status`、`GET /vcs/diff`                                   | 可复用                 | 确认移动端只读；增加分页/大小限制或摘要策略                              |
+| 文件预览          | `GET /file/content`                                                                          | 可复用但需白名单       | 限定目录、大小、MIME/二进制预览，避免小程序直接访问任意本地路径          |
+| 设备配对/管理     | 未发现移动设备配对和令牌管理 API                                                             | 缺失                   | 新增短时配对 challenge、主机确认、设备列表/撤销、令牌轮换                |
+| 用户/账号绑定     | 未发现 NovaWay 移动账号身份 API；`packages/identity` 当前仅有品牌图标资源                    | 缺失/待盘点            | Relay / 小程序生产版前决定账号体系、微信身份绑定和主机归属模型           |
+| 外网接入          | 未发现面向移动设备的 Relay 注册/路由协议                                                     | 缺失                   | 若用户离开局域网仍需工作，新增 Relay 主机连接、设备路由和在线状态        |
+| 推送注册          | 未发现移动推送设备 token / subscription API                                                  | 缺失                   | 依发布平台新增 APNs/FCM 或小程序订阅消息流程；推送只触发拉取，不承载授权 |
 
 > 路由以代码中的 `HttpApiEndpoint` 和 `SessionPaths` 为准。实际路径可能经过服务端 mount prefix、workspace/directory query 或兼容重写；实施前应从运行中的 OpenAPI 与端到端测试确认完整 URL。
 
@@ -151,15 +151,15 @@ MVP 至少需要主机签发的设备身份：
 
 ## 7. 对既有计划的执行顺序细化
 
-| 顺序 | 工作包 | 依赖 | 产出 / 出口条件 |
-|---|---|---|---|
-| A0 | API 调用链盘点：桌面端实际调用、session 与 v2 对照、事件/SSE handler 和认证入口 | 无 | 选定唯一移动协议；列清复用/扩展/弃用 API |
-| A1 | 客户端 runtime spike：Expo、Taro、OpenAPI SDK、SSE/WSS、secure storage、局域网 TLS | A0 可并行 | 真机通过配对、会话读取、提交消息、收事件和断线恢复 |
-| A2 | 安全架构决策：设备 token、配对 challenge、主机确认、审计和撤销 | A0 | 威胁模型评审通过；定义请求/响应 schema |
-| A3 | 移动 API 最小子集 + 契约测试 + 幂等提交/事件补拉 | A0、A2 | API 集成测试覆盖双发、撤销、过期和重连 |
-| A4 | 原生 App 局域网 MVP | A1、A3 | 内测端到端流程通过 |
-| A5 | Relay / 账号绑定 / 推送 | A2、A3；云运维评审 | 家庭 NAT 外网远程闭环通过；无主机入站端口 |
-| A6 | 微信小程序正式客户端 | 微信合规与域名、A5（个人电脑远程场景） | 真实微信客户端完成登录、任务、审批和通知验收 |
+| 顺序 | 工作包                                                                             | 依赖                                   | 产出 / 出口条件                                    |
+| ---- | ---------------------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------- |
+| A0   | API 调用链盘点：桌面端实际调用、session 与 v2 对照、事件/SSE handler 和认证入口    | 无                                     | 选定唯一移动协议；列清复用/扩展/弃用 API           |
+| A1   | 客户端 runtime spike：Expo、Taro、OpenAPI SDK、SSE/WSS、secure storage、局域网 TLS | A0 可并行                              | 真机通过配对、会话读取、提交消息、收事件和断线恢复 |
+| A2   | 安全架构决策：设备 token、配对 challenge、主机确认、审计和撤销                     | A0                                     | 威胁模型评审通过；定义请求/响应 schema             |
+| A3   | 移动 API 最小子集 + 契约测试 + 幂等提交/事件补拉                                   | A0、A2                                 | API 集成测试覆盖双发、撤销、过期和重连             |
+| A4   | 原生 App 局域网 MVP                                                                | A1、A3                                 | 内测端到端流程通过                                 |
+| A5   | Relay / 账号绑定 / 推送                                                            | A2、A3；云运维评审                     | 家庭 NAT 外网远程闭环通过；无主机入站端口          |
+| A6   | 微信小程序正式客户端                                                               | 微信合规与域名、A5（个人电脑远程场景） | 真实微信客户端完成登录、任务、审批和通知验收       |
 
 ## 8. 需要补充的验证，不应在静态盘点中假设
 

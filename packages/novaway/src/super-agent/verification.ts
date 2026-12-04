@@ -49,9 +49,7 @@ export class VerifierRegistry {
 const evidenceForCriterion = (input: VerifierInput, kinds: readonly EvidenceKind[]) =>
   input.evidence.filter(
     (item) =>
-      kinds.includes(item.kind) &&
-      item.acceptanceIDs !== undefined &&
-      item.acceptanceIDs.includes(input.criterion.id),
+      kinds.includes(item.kind) && item.acceptanceIDs !== undefined && item.acceptanceIDs.includes(input.criterion.id),
   )
 
 export const builtinTestVerifier: Verifier = {
@@ -76,15 +74,7 @@ export const builtinArtifactVerifier: Verifier = {
   id: "builtin.artifact",
   version: "2",
   async verify(input) {
-    const evidence = evidenceForCriterion(input, [
-      "artifact",
-      "file",
-      "http",
-      "log",
-      "screenshot",
-      "external",
-      "test",
-    ])
+    const evidence = evidenceForCriterion(input, ["artifact", "file", "http", "log", "screenshot", "external", "test"])
     if (evidence.length === 0) return { outcome: "unverified", evidenceIDs: [], reason: "no artifact evidence" }
     // An operation finishing is not evidence that the acceptance criterion is
     // true.  Only an explicitly measured pass may close a criterion.  This is

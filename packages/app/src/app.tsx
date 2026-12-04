@@ -86,7 +86,10 @@ const Loading = () => {
         <Splash class="size-9 animate-pulse opacity-80" />
         <div
           class="absolute inset-0 rounded-full border-2 animate-spin"
-          style={{ "border-color": "color-mix(in srgb, var(--icon-interactive-base) 24%, transparent)", "border-top-color": "var(--icon-interactive-base)" }}
+          style={{
+            "border-color": "color-mix(in srgb, var(--icon-interactive-base) 24%, transparent)",
+            "border-top-color": "var(--icon-interactive-base)",
+          }}
         />
       </div>
       <span class="text-13-regular text-foreground-subtle">{language.t("common.loading")}</span>
@@ -159,7 +162,10 @@ function PluginSurfaceViewRoute() {
     <Show
       when={contribution()}
       fallback={
-        <div data-app-startup-screen class="size-full flex items-center justify-center text-14-regular text-foreground-subtle">
+        <div
+          data-app-startup-screen
+          class="size-full flex items-center justify-center text-14-regular text-foreground-subtle"
+        >
           插件视图不可用
         </div>
       }
@@ -253,21 +259,135 @@ declare global {
       wsl?: boolean
     }
     api?: {
-      androidEmulatorStatus?: () => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
-      androidEmulatorSetEnabled?: (enabled: boolean) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
-      androidEmulatorSetOpeningPreferences?: (mode: "last-used" | "ask" | "specific", defaultDevice: string) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorStatus?: () => Promise<{
+        enabled: boolean
+        openingMode: "last-used" | "ask" | "specific"
+        defaultDevice: string
+        lastUsedDevice: string
+        available: boolean
+        emulatorAvailable?: boolean
+        sdk: string | null
+        sdkRoot: string | null
+        sdkManagerAvailable: boolean
+        devices: Array<{ id: string; state: string; details: string }>
+        avds: string[]
+        error: string | null
+      }>
+      androidEmulatorSetEnabled?: (
+        enabled: boolean,
+      ) => Promise<{
+        enabled: boolean
+        openingMode: "last-used" | "ask" | "specific"
+        defaultDevice: string
+        lastUsedDevice: string
+        available: boolean
+        emulatorAvailable?: boolean
+        sdk: string | null
+        sdkRoot: string | null
+        sdkManagerAvailable: boolean
+        devices: Array<{ id: string; state: string; details: string }>
+        avds: string[]
+        error: string | null
+      }>
+      androidEmulatorSetOpeningPreferences?: (
+        mode: "last-used" | "ask" | "specific",
+        defaultDevice: string,
+      ) => Promise<{
+        enabled: boolean
+        openingMode: "last-used" | "ask" | "specific"
+        defaultDevice: string
+        lastUsedDevice: string
+        available: boolean
+        emulatorAvailable?: boolean
+        sdk: string | null
+        sdkRoot: string | null
+        sdkManagerAvailable: boolean
+        devices: Array<{ id: string; state: string; details: string }>
+        avds: string[]
+        error: string | null
+      }>
       androidEmulatorSetLastUsedDevice?: (serial: string) => Promise<void>
-      androidEmulatorSetSdkPath?: (root: string | null) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
-      androidEmulatorSdkPackageStatus?: (root?: string | null) => Promise<{ sdkRoot: string | null; sdkManagerAvailable: boolean; installedPackages: string[]; availablePackages: string[]; recommendedAbi: "x86_64" | "arm64-v8a"; error?: string }>
-      androidEmulatorInstallSdkPackages?: (jobId: string, packages: string[], acceptedLicenses: boolean) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorSetSdkPath?: (
+        root: string | null,
+      ) => Promise<{
+        enabled: boolean
+        openingMode: "last-used" | "ask" | "specific"
+        defaultDevice: string
+        lastUsedDevice: string
+        available: boolean
+        emulatorAvailable?: boolean
+        sdk: string | null
+        sdkRoot: string | null
+        sdkManagerAvailable: boolean
+        devices: Array<{ id: string; state: string; details: string }>
+        avds: string[]
+        error: string | null
+      }>
+      androidEmulatorSdkPackageStatus?: (
+        root?: string | null,
+      ) => Promise<{
+        sdkRoot: string | null
+        sdkManagerAvailable: boolean
+        installedPackages: string[]
+        availablePackages: string[]
+        recommendedAbi: "x86_64" | "arm64-v8a"
+        error?: string
+      }>
+      androidEmulatorInstallSdkPackages?: (
+        jobId: string,
+        packages: string[],
+        acceptedLicenses: boolean,
+      ) => Promise<{
+        enabled: boolean
+        openingMode: "last-used" | "ask" | "specific"
+        defaultDevice: string
+        lastUsedDevice: string
+        available: boolean
+        emulatorAvailable?: boolean
+        sdk: string | null
+        sdkRoot: string | null
+        sdkManagerAvailable: boolean
+        devices: Array<{ id: string; state: string; details: string }>
+        avds: string[]
+        error: string | null
+      }>
       androidEmulatorCancelSdkInstall?: (jobId: string) => Promise<boolean>
-      onAndroidEmulatorSdkInstallProgress?: (callback: (event: { jobId: string; line: string; stage?: string }) => void) => () => void
+      onAndroidEmulatorSdkInstallProgress?: (
+        callback: (event: { jobId: string; line: string; stage?: string }) => void,
+      ) => () => void
       androidEmulatorStart?: (avd: string) => Promise<{ started: boolean; serial?: string }>
-      androidEmulatorCreateAvd?: (name: string, image: string, device?: string) => Promise<{ enabled: boolean; openingMode: "last-used" | "ask" | "specific"; defaultDevice: string; lastUsedDevice: string; available: boolean; emulatorAvailable?: boolean; sdk: string | null; sdkRoot: string | null; sdkManagerAvailable: boolean; devices: Array<{ id: string; state: string; details: string }>; avds: string[]; error: string | null }>
+      androidEmulatorCreateAvd?: (
+        name: string,
+        image: string,
+        device?: string,
+      ) => Promise<{
+        enabled: boolean
+        openingMode: "last-used" | "ask" | "specific"
+        defaultDevice: string
+        lastUsedDevice: string
+        available: boolean
+        emulatorAvailable?: boolean
+        sdk: string | null
+        sdkRoot: string | null
+        sdkManagerAvailable: boolean
+        devices: Array<{ id: string; state: string; details: string }>
+        avds: string[]
+        error: string | null
+      }>
       androidEmulatorStreamStart?: (serial: string) => Promise<{ streamId: string }>
       androidEmulatorStreamStop?: (streamId: string) => Promise<boolean>
-      onAndroidEmulatorVideoMeta?: (callback: (event: { streamId: string; meta: { codecId: string; width: number; height: number } }) => void) => () => void
-      onAndroidEmulatorVideoFrame?: (callback: (event: { streamId: string; config: boolean; keyFrame: boolean; pts: string; bytes: ArrayBuffer }) => void) => () => void
+      onAndroidEmulatorVideoMeta?: (
+        callback: (event: { streamId: string; meta: { codecId: string; width: number; height: number } }) => void,
+      ) => () => void
+      onAndroidEmulatorVideoFrame?: (
+        callback: (event: {
+          streamId: string
+          config: boolean
+          keyFrame: boolean
+          pts: string
+          bytes: ArrayBuffer
+        }) => void,
+      ) => () => void
       onAndroidEmulatorVideoError?: (callback: (event: { streamId: string; message: string }) => void) => () => void
       onAndroidEmulatorVideoStopped?: (callback: (event: { streamId: string }) => void) => () => void
       androidEmulatorCommand?: (action: string, serial: string, args?: string[]) => Promise<any>
@@ -372,7 +492,9 @@ declare global {
         olderThanDays: number
         lastRunAt: number | null
       }>
-      getListeningPorts?: () => Promise<Array<{ address: string; port: number; pid: number | null; processName: string }>>
+      getListeningPorts?: () => Promise<
+        Array<{ address: string; port: number; pid: number | null; processName: string }>
+      >
       stopWorkspacePort?: (port: number, pid: number) => Promise<{ ok: boolean }>
       cleanResources?: (olderThanDays: number) => Promise<{
         scannedFiles: number
@@ -508,7 +630,7 @@ function ConnectionGate(props: { disableHealthCheck?: boolean; children: (health
   // non-http connections, otherwise fails instantly
   const [startupHealthCheck, healthCheckActions] = createResource(() =>
     props.disableHealthCheck
-      ? { healthy: true } satisfies ServerHealth
+      ? ({ healthy: true } satisfies ServerHealth)
       : Effect.gen(function* () {
           if (!server.current) return { healthy: true } satisfies ServerHealth
           const { http, type } = server.current
@@ -592,7 +714,10 @@ function ConnectionError(props: { onRetry?: () => void; onServerSelected?: (key:
   onCleanup(() => clearInterval(timer))
 
   return (
-    <div data-app-startup-screen class="h-dvh w-screen flex flex-col items-center justify-center bg-background gap-6 p-6">
+    <div
+      data-app-startup-screen
+      class="h-dvh w-screen flex flex-col items-center justify-center bg-background gap-6 p-6"
+    >
       <div class="flex flex-col items-center max-w-md text-center">
         {/* Splash 的 viewBox 是正方形（120×120），`w-12 h-15` 会把它压扁。 */}
         {splash("w-12 h-12 mb-4")}

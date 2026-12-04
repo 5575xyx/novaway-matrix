@@ -82,6 +82,7 @@ import {
 import { cleanupOldFiles } from "./cleanup-old-files"
 import { listListeningPorts } from "./listening-ports"
 import { getLogger } from "./logging"
+import { writeInstallerTheme } from "./installer-theme"
 import { androidEmulatorCancelSdkInstall, androidEmulatorCommand, androidEmulatorCreateAvd, androidEmulatorInstallSdkPackages, androidEmulatorSdkPackageStatus, androidEmulatorSetEnabled, androidEmulatorSetLastUsedDevice, androidEmulatorSetOpeningPreferences, androidEmulatorSetSdkPath, androidEmulatorStart, androidEmulatorStatus, startAndroidEmulatorStream, stopAndroidEmulatorStream } from "./android-emulator"
 
 const pickerFilters = (ext?: string[]) => {
@@ -438,9 +439,20 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("app-appearance:set-icon", (_event: IpcMainInvokeEvent, id: string) => setAppIcon(id))
   ipcMain.handle("app-appearance:import-icon", (event: IpcMainInvokeEvent) => importAppIcon(event))
   ipcMain.handle("app-appearance:import-icon-pair", (event: IpcMainInvokeEvent) => importAppIconPair(event))
-  ipcMain.handle("app-appearance:set-mode", (_event: IpcMainInvokeEvent, mode: "light" | "dark") =>
-    setAppAppearanceMode(mode),
-  )
+  let installerTheme: "light" | "dark" | undefined
+  ipcMain.handle("app-appearance:set-mode", (_event: IpcMainInvokeEvent, mode: unknown) => {
+    if (mode !== "light" && mode !== "dark") return getAppearanceState()
+    if (process.platform === "win32" && installerTheme !== mode) {
+      try {
+        // Save the renderer's effective scheme, not the Windows theme or an icon preview.
+        writeInstallerTheme(app.getPath("userData"), mode)
+        installerTheme = mode
+      } catch (error) {
+        getLogger()?.warn("Could not save theme for Windows setup", error)
+      }
+    }
+    return setAppAppearanceMode(mode)
+  })
   ipcMain.handle("app-appearance:delete-icon", (_event: IpcMainInvokeEvent, id: string) => deleteAppIcon(id))
   ipcMain.handle("app-appearance:icon-data", (_event: IpcMainInvokeEvent, id: string, mode?: "light" | "dark") =>
     getAppIconData(id, mode),

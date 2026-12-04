@@ -186,7 +186,10 @@ export class InvalidTransition extends Error {
 }
 
 export class ApprovalConflict extends Error {
-  constructor(readonly state: RunState, readonly phase?: RunPhase) {
+  constructor(
+    readonly state: RunState,
+    readonly phase?: RunPhase,
+  ) {
     super(`cannot approve an executing run: ${state}${phase ? ` (${phase})` : ""}`)
   }
 }
@@ -539,7 +542,8 @@ export const layer = Layer.effect(
             if (!row) return undefined
             if (row.plan_version !== input.planVersion) return "stale-plan" as const
             const existing = toRun(row)
-            if (existing.state === "running" && existing.phase) throw new ApprovalConflict(existing.state, existing.phase)
+            if (existing.state === "running" && existing.phase)
+              throw new ApprovalConflict(existing.state, existing.phase)
             if (!canTransition(existing.state, "running") && existing.state !== "running") {
               throw new InvalidTransition(existing.state, "running")
             }

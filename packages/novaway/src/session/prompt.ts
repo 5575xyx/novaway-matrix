@@ -89,6 +89,7 @@ import { Service as AgentTaskListService } from "@/team/task-list"
 import { TaskBoard } from "@/team/task-board"
 import { Permission } from "@/permission"
 import { SessionStatus } from "./status"
+import { SessionUsage } from "./usage"
 import { LLM } from "./llm"
 import { Memory } from "@/memory/service"
 import { applyRelevanceKeep, summarizeMemory } from "@/util/memory-listing"
@@ -105,7 +106,7 @@ import { Image } from "@/image/image"
 import { decodeDataUrl, decodeDataUrlBytes } from "@/util/data-url"
 import { extractOfficeDocumentText, isOfficeDocument } from "@/util/office-document"
 import { Process } from "@/util/process"
-import { Cause, Effect, Exit, Latch, Layer, Option, Scope, Context, Schema, Types } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Latch, Layer, Option, Scope, Context, Schema, Types } from "effect"
 import * as EffectLogger from "@novaway/core/effect/logger"
 import { InstanceState } from "@/effect/instance-state"
 import { TaskTool, type TaskPromptOps } from "@/tool/task"
@@ -3517,8 +3518,12 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       // adds the important part that was missing: after those retries are
       // exhausted, the caller pauses the goal and surfaces the error instead
       // of leaving a permanently running goal behind.
-      const result = yield* Effect.tryPromise(() => generateObject(params).then((response) => response.object))
-      return result as Schema.Schema.Type<typeof GoalJudgeResult>
+      return yield* Effect.tryPromise(() =>
+        generateObject(params).then((response) => ({
+          verdict: response.object as Schema.Schema.Type<typeof GoalJudgeResult>,
+          tokens: response.usage.totalTokens ?? 0,
+        })),
+      )
     })
 
     // 召回相关性筛选:候选过多时用一次小模型挑出与当前请求相关的记忆,失败由调用方回退。
@@ -3615,6 +3620,9 @@ NOTE: At any point in time through this workflow you should feel free to ask the
             superAgentRunId: input.goalExecution.superAgentRunId?.trim() || undefined,
           }
         : undefined
+      if (input.goalResumeOnly && (!goalExecution || input.parts.length !== 0 || input.noReply)) {
+        return yield* Effect.die(new Error("Goal-only recovery requires a goal and an empty prompt."))
+      }
       if (goalExecution) {
         if (!goalService) return yield* Effect.die(new Error("Goal execution is unavailable."))
         const goal = yield* goalService
@@ -3623,11 +3631,17 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         if (!goal || (goal.status !== "pending" && goal.status !== "in_progress" && goal.status !== "paused")) {
           return yield* Effect.die(new Error("Goal execution is unavailable or already stopped."))
         }
-        if (goal.status === "pending" || goal.status === "paused") {
-          yield* goalService
-            .update({ goalId: goal.id, sessionId: input.sessionID, status: "in_progress" })
-            .pipe(Effect.orDie)
+        if (goal.status === "pending") {
+          if (!input.goalResumeOnly) {
+            yield* goalService
+              .update({ goalId: goal.id, sessionId: input.sessionID, status: "in_progress" })
+              .pipe(Effect.orDie)
+          }
         }
+      }
+      if (input.goalResumeOnly) {
+        if (!goalExecution) return yield* Effect.die(new Error("Goal-only recovery requires a goal."))
+        return yield* loop({ sessionID: input.sessionID, goalExecution, goalResumeOnly: true })
       }
       const promptInput = input
       const promptText = promptInput.parts
@@ -5228,17 +5242,105 @@ ${text}
       }
 
       const goalService = yield* getGoalService()
-      let goalLeaseOwner = input.goalExecution ? `novaway:${ulid()}` : undefined
-      if (input.goalExecution && goalService && goalLeaseOwner) {
-        const claimed = yield* goalService.claimRun({
-          goalId: input.goalExecution.goalId,
-          sessionId: input.sessionID,
-          owner: goalLeaseOwner,
+      let goalExecution = input.goalExecution
+      const goalLeaseOwner = `novaway:${ulid()}`
+      let claimedGoalId: string | undefined
+      let goalLeaseHeartbeat: Fiber.Fiber<void> | undefined
+      const goalLeaseLost = yield* Deferred.make<void>()
+      const reportGoalLeaseLost = () =>
+        Effect.gen(function* () {
+          const firstReport = yield* Deferred.succeed(goalLeaseLost, undefined)
+          if (!firstReport) return
+          yield* bus.publish(Session.Event.Error, {
+            sessionID: input.sessionID,
+            error: new NamedError.Unknown({
+              message: "目标执行租约已丢失，当前执行器将停止追加工作。",
+            }).toObject(),
+          })
+          yield* state.cancel(input.sessionID)
         })
-        if (!claimed) return yield* Effect.die(new Error("Goal is already running in another NovaWay instance."))
-      }
-
+      const startGoalLeaseHeartbeat = (goalId: string) =>
+        Effect.gen(function* () {
+          if (!goalService) return
+          goalLeaseHeartbeat = yield* Effect.gen(function* () {
+            while (true) {
+              yield* Effect.sleep("20 seconds")
+              if (yield* Deferred.isDone(goalLeaseLost)) return
+              const renewed = yield* goalService
+                .renewRun({
+                  goalId,
+                  sessionId: input.sessionID,
+                  owner: goalLeaseOwner,
+                })
+                .pipe(Effect.catch(() => Effect.succeed(false)))
+              if (!renewed) {
+                yield* reportGoalLeaseLost()
+                return
+              }
+            }
+          }).pipe(Effect.forkIn(scope))
+        })
       try {
+        if (goalExecution && goalService) {
+          const currentGoal = yield* goalService.get({
+            goalId: goalExecution.goalId,
+            sessionId: input.sessionID,
+          })
+          const resumePausedGoal = input.goalResumeOnly || currentGoal?.status === "paused"
+          const claimed = yield* goalService.claimRun({
+            goalId: goalExecution.goalId,
+            sessionId: input.sessionID,
+            owner: goalLeaseOwner,
+            allowPaused: resumePausedGoal,
+          })
+          if (!claimed) return yield* Effect.die(new Error("Goal is already running in another NovaWay instance."))
+          claimedGoalId = goalExecution.goalId
+          yield* startGoalLeaseHeartbeat(goalExecution.goalId)
+          if (resumePausedGoal) {
+            const resumed = yield* goalService
+              .update({
+                goalId: goalExecution.goalId,
+                sessionId: input.sessionID,
+                status: "in_progress",
+                runGuard: { owner: goalLeaseOwner },
+              })
+              .pipe(Effect.orDie)
+            if (resumed.status !== "in_progress") {
+              return yield* Effect.die(new Error("Goal could not be resumed because its state changed."))
+            }
+          }
+        }
+
+        if (goalExecution && goalService) {
+          const goalId = goalExecution.goalId
+          const budgetReady = yield* Effect.gen(function* () {
+            const goal = yield* goalService.get({ goalId, sessionId: input.sessionID })
+            if (!goal || goal.executionConfig?.mode === "durable") return true
+            yield* goalService.budget({
+              goalId: goal.id,
+              sessionId: input.sessionID,
+              startedAt: Date.now(),
+            })
+            return true
+          }).pipe(Effect.catchCause(() => Effect.succeed(false)))
+          if (!budgetReady) {
+            yield* goalService
+              .update({
+                goalId,
+                sessionId: input.sessionID,
+                status: "paused",
+                runGuard: { owner: goalLeaseOwner },
+              })
+              .pipe(Effect.ignore)
+            yield* bus.publish(Session.Event.Error, {
+              sessionID: input.sessionID,
+              error: new NamedError.Unknown({
+                message: "目标预算初始化失败，目标已暂停。请检查存储后恢复。",
+              }).toObject(),
+            })
+            return yield* Effect.die(new Error("Goal budget initialization failed."))
+          }
+        }
         let result = yield* state.ensureRunning(
           input.sessionID,
           lastAssistant(input.sessionID),
@@ -5248,26 +5350,26 @@ ${text}
         const activeSession = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
         if (activeSession.scope === "global") return result
 
-        let goalExecution = input.goalExecution
         if (!goalExecution) {
           const requestedPart = result.parts.findLast((part) => part.type === "tool" && part.tool === "plan_exit")
           const requested = requestedPart ? interactiveGoalFromPlanExit(requestedPart) : undefined
           if (requested) {
             goalExecution = requested
-            const owner = `novaway:${ulid()}`
-            goalLeaseOwner = owner
             if (!goalService) return result
             const claimed = yield* goalService.claimRun({
               goalId: requested.goalId,
               sessionId: input.sessionID,
-              owner,
+              owner: goalLeaseOwner,
             })
             if (!claimed) return yield* Effect.die(new Error("Goal is already running in another NovaWay instance."))
+            claimedGoalId = requested.goalId
+            yield* startGoalLeaseHeartbeat(requested.goalId)
           }
         }
 
         // 目标驱动自主循环:每轮结束后用裁判模型判断活动目标是否达成,未达成则
         // 顺序(不 fork)追加一轮,受硬性 max_iterations 上限约束防跑飞。默认关闭。
+
         const cfg = yield* config.get().pipe(Effect.catch(() => Effect.succeed({} as any)))
         const goalCfg = ConfigGoal.resolve(cfg.goal)
         if (!goalExecution && (!goalCfg.enabled || goalCfg.max_iterations <= 0)) return result
@@ -5303,31 +5405,48 @@ ${text}
         }
         const budgetEnabled = budgetLimits.maxTokens !== undefined || budgetLimits.maxActiveMs !== undefined
         const readSessionTokens = () =>
-          Effect.sync(() => {
-            const row = Database.use((db) =>
-              db
-                .select({
-                  input: SessionTable.tokens_input,
-                  output: SessionTable.tokens_output,
-                  reasoning: SessionTable.tokens_reasoning,
-                  cacheRead: SessionTable.tokens_cache_read,
-                  cacheWrite: SessionTable.tokens_cache_write,
-                })
-                .from(SessionTable)
-                .where(eq(SessionTable.id, input.sessionID))
-                .get(),
-            )
-            return row ? row.input + row.output + row.reasoning + row.cacheRead + row.cacheWrite : 0
-          }).pipe(Effect.catch(() => Effect.succeed(0)))
-        let tokensSeen = budgetEnabled ? yield* readSessionTokens() : 0
+          SessionUsage.tree(input.sessionID).pipe(Effect.map((usage) => usage.total.tokens.total))
         let iterations = 0
+        let lastGoalId: string | undefined
+        const runGuard = () => ({ owner: claimedGoalId ? goalLeaseOwner : undefined })
         const pauseGoals = (goals: readonly any[], message: string) =>
           Effect.gen(function* () {
-            for (const goal of goals) {
-              if (goal.status !== "in_progress") continue
-              yield* goalService
-                .update({ goalId: goal.id, sessionId: input.sessionID, status: "paused" })
-                .pipe(Effect.catch(() => Effect.void))
+            const outcomes = yield* Effect.forEach(
+              goals.filter((goal: any) => goal.status === "in_progress"),
+              (goal: any) =>
+                goalService
+                  .update({ goalId: goal.id, sessionId: input.sessionID, status: "paused", runGuard: runGuard() })
+                  .pipe(
+                    Effect.map((updated) => ({ status: updated.status, failed: false as const })),
+                    Effect.catchCause((cause) =>
+                      Cause.hasInterrupts(cause)
+                        ? Effect.interrupt
+                        : Effect.succeed({ status: undefined, failed: true as const }),
+                    ),
+                  ),
+              { concurrency: 1 },
+            )
+            if (outcomes.some((outcome) => outcome.failed)) {
+              yield* bus.publish(Session.Event.Error, {
+                sessionID: input.sessionID,
+                error: new NamedError.Unknown({
+                  message: "目标执行已停止，但暂停状态未能持久化。请检查存储并核对目标状态后再恢复。",
+                }).toObject(),
+              })
+              return
+            }
+            if (outcomes.some((outcome) => outcome.status === "in_progress")) {
+              yield* reportGoalLeaseLost()
+              return
+            }
+            if (outcomes.length === 0 || outcomes.some((outcome) => outcome.status !== "paused")) {
+              yield* bus.publish(Session.Event.Error, {
+                sessionID: input.sessionID,
+                error: new NamedError.Unknown({
+                  message: "目标状态在暂停过程中发生变化，当前执行已停止。请检查目标状态后再恢复。",
+                }).toObject(),
+              })
+              return
             }
             yield* bus.publish(Session.Event.Error, {
               sessionID: input.sessionID,
@@ -5365,36 +5484,73 @@ ${text}
             .sort((a: any, b: any) => Number(b.updatedAt) - Number(a.updatedAt))
             .slice(0, 1)
           if (active.length === 0) break
-          if (goalExecution && goalLeaseOwner) {
-            const renewed = yield* goalService.renewRun({
-              goalId: goalExecution.goalId,
+          if (!claimedGoalId) {
+            const claimed = yield* goalService.claimRun({
+              goalId: active[0].id,
               sessionId: input.sessionID,
               owner: goalLeaseOwner,
             })
-            if (!renewed) break
-          }
-          // 预算按最早的活动目标归属,并从目标创建时刻起算;跨进程重启沿用同一行。
-          const budgetOwner = active[0]
-          if (budgetEnabled) {
-            const budget = yield* goalService
-              .budget({ goalId: budgetOwner.id, sessionId: input.sessionID, startedAt: Number(budgetOwner.createdAt) })
-              .pipe(Effect.catch(() => Effect.succeed(undefined)))
-            const permit = budget
-              ? GoalBudget.allowGoalContinuation({ budget, limits: budgetLimits, now: Date.now() })
-              : { allowed: true as const }
-            if (!permit.allowed) {
+            if (!claimed) {
               yield* bus.publish(Session.Event.Error, {
                 sessionID: input.sessionID,
                 error: new NamedError.Unknown({
-                  message: `目标预算已用尽(${permit.reason}):${permit.detail}。已停止追加轮次并暂停目标;恢复前请先调高预算或缩小目标。`,
+                  message: "目标正由另一个 NovaWay 实例执行，本次不会追加目标轮次。",
                 }).toObject(),
               })
-              for (const goal of active) {
-                if (goal.status !== "in_progress") continue
-                yield* goalService
-                  .update({ goalId: goal.id, sessionId: input.sessionID, status: "paused" })
-                  .pipe(Effect.catch(() => Effect.void))
-              }
+              break
+            }
+            claimedGoalId = active[0].id
+            yield* startGoalLeaseHeartbeat(active[0].id)
+          }
+          if (claimedGoalId) {
+            const renewed = yield* goalService.renewRun({
+              goalId: claimedGoalId,
+              sessionId: input.sessionID,
+              owner: goalLeaseOwner,
+            })
+            if (!renewed) {
+              yield* reportGoalLeaseLost()
+              break
+            }
+          }
+          // 预算按最早的活动目标归属,并从目标创建时刻起算;跨进程重启沿用同一行。
+          const budgetOwner = active[0]
+          lastGoalId = budgetOwner.id
+          if (budgetEnabled) {
+            const budgetState = yield* Effect.gen(function* () {
+              yield* goalService.budget({
+                goalId: budgetOwner.id,
+                sessionId: input.sessionID,
+                startedAt: Date.now(),
+              })
+              return yield* goalService.syncBudget({
+                goalId: budgetOwner.id,
+                sessionId: input.sessionID,
+                sessionTokensTotal: yield* readSessionTokens(),
+                runGuard: claimedGoalId ? { owner: goalLeaseOwner } : undefined,
+              })
+            }).pipe(
+              Effect.map((value) => ({ ok: true as const, value })),
+              Effect.catchCause(() => Effect.succeed({ ok: false as const })),
+            )
+            if (!budgetState.ok) {
+              yield* pauseGoals(active, "目标已暂停：无法可靠读取或持久化用量预算。请检查存储后恢复目标。")
+              break
+            }
+            if (!budgetState.value) {
+              yield* reportGoalLeaseLost()
+              break
+            }
+            const permit = GoalBudget.allowGoalContinuation({
+              budget: budgetState.value,
+              limits: budgetLimits,
+              now: Date.now(),
+            })
+            if (!permit.allowed) {
+              yield* pauseGoals(
+                active,
+                `目标预算已用尽(${permit.reason}):${permit.detail}。已停止追加轮次并暂停目标;恢复前请先调高预算或缩小目标。`,
+              )
               break
             }
           }
@@ -5406,6 +5562,8 @@ ${text}
           )
             break
 
+          if (yield* Deferred.isDone(goalLeaseLost)) break
+
           const msgs = yield* sessions
             .messages({ sessionID: input.sessionID })
             .pipe(Effect.catch(() => Effect.succeed([])))
@@ -5413,8 +5571,17 @@ ${text}
           const goalMsgs = msgs.filter((message) => message.info.time.created >= since)
           const lastAssistantMsg = [...goalMsgs].reverse().find((m) => m.info.role === "assistant")
           const lastUserMsg = [...goalMsgs].reverse().find((m) => m.info.role === "user")
-          if (!lastAssistantMsg || lastAssistantMsg.info.role !== "assistant") break
-          if (lastAssistantMsg.info.error) break
+          if (!lastAssistantMsg || lastAssistantMsg.info.role !== "assistant") {
+            yield* pauseGoals(active, "目标已暂停：未找到可用于继续执行或验收的助手结果。请检查会话后恢复目标。")
+            break
+          }
+          if (lastAssistantMsg.info.error) {
+            yield* pauseGoals(
+              active,
+              `目标已暂停：助手轮次失败（${lastAssistantMsg.info.error.name}）。请检查错误后恢复目标。`,
+            )
+            break
+          }
 
           // 独立验证(verifier=agent):非平凡改动必须有只读 verification 子代理在最后
           // 一次编辑之后给出的 PASS 证据,才允许判定目标完成。低于阈值时仍交给裁判模型。
@@ -5547,9 +5714,31 @@ ${text}
               yield* pauseGoals(active, `目标已暂停：目标裁判调用失败。${judged.error}`)
               break
             }
-            verdict = judged.value
+            if (budgetEnabled && judged.value.tokens > 0) {
+              const synced = yield* goalService
+                .syncBudget({
+                  goalId: budgetOwner.id,
+                  sessionId: input.sessionID,
+                  sessionTokensTotal: yield* readSessionTokens(),
+                  additionalTokens: judged.value.tokens,
+                  runGuard: claimedGoalId ? { owner: goalLeaseOwner } : undefined,
+                })
+                .pipe(
+                  Effect.map((value) => ({ ok: true as const, value })),
+                  Effect.catchCause(() => Effect.succeed({ ok: false as const })),
+                )
+              if (!synced.ok) {
+                yield* pauseGoals([budgetOwner], "目标已暂停：无法持久化裁判模型用量，已停止继续执行。")
+                break
+              }
+              if (!synced.value) {
+                yield* reportGoalLeaseLost()
+                break
+              }
+            }
+            verdict = judged.value.verdict
           }
-          if (!verdict) break
+          if (!verdict || (yield* Deferred.isDone(goalLeaseLost))) break
           // Treat the judge as untrusted input: it may only complete the goal it
           // was shown, and a completion verdict without a concrete completion list
           // is never accepted. Missing nextAction gets a safe retry instruction.
@@ -5569,6 +5758,46 @@ ${text}
             yield* pauseGoals(active, "目标裁判没有返回下一步行动，目标已暂停，请重新提交或补充验收标准。")
             break
           }
+          // Judge usage is charged above; re-check before launching another model turn.
+          // A positive completion is accepted even if the final judge crossed the continuation budget.
+          if (budgetEnabled && !verdict.goalMet) {
+            const budgetState = yield* Effect.gen(function* () {
+              yield* goalService.budget({
+                goalId: budgetOwner.id,
+                sessionId: input.sessionID,
+                startedAt: Date.now(),
+              })
+              return yield* goalService.syncBudget({
+                goalId: budgetOwner.id,
+                sessionId: input.sessionID,
+                sessionTokensTotal: yield* readSessionTokens(),
+                runGuard: claimedGoalId ? { owner: goalLeaseOwner } : undefined,
+              })
+            }).pipe(
+              Effect.map((value) => ({ ok: true as const, value })),
+              Effect.catchCause(() => Effect.succeed({ ok: false as const })),
+            )
+            if (!budgetState.ok) {
+              yield* pauseGoals(active, "目标已暂停：无法可靠读取或持久化用量预算。请检查存储后恢复目标。")
+              break
+            }
+            if (!budgetState.value) {
+              yield* reportGoalLeaseLost()
+              break
+            }
+            const permit = GoalBudget.allowGoalContinuation({
+              budget: budgetState.value,
+              limits: budgetLimits,
+              now: Date.now(),
+            })
+            if (!permit.allowed) {
+              yield* pauseGoals(
+                active,
+                `目标预算已用尽(${permit.reason}):${permit.detail}。已停止追加轮次并暂停目标;恢复前请先调高预算或缩小目标。`,
+              )
+              break
+            }
+          }
           if (goalExecution && !(yield* waitForGoalResume(goalExecution.goalId))) break
           if (
             yield* state.assertNotBusy(input.sessionID).pipe(
@@ -5581,15 +5810,49 @@ ${text}
 
           for (const goalId of verdict.completedGoalIds) {
             if (!active.some((goal: any) => goal.id === goalId)) continue
-            yield* goalService
-              .update({ goalId, sessionId: input.sessionID, status: "completed" })
-              .pipe(Effect.catch(() => Effect.void))
+            const completed = yield* goalService
+              .update({ goalId, sessionId: input.sessionID, status: "completed", runGuard: runGuard() })
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(undefined),
+                ),
+              )
+            if (completed?.status !== "completed") {
+              if (completed?.status === "in_progress") {
+                yield* reportGoalLeaseLost()
+                break
+              }
+              if (completed === undefined) {
+                yield* bus.publish(Session.Event.Error, {
+                  sessionID: input.sessionID,
+                  error: new NamedError.Unknown({ message: `目标 ${goalId} 完成状态无法持久化。` }).toObject(),
+                })
+                break
+              }
+            }
           }
+          if (yield* Deferred.isDone(goalLeaseLost)) break
           if (verdict.goalMet) {
             if (goalExecution) {
-              yield* goalService
-                .update({ goalId: goalExecution.goalId, sessionId: input.sessionID, status: "completed" })
-                .pipe(Effect.catch(() => Effect.void))
+              const completed = yield* goalService
+                .update({
+                  goalId: goalExecution.goalId,
+                  sessionId: input.sessionID,
+                  status: "completed",
+                  runGuard: runGuard(),
+                })
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(undefined),
+                  ),
+                )
+              if (completed?.status === "in_progress") yield* reportGoalLeaseLost()
+              if (completed === undefined) {
+                yield* bus.publish(Session.Event.Error, {
+                  sessionID: input.sessionID,
+                  error: new NamedError.Unknown({ message: "目标完成状态无法持久化。" }).toObject(),
+                })
+              }
             }
             break
           }
@@ -5610,38 +5873,49 @@ ${text}
             parts: [{ type: "text", text: nextText }],
           })
           if (budgetEnabled) {
-            // session 行由 step-finish 投影累计,跨重启单调;这里只记本轮增量。
-            const tokensNow = yield* readSessionTokens()
-            const spent = Math.max(0, tokensNow - tokensSeen)
-            tokensSeen = tokensNow
-            yield* goalService
-              .chargeBudget({ goalId: budgetOwner.id, sessionId: input.sessionID, tokens: spent })
-              .pipe(Effect.catch(() => Effect.void))
+            const synced = yield* goalService
+              .syncBudget({
+                goalId: budgetOwner.id,
+                sessionId: input.sessionID,
+                sessionTokensTotal: yield* readSessionTokens(),
+                completedTurn: true,
+                runGuard: claimedGoalId ? { owner: goalLeaseOwner } : undefined,
+              })
+              .pipe(
+                Effect.map((value) => ({ ok: true as const, value })),
+                Effect.catchCause(() => Effect.succeed({ ok: false as const })),
+              )
+            if (!synced.ok) {
+              yield* pauseGoals([budgetOwner], "目标已暂停：无法持久化本轮用量，已停止继续执行。请检查存储后恢复。")
+              break
+            }
+            if (!synced.value) {
+              yield* reportGoalLeaseLost()
+              break
+            }
           }
           if (goalExecution && !(yield* waitForGoalResume(goalExecution.goalId))) break
         }
 
-        if (automaticByRounds && iterations >= iterationLimit) {
-          const remaining = yield* goalService
-            .list(input.sessionID)
-            .pipe(Effect.catch(() => Effect.succeed([] as any[])))
-          const unfinished = remaining.filter(
-            (goal: any) => goal.status === "in_progress" && (!goalExecution || goal.id === goalExecution.goalId),
-          )
-          if (unfinished.length > 0) {
+        if (iterations >= iterationLimit && lastGoalId) {
+          const remaining = yield* goalService.get({ goalId: lastGoalId, sessionId: input.sessionID })
+          if (remaining?.status === "in_progress") {
             yield* pauseGoals(
-              unfinished,
-              `目标已暂停：自动模式达到安全上限 ${MAX_AUTOMATIC_GOAL_ITERATIONS} 轮。请检查当前进展后继续。`,
+              [remaining],
+              automaticByRounds
+                ? `目标已暂停：自动模式达到安全上限 ${iterationLimit} 轮。请检查当前进展后继续。`
+                : `目标已暂停：达到设定的追加轮数上限 ${iterationLimit} 轮。请检查当前进展后继续。`,
             )
           }
         }
 
         return result
       } finally {
-        if (goalService && goalLeaseOwner && input.goalExecution) {
+        if (goalLeaseHeartbeat) yield* Fiber.interrupt(goalLeaseHeartbeat).pipe(Effect.ignore, Effect.uninterruptible)
+        if (goalService && claimedGoalId) {
           yield* goalService
-            .releaseRun({ goalId: input.goalExecution.goalId, sessionId: input.sessionID, owner: goalLeaseOwner })
-            .pipe(Effect.catch(() => Effect.void))
+            .releaseRun({ goalId: claimedGoalId, sessionId: input.sessionID, owner: goalLeaseOwner })
+            .pipe(Effect.ignore, Effect.uninterruptible)
         }
       }
     })
@@ -5847,6 +6121,8 @@ const ModelRef = Schema.Struct({
 export const PromptInput = Schema.Struct({
   sessionID: SessionID,
   goalExecution: Schema.optional(GoalExecutionInput),
+  /** 仅恢复既有目标执行，不追加新的 user 消息。 */
+  goalResumeOnly: Schema.optional(Schema.Boolean),
   /** 目标循环内部续跑:只跑一轮对话,不再进入目标驱动循环。 */
   goalContinuation: Schema.optional(Schema.Boolean),
   messageID: Schema.optional(MessageID),
@@ -5876,6 +6152,7 @@ export class LoopInput extends Schema.Class<LoopInput>("SessionPrompt.LoopInput"
   sessionID: SessionID,
   goalExecution: Schema.optional(GoalExecutionInput),
   goalContinuation: Schema.optional(Schema.Boolean),
+  goalResumeOnly: Schema.optional(Schema.Boolean),
   /** 中断后续跑：忽略上一条 assistant 的 finish/error，再发一次请求把这一轮做完。 */
   resume: Schema.optional(Schema.Boolean),
   /** 续跑原因（写进 system 提示，让模型知道为什么会再次请求）。 */

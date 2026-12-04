@@ -23,6 +23,7 @@ const sentry =
 export default defineConfig({
   plugins: [desktopPlugin, sentry] as any,
   resolve: {
+    dedupe: ["solid-js", "solid-js/web"],
     alias: {
       // Workspace installs can leave stale nested node_modules copies beneath packages/app.
       // Always bundle the versioned source SDK used by this monorepo's API schema.

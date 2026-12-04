@@ -1,6 +1,7 @@
 # 移动端运行时验证与设备配对 ADR（草案）
 
 > 关联文档：
+>
 > - [`mobile-app-and-wechat-miniprogram-plan.md`](./mobile-app-and-wechat-miniprogram-plan.md)
 > - [`mobile-api-readiness-audit.md`](./mobile-api-readiness-audit.md)
 >
@@ -38,11 +39,11 @@
 
 ### 平台初步判断
 
-| 平台 | 可直接复用部分 | 预期适配/验证 |
-|---|---|---|
-| React Native / Expo | 生成的 HTTP operation/type、纯 TS API 层有复用价值 | 真机验证 Request/Response、AbortController、文件上传/下载、SSE stream；安全存储使用系统 Keychain/Keystore 插件；有差异时注入 fetch adapter |
-| 微信小程序 / Taro | OpenAPI 类型、序列化/纯业务逻辑、请求模型可复用 | 小程序 `wx.request` 生命周期与标准 Fetch/ReadableStream 不等价；准备 `MobileHttpTransport` adapter。优先验证 `wx.connectSocket` 的事件通信和前后台恢复 |
-| Node / 桌面 Web | 当前 SDK 已使用 | 作为行为参考，不可替代 iOS、Android 微信真机验证 |
+| 平台                | 可直接复用部分                                     | 预期适配/验证                                                                                                                                          |
+| ------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| React Native / Expo | 生成的 HTTP operation/type、纯 TS API 层有复用价值 | 真机验证 Request/Response、AbortController、文件上传/下载、SSE stream；安全存储使用系统 Keychain/Keystore 插件；有差异时注入 fetch adapter             |
+| 微信小程序 / Taro   | OpenAPI 类型、序列化/纯业务逻辑、请求模型可复用    | 小程序 `wx.request` 生命周期与标准 Fetch/ReadableStream 不等价；准备 `MobileHttpTransport` adapter。优先验证 `wx.connectSocket` 的事件通信和前后台恢复 |
+| Node / 桌面 Web     | 当前 SDK 已使用                                    | 作为行为参考，不可替代 iOS、Android 微信真机验证                                                                                                       |
 
 ### 推荐代码边界
 
@@ -155,14 +156,14 @@ interface MobileEventTransport {
 
 ## 6. A1/A2 任务单与门禁
 
-| 任务 | 责任角色（待指定） | 交付物 | 验收门禁 |
-|---|---|---|---|
-| 对照 app 实际 SDK 用法跑 API contract | API owner | session/event/permission 调用矩阵 | 选定移动会话 API 和错误语义 |
-| Expo 两平台 runtime spike | Mobile owner | 真机记录、最小请求 demo | SDK HTTP + 取消 + 恢复通过 |
-| Taro 微信 runtime spike | Mini Program owner | 真机记录、域名和订阅验证 | 请求和前后台 Socket 路径明确 |
-| Pairing / token 威胁建模 | Security + Server owner | sequence diagram、scope、失效策略 | 证书校验、重放、撤销威胁有缓解 |
-| OpenAPI/SDK 缺口设计 | Server/API owner | schema/API diff proposal | 不修改 Agent 内核、不泄露任意目录 |
-| Release/network decision | Product + Ops | LAN preview / remote public release decision | Relay 服务责任和预算明确 |
+| 任务                                  | 责任角色（待指定）      | 交付物                                       | 验收门禁                          |
+| ------------------------------------- | ----------------------- | -------------------------------------------- | --------------------------------- |
+| 对照 app 实际 SDK 用法跑 API contract | API owner               | session/event/permission 调用矩阵            | 选定移动会话 API 和错误语义       |
+| Expo 两平台 runtime spike             | Mobile owner            | 真机记录、最小请求 demo                      | SDK HTTP + 取消 + 恢复通过        |
+| Taro 微信 runtime spike               | Mini Program owner      | 真机记录、域名和订阅验证                     | 请求和前后台 Socket 路径明确      |
+| Pairing / token 威胁建模              | Security + Server owner | sequence diagram、scope、失效策略            | 证书校验、重放、撤销威胁有缓解    |
+| OpenAPI/SDK 缺口设计                  | Server/API owner        | schema/API diff proposal                     | 不修改 Agent 内核、不泄露任意目录 |
+| Release/network decision              | Product + Ops           | LAN preview / remote public release decision | Relay 服务责任和预算明确          |
 
 ## 7. 当前建议决策
 

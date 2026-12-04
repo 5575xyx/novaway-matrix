@@ -57,7 +57,11 @@ import { WorkspaceFileTree } from "@/pages/layout/workspace-file-tree"
 import { preloadOfficeEditorFor } from "@/pages/session/office-editor-host"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
 import { AndroidEmulatorPanel } from "@/pages/session/android-emulator-panel"
-import { isAndroidEmulatorPanelReady, subscribeAndroidEmulatorStatus, type AndroidEmulatorStatusSnapshot } from "@/pages/session/android-emulator-status-event"
+import {
+  isAndroidEmulatorPanelReady,
+  subscribeAndroidEmulatorStatus,
+  type AndroidEmulatorStatusSnapshot,
+} from "@/pages/session/android-emulator-status-event"
 
 const sidePaneTabs: Array<{
   id: SidePaneTab
@@ -135,7 +139,9 @@ export function SessionSidePanel(props: {
       setAndroidEmulatorStatusLoaded(true)
       return onCleanup(unsubscribe)
     }
-    void getStatus().then(updateAndroidEmulatorReadiness).catch(() => setAndroidEmulatorStatusLoaded(true))
+    void getStatus()
+      .then(updateAndroidEmulatorReadiness)
+      .catch(() => setAndroidEmulatorStatusLoaded(true))
     onCleanup(unsubscribe)
   })
   createEffect(() => {
@@ -223,10 +229,13 @@ export function SessionSidePanel(props: {
   onCleanup(() => disposeOfficeEditorsForDirectory(sdk.directory))
   /** 顶层只显示宿主标签，具体文件标签放在下面一行。 */
   const builtinStripTabs = createMemo(() =>
-    layout.sidePane.tabs().filter((item) =>
-      (props.workspaceAvailable || !workspaceOnlyTabs.has(item)) &&
-      (item !== "android-emulator" || androidEmulatorReady()),
-    ),
+    layout.sidePane
+      .tabs()
+      .filter(
+        (item) =>
+          (props.workspaceAvailable || !workspaceOnlyTabs.has(item)) &&
+          (item !== "android-emulator" || androidEmulatorReady()),
+      ),
   )
   /**
    * 打开本地文件进右侧面板预览:桌面端拉起系统资源管理器(多选),
@@ -503,7 +512,9 @@ export function SessionSidePanel(props: {
       <div class="flex h-full min-h-0 flex-1 items-center justify-center px-6 text-center">
         <div class="flex max-w-sm flex-col gap-2">
           <div class="text-ui-xl font-semibold text-foreground">{language.t("sidePane.preview.emptyTitle")}</div>
-          <div class="text-ui-sm leading-5 text-foreground-subtle">{language.t("sidePane.preview.emptyDescription")}</div>
+          <div class="text-ui-sm leading-5 text-foreground-subtle">
+            {language.t("sidePane.preview.emptyDescription")}
+          </div>
         </div>
       </div>
     </Show>
@@ -673,7 +684,11 @@ export function SessionSidePanel(props: {
           </DragOverlay>
         </DragDropProvider>
         {/* 「+」新增面板标签:列出内置面板与辅助对话。 */}
-        <SidePaneAddTabMenu onCreateFile={openNewFile} workspaceAvailable={props.workspaceAvailable} androidEmulatorReady={androidEmulatorReady()} />
+        <SidePaneAddTabMenu
+          onCreateFile={openNewFile}
+          workspaceAvailable={props.workspaceAvailable}
+          androidEmulatorReady={androidEmulatorReady()}
+        />
         <IconButton
           icon="layout-right"
           variant="ghost"
@@ -727,8 +742,13 @@ export function SessionSidePanel(props: {
                       onRatio={(ratio) => layout.sidePane.setSecondaryRatio(ratio)}
                       onClose={() => layout.sidePane.closeSecondary()}
                     />
-                    <div class="side-pane-content min-h-0 min-w-0 flex flex-col" style={{ flex: `${pane().ratio} 1 0%` }}>
-                      <Show when={pane().tab} keyed>{renderPane}</Show>
+                    <div
+                      class="side-pane-content min-h-0 min-w-0 flex flex-col"
+                      style={{ flex: `${pane().ratio} 1 0%` }}
+                    >
+                      <Show when={pane().tab} keyed>
+                        {renderPane}
+                      </Show>
                     </div>
                   </>
                 )}
@@ -884,7 +904,11 @@ function SidePaneFileTabTrigger(props: {
 }
 
 /** 「+」菜单:新增右侧面板标签(浏览器/终端/审查)或打开文件、开辅助对话。 */
-function SidePaneAddTabMenu(props: { onCreateFile: () => void; workspaceAvailable: boolean; androidEmulatorReady: boolean }) {
+function SidePaneAddTabMenu(props: {
+  onCreateFile: () => void
+  workspaceAvailable: boolean
+  androidEmulatorReady: boolean
+}) {
   const layout = useLayout()
   const language = useLanguage()
   const sideChat = useSideChat()
@@ -909,7 +933,10 @@ function SidePaneAddTabMenu(props: { onCreateFile: () => void; workspaceAvailabl
           </Show>
           <For
             each={sidePaneTabs.filter(
-              (item) => item.id !== "office" && (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)) && (item.id !== "android-emulator" || props.androidEmulatorReady),
+              (item) =>
+                item.id !== "office" &&
+                (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)) &&
+                (item.id !== "android-emulator" || props.androidEmulatorReady),
             )}
           >
             {(item) => (
@@ -1002,7 +1029,12 @@ function SidePaneTabTrigger(props: { tab: SidePaneTab; workspaceAvailable: boole
 // 阈值放在 index.css 里（容器查询），取 340px 而不是 480px：
 // side pane 默认固定 360px ——
 // 沿用 480 会让默认宽度永远看不到卡片网格，也就是这次要修的问题本身。
-function SidePaneEmptyState(props: { workspaceAvailable: boolean; androidEmulatorReady: boolean; onOpenFiles: () => void; onToggleTree: () => void }) {
+function SidePaneEmptyState(props: {
+  workspaceAvailable: boolean
+  androidEmulatorReady: boolean
+  onOpenFiles: () => void
+  onToggleTree: () => void
+}) {
   const layout = useLayout()
   const language = useLanguage()
   const sideChat = useSideChat()

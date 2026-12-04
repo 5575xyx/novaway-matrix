@@ -28,7 +28,9 @@ describe("Super-Agent performance and resource gate", () => {
     for (let index = 0; index < 20; index += 1) {
       const started = performance.now()
       const created = await runStore(
-        SuperAgentStore.use((store) => store.create({ id: `performance-${Date.now()}-${index}`, directory: "/tmp/performance", goal })),
+        SuperAgentStore.use((store) =>
+          store.create({ id: `performance-${Date.now()}-${index}`, directory: "/tmp/performance", goal }),
+        ),
       )
       createSamples.push(performance.now() - started)
       runID = created.id
@@ -36,13 +38,21 @@ describe("Super-Agent performance and resource gate", () => {
       await runStore(SuperAgentStore.use((store) => store.get(runID)))
       querySamples.push(performance.now() - queried)
       const appended = performance.now()
-      await runStore(SuperAgentStore.use((store) => store.appendEvent({ runID, type: "performance_sample", at: Date.now(), payload: { index } })))
+      await runStore(
+        SuperAgentStore.use((store) =>
+          store.appendEvent({ runID, type: "performance_sample", at: Date.now(), payload: { index } }),
+        ),
+      )
       appendSamples.push(performance.now() - appended)
     }
 
     const append1000Started = performance.now()
     for (let index = 0; index < 1_000; index += 1)
-      await runStore(SuperAgentStore.use((store) => store.appendEvent({ runID, type: "replay_sample", at: index, payload: { index } })))
+      await runStore(
+        SuperAgentStore.use((store) =>
+          store.appendEvent({ runID, type: "replay_sample", at: index, payload: { index } }),
+        ),
+      )
     const append1000Ms = performance.now() - append1000Started
     const replayStarted = performance.now()
     const events = await runStore(SuperAgentStore.use((store) => store.events(runID, 0, 10_000)))

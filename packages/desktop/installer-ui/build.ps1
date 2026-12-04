@@ -13,7 +13,7 @@ if (-not (Test-Path $csc)) { throw 'The Windows .NET Framework compiler is requi
     "/out:$OutputFile" `
     "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" `
     "/reference:$wpf\WindowsBase.dll" "/reference:$framework\System.Xaml.dll" `
-    "/reference:$framework\System.Windows.Forms.dll" `
+    "/reference:$framework\System.Windows.Forms.dll" "/reference:$framework\Microsoft.CSharp.dll" `
     "/resource:$PSScriptRoot\setup-window.xaml,setup-window.xaml" `
     "/resource:$desktop\src\renderer\novaway-icon.png,novaway-icon.png" `
     "/win32icon:$desktop\resources\icons\icon.ico" `

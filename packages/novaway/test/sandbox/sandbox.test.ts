@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { isAbsoluteFilesystemPath, UnsupportedBackendError, pathContains, resolveBackend, wrap, wrapShell } from "@/sandbox/sandbox"
+import {
+  isAbsoluteFilesystemPath,
+  UnsupportedBackendError,
+  pathContains,
+  resolveBackend,
+  wrap,
+  wrapShell,
+} from "@/sandbox/sandbox"
 
 describe("sandbox", () => {
   const input = { command: "git", args: ["status"], cwd: "/workspace/project" }
@@ -18,7 +25,7 @@ describe("sandbox", () => {
     expect(resolveBackend({ backend: "auto" }, "darwin", (command) => command === "sandbox-exec")).toBe("seatbelt")
     expect(() => resolveBackend({ backend: "auto" }, "linux", none)).toThrow(UnsupportedBackendError)
     expect(() => resolveBackend({ backend: "auto" }, "win32", none)).toThrow(
-      'Sandbox backend windows is not available on win32; no verified Windows helper is bundled',
+      "Sandbox backend windows is not available on win32; no verified Windows helper is bundled",
     )
   })
 
@@ -176,7 +183,12 @@ describe("sandbox", () => {
     await fs.mkdir(invocation.cwd)
     await fs.mkdir(shared)
     try {
-      const wrapped = wrap(invocation, { enabled: true, backend: "seatbelt", allow_paths: [shared] }, process.platform, none)
+      const wrapped = wrap(
+        invocation,
+        { enabled: true, backend: "seatbelt", allow_paths: [shared] },
+        process.platform,
+        none,
+      )
       expect(wrapped.command).toBe("sandbox-exec")
       expect(wrapped.args[0]).toBe("-p")
       expect(wrapped.args[1]).toContain("(deny file-write*)")

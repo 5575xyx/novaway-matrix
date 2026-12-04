@@ -94,7 +94,12 @@ describe("command verifier: execution", () => {
     })
     expect(result.code).toBeUndefined()
     expect(result.timedOut).toBe(false)
-    expect(await fs.access(marker).then(() => true, () => false)).toBe(false)
+    expect(
+      await fs.access(marker).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false)
   })
 
   it("does not execute unisolated when the Windows sandbox backend is unavailable", async () => {
@@ -112,7 +117,12 @@ describe("command verifier: execution", () => {
     })
     expect(result.code).toBeUndefined()
     expect(result.timedOut).toBe(false)
-    expect(await fs.access(marker).then(() => true, () => false)).toBe(false)
+    expect(
+      await fs.access(marker).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false)
   })
 
   it("counts lines without keeping the text", async () => {
@@ -124,46 +134,42 @@ describe("command verifier: execution", () => {
     expect(interpret(result).measured).toContain("输出 2 行")
   })
 
-  it(
-    "terminates child processes when a command times out",
-    async () => {
-      const dir = await tmp()
-      const started = path.join(dir, "child-started")
-      const child = path.join(dir, "child.js")
-      const parent = path.join(dir, "parent.js")
-      await fs.writeFile(
-        child,
-        `require('node:fs').writeFileSync(${JSON.stringify(started)}, String(process.pid)); setInterval(() => {}, 1000)`,
-      )
-      await fs.writeFile(
-        parent,
-        `require('node:child_process').spawn(process.execPath, [${JSON.stringify(child)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`,
-      )
-      const result = await execute({
-        directory: dir,
-        spec: { kind: "command", run: `"${process.execPath}" "${parent}"`, timeoutMs: 1500 },
-      })
-      expect(result.timedOut).toBe(true)
-      expect(interpret(result).outcome).toBe("unverified")
-      const childPID = await fs.readFile(started, "utf8").then(Number)
-      expect(Number.isInteger(childPID)).toBe(true)
-      const alive = () => {
-        try {
-          process.kill(childPID, 0)
-          return true
-        } catch {
-          return false
-        }
+  it("terminates child processes when a command times out", async () => {
+    const dir = await tmp()
+    const started = path.join(dir, "child-started")
+    const child = path.join(dir, "child.js")
+    const parent = path.join(dir, "parent.js")
+    await fs.writeFile(
+      child,
+      `require('node:fs').writeFileSync(${JSON.stringify(started)}, String(process.pid)); setInterval(() => {}, 1000)`,
+    )
+    await fs.writeFile(
+      parent,
+      `require('node:child_process').spawn(process.execPath, [${JSON.stringify(child)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`,
+    )
+    const result = await execute({
+      directory: dir,
+      spec: { kind: "command", run: `"${process.execPath}" "${parent}"`, timeoutMs: 1500 },
+    })
+    expect(result.timedOut).toBe(true)
+    expect(interpret(result).outcome).toBe("unverified")
+    const childPID = await fs.readFile(started, "utf8").then(Number)
+    expect(Number.isInteger(childPID)).toBe(true)
+    const alive = () => {
+      try {
+        process.kill(childPID, 0)
+        return true
+      } catch {
+        return false
       }
-      const stopped = await Effect.runPromise(
-        pollWithTimeout(
-          Effect.sync(() => (alive() ? undefined : true)),
-          "timed out verifier left its child running",
-          "5 seconds",
-        ),
-      )
-      expect(stopped).toBe(true)
-    },
-    10_000,
-  )
+    }
+    const stopped = await Effect.runPromise(
+      pollWithTimeout(
+        Effect.sync(() => (alive() ? undefined : true)),
+        "timed out verifier left its child running",
+        "5 seconds",
+      ),
+    )
+    expect(stopped).toBe(true)
+  }, 10_000)
 })

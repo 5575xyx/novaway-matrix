@@ -42,7 +42,6 @@ const text = (id, value) => {
   get(id).textContent = value
 }
 const states = ["setup", "working", "done", "failed"]
-const system = matchMedia("(prefers-color-scheme: dark)")
 const paths = { user: String.raw`%LOCALAPPDATA%\Programs\NovaWay`, machine: String.raw`C:\Program Files\NovaWay` }
 const path = get("path")
 const action = get("action")
@@ -54,8 +53,7 @@ let view = "setup"
 path.value = paths.user
 
 function setTheme() {
-  const theme = get("theme").value
-  document.documentElement.dataset.theme = theme === "system" ? (system.matches ? "dark" : "light") : theme
+  document.documentElement.dataset.theme = get("theme").value
 }
 
 function setProgress() {
@@ -86,7 +84,10 @@ function show(next, focus = true) {
   text("done-title", current.done)
   text("done-description", current.result)
   text("failed-description", current.failure)
-  text("preview-message", "")
+  text(
+    "preview-message",
+    next === "done" && !isRemove && get("launch").checked ? "已预览启动操作。样稿未启动 NovaWay。" : "",
+  )
   get("install-options").hidden = !isInstall
   get("remove-notice").hidden = !isRemove
   get("launch-option").hidden = isRemove
@@ -107,7 +108,6 @@ function show(next, focus = true) {
 
 get("mode").addEventListener("change", () => show("setup"))
 get("theme").addEventListener("change", setTheme)
-system.addEventListener("change", setTheme)
 get("sample-progress").addEventListener("input", setProgress)
 get("simulate-failure").addEventListener("click", () => show("failed"))
 get("simulate-done").addEventListener("click", () => show("done"))
@@ -147,9 +147,8 @@ action.addEventListener("click", () => {
     return
   }
   if (view !== "done") return
-  const launch = mode() !== "remove" && get("launch").checked
   show("setup")
-  text("preview-message", launch ? "已预览启动操作。样稿未启动 NovaWay。" : "已完成本次流程预览。")
+  text("preview-message", "已完成本次流程预览。")
 })
 
 setTheme()

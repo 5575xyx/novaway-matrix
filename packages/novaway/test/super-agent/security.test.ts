@@ -11,7 +11,9 @@ import {
 describe("Super-Agent security gate", () => {
   test("enforces runtime and command namespaces", () => {
     expect(() => assertRuntimeType("plugin.agent", { allowedRuntimeTypes: ["plugin.agent"] })).not.toThrow()
-    expect(() => assertRuntimeType("other.agent", { allowedRuntimeTypes: ["plugin.agent"] })).toThrow(SuperAgentSecurityError)
+    expect(() => assertRuntimeType("other.agent", { allowedRuntimeTypes: ["plugin.agent"] })).toThrow(
+      SuperAgentSecurityError,
+    )
     expect(() => assertCommand("bun", { allowedCommands: ["bun"] })).not.toThrow()
     expect(() => assertCommand("bun; whoami", { allowedCommands: ["bun"] })).toThrow(SuperAgentSecurityError)
     expect(() => assertCommand("../bun", { allowedCommands: ["bun"] })).toThrow(SuperAgentSecurityError)

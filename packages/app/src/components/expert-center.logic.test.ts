@@ -2,14 +2,15 @@ import { describe, expect, test } from "bun:test"
 import type { RunView } from "@novaway/sdk/v2"
 import { taskPhase, taskState, toExpertCenterTaskView } from "./expert-center.logic"
 
-const run = (state: string, phase?: string) => ({
-  id: "run-1",
-  goal: "整理项目",
-  mode: "auto" as const,
-  state,
-  phase,
-  updatedAt: 123,
-}) as unknown as RunView
+const run = (state: string, phase?: string) =>
+  ({
+    id: "run-1",
+    goal: "整理项目",
+    mode: "auto" as const,
+    state,
+    phase,
+    updatedAt: 123,
+  }) as unknown as RunView
 
 describe("expert center task projection", () => {
   test("maps internal states into user language states", () => {

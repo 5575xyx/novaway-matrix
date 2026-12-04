@@ -2324,7 +2324,100 @@ export const SettingsAgents: Component<{ directory?: string }> = (props) => {
   const [agentSearch, setAgentSearch] = createSignal("")
   const [agentLayout, setAgentLayout] = createSignal<"grid" | "list">("grid")
   const [agentDisplayLimit, setAgentDisplayLimit] = createSignal(60)
+  const [exportingRoster, setExportingRoster] = createSignal(false)
 
+  const exportRuntimeRoster = () => {
+    if (exportingRoster()) return
+    setExportingRoster(true)
+    const client = globalSDK.createClient({ directory: props.directory, throwOnError: true })
+    const rosterRequest = Promise.allSettled([
+      client.app.agents(),
+      client.settings.agent.list(),
+      client.settings.organization.roster(),
+    ] as const)
+    void rosterRequest
+      .then(([agentsResult, filesResult, organizationResult]) => {
+        if (agentsResult.status === "rejected") throw agentsResult.reason
+        const agents = agentsResult.value.data ?? []
+        const files = filesResult.status === "fulfilled" ? (filesResult.value.data ?? []) : []
+        const organization = organizationResult.status === "fulfilled" ? organizationResult.value.data : undefined
+        const organizationRows = new Map(organization?.rows.map((row) => [row.id, row]) ?? [])
+        const agentIDs = new Set(agents.map((agent) => `agent:${agent.name}`))
+        const payload = {
+          format: "novaway-runtime-agent-roster-v1",
+          exportedAt: new Date().toISOString(),
+          runtimeTotal: agents.length,
+          settingsFilesRead: filesResult.status === "fulfilled" ? "ok" : "unavailable",
+          settingsFileTotal: files.length,
+          settingsFileOnly: files
+            .filter((file) => !agents.some((agent) => agent.name === file.name))
+            .map((file) => ({
+              id: `agent:${file.name}`,
+              name:
+                (typeof file.data.displayName === "string" && file.data.displayName) ||
+                (typeof file.data.display_name === "string" && file.data.display_name) ||
+                file.name,
+            })),
+          organizationRevision: organization?.revision,
+          organizationRosterVersion: organization?.rosterVersion,
+          organizationRead: organization ? "ok" : "unavailable",
+          organizationOnly:
+            organization?.rows
+              .filter((row) => !agentIDs.has(row.id))
+              .map((row) => ({
+                id: row.id,
+                name: row.name,
+                source: row.source,
+                platform: row.platform,
+                assignment: row.assignment,
+              })) ?? null,
+          agents: agents.map((agent) => {
+            const options = agent.options ?? {}
+            const organizationRow = organizationRows.get(`agent:${agent.name}`)
+            const displayName =
+              typeof options.displayName === "string"
+                ? options.displayName
+                : typeof options.display_name === "string"
+                  ? options.display_name
+                  : undefined
+            return {
+              id: `agent:${agent.name}`,
+              name: agent.name,
+              ...(displayName ? { displayName } : {}),
+              mode: agent.mode,
+              native: agent.native === true,
+              hidden: agent.hidden === true,
+              ...(typeof options.category === "string" ? { category: options.category } : {}),
+              ...(typeof options.agencyCategory === "string" ? { agencyCategory: options.agencyCategory } : {}),
+              ...(typeof options.agencyPath === "string" ? { agencyPath: options.agencyPath } : {}),
+              ...(organizationRow
+                ? { source: organizationRow.source, assignment: organizationRow.assignment }
+                : { source: null, assignment: null }),
+            }
+          }),
+        }
+        const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }))
+        const anchor = document.createElement("a")
+        anchor.href = url
+        anchor.download = "novaway-runtime-agent-roster.json"
+        anchor.click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+        showToast({
+          variant: "success",
+          icon: "circle-check",
+          title: language.t("settings.agents.roster.exported"),
+          description: language.t("settings.agents.roster.exported.description", { count: agents.length }),
+        })
+      })
+      .catch(() =>
+        showToast({
+          variant: "error",
+          icon: "circle-x",
+          title: language.t("settings.agents.roster.exportFailed"),
+        }),
+      )
+      .finally(() => setExportingRoster(false))
+  }
   const changeAgentLayout = (layout: "grid" | "list") => {
     setAgentLayout(layout)
     try {
@@ -2777,6 +2870,9 @@ export const SettingsAgents: Component<{ directory?: string }> = (props) => {
           </Button>
           <Button variant="secondary" icon="copy" onClick={importAgent}>
             {language.t("settings.management.action.import")}
+          </Button>
+          <Button variant="secondary" icon="download" onClick={exportRuntimeRoster} disabled={exportingRoster()}>
+            {language.t("settings.agents.roster.export")}
           </Button>
         </Toolbar>
         {/*

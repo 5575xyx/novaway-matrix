@@ -100,6 +100,8 @@ if (!(root instanceof HTMLElement) && import.meta.env.DEV) {
 }
 
 const getCurrentUrl = () => {
+  const configured = import.meta.env.VITE_NOVAWAY_SERVER_URL?.trim()
+  if (configured) return configured.replace(/\/+$/, "")
   if (location.hostname.includes("novaway.ai")) return "http://localhost:4096"
   if (import.meta.env.DEV)
     return `http://${import.meta.env.VITE_NOVAWAY_SERVER_HOST ?? "localhost"}:${import.meta.env.VITE_NOVAWAY_SERVER_PORT ?? "4096"}`

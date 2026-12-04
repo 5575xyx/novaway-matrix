@@ -123,7 +123,10 @@ const mergeKind = (a: ChangeKind | undefined, b: ChangeKind): ChangeKind => (!a 
  * 过渡来「隐藏」的，所以挂载 ≠ 可见。不可见时继续轮询只会白起 git 子进程和目录
  * 请求（空闲聊天时也在跑），重新可见时再补一次即可。
  */
-export function createWorkspaceFiles(directory: () => string, options?: { active?: () => boolean; prewarmRoot?: boolean }) {
+export function createWorkspaceFiles(
+  directory: () => string,
+  options?: { active?: () => boolean; prewarmRoot?: boolean },
+) {
   const globalSync = useGlobalSync()
   const globalSDK = useGlobalSDK()
   const [openDirs, setOpenDirs] = createSignal<Record<string, WorkspaceEntry[]>>({})
@@ -245,7 +248,10 @@ export function createWorkspaceFiles(directory: () => string, options?: { active
     const dirGen = (dirRequestGen.get(dir) ?? 0) + 1
     dirRequestGen.set(dir, dirGen)
     if (dir && !openDirs()[dir] && dirStates()[dir] !== "error") setDirState(dir, "loading")
-    return withTimeout(requestFsFind({ path: dir, query: "", recursive: "false", limit: 200 }), SEARCH_REQUEST_TIMEOUT_MS)
+    return withTimeout(
+      requestFsFind({ path: dir, query: "", recursive: "false", limit: 200 }),
+      SEARCH_REQUEST_TIMEOUT_MS,
+    )
       .then((r) => {
         if (gen !== requestGen || dirGen !== dirRequestGen.get(dir)) return
         const entries = (r.data ?? []).map((entry) => {
@@ -394,7 +400,10 @@ export function createWorkspaceFiles(directory: () => string, options?: { active
   let loadedFor: string | undefined
   let activeDirectory: string | undefined
   let disposed = false
-  onCleanup(() => { disposed = true; requestGen++ })
+  onCleanup(() => {
+    disposed = true
+    requestGen++
+  })
   createEffect(() => {
     // 文件树和变更列表都是常驻 DOM，但绝大多数时间不可见。不要在会话页
     // 初次挂载时就启动 git/fs 请求；等用户真正打开文件视图再加载，避免空闲

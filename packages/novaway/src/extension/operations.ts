@@ -16,7 +16,14 @@ export type OperationPhase =
   | "completed"
   | "failed"
 
-export type InstallationStatus = "absent" | "staging" | "validating" | "installed" | "updating" | "uninstalling" | "failed"
+export type InstallationStatus =
+  | "absent"
+  | "staging"
+  | "validating"
+  | "installed"
+  | "updating"
+  | "uninstalling"
+  | "failed"
 export type ActivationStatus =
   | "disabled"
   | "activating"
@@ -26,7 +33,13 @@ export type ActivationStatus =
   | "disabled-pending-restart"
   | "failed"
   | "cleanup-pending"
-export type ConsumerStatus = "undiscovered" | "discovered" | "registered" | "partially-registered" | "usable" | "unavailable"
+export type ConsumerStatus =
+  | "undiscovered"
+  | "discovered"
+  | "registered"
+  | "partially-registered"
+  | "usable"
+  | "unavailable"
 export type CleanupStatus = "not-required" | "pending" | "completed" | "failed"
 export type DisposeStatus = "not-required" | "pending" | "completed" | "failed"
 
@@ -108,7 +121,11 @@ function stateFor(operation: Pick<Operation, "operationType" | "phase" | "requir
     const disabled = operation.operationType === "disable"
     return {
       installationStatus: (removed ? "absent" : "installed") as InstallationStatus,
-      activationStatus: (operation.requiresRestart ? "disabled-pending-restart" : disabled || removed ? "disabled" : "active") as ActivationStatus,
+      activationStatus: (operation.requiresRestart
+        ? "disabled-pending-restart"
+        : disabled || removed
+          ? "disabled"
+          : "active") as ActivationStatus,
       consumerStatus: (disabled || removed || operation.requiresRestart ? "undiscovered" : "usable") as ConsumerStatus,
       cleanupStatus: "completed" as CleanupStatus,
       disposeStatus: "completed" as DisposeStatus,
@@ -134,7 +151,9 @@ function stateFor(operation: Pick<Operation, "operationType" | "phase" | "requir
   }
   if (operation.phase === "activating") {
     return {
-      installationStatus: (operation.operationType === "uninstall" ? "uninstalling" : "installed") as InstallationStatus,
+      installationStatus: (operation.operationType === "uninstall"
+        ? "uninstalling"
+        : "installed") as InstallationStatus,
       activationStatus: "activating" as ActivationStatus,
       consumerStatus: "discovered" as ConsumerStatus,
       cleanupStatus: "not-required" as CleanupStatus,
@@ -173,7 +192,11 @@ export async function start(input: StartInput, data = Global.Path.data): Promise
     operationId: randomUUID(),
     ...input,
     phase: "queued",
-    ...stateFor({ operationType: input.operationType, phase: "queued", requiresRestart: input.requiresRestart ?? false }),
+    ...stateFor({
+      operationType: input.operationType,
+      phase: "queued",
+      requiresRestart: input.requiresRestart ?? false,
+    }),
     requiresRestart: input.requiresRestart ?? false,
     startedAt: Date.now(),
     progress: 0,
@@ -185,7 +208,22 @@ export async function start(input: StartInput, data = Global.Path.data): Promise
 
 export async function update(
   operationId: string,
-  patch: Partial<Pick<Operation, "phase" | "progress" | "finishedAt" | "errorCode" | "recoveryHint" | "installationStatus" | "activationStatus" | "consumerStatus" | "cleanupStatus" | "disposeStatus" | "requiresRestart">>,
+  patch: Partial<
+    Pick<
+      Operation,
+      | "phase"
+      | "progress"
+      | "finishedAt"
+      | "errorCode"
+      | "recoveryHint"
+      | "installationStatus"
+      | "activationStatus"
+      | "consumerStatus"
+      | "cleanupStatus"
+      | "disposeStatus"
+      | "requiresRestart"
+    >
+  >,
   data = Global.Path.data,
 ): Promise<Operation | undefined> {
   const operations = await read(data)

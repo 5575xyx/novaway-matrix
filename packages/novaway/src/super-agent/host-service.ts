@@ -17,7 +17,13 @@ import { createSuperAgentExternalPublisher } from "./external-publisher"
 import { createNativeToolExecutorEffect } from "./native-executor"
 import { SuperAgentVerificationCoordinator } from "./verification-coordinator"
 import { SuperAgentDelegationCoordinator } from "./delegation"
-import { builtinArtifactVerifier, builtinTestVerifier, VerifierRegistry, type Verifier, type VerifierResult } from "./verification"
+import {
+  builtinArtifactVerifier,
+  builtinTestVerifier,
+  VerifierRegistry,
+  type Verifier,
+  type VerifierResult,
+} from "./verification"
 import { DeterministicSupervisor } from "./supervisor"
 import { MemorySuperAgentJournal, SuperAgentRuntime } from "./runtime"
 import { SuperAgentWatchdog, SuperAgentWatchdogHost } from "./watchdog"
@@ -268,17 +274,18 @@ class SuperAgentExecutionHost {
 
     let leaseLost = false
     const heartbeat = leaseStore.renewRunLease
-      ? setInterval(() => {
-          void Effect.runPromise(
-            leaseStore.renewRunLease!({ runID, owner: this.owner, leaseMs }),
-          )
-            .then((renewed) => {
-              if (!renewed) leaseLost = true
-            })
-            .catch(() => {
-              leaseLost = true
-            })
-        }, Math.max(1_000, Math.floor(leaseMs / 3)))
+      ? setInterval(
+          () => {
+            void Effect.runPromise(leaseStore.renewRunLease!({ runID, owner: this.owner, leaseMs }))
+              .then((renewed) => {
+                if (!renewed) leaseLost = true
+              })
+              .catch(() => {
+                leaseLost = true
+              })
+          },
+          Math.max(1_000, Math.floor(leaseMs / 3)),
+        )
       : undefined
     try {
       await this.executeClaimed(runID, () => leaseLost)
@@ -477,7 +484,12 @@ class SuperAgentExecutionHost {
     // while the tool was in flight. Graph persistence is still useful for
     // recovery, but status transitions must be based on the latest durable row.
     const observed = await Effect.runPromise(this.store.get(run.id))
-    if (!observed || observed.status === "cancelled" || observed.status === "cancelling" || observed.status === "paused")
+    if (
+      !observed ||
+      observed.status === "cancelled" ||
+      observed.status === "cancelling" ||
+      observed.status === "paused"
+    )
       return
 
     let latest = updated
@@ -614,7 +626,11 @@ class SuperAgentExecutionHost {
               const raw = result.output
               const report = typeof raw === "string" ? JSON.parse(raw) : raw
               if (!report || typeof report !== "object")
-                return { outcome: "unverified", evidenceIDs: [], reason: "verification Agent returned an invalid report" }
+                return {
+                  outcome: "unverified",
+                  evidenceIDs: [],
+                  reason: "verification Agent returned an invalid report",
+                }
               const value = report as { outcome?: unknown; evidenceIDs?: unknown; reason?: unknown }
               const evidenceIDs = Array.isArray(value.evidenceIDs)
                 ? value.evidenceIDs.filter((item): item is string => typeof item === "string")
@@ -624,7 +640,11 @@ class SuperAgentExecutionHost {
                 return { outcome: "unverified", evidenceIDs: [], reason: "verification Agent cited unknown Evidence" }
               const outcome = value.outcome
               if (outcome !== "pass" && outcome !== "fail" && outcome !== "unverified")
-                return { outcome: "unverified", evidenceIDs: [], reason: "verification Agent returned an invalid outcome" }
+                return {
+                  outcome: "unverified",
+                  evidenceIDs: [],
+                  reason: "verification Agent returned an invalid outcome",
+                }
               if (outcome === "pass" && evidenceIDs.length === 0)
                 return { outcome: "unverified", evidenceIDs: [], reason: "verification Agent passed without Evidence" }
               return {

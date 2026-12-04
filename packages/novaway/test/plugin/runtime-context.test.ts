@@ -377,7 +377,9 @@ describe("activation resource ownership", () => {
         manifest: manifest("acme.executable", undefined, {
           kind: "declarative",
           contributes: {
-            verifiers: [{ id: "acme.executable-verifier", version: "1", entry: "./verifier-entry.mjs", kinds: ["test"] }],
+            verifiers: [
+              { id: "acme.executable-verifier", version: "1", entry: "./verifier-entry.mjs", kinds: ["test"] },
+            ],
           },
         }),
         location: { kind: "directory", root: base, label: "project" },
@@ -390,7 +392,9 @@ describe("activation resource ownership", () => {
     const host = createHost(h.input.registries as never)
     await host.activate(plugin)
     expect(superAgent.verifiers.resolve("acme.executable-verifier")).toMatchObject({ version: "1" })
-    expect(typeof (superAgent.verifiers.resolve("acme.executable-verifier") as { verify?: unknown })?.verify).toBe("function")
+    expect(typeof (superAgent.verifiers.resolve("acme.executable-verifier") as { verify?: unknown })?.verify).toBe(
+      "function",
+    )
     host.deactivate("acme.executable", "project")
     expect(superAgent.verifiers.list()).toEqual([])
     host.dispose()
@@ -737,13 +741,23 @@ describe("activation resource ownership", () => {
   test("directory Skill contributions retain their own resource directory", async () => {
     const h = harness()
     await fs.mkdir(path.join(base, "skills", "slides"), { recursive: true })
-    await fs.writeFile(path.join(base, "skills", "slides", "SKILL.md"), "---\nname: slides\ndescription: Build slides\n---\nRead templates/catalog.json")
+    await fs.writeFile(
+      path.join(base, "skills", "slides", "SKILL.md"),
+      "---\nname: slides\ndescription: Build slides\n---\nRead templates/catalog.json",
+    )
     const plugin = createDiscoveredPlugin({
       instance: {
-        id: "acme", status: "installed", scope: "project", origin: "extension", adapter: "v2",
+        id: "acme",
+        status: "installed",
+        scope: "project",
+        origin: "extension",
+        adapter: "v2",
         manifest: manifest("acme", undefined, { kind: "declarative", contributes: { skills: ["./skills"] } }),
         location: { kind: "directory", root: base, label: "project" },
-        issues: [], diagnostics: [], installOrder: 4, contributions: 1,
+        issues: [],
+        diagnostics: [],
+        installOrder: 4,
+        contributions: 1,
       },
       runtime: h.input,
     })

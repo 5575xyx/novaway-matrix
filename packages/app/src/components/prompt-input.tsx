@@ -11,6 +11,7 @@ import {
   For,
   Show,
   onCleanup,
+  untrack,
   createMemo,
   createSignal,
   createResource,
@@ -82,6 +83,16 @@ import {
   promptLength,
 } from "./prompt-input/history"
 import { createPromptSubmit, type FollowupDraft } from "./prompt-input/submit"
+import {
+  goalResumeStarted,
+  goalResumeFailed,
+  latestRecoverableGoal,
+  goalNeedsRecovery,
+  GOAL_RESUME_START_TIMEOUT_MS,
+  GOAL_RESUME_STATUS_RETRY_MS,
+  goalResumeStatusUnavailable,
+  shouldRetryGoalResume,
+} from "./prompt-input/goal-resume"
 import { PromptPopover, type AtOption, type SlashCommand } from "./prompt-input/slash-popover"
 import { PromptContextItems } from "./prompt-input/context-items"
 import { PromptImageAttachments } from "./prompt-input/image-attachments"
@@ -582,13 +593,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     optimizeSnapshot: string | null
     goalSaving: boolean
     goalRunning: boolean
-    goalMode: boolean
     goalStartedAt?: number
     goalPausedAt?: number
     goalPaused: boolean
     goalCancelling: boolean
+    goalResuming: boolean
     goalText?: string
-    goalMaxIterations: number
     goalExecution?: { sessionID: string; goalId: string; title: string; startedAt?: number }
     goalState?: {
       status: string
@@ -612,10 +622,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       runStatus?: string
       review?: { evidence: number; verifications: number; failed: number; unverified: number }
     }
-    /** 无人值守档位下，是否把本轮提问交给持久化长期任务执行。 */
-    longTaskEnabled: boolean
-    longTaskCriteria: string
-    longTaskToolBudget: number
     longTaskRun?: { id: string; status: string }
     longTaskCreating: boolean
   }>({
@@ -630,14 +636,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     optimizeSnapshot: null,
     goalSaving: false,
     goalRunning: false,
-    goalMode: false,
     goalPaused: false,
     goalCancelling: false,
-    goalMaxIterations: 0,
+    goalResuming: false,
     goalExecution: undefined,
-    longTaskEnabled: false,
-    longTaskCriteria: "",
-    longTaskToolBudget: 0,
     longTaskRun: undefined,
     longTaskCreating: false,
   })
@@ -771,11 +773,50 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       goalRunning: false,
       goalPaused: false,
       goalCancelling: false,
+      goalResuming: false,
       goalStartedAt: undefined,
       goalPausedAt: undefined,
       longTaskRun: undefined,
-      goalMode: false,
-      longTaskEnabled: false,
+    })
+    prompt.goal.set({ goalMode: false, longTaskEnabled: false })
+  })
+
+  // Local persistence is an optimization, not the source of truth: recover a server-side active Goal after a
+  // browser profile change or cleared storage. Preserve an in-flight durable launch idempotency key.
+  createEffect(() => {
+    const id = sessionID()
+    const directory = sdk.directory
+    const persisted = persistedGoal()
+    if (!id || goalSessionID() !== id || activeGoal() || (!persisted?.goalId && persisted?.launchKey)) return
+    let disposed = false
+    void globalSync
+      .sdkForDirectory(directory)
+      .goal.listGoals({ sessionId: id })
+      .then((response) => {
+        const current = persistedGoal()
+        if (disposed || activeGoal() || (!current?.goalId && current?.launchKey)) return
+        const candidate = latestRecoverableGoal(
+          (response.data ?? []) as Array<{
+            id: string
+            title: string
+            status: string
+            createdAt?: string | number
+            updatedAt?: string | number
+            executionConfig?: { mode?: string }
+          }>,
+        )
+        if (!candidate) return
+        setStore("goalExecution", { sessionID: id, goalId: candidate.id, title: candidate.title })
+        setStore({
+          goalRunning: candidate.status === "in_progress",
+          goalPaused: candidate.status === "paused",
+        })
+        prompt.goal.set({ goalMode: false, longTaskEnabled: candidate.executionConfig?.mode === "durable" })
+        setPersistedGoal({ goalId: candidate.id, title: candidate.title })
+      })
+      .catch(() => undefined)
+    onCleanup(() => {
+      disposed = true
     })
   })
 
@@ -805,17 +846,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const choosePlanMode = () => {
     permission.setMode(sessionID() ?? "", sdk.directory, "plan")
   }
-  createEffect(() => {
+  const goalPollingKey = createMemo(() => {
     const execution = activeGoal()
-    const directory = sdk.directory
     if (!execution) return
+    return JSON.stringify([execution.sessionID, execution.goalId, sdk.directory])
+  })
+  createEffect(() => {
+    if (!goalPollingKey()) return
+    const execution = untrack(activeGoal)
+    if (!execution) return
+    const directory = sdk.directory
     const client = globalSync.sdkForDirectory(directory)
     let disposed = false
+    let refreshSequence = 0
+    let latestResponseSequence = 0
+    let lastGoalSnapshot: string | undefined
     const refresh = async () => {
+      const requestSequence = ++refreshSequence
       const response = await client.goal
-        .getGoal({ sessionId: execution.sessionID, goalId: execution.goalId })
+        .getGoal(
+          { sessionId: execution.sessionID, goalId: execution.goalId },
+          { signal: AbortSignal.timeout(10_000) },
+        )
         .catch(() => undefined)
-      if (disposed || !response) return
+      if (disposed || !response || requestSequence < latestResponseSequence) return
+      latestResponseSequence = requestSequence
       const goal = response.data as
         | {
             id: string
@@ -826,6 +881,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             successCriteria?: string[]
             createdAt?: string | number
             updatedAt?: string | number
+            runLeaseUntil?: string | number | null
             executionConfig?: {
               maxIterations?: number
               judgeModel?: string
@@ -853,7 +909,30 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           : typeof goal.updatedAt === "string"
             ? Date.parse(goal.updatedAt)
             : undefined
-      const runID = goal.status === "cancelled" ? undefined : goal.executionConfig?.superAgentRunId
+      const terminal = goal.status === "completed" || goal.status === "cancelled"
+      if (terminal) {
+        setStore("goalState", {
+          status: goal.status,
+          progress: goal.progress,
+          title: goal.title,
+          description: goal.description,
+          successCriteria: goal.successCriteria,
+          executionConfig: goal.executionConfig,
+          executionMode: goal.executionConfig?.mode,
+        })
+        setStore("goalExecution", undefined)
+        setPersistedGoal({ goalId: "", title: "", launchKey: undefined, startedAt: undefined })
+        setStore({
+          goalRunning: false,
+          goalPaused: false,
+          goalPausedAt: undefined,
+          goalCancelling: false,
+          goalResuming: false,
+          goalStartedAt: undefined,
+        })
+        return
+      }
+      const runID = goal.executionConfig?.superAgentRunId
       const runDetail = runID
         ? await sdk
             .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}`, {
@@ -863,6 +942,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             .catch(() => undefined)
         : undefined
       const runStatus = runDetail?.status
+      const localSessionStatus = !runID ? await client.session.status().catch(() => undefined) : undefined
+      if (disposed || requestSequence < latestResponseSequence) return
+      const localSessionIdle =
+        localSessionStatus?.data !== undefined && localSessionStatus.data[execution.sessionID]?.type !== "busy"
+      const runLeaseUntil =
+        typeof goal.runLeaseUntil === "number"
+          ? goal.runLeaseUntil
+          : typeof goal.runLeaseUntil === "string"
+            ? Date.parse(goal.runLeaseUntil)
+            : undefined
+      const needsRecovery = goalNeedsRecovery({
+        goalStatus: goal.status,
+        runLeaseUntil,
+        sessionIdle: localSessionIdle,
+        now: Date.now(),
+      })
       const review =
         runID && runStatus === "needs_review"
           ? await Promise.all([
@@ -886,7 +981,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               })
               .catch(() => undefined)
           : undefined
-      setStore("goalState", {
+      if (disposed || requestSequence < latestResponseSequence) return
+      const nextGoalState = {
         status: goal.status,
         progress: goal.progress,
         title: goal.title,
@@ -897,34 +993,49 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         superAgentRunId: runID,
         runStatus,
         review,
-      })
-      if (runID) {
-        setStore("longTaskRun", { id: runID, status: runStatus ?? goal.status })
       }
-      if (goal.status === "paused" || goal.status === "cancelled") {
+      const goalSnapshot = JSON.stringify(nextGoalState)
+      if (goalSnapshot !== lastGoalSnapshot) {
+        lastGoalSnapshot = goalSnapshot
+        setStore("goalState", nextGoalState)
+      }
+      const nextRunStatus = runStatus ?? goal.status
+      if (runID && (store.longTaskRun?.id !== runID || store.longTaskRun.status !== nextRunStatus)) {
+        setStore("longTaskRun", { id: runID, status: nextRunStatus })
+      }
+      if (goal.status === "paused" || goal.status === "cancelled" || needsRecovery) {
         setStore("goalPaused", true)
-        if (!store.goalPausedAt && updatedAt && Number.isFinite(updatedAt)) setStore("goalPausedAt", updatedAt)
-      }
-      if (goal.status === "completed") {
-        setStore("goalExecution", undefined)
-        setPersistedGoal({ goalId: "", title: "", launchKey: undefined, startedAt: undefined })
-        setStore({
-          goalRunning: false,
-          goalPaused: false,
-          goalPausedAt: undefined,
-          goalCancelling: false,
-          goalStartedAt: undefined,
-        })
-        return
+        const pausedAt = needsRecovery ? runLeaseUntil : updatedAt
+        if (!store.goalPausedAt && pausedAt && Number.isFinite(pausedAt)) setStore("goalPausedAt", pausedAt)
       }
     }
-    void refresh()
-    const interval = setInterval(() => void refresh(), 1500)
+    void refresh().catch(() => undefined)
+    const pollTimer = setInterval(() => void refresh().catch(() => undefined), 1500)
     onCleanup(() => {
       disposed = true
-      clearInterval(interval)
+      clearInterval(pollTimer)
     })
   })
+  const refreshActiveGoal = async (execution: NonNullable<ReturnType<typeof activeGoal>>) => {
+    const response = await globalSync
+      .sdkForDirectory(sdk.directory)
+      .goal.getGoal({ sessionId: execution.sessionID, goalId: execution.goalId })
+      .catch(() => undefined)
+    const goal = response?.data as { status?: string } | undefined
+    if (goal?.status !== "completed" && goal?.status !== "cancelled") return
+    setStore({
+      goalRunning: false,
+      goalExecution: undefined,
+      goalState: { status: goal.status, progress: store.goalState?.progress ?? 0 },
+      goalStartedAt: undefined,
+      goalPausedAt: undefined,
+      goalPaused: false,
+      goalCancelling: false,
+      goalResuming: false,
+      longTaskRun: undefined,
+    })
+    setPersistedGoal({ goalId: "", title: "", launchKey: undefined, startedAt: undefined })
+  }
   const stopGoalMode = async () => {
     const execution = activeGoal()
     if (!execution || store.goalCancelling) return
@@ -947,17 +1058,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         goalId: execution.goalId,
         status: "cancelled",
       })
-      setStore({
-        goalRunning: false,
-        goalExecution: undefined,
-        goalState: { status: "cancelled", progress: store.goalState?.progress ?? 0 },
-        goalStartedAt: undefined,
-        goalPausedAt: undefined,
-        goalPaused: false,
-        goalCancelling: false,
-        longTaskRun: undefined,
-      })
-      setPersistedGoal({ goalId: "", title: "", launchKey: undefined, startedAt: undefined })
+      await refreshActiveGoal(execution)
     } catch (error) {
       setStore("goalCancelling", false)
       showToast({
@@ -977,14 +1078,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       })
       return
     }
-    if (store.goalMode) {
-      setStore({ goalMode: false, longTaskEnabled: false })
+    if (prompt.goal.state.goalMode) {
+      prompt.goal.set({ goalMode: false, longTaskEnabled: false })
     } else {
-      setStore({ goalMode: true, longTaskEnabled: false })
+      prompt.goal.set({ goalMode: true, longTaskEnabled: false })
     }
     requestAnimationFrame(() => editorRef?.focus())
   }
-  const createGoal = async (text: string, durable = false, targetSessionID = sessionID(), directory = sdk.directory) => {
+  const createGoal = async (
+    text: string,
+    durable = false,
+    targetSessionID = sessionID(),
+    directory = sdk.directory,
+  ) => {
     const id = targetSessionID
     const title = text.trim().split("\n")[0]?.slice(0, 120) ?? ""
     if (globalChat()) {
@@ -997,13 +1103,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!id || !title || store.goalSaving) return undefined
     setStore("goalSaving", true)
     try {
-      const successCriteria = store.longTaskCriteria
+      const successCriteria = prompt.goal.state.longTaskCriteria
         .split("\n")
         .map((item) => item.trim())
         .filter(Boolean)
       if (successCriteria.length === 0) successCriteria.push(language.t("prompt.goal.defaultCriteria" as never))
       const executionConfig = {
-        maxIterations: store.goalMaxIterations,
+        maxIterations: prompt.goal.state.goalMaxIterations,
         mode: durable ? "durable" : "interactive",
       }
       let createdGoal: { id?: string } | undefined
@@ -1012,7 +1118,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           ? persistedGoal()?.launchKey
           : undefined
       if (durable) {
-        const requestedToolCalls = Math.floor(Number(store.longTaskToolBudget))
+        const requestedToolCalls = Math.floor(Number(prompt.goal.state.longTaskToolBudget))
         const toolCalls = requestedToolCalls > 0 ? Math.min(500, Math.max(1, requestedToolCalls)) : undefined
         const requestKey = launchKey ?? `${id}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`
         // Persist the key before the network request so a lost response can be
@@ -1065,9 +1171,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         goalPausedAt: undefined,
         goalPaused: false,
         goalCancelling: false,
-        goalMode: false,
+        goalResuming: false,
         goalText: text.trim(),
       })
+      prompt.goal.set({ goalMode: false })
       return { goalId: createdGoal.id, title }
     } catch (error) {
       const description = error instanceof Error ? error.message : language.t("common.requestFailed")
@@ -2180,9 +2287,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       props.agent ?? (officeWorkbenchMode() ? officeAgent()?.name : creovaAutoAgentMode() ? DEFAULT_AGENT : undefined),
     goalExecution: () => store.goalExecution,
     createGoal,
-    goalMode: () => store.goalMode,
-    goalMaxIterations: () => store.goalMaxIterations,
-    longTask: () => ({ enabled: store.longTaskEnabled }),
+    goalMode: () => prompt.goal.state.goalMode,
+    goalMaxIterations: () => prompt.goal.state.goalMaxIterations,
+    longTask: () => ({ enabled: prompt.goal.state.longTaskEnabled }),
     createLongTask,
   })
   const handleSubmit = (event: Event) => {
@@ -2627,122 +2734,287 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           ? language.t("prompt.goal.action.resume" as never)
                           : language.t("prompt.goal.action.pause" as never)
                     }
-                    disabled={store.goalCancelling}
+                    disabled={store.goalCancelling || store.goalResuming}
                     onClick={async () => {
-                    if (store.goalState?.runStatus === "needs_review") {
-                      const runID = store.goalState.superAgentRunId
-                      if (!runID) return
-                      const response = await sdk
-                        .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/verify-finish`, {
-                          method: "POST",
-                          headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                          body: JSON.stringify({
-                            verifierID: "builtin.artifact",
-                            summary: "用户从目标面板请求重新验证",
-                          }),
-                        })
-                        .catch(() => undefined)
-                      if (!response?.ok) {
-                        showToast({
-                          title: language.t("prompt.goal.reviewFailed" as never),
-                          description: language.t("prompt.goal.reviewFailedDescription" as never),
-                          variant: "error",
-                        })
-                      } else {
-                        showToast({
-                          title: language.t("prompt.goal.reviewStarted" as never),
-                          description: language.t("prompt.goal.reviewStartedDescription" as never),
-                        })
-                      }
-                      return
-                    }
-                    if (!store.goalPaused) {
-                      const executionConfig = store.goalState?.executionConfig ?? { maxIterations: store.goalMaxIterations }
-                      const updated = await sdk
-                        .request(`${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`, {
-                          method: "PATCH",
-                          headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                          body: JSON.stringify({
-                            status: "paused",
-                            executionConfig: { ...executionConfig, pauseRequested: true },
-                          }),
-                        })
-                        .then((response) => response.ok)
-                        .catch(() => false)
-                      if (!updated) {
-                        showToast({
-                          title: language.t("prompt.goal.pauseFailed" as never),
-                          description: language.t("prompt.goal.pauseFailedDescription" as never),
-                          variant: "error",
-                        })
+                      if (store.goalState?.runStatus === "needs_review") {
+                        const runID = store.goalState.superAgentRunId
+                        if (!runID) return
+                        const response = await sdk
+                          .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/verify-finish`, {
+                            method: "POST",
+                            headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                            body: JSON.stringify({
+                              verifierID: "builtin.artifact",
+                              summary: "用户从目标面板请求重新验证",
+                            }),
+                          })
+                          .catch(() => undefined)
+                        if (!response?.ok) {
+                          showToast({
+                            title: language.t("prompt.goal.reviewFailed" as never),
+                            description: language.t("prompt.goal.reviewFailedDescription" as never),
+                            variant: "error",
+                          })
+                        } else {
+                          showToast({
+                            title: language.t("prompt.goal.reviewStarted" as never),
+                            description: language.t("prompt.goal.reviewStartedDescription" as never),
+                          })
+                        }
                         return
                       }
-                      setStore({ goalPaused: true, goalPausedAt: Date.now() })
-                      return
-                    }
-                    const runID =
-                      store.goalState?.status === "cancelled" ? undefined : store.goalState?.superAgentRunId
-                    if (runID && store.goalState?.runStatus !== "running") {
-                      const resumedRun = await sdk
-                        .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/resume`, {
-                          method: "POST",
-                          headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                        })
-                        .then((response) => response.ok)
-                        .catch(() => false)
-                      if (!resumedRun) {
-                        showToast({
-                          title: language.t("prompt.goal.resumeFailed" as never),
-                          description: language.t("prompt.goal.resumeFailedDescription" as never),
-                          variant: "error",
-                        })
+                      if (!store.goalPaused) {
+                        const executionConfig = store.goalState?.executionConfig ?? {
+                          maxIterations: prompt.goal.state.goalMaxIterations,
+                        }
+                        const runID = store.goalState?.superAgentRunId
+                        if (runID) {
+                          const pausedRun = await sdk
+                            .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/pause`, {
+                              method: "POST",
+                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                              body: JSON.stringify({ reason: "user pause" }),
+                            })
+                            .then((response) => response.ok)
+                            .catch(() => false)
+                          if (!pausedRun) {
+                            showToast({
+                              title: language.t("prompt.goal.pauseFailed" as never),
+                              description: language.t("prompt.goal.pauseFailedDescription" as never),
+                              variant: "error",
+                            })
+                            return
+                          }
+                        }
+                        const updated = await sdk
+                          .request(
+                            `${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`,
+                            {
+                              method: "PATCH",
+                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                              body: JSON.stringify({
+                                status: "paused",
+                                executionConfig: { ...executionConfig, pauseRequested: true },
+                              }),
+                            },
+                          )
+                          .then((response) => response.ok)
+                          .catch(() => false)
+                        if (!updated) {
+                          if (runID)
+                            await sdk
+                              .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/resume`, {
+                                method: "POST",
+                                headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                              })
+                              .catch(() => undefined)
+                          showToast({
+                            title: language.t("prompt.goal.pauseFailed" as never),
+                            description: language.t("prompt.goal.pauseFailedDescription" as never),
+                            variant: "error",
+                          })
+                          return
+                        }
+                        if (runID) setStore("goalState", "runStatus", "paused")
+                        setStore({ goalPaused: true, goalPausedAt: Date.now() })
                         return
                       }
-                    }
-                    const executionConfig = store.goalState?.executionConfig ?? { maxIterations: store.goalMaxIterations }
-                    const resumed = await sdk
-                      .request(`${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`, {
-                        method: "PATCH",
-                        headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                        body: JSON.stringify({
-                          status: "in_progress",
-                          executionConfig: { ...executionConfig, pauseRequested: false },
-                        }),
-                      })
-                      .then((response) => response.ok)
-                      .catch(() => false)
-                    if (!resumed) {
-                      showToast({
-                        title: language.t("prompt.goal.resumeFailed" as never),
-                        description: language.t("prompt.goal.resumeFailedDescription" as never),
-                        variant: "error",
-                      })
-                      return
-                    }
-                    const resumedAt = Date.now()
-                    const pauseDuration = store.goalPausedAt ? Math.max(0, resumedAt - store.goalPausedAt) : 0
-                    const startedAt = store.goalStartedAt ? store.goalStartedAt + pauseDuration : undefined
-                    setStore({
-                      goalPaused: false,
-                      goalPausedAt: undefined,
-                      goalStartedAt: startedAt,
-                      ...(startedAt ? { goalExecution: { ...goal(), startedAt } } : {}),
-                    })
-                    if (startedAt) setPersistedGoal({ goalId: goal().goalId, title: goal().title, startedAt })
-                    if (runID) return
-                  }}
-                >
-                  <Icon
-                    name={
-                      store.goalState?.runStatus === "needs_review"
-                        ? "review"
-                        : store.goalPaused
-                          ? "play"
-                          : "pause"
-                    }
-                    size="small"
-                  />
-                </Button>
+                      if (store.goalResuming) return
+                      setStore("goalResuming", true)
+                      let unsubscribeResumeError: (() => void) | undefined
+                      let resumeErrorObserved = false
+                      try {
+                        const runID =
+                          store.goalState?.status === "cancelled" ? undefined : store.goalState?.superAgentRunId
+                        const executionConfig = store.goalState?.executionConfig ?? {
+                          maxIterations: prompt.goal.state.goalMaxIterations,
+                        }
+                        const sessionStatus = !runID
+                          ? await sdk.client.session.status().catch(() => undefined)
+                          : undefined
+                        if (!runID && !sessionStatus?.data) {
+                          showToast({
+                            title: language.t("prompt.goal.resumeFailed" as never),
+                            description: language.t("prompt.goal.resumeFailedDescription" as never),
+                            variant: "error",
+                          })
+                          return
+                        }
+                        const resumed = await sdk
+                          .request(
+                            `${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`,
+                            {
+                              method: "PATCH",
+                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                              body: JSON.stringify({
+                                ...(runID || sessionStatus?.data?.[goal().sessionID]?.type === "busy"
+                                  ? { status: "in_progress" }
+                                  : {}),
+                                executionConfig: { ...executionConfig, pauseRequested: false },
+                              }),
+                            },
+                          )
+                          .then((response) => response.ok)
+                          .catch(() => false)
+                        if (!resumed) {
+                          showToast({
+                            title: language.t("prompt.goal.resumeFailed" as never),
+                            description: language.t("prompt.goal.resumeFailedDescription" as never),
+                            variant: "error",
+                          })
+                          return
+                        }
+                        if (runID && store.goalState?.runStatus !== "running") {
+                          const resumedRun = await sdk
+                            .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/resume`, {
+                              method: "POST",
+                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                            })
+                            .then((response) => response.ok)
+                            .catch(() => false)
+                          if (!resumedRun) {
+                            await sdk
+                              .request(
+                                `${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`,
+                                {
+                                  method: "PATCH",
+                                  headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                                  body: JSON.stringify({
+                                    status: "paused",
+                                    executionConfig: { ...executionConfig, pauseRequested: true },
+                                  }),
+                                },
+                              )
+                              .catch(() => undefined)
+                            showToast({
+                              title: language.t("prompt.goal.resumeFailed" as never),
+                              description: language.t("prompt.goal.resumeFailedDescription" as never),
+                              variant: "error",
+                            })
+                            return
+                          }
+                        }
+                        if (!runID) {
+                          const executionConfig = store.goalState?.executionConfig
+                          const resumeInteractiveGoal = () =>
+                            sdk
+                              .request(`${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/prompt_async`, {
+                                method: "POST",
+                                headers: {
+                                  "content-type": "application/json",
+                                  "x-novaway-directory": sdk.directory,
+                                },
+                                body: JSON.stringify({
+                                  goalResumeOnly: true,
+                                  parts: [],
+                                  goalExecution: {
+                                    goalId: goal().goalId,
+                                    maxIterations: executionConfig?.maxIterations ?? prompt.goal.state.goalMaxIterations,
+                                    judgeModel: executionConfig?.judgeModel,
+                                    maxTokens: executionConfig?.maxTokens,
+                                    maxActiveMs: executionConfig?.maxActiveMs,
+                                    verifier: executionConfig?.verifier,
+                                    evidenceMinBytes: executionConfig?.evidenceMinBytes,
+                                    mode: "interactive",
+                                  },
+                                }),
+                              })
+                              .catch(() => undefined)
+                          if (sessionStatus?.data?.[goal().sessionID]?.type !== "busy") {
+                            unsubscribeResumeError = sdk.event.on("session.error", (event) => {
+                              if (event.properties.sessionID === goal().sessionID) resumeErrorObserved = true
+                            })
+                            const restarted = await resumeInteractiveGoal()
+                            if (!restarted?.ok) {
+                              // A rejected recovery may mean another process still owns the lease; do not overwrite its status.
+                              showToast({
+                                title: language.t("prompt.goal.resumeFailed" as never),
+                                description: language.t("prompt.goal.resumeFailedDescription" as never),
+                                variant: "error",
+                              })
+                              return
+                            }
+                          }
+                          const resumeStartedAt = Date.now()
+                          const startDeadline = resumeStartedAt + GOAL_RESUME_START_TIMEOUT_MS
+                          let started = false
+                          let recoveryRetrySent = false
+                          let statusConsecutiveFailures = 0
+                          while (!started && Date.now() < startDeadline) {
+                            const [status, resumedGoal] = await Promise.all([
+                              sdk.client.session.status().catch(() => undefined),
+                              sdk.client.goal
+                                .getGoal({ sessionId: goal().sessionID, goalId: goal().goalId })
+                                .catch(() => undefined),
+                            ])
+                            if (!status?.data || !resumedGoal?.data) {
+                              statusConsecutiveFailures += 1
+                              if (goalResumeStatusUnavailable({ consecutiveFailures: statusConsecutiveFailures })) break
+                              await new Promise((resolve) => setTimeout(resolve, GOAL_RESUME_STATUS_RETRY_MS))
+                              continue
+                            }
+                            statusConsecutiveFailures = 0
+                            const sessionBusy = status?.data?.[goal().sessionID]?.type === "busy"
+                            const goalData = resumedGoal?.data
+                            const resumedStatus =
+                              goalData &&
+                              typeof goalData === "object" &&
+                              "status" in goalData &&
+                              typeof goalData.status === "string"
+                                ? goalData.status
+                                : undefined
+                            started = goalResumeStarted({ sessionBusy, goalStatus: resumedStatus })
+                            if (goalResumeFailed({ sessionBusy, errorObserved: resumeErrorObserved })) break
+                            if (
+                              !started &&
+                              shouldRetryGoalResume({
+                                sessionBusy,
+                                goalStatus: resumedStatus,
+                                elapsedMs: Date.now() - resumeStartedAt,
+                                retried: recoveryRetrySent,
+                              })
+                            ) {
+                              recoveryRetrySent = true
+                              const retry = await resumeInteractiveGoal()
+                              if (!retry?.ok) break
+                            }
+                            if (!started)
+                              await new Promise((resolve) => setTimeout(resolve, GOAL_RESUME_STATUS_RETRY_MS))
+                          }
+                          if (!started) {
+                            // The lease owner may be remote and healthy even though this session is idle here. Keep its persisted state untouched.
+                            showToast({
+                              title: language.t("prompt.goal.resumeFailed" as never),
+                              description: language.t("prompt.goal.resumeFailedDescription" as never),
+                              variant: "error",
+                            })
+                            return
+                          }
+                        }
+                        const resumedAt = Date.now()
+                        const pauseDuration = store.goalPausedAt ? Math.max(0, resumedAt - store.goalPausedAt) : 0
+                        const startedAt = store.goalStartedAt ? store.goalStartedAt + pauseDuration : undefined
+                        setStore({
+                          goalPaused: false,
+                          goalPausedAt: undefined,
+                          goalStartedAt: startedAt,
+                        })
+                        if (startedAt && !runID)
+                          setPersistedGoal({ goalId: goal().goalId, title: goal().title, startedAt })
+                        if (runID) return
+                      } finally {
+                        unsubscribeResumeError?.()
+                        setStore("goalResuming", false)
+                      }
+                    }}
+                  >
+                    <Icon
+                      name={
+                        store.goalState?.runStatus === "needs_review" ? "review" : store.goalPaused ? "play" : "pause"
+                      }
+                      size="small"
+                    />
+                  </Button>
                 </Tooltip>
                 <Tooltip placement="top" value={language.t("prompt.goal.action.edit" as never)}>
                   <Button
@@ -2762,8 +3034,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           title={execution.title}
                           description={store.goalState?.description ?? store.goalText ?? execution.title}
                           successCriteria={
-                            store.goalState?.successCriteria ??
-                            [language.t("prompt.goal.defaultCriteria" as never)]
+                            store.goalState?.successCriteria ?? [language.t("prompt.goal.defaultCriteria" as never)]
                           }
                           onSave={(value) => {
                             setStore("goalExecution", { ...execution, title: value.title })
@@ -2777,7 +3048,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             setPersistedGoal({
                               goalId: execution.goalId,
                               title: value.title,
-                              startedAt: execution.startedAt,
+                              startedAt: store.goalStartedAt ?? execution.startedAt,
                             })
                           }}
                         />
@@ -2910,7 +3181,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     style={control()}
                     onClick={() =>
                       dialog.show(() => (
-                        <Suspense fallback={<div class="p-6 text-13-regular text-foreground-subtle">正在加载模板…</div>}>
+                        <Suspense
+                          fallback={<div class="p-6 text-13-regular text-foreground-subtle">正在加载模板…</div>}
+                        >
                           <OfficePptTemplateGallery
                             current={office.pptTemplate()}
                             onSelect={(template) => {
@@ -3198,7 +3471,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   </Show>
                 </Button>
               </Tooltip>
-              <Show when={store.goalMode && !activeGoal()}>
+              <Show when={prompt.goal.state.goalMode && !activeGoal()}>
                 <Popover
                   placement="top-start"
                   gutter={8}
@@ -3251,12 +3524,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                               void stopGoalMode()
                             } else {
                               setStore({
-                                goalMode: false,
-                                longTaskEnabled: false,
                                 goalText: undefined,
                                 goalStartedAt: undefined,
                                 goalExecution: undefined,
                               })
+                              prompt.goal.set({ goalMode: false, longTaskEnabled: false })
                             }
                           }}
                         >
@@ -3284,16 +3556,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <button
                           type="button"
                           class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
-                            store.longTaskEnabled
+                            prompt.goal.state.longTaskEnabled
                               ? "text-foreground-subtle"
                               : "bg-surface-success-weak text-success-base"
                           }`}
                           data-action="prompt-goal-normal"
-                          onClick={() => setStore({ goalMode: true, longTaskEnabled: false })}
+                          onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: false })}
                         >
                           <Icon name="target" size="small" class="shrink-0 text-success-base" />
                           <span class="min-w-0 flex-1 text-12-medium">{language.t("prompt.goal.normal" as never)}</span>
-                          <Show when={!store.longTaskEnabled}>
+                          <Show when={!prompt.goal.state.longTaskEnabled}>
                             <Icon name="check" size="small" class="text-success-base" />
                           </Show>
                         </button>
@@ -3312,13 +3584,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                               <button
                                 type="button"
                                 class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover ${
-                                  store.goalMaxIterations === value
+                                  prompt.goal.state.goalMaxIterations === value
                                     ? "bg-surface-success-weak text-success-base"
                                     : "text-foreground"
                                 }`}
                                 onClick={(event) => {
                                   event.stopPropagation()
-                                  setStore("goalMaxIterations", value)
+                                  prompt.goal.set("goalMaxIterations", value)
                                 }}
                               >
                                 <span>
@@ -3326,7 +3598,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                     ? language.t("prompt.goal.unlimited" as never)
                                     : `${value} ${language.t("prompt.goal.rounds" as never)}`}
                                 </span>
-                                <Show when={store.goalMaxIterations === value}>
+                                <Show when={prompt.goal.state.goalMaxIterations === value}>
                                   <Icon name="check-small" size="small" class="size-4 shrink-0" />
                                 </Show>
                               </button>
@@ -3345,18 +3617,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <button
                           type="button"
                           class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
-                            store.longTaskEnabled
+                            prompt.goal.state.longTaskEnabled
                               ? "bg-surface-success-weak text-success-base"
                               : "text-foreground-subtle"
                           }`}
                           data-action="prompt-goal-long-task"
-                          onClick={() => setStore({ goalMode: true, longTaskEnabled: true })}
+                          onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: true })}
                         >
                           <Icon name="task" size="small" class="shrink-0" />
                           <span class="min-w-0 flex-1 text-12-medium">
                             {language.t("prompt.goal.longTask" as never)}
                           </span>
-                          <Show when={store.longTaskEnabled}>
+                          <Show when={prompt.goal.state.longTaskEnabled}>
                             <Icon name="check" size="small" />
                           </Show>
                         </button>
@@ -3376,8 +3648,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           <textarea
                             class="h-16 w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 text-11-regular text-foreground outline-none focus:border-border-focus"
                             placeholder={language.t("prompt.goal.criteriaPlaceholder" as never)}
-                            value={store.longTaskCriteria}
-                            onInput={(event) => setStore("longTaskCriteria", event.currentTarget.value)}
+                            value={prompt.goal.state.longTaskCriteria}
+                            onInput={(event) => prompt.goal.set("longTaskCriteria", event.currentTarget.value)}
                           />
                         </label>
                         <label class="mt-2 block">
@@ -3396,7 +3668,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                 event.stopPropagation()
                                 setGoalBudgetOpen((open) => {
                                   if (!open)
-                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(store.longTaskToolBudget)))
+                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)))
                                   return !open
                                 })
                               }}
@@ -3414,7 +3686,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                   event.stopPropagation()
                                   const direction = event.key === "ArrowDown" ? 1 : -1
                                   if (!goalBudgetOpen()) {
-                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(store.longTaskToolBudget)))
+                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)))
                                     setGoalBudgetOpen(true)
                                     return
                                   }
@@ -3427,21 +3699,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                   event.preventDefault()
                                   event.stopPropagation()
                                   if (!goalBudgetOpen()) {
-                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(store.longTaskToolBudget)))
+                                    setGoalBudgetIndex(Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)))
                                     setGoalBudgetOpen(true)
                                     return
                                   }
                                   const value = goalBudgetValues[goalBudgetIndex()]
                                   if (value === undefined) return
-                                  setStore("longTaskToolBudget", value)
+                                  prompt.goal.set("longTaskToolBudget", value)
                                   setGoalBudgetOpen(false)
                                 }
                               }}
                             >
                               <span class="min-w-0 truncate">
-                                {store.longTaskToolBudget === 0
+                                {prompt.goal.state.longTaskToolBudget === 0
                                   ? language.t("prompt.goal.budgetAuto" as never)
-                                  : language.t("prompt.goal.budgetCalls" as never, { count: store.longTaskToolBudget })}
+                                  : language.t("prompt.goal.budgetCalls" as never, { count: prompt.goal.state.longTaskToolBudget })}
                               </span>
                               <Icon
                                 name="chevron-down"
@@ -3462,9 +3734,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                       type="button"
                                       role="option"
                                       tabIndex={goalBudgetIndex() === index() ? 0 : -1}
-                                      aria-selected={store.longTaskToolBudget === value}
+                                      aria-selected={prompt.goal.state.longTaskToolBudget === value}
                                       class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none ${
-                                        store.longTaskToolBudget === value
+                                        prompt.goal.state.longTaskToolBudget === value
                                           ? "bg-surface-success-weak text-success-base"
                                           : "text-foreground"
                                       }`}
@@ -3493,7 +3765,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                       onClick={(event) => {
                                         event.stopPropagation()
                                         setGoalBudgetIndex(index())
-                                        setStore("longTaskToolBudget", value)
+                                        prompt.goal.set("longTaskToolBudget", value)
                                         setGoalBudgetOpen(false)
                                         requestAnimationFrame(() => goalBudgetTrigger?.focus())
                                       }}
@@ -3503,7 +3775,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                           ? language.t("prompt.goal.budgetAuto" as never)
                                           : language.t("prompt.goal.budgetCalls" as never, { count: value })}
                                       </span>
-                                      <Show when={store.longTaskToolBudget === value}>
+                                      <Show when={prompt.goal.state.longTaskToolBudget === value}>
                                         <Icon name="check-small" size="small" class="size-4 shrink-0" />
                                       </Show>
                                     </button>
@@ -3882,7 +4154,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         icon="target"
                         title={language.t("prompt.goal.menuTitle" as never)}
                         description={language.t("prompt.goal.menuDescription" as never)}
-                        active={store.goalMode}
+                        active={prompt.goal.state.goalMode}
                         tone="success"
                         onSelect={() => {
                           closeAddMenu()

@@ -183,9 +183,11 @@ describe("Super-Agent native tool executor", () => {
       execute: (_args, context) =>
         Effect.sleep("100 millis").pipe(
           Effect.map(() => ({ title: "slow", metadata: {}, output: "too-late" })),
-          Effect.ensuring(Effect.sync(() => {
-            observedAbort = context.abort.aborted
-          })),
+          Effect.ensuring(
+            Effect.sync(() => {
+              observedAbort = context.abort.aborted
+            }),
+          ),
         ),
     }
     const operation = {
@@ -260,14 +262,20 @@ describe("Super-Agent native tool executor", () => {
       description: "native slow fixture",
       parameters: Schema.Unknown,
       execute: (_args, context) => {
-        context.abort.addEventListener("abort", () => {
-          observedAbort = true
-        }, { once: true })
+        context.abort.addEventListener(
+          "abort",
+          () => {
+            observedAbort = true
+          },
+          { once: true },
+        )
         return Effect.sleep("100 millis").pipe(
           Effect.map(() => ({ title: "slow", metadata: {}, output: "too-late" })),
-          Effect.ensuring(Effect.sync(() => {
-            observedAbort = observedAbort || context.abort.aborted
-          })),
+          Effect.ensuring(
+            Effect.sync(() => {
+              observedAbort = observedAbort || context.abort.aborted
+            }),
+          ),
         )
       },
     }
@@ -429,7 +437,11 @@ describe("Super-Agent native tool executor", () => {
     )
 
     expect(called).toEqual({ toolID: "demo_mcp_lookup", args: { query: "NovaWay" } })
-    expect(result).toMatchObject({ type: "tool_completed", tool: "demo_mcp_lookup", output: expect.stringContaining("mcp-result") })
+    expect(result).toMatchObject({
+      type: "tool_completed",
+      tool: "demo_mcp_lookup",
+      output: expect.stringContaining("mcp-result"),
+    })
     expect(operationStatus).toBe("succeeded")
   })
 

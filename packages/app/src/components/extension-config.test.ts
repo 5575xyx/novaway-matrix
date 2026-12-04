@@ -18,7 +18,9 @@ describe("extensionEnabled", () => {
   test("Android emulator Agent skill is bundled and enabled by default", () => {
     expect(androidEmulator.skills).toEqual(["android-emulator_android-testing"])
     expect(extensionEnabled({}, androidEmulator)).toBe(true)
-    expect(extensionEnabled({ skills: { disabled: ["android-emulator_android-testing"] } }, androidEmulator)).toBe(false)
+    expect(extensionEnabled({ skills: { disabled: ["android-emulator_android-testing"] } }, androidEmulator)).toBe(
+      false,
+    )
   })
 
   test("浏览器默认开，只有显式 enabled:false 才关", () => {

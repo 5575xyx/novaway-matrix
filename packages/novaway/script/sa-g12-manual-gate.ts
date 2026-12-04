@@ -22,7 +22,14 @@ type Scenario = { observed?: boolean; notes?: string; evidence?: string[] }
 type RecordShape = {
   version?: string
   releaseCandidate?: { binary?: string; sha256?: string }
-  environment?: { operator?: string; browser?: string; backendPort?: number; uiPort?: number; database?: string; workspace?: string }
+  environment?: {
+    operator?: string
+    browser?: string
+    backendPort?: number
+    uiPort?: number
+    database?: string
+    workspace?: string
+  }
   scenarios?: Partial<Record<(typeof requiredScenarios)[number], Scenario>>
   operator?: { name?: string; signature?: string; signedAt?: string; conclusion?: string }
   reviewer?: { name?: string; signature?: string; signedAt?: string; conclusion?: string }
@@ -56,7 +63,10 @@ for (const scenario of requiredScenarios) {
   if (!item?.notes?.trim()) errors.push(`${scenario}: real observation notes are required`)
   if (!item?.evidence?.length) errors.push(`${scenario}: screenshot, recording, or log evidence is required`)
 }
-for (const [role, value] of [["operator", parsedRecord.operator], ["reviewer", parsedRecord.reviewer]] as const) {
+for (const [role, value] of [
+  ["operator", parsedRecord.operator],
+  ["reviewer", parsedRecord.reviewer],
+] as const) {
   if (!value?.name?.trim()) errors.push(`${role}.name is required`)
   if (!value?.signature?.trim()) errors.push(`${role}.signature is required`)
   if (!value?.signedAt?.trim()) errors.push(`${role}.signedAt is required`)

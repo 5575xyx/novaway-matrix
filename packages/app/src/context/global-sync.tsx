@@ -123,7 +123,6 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   const [visibleSessionView, setVisibleSessionView] = createSignal<string>()
   const sessionViewKey = (directory: string, id?: string) => JSON.stringify([directoryKey(directory), id ?? ""])
 
-
   const beginResourceLoad = (key: string, label: string, queued = false) => {
     resourceLoads.set(key, { label, queued })
     resourceCompleted.delete(key)
@@ -143,20 +142,22 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   function warmResource(key: string, label: string, task: () => Promise<unknown>, priority?: number) {
     const pending = warmups.get(key)
     if (pending) return pending
-    const request = background.run(async () => {
-      beginResourceLoad(key, label)
-      try {
-        await task()
-        return true
-      } catch (error) {
-        console.warn("Resource warmup failed", label, error)
-        return false
-      }
-    }, priority).then((success) => {
-      warmups.delete(key)
-      finishResourceLoad(key, success === true)
-      return success
-    })
+    const request = background
+      .run(async () => {
+        beginResourceLoad(key, label)
+        try {
+          await task()
+          return true
+        } catch (error) {
+          console.warn("Resource warmup failed", label, error)
+          return false
+        }
+      }, priority)
+      .then((success) => {
+        warmups.delete(key)
+        finishResourceLoad(key, success === true)
+        return success
+      })
     warmups.set(key, request)
     beginResourceLoad(key, label, true)
     return request
@@ -251,6 +252,11 @@ function createGlobalSync(sessionCacheIdentity?: string) {
         })
         void warmResource("global:providers", "供应商与模型目录", () => loadProviders(), 0)
       } finally {
+        // Release speculative directory/provider work once the first-screen
+        // bootstrap settles, whether it succeeded or failed. Without this,
+        // background jobs remain queued forever and agent/model readiness can
+        // never complete.
+        background.setOpen(true)
         finishResourceLoad("global:critical", success)
       }
       bootedAt = Date.now()
@@ -297,10 +303,17 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     // namespace in parallel without delaying the real workspace list.
     const abort = new AbortController()
     const timer = setTimeout(() => abort.abort(), 3_000)
-    void globalSDK.client.global.health({ signal: abort.signal }).then((result) => {
-      if (!abort.signal.aborted) setCacheIdentity(sessionLibraryOf(result.data))
-    }).catch(() => undefined).finally(() => clearTimeout(timer))
-    onCleanup(() => { clearTimeout(timer); abort.abort() })
+    void globalSDK.client.global
+      .health({ signal: abort.signal })
+      .then((result) => {
+        if (!abort.signal.aborted) setCacheIdentity(sessionLibraryOf(result.data))
+      })
+      .catch(() => undefined)
+      .finally(() => clearTimeout(timer))
+    onCleanup(() => {
+      clearTimeout(timer)
+      abort.abort()
+    })
   }
 
   const children = createChildStoreManager({
@@ -364,57 +377,65 @@ function createGlobalSync(sessionCacheIdentity?: string) {
 
     // Reserve before touching reactive state. Desktop IPC and the network race independently.
     let pinned = false
-    const promise = Promise.resolve().then(async () => {
-      children.pin(key)
-      pinned = true
-      const [store, setStore] = children.ensureChild(directory)
-      const meta = sessionMeta.get(key)
-      const visibleLimit = store.limit
-      if (meta && meta.limit >= visibleLimit && Date.now() - meta.loadedAt < SESSION_REFRESH_TTL) {
-        const next = trimSessions(store.session, { limit: visibleLimit, permission: store.permission })
-        if (next.length !== store.session.length) {
-          setStore("session", reconcile(next, { key: "id" }))
-          cleanupDroppedSessionCaches(store, setStore, next, setSessionTodo, pinnedSessions)
+    const promise = Promise.resolve()
+      .then(async () => {
+        children.pin(key)
+        pinned = true
+        const [store, setStore] = children.ensureChild(directory)
+        const meta = sessionMeta.get(key)
+        const visibleLimit = store.limit
+        if (meta && meta.limit >= visibleLimit && Date.now() - meta.loadedAt < SESSION_REFRESH_TTL) {
+          const next = trimSessions(store.session, { limit: visibleLimit, permission: store.permission })
+          if (next.length !== store.session.length) {
+            setStore("session", reconcile(next, { key: "id" }))
+            cleanupDroppedSessionCaches(store, setStore, next, setSessionTodo, pinnedSessions)
+          }
+          return
         }
-        return
-      }
 
-      setStore("sessionList", "loading")
-      const limit = Math.max(visibleLimit + SESSION_RECENT_LIMIT, SESSION_RECENT_LIMIT)
-      try {
-        const result = await queryClient.fetchQuery({
-          ...queryOptionsApi.sessions(key),
-          retry: false,
-          queryFn: () => loadRootSessionsWithFallback({
+        setStore("sessionList", "loading")
+        const limit = Math.max(visibleLimit + SESSION_RECENT_LIMIT, SESSION_RECENT_LIMIT)
+        try {
+          const result = await queryClient.fetchQuery({
+            ...queryOptionsApi.sessions(key),
+            retry: false,
+            queryFn: () =>
+              loadRootSessionsWithFallback({
+                directory,
+                limit,
+                list: async (query) => {
+                  const result = await globalSDK.client.session.list(query, {
+                    throwOnError: false,
+                    signal: AbortSignal.timeout(15_000),
+                  })
+                  if (!result.response.ok) throw new SessionListError(result.response.status)
+                  return result
+                },
+              }),
+          })
+          const nonArchived = (result.data ?? [])
+            .filter((s) => s?.id && !s.time?.archived)
+            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          const childSessions = store.session.filter((s) => !!s.parentID)
+          applySessionList(
             directory,
-            limit,
-            list: async (query) => {
-              const result = await globalSDK.client.session.list(query, {
-                throwOnError: false,
-                signal: AbortSignal.timeout(15_000),
-              })
-              if (!result.response.ok) throw new SessionListError(result.response.status)
-              return result
-            },
-          }),
-        })
-        const nonArchived = (result.data ?? [])
-          .filter((s) => s?.id && !s.time?.archived)
-          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-        const childSessions = store.session.filter((s) => !!s.parentID)
-        applySessionList(directory, [...nonArchived, ...childSessions], estimateRootSessionTotal({
-          count: nonArchived.length,
-          limit: result.limit,
-          limited: result.limited,
-        }), visibleLimit)
-      } catch (error) {
-        setStore("sessionList", "error")
-        console.warn("Failed to refresh sessions", directory, error)
-      }
-    }).finally(() => {
-      sessionLoads.delete(key)
-      if (pinned) children.unpin(key)
-    })
+            [...nonArchived, ...childSessions],
+            estimateRootSessionTotal({
+              count: nonArchived.length,
+              limit: result.limit,
+              limited: result.limited,
+            }),
+            visibleLimit,
+          )
+        } catch (error) {
+          setStore("sessionList", "error")
+          console.warn("Failed to refresh sessions", directory, error)
+        }
+      })
+      .finally(() => {
+        sessionLoads.delete(key)
+        if (pinned) children.unpin(key)
+      })
     sessionLoads.set(key, promise)
     return promise
   }
@@ -463,19 +484,21 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     const pending = activityLoads.get(key)
     if (pending) return pending
     if (activityLoaded.has(key)) return Promise.resolve()
-    const request = Promise.resolve().then(async () => {
-      const [store, setStore] = children.ensureChild(directory)
-      const sdk = sdkFor(directory)
-      if (key === "global-chat") {
-        setStore("session_status", reconcile((await sdk.session.status()).data ?? {}))
-      } else {
-        await loadSessionActivity({ sdk, store, setStore })
-      }
-      activityLoaded.add(key)
-    }).finally(() => {
-      activityLoads.delete(key)
-      children.unpin(key)
-    })
+    const request = Promise.resolve()
+      .then(async () => {
+        const [store, setStore] = children.ensureChild(directory)
+        const sdk = sdkFor(directory)
+        if (key === "global-chat") {
+          setStore("session_status", reconcile((await sdk.session.status()).data ?? {}))
+        } else {
+          await loadSessionActivity({ sdk, store, setStore })
+        }
+        activityLoaded.add(key)
+      })
+      .finally(() => {
+        activityLoads.delete(key)
+        children.unpin(key)
+      })
     children.pin(key)
     activityLoads.set(key, request)
     return request
@@ -486,10 +509,17 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     sessionMeta.delete(key)
     activityLoaded.delete(key)
     if (children.children[key]?.[0].status !== "loading") return bootstrapInstance(directory)
-    return background.run(async () => {
-      await loadSessions(directory)
-      await loadActivity(directory)
-    }, 1).then(() => undefined, (error) => { console.warn("Failed to refresh task status", error) })
+    return background
+      .run(async () => {
+        await loadSessions(directory)
+        await loadActivity(directory)
+      }, 1)
+      .then(
+        () => undefined,
+        (error) => {
+          console.warn("Failed to refresh task status", error)
+        },
+      )
   }
 
   async function warmAgents(directory: string) {
@@ -515,50 +545,54 @@ function createGlobalSync(sessionCacheIdentity?: string) {
         : `工作区：${directory.split(/[\\/]/).filter(Boolean).pop() ?? "当前项目"}`,
     )
     let success = false
-    const promise = Promise.resolve().then(async () => {
-      const child = children.ensureChild(directory)
-      const cache = children.vcsCache.get(key)
-      if (!cache) return
-      const sdk = sdkFor(directory)
-      if (directory === "global-chat") {
-        // The first screen opens the background queue. Do not gate that screen
-        // on agent/activity warmup queued behind it.
-        if (child[0].status === "loading") child[1]("status", "partial")
-        await loadSessions(directory)
-        success = (await background.run(async () => {
-          const data = await queryClient.ensureQueryData(loadAgentsQuery(directory, sdk))
-          child[1]("agent", data)
-          bumpAgentRevision((revision) => revision + 1)
-          await loadActivity(directory)
-          return true
-        }, 0)) === true && child[0].sessionList !== "error"
-        child[1]("status", "complete")
-        return
-      }
-      success = await bootstrapDirectory({
-        directory,
-        global: {
-          config: globalStore.config,
-          project: globalStore.project,
-        },
-        sdk,
-        store: child[0],
-        setStore: child[1],
-        vcsCache: cache,
-        loadSessions,
-        loadActivity,
-        background: background.run,
-        translate: language.t,
-        queryClient,
+    const promise = Promise.resolve()
+      .then(async () => {
+        const child = children.ensureChild(directory)
+        const cache = children.vcsCache.get(key)
+        if (!cache) return
+        const sdk = sdkFor(directory)
+        if (directory === "global-chat") {
+          // The first screen opens the background queue. Do not gate that screen
+          // on agent/activity warmup queued behind it.
+          if (child[0].status === "loading") child[1]("status", "partial")
+          await loadSessions(directory)
+          success =
+            (await background.run(async () => {
+              const data = await queryClient.ensureQueryData(loadAgentsQuery(directory, sdk))
+              child[1]("agent", data)
+              bumpAgentRevision((revision) => revision + 1)
+              await loadActivity(directory)
+              return true
+            }, 0)) === true && child[0].sessionList !== "error"
+          child[1]("status", "complete")
+          return
+        }
+        success = await bootstrapDirectory({
+          directory,
+          global: {
+            config: globalStore.config,
+            project: globalStore.project,
+          },
+          sdk,
+          store: child[0],
+          setStore: child[1],
+          vcsCache: cache,
+          loadSessions,
+          loadActivity,
+          background: background.run,
+          translate: language.t,
+          queryClient,
+        })
+        bumpAgentRevision((revision) => revision + 1)
       })
-      bumpAgentRevision((revision) => revision + 1)
-    }).catch((error) => {
-      console.warn("Failed to refresh workspace", directory, error)
-    }).finally(() => {
-      finishResourceLoad(`directory:${key}`, success)
-      booting.delete(key)
-      children.unpin(key)
-    })
+      .catch((error) => {
+        console.warn("Failed to refresh workspace", directory, error)
+      })
+      .finally(() => {
+        finishResourceLoad(`directory:${key}`, success)
+        booting.delete(key)
+        children.unpin(key)
+      })
     booting.set(key, promise)
     return promise
   }
@@ -569,8 +603,15 @@ function createGlobalSync(sessionCacheIdentity?: string) {
 
     // Do not seed an unopened session from the startup snapshot after a live edit or deletion.
     if (startupHistory?.size && (event.type.startsWith("message.") || event.type === "session.deleted")) {
-      const props = event.properties as { sessionID?: string; info?: { id?: string; sessionID?: string }; part?: { sessionID?: string } }
-      const id = event.type === "session.deleted" ? props.info?.id : props.sessionID ?? props.info?.sessionID ?? props.part?.sessionID
+      const props = event.properties as {
+        sessionID?: string
+        info?: { id?: string; sessionID?: string }
+        part?: { sessionID?: string }
+      }
+      const id =
+        event.type === "session.deleted"
+          ? props.info?.id
+          : (props.sessionID ?? props.info?.sessionID ?? props.part?.sessionID)
       if (id) startupHistory.delete(id)
     }
 
@@ -802,7 +843,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     },
     setMessageLoadFailed(directory: string, id: string, failed: boolean) {
       const key = sessionViewKey(directory, id)
-      setFailedStartupMessage((previous) => failed ? key : previous === key ? undefined : previous)
+      setFailedStartupMessage((previous) => (failed ? key : previous === key ? undefined : previous))
     },
     isSessionViewVisible(directory: string, id?: string) {
       return visibleSessionView() === sessionViewKey(directory, id)
@@ -810,7 +851,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     markSessionViewVisible(directory: string, id?: string) {
       const key = sessionViewKey(directory, id)
       setVisibleSessionView(key)
-      return () => setVisibleSessionView((visible) => visible === key ? undefined : visible)
+      return () => setVisibleSessionView((visible) => (visible === key ? undefined : visible))
     },
     loadProviders,
     get resourceStatus() {

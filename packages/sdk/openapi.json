@@ -367,6 +367,9 @@
                     },
                     "version": {
                       "type": "string"
+                    },
+                    "sessionLibrary": {
+                      "type": "string"
                     }
                   },
                   "required": ["healthy", "version"],
@@ -27227,6 +27230,9 @@
                     "required": ["goalId", "maxIterations"],
                     "additionalProperties": false
                   },
+                  "goalResumeOnly": {
+                    "type": "boolean"
+                  },
                   "goalContinuation": {
                     "type": "boolean"
                   },
@@ -29180,6 +29186,9 @@
                     "required": ["goalId", "maxIterations"],
                     "additionalProperties": false
                   },
+                  "goalResumeOnly": {
+                    "type": "boolean"
+                  },
                   "goalContinuation": {
                     "type": "boolean"
                   },
@@ -30140,6 +30149,584 @@
           {
             "lang": "js",
             "source": "import { createNovawayClient } from \"@novaway/sdk\n\nconst client = createNovawayClient()\nawait client.part.update({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/settings/organization": {
+      "get": {
+        "tags": ["settings"],
+        "operationId": "settings.organization.roster",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "rosterVersion": {
+                      "type": "string"
+                    },
+                    "departmentHierarchy": {
+                      "type": "boolean"
+                    },
+                    "departments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "archived": {
+                            "type": "boolean"
+                          },
+                          "parentId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["id", "name", "archived"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": ["built-in", "custom"]
+                          },
+                          "platform": {
+                            "type": "boolean"
+                          },
+                          "assignment": {
+                            "type": "object",
+                            "properties": {
+                              "department": {
+                                "type": "string"
+                              },
+                              "position": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "suggestion": {
+                            "type": "object",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": ["suggested", "manual", "review", "platform"]
+                              },
+                              "reason": {
+                                "type": "string"
+                              },
+                              "proposed": {
+                                "type": "object",
+                                "properties": {
+                                  "department": {
+                                    "type": "string"
+                                  },
+                                  "position": {
+                                    "type": "string"
+                                  }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": ["status", "reason"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["id", "name", "source", "platform", "assignment"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "batches": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "undone": {
+                            "type": "boolean"
+                          },
+                          "count": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["NaN"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["Infinity"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["-Infinity"]
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["Infinity", "-Infinity", "NaN"]
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["id", "undone", "count"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "orphanAssignments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "assignment": {
+                            "type": "object",
+                            "properties": {
+                              "department": {
+                                "type": "string"
+                              },
+                              "position": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["id", "assignment"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["revision", "rosterVersion", "departments", "rows", "batches"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createNovawayClient } from \"@novaway/sdk\n\nconst client = createNovawayClient()\nawait client.settings.organization.roster({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/settings/organization/department": {
+      "put": {
+        "tags": ["settings"],
+        "operationId": "settings.organization.department",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["NaN"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["Infinity"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["-Infinity"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["Infinity", "-Infinity", "NaN"]
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": ["changed", "revision"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "OrganizationWriteConflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationWriteConflict"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "department": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "archived": {
+                        "type": "boolean"
+                      },
+                      "parentId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id", "name", "archived"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["revision", "department"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createNovawayClient } from \"@novaway/sdk\n\nconst client = createNovawayClient()\nawait client.settings.organization.department({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/settings/organization/batch": {
+      "post": {
+        "tags": ["settings"],
+        "operationId": "settings.organization.apply",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["NaN"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["Infinity"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["-Infinity"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["Infinity", "-Infinity", "NaN"]
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": ["changed", "revision"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "OrganizationWriteConflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationWriteConflict"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "rosterVersion": {
+                    "type": "string"
+                  },
+                  "batchID": {
+                    "type": "string"
+                  },
+                  "suggestionLocale": {
+                    "type": "string",
+                    "enum": ["zh", "en"]
+                  },
+                  "edits": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "patch": {
+                          "type": "object",
+                          "properties": {
+                            "department": {
+                              "type": "string"
+                            },
+                            "position": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["id", "patch"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["revision", "rosterVersion", "batchID", "edits"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createNovawayClient } from \"@novaway/sdk\n\nconst client = createNovawayClient()\nawait client.settings.organization.apply({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/settings/organization/batch/{batchID}/undo": {
+      "post": {
+        "tags": ["settings"],
+        "operationId": "settings.organization.undo",
+        "parameters": [
+          {
+            "name": "batchID",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["NaN"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["Infinity"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["-Infinity"]
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["Infinity", "-Infinity", "NaN"]
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": ["changed", "revision"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "OrganizationWriteConflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationWriteConflict"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createNovawayClient } from \"@novaway/sdk\n\nconst client = createNovawayClient()\nawait client.settings.organization.undo({\n  ...\n})"
           }
         ]
       }
@@ -35760,6 +36347,9 @@
                       "superAgentRunId": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "pauseRequested": {
+                        "type": "boolean"
                       }
                     },
                     "required": ["maxIterations"],
@@ -35886,6 +36476,9 @@
                       "superAgentRunId": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "pauseRequested": {
+                        "type": "boolean"
                       }
                     },
                     "required": ["maxIterations"],
@@ -36207,6 +36800,9 @@
                       "superAgentRunId": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "pauseRequested": {
+                        "type": "boolean"
                       }
                     },
                     "required": ["maxIterations"],
@@ -60774,6 +61370,23 @@
         "required": ["type", "prompt", "description", "agent"],
         "additionalProperties": false
       },
+      "OrganizationWriteConflict": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": ["stale", "batch-id", "unknown-batch", "undo-conflict", "department-in-use", "roster-changed"]
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["reason", "ids"],
+        "additionalProperties": false
+      },
       "V2SessionsResponse": {
         "type": "object",
         "properties": {
@@ -63723,6 +64336,28 @@
           "name": {
             "type": "string"
           },
+          "position": {
+            "type": "string"
+          },
+          "department": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "additionalProperties": false
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "role": {
             "type": "string"
           },
@@ -63734,9 +64369,12 @@
           },
           "available": {
             "type": "boolean"
+          },
+          "autoEligible": {
+            "type": "boolean"
           }
         },
-        "required": ["id", "name", "available"],
+        "required": ["id", "name", "available", "autoEligible"],
         "additionalProperties": false
       },
       "ExpertCenterOverview": {

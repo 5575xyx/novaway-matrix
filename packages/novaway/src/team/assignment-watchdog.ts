@@ -94,12 +94,11 @@ export const layer = Layer.effect(
       // is not delayed until the first interval.
       yield* tick(input).pipe(Effect.ignore)
 
-      yield* Effect.forever(
-        Effect.sleep(`${interval()} millis`).pipe(
-          Effect.andThen(tick(input)),
-          Effect.ignore,
-        ),
-      ).pipe(Effect.provide(context), Effect.forkIn(scope, { startImmediately: true }), Effect.asVoid)
+      yield* Effect.forever(Effect.sleep(`${interval()} millis`).pipe(Effect.andThen(tick(input)), Effect.ignore)).pipe(
+        Effect.provide(context),
+        Effect.forkIn(scope, { startImmediately: true }),
+        Effect.asVoid,
+      )
     })
 
     yield* Effect.addFinalizer(() => Effect.sync(() => runningDirectories.clear()))

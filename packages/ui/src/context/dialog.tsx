@@ -67,9 +67,14 @@ function init() {
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
-      close()
+      const nested = document.querySelector<HTMLDialogElement>("dialog[data-nested-dialog]:modal")
       event.preventDefault()
       event.stopPropagation()
+      if (nested) {
+        if (nested.dispatchEvent(new Event("cancel", { cancelable: true }))) nested.close()
+        return
+      }
+      close()
     }
 
     makeEventListener(window, "keydown", onKeyDown, { capture: true })

@@ -11,7 +11,10 @@ async function tmp() {
 describe("marketplace operations", () => {
   test("persists lifecycle and completion metadata", async () => {
     const data = await tmp()
-    const started = await Operations.start({ operationType: "install", packageId: "com.example.demo", version: "1.0.0" }, data)
+    const started = await Operations.start(
+      { operationType: "install", packageId: "com.example.demo", version: "1.0.0" },
+      data,
+    )
     expect(started.phase).toBe("queued")
     await Operations.update(started.operationId, { phase: "staging", progress: 50 }, data)
     const completed = await Operations.update(started.operationId, { phase: "completed", progress: 100 }, data)

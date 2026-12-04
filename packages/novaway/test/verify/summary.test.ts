@@ -64,7 +64,12 @@ describe("verify.summary", () => {
       })
       expect(result.ok).toBe(false)
       expect(result.exitCode).not.toBe(0)
-      expect(await fs.access(marker).then(() => true, () => false)).toBe(false)
+      expect(
+        await fs.access(marker).then(
+          () => true,
+          () => false,
+        ),
+      ).toBe(false)
     } finally {
       await fs.rm(cwd, { recursive: true, force: true })
     }

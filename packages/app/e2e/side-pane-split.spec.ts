@@ -137,7 +137,10 @@ test.describe("右栏分屏", () => {
     expect(await tree.boundingBox()).toEqual(originalTreeBox)
     expect(await list.evaluate((element) => element.scrollTop)).toBe(originalScroll)
 
-    await fileTabs.first().getByRole("button", { name: /Close tab|关闭标签页/ }).click()
+    await fileTabs
+      .first()
+      .getByRole("button", { name: /Close tab|关闭标签页/ })
+      .click()
     await expect(fileTabs).toHaveCount(0)
     await expect(frame.getByText(/^(Select a file|选择一个文件)$/)).toBeVisible()
     await expect(frame).toHaveAttribute("data-open", "true")

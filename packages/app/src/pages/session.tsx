@@ -1100,13 +1100,14 @@ export default function Page() {
 
       const cached = untrack(() => sync.data.message[id] !== undefined)
       const startupHistory = untrack(() => globalSync.session.hasStartupHistory(id))
-      const stale = startupHistory || !cached
-        ? false
-        : (() => {
-            const info = getSessionPrefetch(directory, id)
-            if (!info) return true
-            return Date.now() - info.at > SESSION_PREFETCH_TTL
-          })()
+      const stale =
+        startupHistory || !cached
+          ? false
+          : (() => {
+              const info = getSessionPrefetch(directory, id)
+              if (!info) return true
+              return Date.now() - info.at > SESSION_PREFETCH_TTL
+            })()
 
       refreshFrame = requestAnimationFrame(() => {
         refreshFrame = undefined
@@ -2502,7 +2503,11 @@ export default function Page() {
                           when={timelineReady()}
                           fallback={
                             <Show
-                              when={params.id && globalSync.messageLoadFailed(sdk.directory, params.id) ? params.id : undefined}
+                              when={
+                                params.id && globalSync.messageLoadFailed(sdk.directory, params.id)
+                                  ? params.id
+                                  : undefined
+                              }
                               fallback={<MessageTimelineSkeleton />}
                             >
                               {(id) => (

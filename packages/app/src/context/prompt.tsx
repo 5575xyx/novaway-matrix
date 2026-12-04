@@ -171,6 +171,14 @@ function createPromptActions(
 const WORKSPACE_KEY = "__workspace__"
 const MAX_PROMPT_SESSIONS = 20
 
+type PromptGoalState = {
+  goalMode: boolean
+  longTaskEnabled: boolean
+  goalMaxIterations: number
+  longTaskCriteria: string
+  longTaskToolBudget: number
+}
+
 type PromptSession = ReturnType<typeof createPromptSession>
 
 type Scope = {
@@ -204,9 +212,20 @@ function createPromptSession(dir: string, id: string | undefined) {
   )
 
   const actions = createPromptActions(setStore)
+  const [goal, setGoal] = createStore<PromptGoalState>({
+    goalMode: false,
+    longTaskEnabled: false,
+    goalMaxIterations: 0,
+    longTaskCriteria: "",
+    longTaskToolBudget: 0,
+  })
 
   return {
     ready,
+    goal: {
+      state: goal,
+      set: setGoal,
+    },
     current: () => store.prompt,
     cursor: createMemo(() => store.cursor),
     dirty: () => !isPromptEqual(store.prompt, DEFAULT_PROMPT),
@@ -311,6 +330,9 @@ export const { use: usePrompt, provider: PromptProvider } = createSimpleContext(
     onCleanup(() => window.removeEventListener("novaway:plugin-command", onPluginCommand))
 
     return {
+      get goal() {
+        return session().goal
+      },
       ready: () => session().ready,
       current: () => session().current(),
       cursor: () => session().cursor(),
