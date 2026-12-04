@@ -124,7 +124,8 @@ export function notifyWindowMaximized(win: BrowserWindow) {
 
 type Deps = {
   migrationAvailable: boolean
-  migrateStorage: () => Promise<boolean>
+  prepareStorageMigration: () => Promise<{ token: string; target: string; required: number; available: number } | null>
+  migrateStorage: (token: string) => Promise<boolean>
   installerThemeDir: string
   managedTempDir?: string
   killSidecar: () => Promise<void> | void
@@ -723,7 +724,8 @@ export function registerIpcHandlers(deps: Deps) {
     return { ok: true }
   })
   ipcMain.handle("resource:can-migrate", () => deps.migrationAvailable)
-  ipcMain.handle("resource:migrate", () => deps.migrateStorage())
+  ipcMain.handle("resource:prepare-migration", () => deps.prepareStorageMigration())
+  ipcMain.handle("resource:migrate", (_event, token: string) => deps.migrateStorage(token))
   ipcMain.handle("resource:get-report", () => resourceReport())
   ipcMain.handle(
     "resource:set-location",

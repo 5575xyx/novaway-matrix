@@ -1,16 +1,35 @@
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { installStorage } from "./install-storage"
-import { hasStorageOverrides, migrationRequest, runStorageMigration, storagePointer } from "./storage-migration"
+import {
+  estimateStorageMigration,
+  hasStorageOverrides,
+  migrationRequest,
+  runStorageMigration,
+  storagePointer,
+} from "./storage-migration"
 
 test("copies legacy data and Chromium profile before committing an independent runtime location", () => {
   fixture((input, parent) => {
     const target = join(parent, "NovaWay Data")
     const db = join(input.home, ".local", "share", "novaway", "novaway.db")
-    put(db, "database")
-    put(`${db}-wal`, "wal")
+    mkdirSync(dirname(db), { recursive: true })
+    const database = new Database(db, { create: true })
+    database.exec("CREATE TABLE history (value TEXT); INSERT INTO history VALUES ('original')")
+    database.close()
+    const original = readFileSync(db)
     put(join(input.desktop, "Partitions", "webview", "Cookies"), "cookies")
     put(join(input.desktop, "novaway", "state-file"), "state")
     put(join(input.desktop, "lockfile"), "running-instance")
@@ -18,8 +37,15 @@ test("copies legacy data and Chromium profile before committing an independent r
     put(migrationRequest(input.desktop), target)
     expect(runStorageMigration({ ...input, env: { XDG_STATE_HOME: input.desktop } })).toBe(true)
     expect(readFileSync(storagePointer(input.desktop), "utf8")).toBe(target)
-    expect(readFileSync(db, "utf8")).toBe("database")
-    expect(readFileSync(join(target, "data", "novaway", "novaway.db-wal"), "utf8")).toBe("wal")
+    expect(readFileSync(db).equals(original)).toBe(true)
+    const migrated = new Database(join(target, "data", "novaway", "novaway.db"), { readonly: true })
+    const query = migrated.prepare("SELECT value FROM history")
+    try {
+      expect(query.get()).toEqual({ value: "original" })
+    } finally {
+      query.finalize()
+      migrated.close()
+    }
     expect(readFileSync(join(target, "state", "novaway", "state-file"), "utf8")).toBe("state")
     expect(readFileSync(join(target, "desktop", "Partitions", "webview", "Cookies"), "utf8")).toBe("cookies")
     expect(JSON.parse(readFileSync(join(target, "desktop", "novaway.settings"), "utf8"))).toEqual({ theme: "dark" })
@@ -34,6 +60,18 @@ test("copies legacy data and Chromium profile before committing an independent r
     expect(profile?.session).toBe(profile?.desktop)
     expect(profile?.desktop).toBe(join(target, "desktop"))
     expect(runStorageMigration(input)).toBe(false)
+  })
+})
+
+test("space estimate includes the desktop profile and core files, but excludes transient metadata", async () => {
+  await fixture(async (input, parent) => {
+    const base = await estimateStorageMigration({ ...input, parent })
+    put(join(input.desktop, "Partitions", "webview", "Cookies"), "x".repeat(1024 * 1024))
+    put(join(input.home, ".local", "share", "novaway", "db"), "x".repeat(1024 * 1024))
+    const estimate = await estimateStorageMigration({ ...input, parent })
+    expect(estimate.required - base.required >= 2n * 1024n * 1024n).toBe(true)
+    put(join(input.desktop, "lockfile"), "x".repeat(1024 * 1024))
+    expect((await estimateStorageMigration({ ...input, parent })).required).toBe(estimate.required)
   })
 })
 
@@ -57,6 +95,19 @@ test("links between migrated folders resolve to the new profile", () => {
     expect(runStorageMigration(input)).toBe(true)
     put(join(data, "asset"), "changed in old profile")
     expect(readFileSync(join(target, "config", "novaway", "assets", "asset"), "utf8")).toBe("original")
+  })
+})
+
+test("a corrupt core SQLite database is never committed even if all bytes were copied", () => {
+  fixture((input, parent) => {
+    const target = join(parent, "NovaWay Data")
+    const db = join(input.home, ".local", "share", "novaway", "novaway.db")
+    put(db, "not a SQLite database")
+    put(migrationRequest(input.desktop), target)
+    expect(() => runStorageMigration(input)).toThrow("检查 NovaWay 数据库失败")
+    expect(existsSync(storagePointer(input.desktop))).toBe(false)
+    expect(existsSync(target)).toBe(false)
+    expect(readFileSync(db, "utf8")).toBe("not a SQLite database")
   })
 })
 
@@ -92,11 +143,21 @@ function put(file: string, value: string) {
   writeFileSync(file, value)
 }
 
-function fixture(run: (input: Parameters<typeof runStorageMigration>[0], parent: string) => void) {
+function fixture(
+  run: (input: Parameters<typeof runStorageMigration>[0], parent: string) => Promise<void>,
+): Promise<void>
+function fixture(run: (input: Parameters<typeof runStorageMigration>[0], parent: string) => void): void
+function fixture(run: (input: Parameters<typeof runStorageMigration>[0], parent: string) => void | Promise<void>) {
   const parent = resolve(mkdtempSync(join(tmpdir(), "novaway-storage-migration-")))
-  try {
-    run({ home: join(parent, "home"), desktop: join(parent, "legacy"), env: {} }, parent)
-  } finally {
+  const clean = () => {
     if (dirname(parent) === resolve(tmpdir())) rmSync(parent, { recursive: true, force: true })
   }
+  try {
+    const result = run({ home: join(parent, "home"), desktop: join(parent, "legacy"), env: {} }, parent)
+    if (result) return result.finally(clean)
+  } catch (error) {
+    clean()
+    throw error
+  }
+  clean()
 }

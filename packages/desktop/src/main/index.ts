@@ -15,7 +15,7 @@ import contextMenu from "electron-context-menu"
 import type { InitStep, ServerReadyData, SqliteMigrationProgress, WslConfig } from "../preload/types"
 import { checkAppExists, resolveAppPath, wslPath } from "./apps"
 import { installStorage } from "./install-storage"
-import { hasStorageOverrides, migrationRequest, runStorageMigration, storagePointer } from "./storage-migration"
+import { estimateStorageMigration, hasStorageOverrides, migrationRequest, runStorageMigration, storagePointer } from "./storage-migration"
 import { APP_IDS, CHANNEL, UPDATER_ENABLED } from "./constants"
 import { applyAppearance, appDisplayName, currentAppIcon, onAppearanceChange } from "./appearance"
 import { checkQuarantine, DEFENDER_URIS, exclusionCommand } from "./defender-repair"
@@ -399,7 +399,10 @@ const main = Effect.gen(function* () {
       runStorageMigration({ home: homedir(), desktop: legacyDesktop, env: process.env })
       return false
     } catch (error) {
-      dialog.showErrorBox("NovaWay 数据迁移失败", `迁移未完成，原数据仍在原目录。\n${error}`)
+      const reason = (error as NodeJS.ErrnoException).code === "ENOSPC"
+        ? `目标磁盘空间不足。请释放空间或选择其他磁盘后重试。\n${error}`
+        : String(error)
+      dialog.showErrorBox("NovaWay 数据迁移失败", `迁移未完成，原数据仍在原目录。\n${reason}`)
       return true
     }
   })()
@@ -519,14 +522,16 @@ const main = Effect.gen(function* () {
   const loadingComplete = Deferred.makeUnsafe<void>()
 
   const migrationAvailable = Boolean(windowsInstall && !storage && !storageOverrides)
-  const migrateStorage = async () => {
-    if (!migrationAvailable || isQuitting || existsSync(storagePointer(legacyDesktop))) return false
+  let preparedMigration: { token: string; target: string } | undefined
+  const prepareStorageMigration = async () => {
+    preparedMigration = undefined
+    if (!migrationAvailable || isQuitting || existsSync(storagePointer(legacyDesktop))) return null
     const selection = await dialog.showOpenDialog({
       title: "选择 NovaWay 数据目标位置，例如 D 盘上的个人文件夹",
       defaultPath: dirname(dirname(app.getPath("exe"))),
       properties: ["openDirectory", "createDirectory"],
     })
-    if (selection.canceled || !selection.filePaths[0]) return false
+    if (selection.canceled || !selection.filePaths[0]) return null
     const parent = realpathSync(selection.filePaths[0])
     const install = realpathSync(dirname(app.getPath("exe")))
     const offset = relative(install, parent)
@@ -534,16 +539,17 @@ const main = Effect.gen(function* () {
       throw new Error("请选择程序安装目录之外的位置，以免升级或卸载时影响迁移后的数据。")
     }
     const target = join(parent, `NovaWay Data (${appId})`)
-    const confirmation = await dialog.showMessageBox({
-      type: "warning",
-      title: "迁移 NovaWay 数据",
-      message: "复制数据并重启 NovaWay？",
-      detail: `目标：${target}\n请先保存工作，并关闭正在使用相同数据的 NovaWay 命令行进程。首次启动可能需要几分钟。迁移验证通过后才切换，原文件不会被删除。`,
-      buttons: ["取消", "迁移并重启"],
-      defaultId: 0,
-      cancelId: 0,
-    })
-    if (confirmation.response !== 1 || isQuitting) return false
+    if (existsSync(target)) throw new Error(`目标目录已存在，请选择其他位置：${target}`)
+    const space = await estimateStorageMigration({ home: homedir(), desktop: legacyDesktop, parent })
+    const token = randomUUID()
+    const canProceed = space.required <= space.available
+    if (canProceed) preparedMigration = { token, target }
+    return { token, target, required: Number(space.required), available: Number(space.available) }
+  }
+  const migrateStorage = async (token: string) => {
+    if (!preparedMigration || preparedMigration.token !== token || isQuitting || existsSync(storagePointer(legacyDesktop))) return false
+    const target = preparedMigration.target
+    preparedMigration = undefined
     if (existsSync(target)) throw new Error(`目标目录已存在，请选择其他位置：${target}`)
     mkdirSync(legacyDesktop, { recursive: true })
     writeFileSync(migrationRequest(legacyDesktop), target, { flag: "wx" })
@@ -556,6 +562,7 @@ const main = Effect.gen(function* () {
 
   registerIpcHandlers({
     migrationAvailable,
+    prepareStorageMigration,
     migrateStorage,
     installerThemeDir: storage ? legacyDesktop : app.getPath("userData"),
     managedTempDir: storage?.env.TEMP,

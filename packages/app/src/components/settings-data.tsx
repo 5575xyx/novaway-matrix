@@ -1,3 +1,5 @@
+import { Dialog } from "@novaway/ui/dialog"
+import { useDialog } from "@novaway/ui/context/dialog"
 import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
 import { For, Show, createEffect, onCleanup, onMount, type Component } from "solid-js"
@@ -30,6 +32,7 @@ const locationKey = (id: ResourceLocationId) => `settings.data.location.${id}` a
 
 export const SettingsData: Component = () => {
   const language = useLanguage()
+  const dialog = useDialog()
   const [state, setState] = createStore({
     report: undefined as ResourceReport | undefined,
     cleanup: {
@@ -62,16 +65,70 @@ export const SettingsData: Component = () => {
 
   onMount(() => {
     void refresh()
-    void window.api?.canMigrateStorage?.().then((available) => setState("migrationAvailable", available)).catch(() => {})
+    void window.api
+      ?.canMigrateStorage?.()
+      .then((available) => setState("migrationAvailable", available))
+      .catch(() => {})
   })
 
   const migrate = async () => {
-    if (!window.api?.migrateStorage || state.migrating) return
+    if (!window.api?.prepareStorageMigration || state.migrating) return
     setState({ migrating: true, migrationError: "" })
     try {
-      if (!(await window.api.migrateStorage())) setState("migrating", false)
+      const plan = await window.api.prepareStorageMigration()
+      if (!plan) return
+      const enough = plan.required <= plan.available
+      dialog.show(() => (
+        <Dialog
+          title={language.t(enough ? "settings.data.migrateTitle" : "settings.data.migrateNoSpace")}
+          description={language.t(enough ? "settings.data.migrateConfirmDetail" : "settings.data.migrateNoSpaceDetail")}
+          footer={
+            <>
+              <Button variant="ghost" autofocus onClick={() => dialog.close()}>
+                {language.t("common.cancel")}
+              </Button>
+              <Show when={enough}>
+                <Button
+                  variant="primary"
+                  disabled={state.migrating}
+                  onClick={async () => {
+                    setState({ migrating: true, migrationError: "" })
+                    try {
+                      if (!(await window.api?.migrateStorage?.(plan.token)))
+                        throw new Error(language.t("settings.data.migrateExpired"))
+                    } catch (error) {
+                      setState({
+                        migrating: false,
+                        migrationError: error instanceof Error ? error.message : String(error),
+                      })
+                    }
+                  }}
+                >
+                  {language.t("settings.data.migrateConfirm")}
+                </Button>
+              </Show>
+            </>
+          }
+        >
+          <div class="rounded-lg border border-border bg-surface p-3 space-y-2 text-13-regular">
+            <div class="text-foreground-subtle">{language.t("settings.data.migrateDestination")}</div>
+            <div class="break-all select-text">{plan.target}</div>
+            <div class="text-foreground-subtle">
+              {language.t("settings.data.migrateSpace", {
+                required: formatResourceSize(plan.required),
+                available: formatResourceSize(plan.available),
+              })}
+            </div>
+          </div>
+          <Show when={state.migrationError}>
+            <p class="mt-3 text-13-regular text-text-danger">{state.migrationError}</p>
+          </Show>
+        </Dialog>
+      ))
     } catch (error) {
-      setState({ migrating: false, migrationError: error instanceof Error ? error.message : String(error) })
+      setState("migrationError", error instanceof Error ? error.message : String(error))
+    } finally {
+      setState("migrating", false)
     }
   }
   createEffect(() => {
