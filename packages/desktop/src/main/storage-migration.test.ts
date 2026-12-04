@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { installStorage } from "./install-storage"
-import { migrationRequest, runStorageMigration, storagePointer } from "./storage-migration"
+import { hasStorageOverrides, migrationRequest, runStorageMigration, storagePointer } from "./storage-migration"
 
 test("copies legacy data and Chromium profile before committing an independent runtime location", () => {
   fixture((input, parent) => {
@@ -16,7 +16,7 @@ test("copies legacy data and Chromium profile before committing an independent r
     put(join(input.desktop, "lockfile"), "running-instance")
     put(join(input.desktop, "novaway.settings"), '{"theme":"dark","resource-management.paths":"legacy"}')
     put(migrationRequest(input.desktop), target)
-    expect(runStorageMigration(input)).toBe(true)
+    expect(runStorageMigration({ ...input, env: { XDG_STATE_HOME: input.desktop } })).toBe(true)
     expect(readFileSync(storagePointer(input.desktop), "utf8")).toBe(target)
     expect(readFileSync(db, "utf8")).toBe("database")
     expect(readFileSync(join(target, "data", "novaway", "novaway.db-wal"), "utf8")).toBe("wal")
@@ -34,6 +34,14 @@ test("copies legacy data and Chromium profile before committing an independent r
     expect(profile?.session).toBe(profile?.desktop)
     expect(profile?.desktop).toBe(join(target, "desktop"))
     expect(runStorageMigration(input)).toBe(false)
+  })
+})
+
+test("only the inherited legacy state location is treated as a default", () => {
+  fixture((input, parent) => {
+    expect(hasStorageOverrides({ XDG_STATE_HOME: input.desktop }, input.desktop)).toBe(false)
+    expect(hasStorageOverrides({ XDG_STATE_HOME: join(parent, "custom-state") }, input.desktop)).toBe(true)
+    expect(hasStorageOverrides({ XDG_STATE_HOME: input.desktop, NOVAWAY_DB: ":memory:" }, input.desktop)).toBe(true)
   })
 })
 

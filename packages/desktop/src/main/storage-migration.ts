@@ -20,12 +20,13 @@ import { randomUUID } from "node:crypto"
 export const migrationRequest = (desktop: string) => join(desktop, "storage-migration")
 export const storagePointer = (desktop: string) => join(desktop, "storage-root")
 export const migratedSession = (root: string) => join(root, ".legacy-session")
-export const hasStorageOverrides = (env: NodeJS.ProcessEnv) =>
+// Update/relaunch can inherit the legacy state path set by preferAppEnv. It is still the default.
+export const hasStorageOverrides = (env: NodeJS.ProcessEnv, legacyDesktop: string) =>
   [
     env.XDG_DATA_HOME,
     env.XDG_CONFIG_HOME,
     env.XDG_CACHE_HOME,
-    env.XDG_STATE_HOME,
+    env.XDG_STATE_HOME && relative(legacyDesktop, env.XDG_STATE_HOME) !== "",
     env.NOVAWAY_CONFIG_DIR,
     env.NOVAWAY_DB,
   ].some(Boolean)
@@ -37,7 +38,7 @@ export function runStorageMigration(input: { home: string; desktop: string; env:
   // Consume the request once. A failure must not prevent normal legacy startup on the next launch.
   rmSync(request)
   const pointer = storagePointer(input.desktop)
-  if (hasStorageOverrides(input.env) || existsSync(pointer)) throw new Error("NovaWay storage settings have changed")
+  if (hasStorageOverrides(input.env, input.desktop) || existsSync(pointer)) throw new Error("NovaWay storage settings have changed")
   if (!isAbsolute(target)) throw new Error("Invalid migration destination")
 
   const sources = [

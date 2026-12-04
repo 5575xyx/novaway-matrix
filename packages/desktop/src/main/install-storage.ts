@@ -59,7 +59,7 @@ export function installStorage(input: {
       throw error
     }
   }
-  if (hasStorageOverrides(input.env)) return
+  if (hasStorageOverrides(input.env, input.legacyDesktop)) return
   if (entries(input.legacyDesktop).some((entry) => entry !== "installer-theme" && entry.toLowerCase() !== "lockfile"))
     return
   if (

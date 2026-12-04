@@ -383,7 +383,7 @@ const main = Effect.gen(function* () {
   app.setAppUserModelId(appId)
   const legacyDesktop = join(app.getPath("appData"), appId)
   const windowsInstall = process.platform === "win32" && app.isPackaged && !onboardingTestRoot
-  const storageOverrides = hasStorageOverrides(process.env)
+  const storageOverrides = hasStorageOverrides(process.env, legacyDesktop)
   if (windowsInstall) {
     // Keep the same lock before, during, and after migration, irrespective of the active profile.
     mkdirSync(legacyDesktop, { recursive: true })
