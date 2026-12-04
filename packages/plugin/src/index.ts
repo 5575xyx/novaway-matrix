@@ -13,9 +13,10 @@ import type {
 import type { Provider as ProviderV2, Model as ModelV2, Auth } from "@novaway/sdk/v2"
 
 import type { BunShell } from "./shell.js"
-import { type ToolDefinition } from "./tool.js"
+import type { ToolDefinition } from "./tool.js"
 
-export * from "./tool.js"
+// Workspace exports are loaded directly by the desktop Node runtime.
+export * from "./tool.ts"
 
 export type ProviderContext = {
   source: "env" | "config" | "custom" | "api"

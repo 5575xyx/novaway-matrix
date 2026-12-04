@@ -593,12 +593,13 @@ describe("tool.registry", () => {
     }),
   )
 
-  it.instance("loads Zod-schema custom tools with JSON Schema and validation", () =>
+  it.instance("loads healthy custom tools for prompts when another module fails to import", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
       const customTools = path.join(test.directory, ".novaway", "tools")
-      const pluginTool = pathToFileURL(path.resolve(import.meta.dir, "../../../plugin/src/tool.ts")).href
+      const pluginTool = pathToFileURL(path.resolve(import.meta.dir, "../../../plugin/src/index.ts")).href
       yield* Effect.promise(() => fs.mkdir(customTools, { recursive: true }))
+      yield* Effect.promise(() => Bun.write(path.join(customTools, "broken.ts"), 'import "./missing.js"'))
       yield* Effect.promise(() =>
         Bun.write(
           path.join(customTools, "sql.ts"),

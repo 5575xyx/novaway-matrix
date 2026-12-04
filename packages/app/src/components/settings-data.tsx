@@ -81,7 +81,8 @@ export const SettingsData: Component = () => {
       dialog.show(() => (
         <Dialog
           title={language.t(enough ? "settings.data.migrateTitle" : "settings.data.migrateNoSpace")}
-          description={language.t(enough ? "settings.data.migrateConfirmDetail" : "settings.data.migrateNoSpaceDetail")}
+          fit
+          class="w-[min(calc(100vw-32px),600px)]"
           footer={
             <>
               <Button variant="ghost" autofocus onClick={() => dialog.close()}>
@@ -110,19 +111,24 @@ export const SettingsData: Component = () => {
             </>
           }
         >
-          <div class="rounded-lg border border-border bg-surface p-3 space-y-2 text-13-regular">
-            <div class="text-foreground-subtle">{language.t("settings.data.migrateDestination")}</div>
-            <div class="break-all select-text">{plan.target}</div>
-            <div class="text-foreground-subtle">
-              {language.t("settings.data.migrateSpace", {
-                required: formatResourceSize(plan.required),
-                available: formatResourceSize(plan.available),
-              })}
+          <div class="flex shrink-0 flex-col gap-4 px-5 py-4">
+            <p class="text-14-regular leading-relaxed text-foreground">
+              {language.t(enough ? "settings.data.migrateConfirmDetail" : "settings.data.migrateNoSpaceDetail")}
+            </p>
+            <div class="space-y-2 rounded-lg border border-border bg-surface p-3 text-13-regular">
+              <div class="text-foreground-subtle">{language.t("settings.data.migrateDestination")}</div>
+              <div class="break-all select-text">{plan.target}</div>
+              <div class="text-foreground-subtle">
+                {language.t("settings.data.migrateSpace", {
+                  required: formatResourceSize(plan.required),
+                  available: formatResourceSize(plan.available),
+                })}
+              </div>
             </div>
+            <Show when={state.migrationError}>
+              <p class="break-words text-13-regular text-text-danger">{state.migrationError}</p>
+            </Show>
           </div>
-          <Show when={state.migrationError}>
-            <p class="mt-3 text-13-regular text-text-danger">{state.migrationError}</p>
-          </Show>
         </Dialog>
       ))
     } catch (error) {

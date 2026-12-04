@@ -100,6 +100,10 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Verify workspace tool SDK loads in Node
+        working-directory: packages/novaway
+        run: node --input-type=module -e "import { tool } from '@novaway/plugin'; if (typeof tool !== 'function') process.exit(1)"
+
       # mac-x64 交叉打包:默认安装只有 arm64 原生模块,补装 x64 的可选依赖
       # (node-pty/watcher/msgpackr 等)进 node_modules,electron-builder 打 x64 包时
       # 按目标架构自己挑,与 arm64 的工具链模块互不冲突。

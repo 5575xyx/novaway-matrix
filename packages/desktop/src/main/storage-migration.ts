@@ -14,6 +14,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  statfsSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -140,6 +141,9 @@ export function runStorageMigration(input: { home: string; desktop: string; env:
     renameSync(pointerTemp, pointer)
     return true
   } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    // Read free space before rollback returns the blocks used by the partial copy.
+    const spaceAtFailure = code === "ENOSPC" ? destinationSpace(parent) : ""
     // Windows can refuse to remove in-use staging files. Never replace the copy/commit error
     // with a cleanup error, or attempt to clean the source or the published destination.
     const leftovers = [dirname(staging) === parent ? staging : undefined, pointerTemp].flatMap((path) => {
@@ -153,10 +157,24 @@ export function runStorageMigration(input: { home: string; desktop: string; env:
       }
     })
     const cleanup = leftovers.length ? `\n未能清理迁移临时文件：\n${leftovers.join("\n")}` : ""
-    const failure = new Error(`${phase}失败：${error instanceof Error ? error.message : String(error)}${cleanup}`, {
-      cause: error,
-    })
-    throw Object.assign(failure, { code: (error as NodeJS.ErrnoException).code, leftovers })
+    const spaceAfterCleanup = spaceAtFailure ? destinationSpace(parent) : ""
+    const space = spaceAtFailure ? `\n目标盘可用空间：失败时 ${spaceAtFailure}；清理后 ${spaceAfterCleanup}。` : ""
+    const failure = new Error(
+      `${phase}失败：${error instanceof Error ? error.message : String(error)}${space}${cleanup}`,
+      {
+        cause: error,
+      },
+    )
+    throw Object.assign(failure, { code, leftovers })
+  }
+}
+
+function destinationSpace(parent: string) {
+  try {
+    const disk = statfsSync(parent, { bigint: true })
+    return `${(Number(disk.bavail * disk.bsize) / 1024 ** 3).toFixed(2)} GiB`
+  } catch {
+    return "无法读取"
   }
 }
 

@@ -23,6 +23,7 @@ namespace NovaWay.Setup
         private readonly ImageSource logo;
         private bool machine;
         private int exitCode = 1;
+        private System.Action launchOnFinish;
         private Stage stage;
         private string operation, initialPath, dataPath;
         private readonly bool chooseDataLocation;
@@ -163,7 +164,18 @@ namespace NovaWay.Setup
             };
             Find<Button>("DataReset").Click += (sender, e) => { dataPath = null; RefreshDataLocation(); };
             Action.Click += async (sender, e) => {
-                if (stage == Stage.Done) { window.Close(); return; }
+                if (stage == Stage.Done)
+                {
+                    var launch = launchOnFinish;
+                    launchOnFinish = null;
+                    if (launch != null)
+                    {
+                        Action.Content = T("完成", "Done");
+                        launch();
+                    }
+                    else window.Close();
+                    return;
+                }
                 await Run();
             };
             // The running desktop updater already confirmed an update. Do not ask twice.
@@ -239,16 +251,19 @@ namespace NovaWay.Setup
                 }
             }
             if (!launch) return;
-            try
-            {
-                engine.OpenApp(directory, scope);
-                if (engine.ForceRun) window.Close();
-            }
-            catch (Exception ex)
-            {
-                SetText("StageDescription", T("安装已完成，但未能自动打开 NovaWay。请从开始菜单手动打开。",
-                    "Setup completed, but NovaWay could not open automatically. Open it from the Start menu.") + "\n" + ex.Message);
-            }
+            Action.Content = T("完成并打开", "Finish and open");
+            launchOnFinish = () => {
+                try
+                {
+                    engine.OpenApp(directory, scope);
+                    window.Close();
+                }
+                catch (Exception ex)
+                {
+                    SetText("StageDescription", T("安装已完成，但未能自动打开 NovaWay。请从开始菜单手动打开。",
+                        "Setup completed, but NovaWay could not open automatically. Open it from the Start menu.") + "\n" + ex.Message);
+                }
+            };
         }
 
         private void ShowOptions(string error)
