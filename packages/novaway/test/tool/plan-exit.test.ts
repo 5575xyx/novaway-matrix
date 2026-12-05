@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Cause, Effect, Exit, Layer } from "effect"
+import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import { CrossSpawnSpawner } from "@novaway/core/cross-spawn-spawner"
 import { Agent } from "@/agent/agent"
@@ -198,6 +199,36 @@ describe("tool.plan_exit", () => {
         expect(yield* sessions.permissionModeOf(chat.id)).toBeUndefined()
         expect(yield* sessions.planReturnModeOf(chat.id)).toBeUndefined()
         expect(asked).toHaveLength(0)
+      }).pipe(provideInstance(process.cwd())),
+    30_000,
+  )
+
+  it.instance(
+    "does not leave plan mode if the file changes while awaiting approval",
+    () =>
+      Effect.gen(function* () {
+        answer = ["Start execution"]
+        const { chat, tool, sessions } = yield* setup({ mode: "plan", returnMode: "acceptEdits" })
+        const instance = yield* InstanceState.context
+        const files = yield* AppFileSystem.Service
+        const plan = Session.plan(chat, instance)
+        yield* files.writeWithDirs(plan, "approved draft").pipe(Effect.orDie)
+        const result = yield* tool.execute(
+          {},
+          {
+            ...context(chat.id),
+            metadata: (update) =>
+              update.metadata?.approvalState === "pending"
+                ? files.writeWithDirs(plan, "new unapproved draft").pipe(Effect.orDie)
+                : Effect.void,
+          },
+        )
+        expect(result.metadata.approvalState).toBe("continue")
+        expect(result.metadata.execution).toBeUndefined()
+        expect(yield* sessions.permissionModeOf(chat.id)).toBe("plan")
+        expect(
+          (yield* sessions.messages({ sessionID: chat.id })).filter((item) => item.info.role === "user"),
+        ).toHaveLength(1)
       }).pipe(provideInstance(process.cwd())),
     30_000,
   )

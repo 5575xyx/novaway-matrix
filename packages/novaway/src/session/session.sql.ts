@@ -123,6 +123,7 @@ export const TodoTable = sqliteTable(
       .notNull()
       .references(() => SessionTable.id, { onDelete: "cascade" }),
     goal_id: text("goal_id"),
+    scope_id: text().notNull().default("legacy"),
     content: text().notNull(),
     status: text().notNull(),
     priority: text().notNull(),
@@ -130,8 +131,9 @@ export const TodoTable = sqliteTable(
     ...Timestamps,
   },
   (table) => [
-    primaryKey({ columns: [table.session_id, table.position] }),
+    primaryKey({ columns: [table.session_id, table.scope_id, table.position] }),
     index("todo_session_idx").on(table.session_id),
+    index("todo_session_scope_idx").on(table.session_id, table.scope_id),
   ],
 )
 

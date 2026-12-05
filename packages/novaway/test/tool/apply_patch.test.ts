@@ -109,6 +109,61 @@ const expectFailure = <A, E, R>(effect: Effect.Effect<A, E, R>, message?: string
 const expectReadFailure = (filepath: string) => expectFailure(readText(filepath))
 
 describe("tool.apply_patch freeform", () => {
+  it.instance("rejects a blocked parent before approving or writing any file in the batch", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const { ctx, calls } = makeCtx()
+      yield* writeText(path.join(test.directory, "blocked"), "I am a file")
+      const patchText = [
+        "*** Begin Patch",
+        "*** Add File: first.txt",
+        "+first",
+        "*** Add File: blocked/nested/second.txt",
+        "+second",
+        "*** End Patch",
+      ].join("\n")
+      yield* expectFailure(execute({ patchText }, ctx), "[INVALID_WRITE_TARGET] Parent is not a directory")
+      expect(calls).toHaveLength(0)
+      yield* expectReadFailure(path.join(test.directory, "first.txt"))
+    }),
+  )
+
+  for (const conflict of ["./first.txt", "first.txt/nested.txt"]) {
+    it.instance(`rejects conflicting patch path ${conflict} before approval`, () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const { ctx, calls } = makeCtx()
+        const patchText = [
+          "*** Begin Patch",
+          "*** Add File: first.txt",
+          "+first",
+          `*** Add File: ${conflict}`,
+          "+second",
+          "*** End Patch",
+        ].join("\n")
+        yield* expectFailure(execute({ patchText }, ctx), "[PATCH_PATH_CONFLICT]")
+        expect(calls).toHaveLength(0)
+        yield* expectReadFailure(path.join(test.directory, "first.txt"))
+      }),
+    )
+  }
+
+  it.instance("checks all approved files before writing any of the batch", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const first = path.join(test.directory, "first.txt")
+      const second = path.join(test.directory, "second.txt")
+      yield* seed(second, "original\n")
+      const patchText = "*** Begin Patch\n*** Add File: first.txt\n+new\n*** Delete File: second.txt\n*** End Patch"
+      yield* expectFailure(
+        execute({ patchText }, { ...baseCtx, ask: () => writeText(second, "changed while awaiting approval\n") }),
+        "[FILE_CHANGED]",
+      )
+      yield* expectReadFailure(first)
+      expect(yield* readText(second)).toBe("changed while awaiting approval\n")
+    }),
+  )
+
   it.live("requires patchText", () =>
     Effect.gen(function* () {
       const { ctx } = makeCtx()
@@ -127,6 +182,36 @@ describe("tool.apply_patch freeform", () => {
     Effect.gen(function* () {
       const { ctx } = makeCtx()
       yield* expectFailure(execute({ patchText: "*** Begin Patch\n*** End Patch" }, ctx), "patch rejected: empty patch")
+    }),
+  )
+
+  it.instance("reports already-applied files when a later write is denied", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const first = path.join(test.directory, "first.txt")
+      const second = path.join(test.directory, "readonly.txt")
+      yield* seed(second, "original\n")
+      yield* Effect.promise(() => fs.chmod(second, 0o444))
+      const patchText = [
+        "*** Begin Patch",
+        "*** Add File: first.txt",
+        "+new",
+        "*** Update File: readonly.txt",
+        "@@",
+        "-original",
+        "+replacement",
+        "*** End Patch",
+      ].join("\n")
+      const exit = yield* execute({ patchText }, makeCtx().ctx).pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) {
+        const message = Cause.pretty(exit.cause)
+        expect(message).toContain("[PARTIAL_WRITE]")
+        expect(message).toContain(`Already applied:\nwrote ${first}`)
+        expect(message).toContain(`Not confirmed:\n- wrote ${second}`)
+      }
+      expect(yield* readText(first)).toBe("new\n")
+      expect(yield* readText(second)).toBe("original\n")
     }),
   )
 
@@ -303,7 +388,7 @@ describe("tool.apply_patch freeform", () => {
   it.instance("moves file overwriting existing destination", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
-      const { ctx } = makeCtx()
+      const { ctx, calls } = makeCtx()
       const original = path.join(test.directory, "old", "name.txt")
       const destination = path.join(test.directory, "renamed", "dir", "name.txt")
       yield* makeDir(path.dirname(original))
@@ -314,7 +399,17 @@ describe("tool.apply_patch freeform", () => {
       const patchText =
         "*** Begin Patch\n*** Update File: old/name.txt\n*** Move to: renamed/dir/name.txt\n@@\n-from\n+new\n*** End Patch"
 
-      yield* execute({ patchText }, ctx)
+      const result = yield* execute({ patchText }, ctx)
+      expect(calls).toHaveLength(1)
+      expect(calls[0].patterns).toEqual(["old/name.txt", "renamed/dir/name.txt"])
+      expect(calls[0].metadata.files).toMatchObject([
+        { filePath: original, type: "delete", additions: 0, deletions: 1 },
+        { filePath: destination, type: "update", additions: 1, deletions: 1 },
+      ])
+      expect(calls[0].metadata.files[0].patch).toContain("-from")
+      expect(calls[0].metadata.files[1].patch).toContain("-existing")
+      expect(calls[0].metadata.files[1].patch).toContain("+new")
+      expect(result.output).toContain("R old/name.txt -> renamed/dir/name.txt")
 
       yield* expectReadFailure(original)
       expect(yield* readText(destination)).toBe("new\n")
@@ -324,13 +419,15 @@ describe("tool.apply_patch freeform", () => {
   it.instance("adds file overwriting existing file", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
-      const { ctx } = makeCtx()
+      const { ctx, calls } = makeCtx()
       const target = path.join(test.directory, "duplicate.txt")
       yield* seed(target, "old content\n")
 
       const patchText = "*** Begin Patch\n*** Add File: duplicate.txt\n+new content\n*** End Patch"
 
-      yield* execute({ patchText }, ctx)
+      const result = yield* execute({ patchText }, ctx)
+      expect(calls[0].metadata.files[0].type).toBe("update")
+      expect(result.output).toContain("M duplicate.txt")
       expect(yield* readText(target)).toBe("new content\n")
     }),
   )

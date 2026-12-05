@@ -60,10 +60,9 @@ export function PlanApprovalCard(props: ToolProps) {
     setActive: sessionLayout.tabs().setActive,
   })
   const decision = createMemo<Decision>(() => {
-    if (local()) return local()!
     const value = props.metadata?.approvalState
     if (value === "approved" || value === "continue") return value
-    return "pending"
+    return local() ?? "pending"
   })
   const actionable = createMemo(() => Boolean(requestID()) && decision() === "pending" && !busy())
 

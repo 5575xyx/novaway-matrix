@@ -6,6 +6,7 @@ import * as Log from "@novaway/core/util/log"
 import { SessionRevert } from "./revert"
 import * as Session from "./session"
 import { Todo } from "./todo"
+import { SessionTurn } from "./turn"
 import { Agent } from "../agent/agent"
 import { Provider } from "@/provider/provider"
 import { ModelID, ProviderID } from "../provider/schema"
@@ -146,6 +147,8 @@ globalThis.AI_SDK_LOG_WARNINGS = false
 const MAX_CONSECUTIVE_AUTO_COMPACTIONS = 3
 /** Continue a truncated response at most this many times per turn. */
 const MAX_LENGTH_CONTINUATIONS = 2
+/** Retry a reply that announces work without a deliverable once. */
+const MAX_EMPTY_PLAN_CONTINUATIONS = 1
 /** Hard circuit breaker for explicit automatic goal mode (0). */
 const MAX_AUTOMATIC_GOAL_ITERATIONS = 100
 /** A goal judge must not receive an unbounded transcript on every iteration. */
@@ -346,9 +349,11 @@ export function approvedByPlanExit(
   for (let cursor = index - 1; cursor >= 0; cursor--) {
     const message = messages[cursor]
     if (!message) return false
-    // 走到更早的用户消息还没见到 plan_exit，说明中间已经换过一轮了。
-    if (message.info.role === "user") return false
-    if (message.parts.some(isApprovedPlanExit)) return true
+    // Internal reminders do not start a new user turn. Real input does.
+    if (message.info.role === "user" && !isSyntheticUser(message)) return false
+    if (message.info.role !== "assistant") continue
+    const boundary = message.parts.findLast((part) => part.type === "tool" && (part.tool === "plan_exit" || part.tool === "plan_enter"))
+    if (boundary) return isApprovedPlanExit(boundary)
   }
   return false
 }
@@ -1344,7 +1349,9 @@ export const layer = Layer.effect(
         (yield* sessions.permissionModeOf(input.session.id).pipe(Effect.catch(() => Effect.succeed(undefined)))) ??
         input.session.permissionMode
       if (permissionMode !== "plan" && !Permission.disabled(["todowrite"], input.agent.permission).has("todowrite")) {
-        const todos = yield* todo.get(input.session.id).pipe(Effect.catch(() => Effect.succeed([] as Todo.Info[])))
+        const todos = yield* todo
+          .get(input.session.id, SessionTurn.latestUser(input.messages)?.info.id)
+          .pipe(Effect.catch(() => Effect.succeed([] as Todo.Info[])))
         // 先看"一项吸走全部工作"的定向提醒,再走通用提醒(两者互斥,避免一轮里塞两段)。
         if (decideStaleTodoReminder({ sessionID: input.session.id, messages: input.messages, todos })) {
           const part = yield* sessions.updatePart({
@@ -1577,6 +1584,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       processor: Pick<SessionProcessor.Handle, "message" | "updateToolCall" | "completeToolCall">
       bypassAgentCheck: boolean
       messages: MessageV2.WithParts[]
+      turnID: string
     }) {
       using _ = log.time("resolveTools")
       const tools: Record<string, AITool> = {}
@@ -1596,6 +1604,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         directory: input.session.directory,
         abort: options.abortSignal!,
         messageID: input.processor.message.id,
+        turnID: input.turnID,
         callID: options.toolCallId,
         extra: { model: input.model, bypassAgentCheck: input.bypassAgentCheck, promptOps, claimTeamRunStatusWait },
         agent: input.agent.name,
@@ -1916,7 +1925,9 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                   if (item.id === "todowrite" || item.id === "todoedit") {
                     todoExecutionNudges.delete(ctx.sessionID)
                   } else {
-                    const currentTodos = yield* todo.get(ctx.sessionID).pipe(Effect.catch(() => Effect.succeed([])))
+                    const currentTodos = yield* todo
+                      .get(ctx.sessionID, ctx.turnID)
+                      .pipe(Effect.catch(() => Effect.succeed([])))
                     const active = currentTodos
                       .map((todoItem, position) => ({ todoItem, position }))
                       .filter(({ todoItem }) => todoItem.status === "in_progress")
@@ -4131,6 +4142,9 @@ ${text}
       let stopHookBlocks = 0
       let verificationBlocks = 0
       let nakedQuestionBlocks = 0
+      let emptyPlanContinuations = 0
+      let activeTodoTurnID: string | undefined
+
       let lastToolBatchMessageID: string | undefined
       let loopModel: Provider.Model | undefined = undefined
       // 「继续任务」：上一轮请求失败/被意外切断后，用户点继续时不能把上一条 assistant
@@ -4187,21 +4201,46 @@ ${text}
         if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
 
         const lastUserMessage = msgs.findLast((msg) => msg.info.role === "user")
-        const workflowState = workflowPolicy
-          ? yield* workflowPolicy
-              .beginTurn({
-                sessionID,
-                turnID: lastUser.id,
-                text: lastUserMessage ? textFromParts(lastUserMessage.parts) : "",
-              })
-              .pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+        const turnUser = SessionTurn.latestUser(msgs)
+        const priorPolicy = workflowPolicy ? yield* workflowPolicy.get(sessionID) : undefined
+        const workflowTurnID = turnUser?.info.id ?? priorPolicy?.turnID ?? lastUser.id
+        if (activeTodoTurnID !== workflowTurnID) {
+          activeTodoTurnID = workflowTurnID
+          yield* todo.activate({ sessionID, turnID: workflowTurnID }).pipe(Effect.ignore)
+        }
+        const executionScope = teamOps ? yield* teamOps.scopeOf(sessionID) : undefined
+        const workflowText = turnUser
+          ? textFromParts(
+              turnUser.parts.filter(
+                (part): part is MessageV2.TextPart => part.type === "text" && !part.synthetic && !part.ignored,
+              ),
+            )
+          : ""
+        const directExecutionRequested =
+          priorPolicy?.phase === "grill-me" &&
+          turnUser?.info.id === lastUser.id &&
+          priorPolicy.turnID !== workflowTurnID &&
+          WorkflowPolicy.requestsDirectImplementation(workflowText)
+        const approvedExecution =
+          workflowPolicy && !executionScope && (directExecutionRequested || approvedByPlanExit(msgs, lastUserMessage))
+            ? ((yield* sessions.permissionModeOf(sessionID)) ?? (yield* config.get()).permission_mode) !== "plan"
+            : false
+        const beginWorkflow = workflowPolicy?.beginTurn({
+          sessionID,
+          turnID: workflowTurnID,
+          approvedExecution,
+          text: workflowText,
+        })
+        const workflowState = beginWorkflow
+          ? yield* (approvedExecution
+              ? beginWorkflow
+              : beginWorkflow.pipe(Effect.catchCause(() => Effect.succeed(undefined))))
           : undefined
         // 编排内的子会话不是用户新开的一轮对话：它已经通过运行计划获得了
         // 明确的执行档位。若仍按成员提示词重新分类，普通「把文件写好」会被
         // 判成 grill-me，工作区写工具就在真正执行前被工作流门禁拦掉。
         // 运行策略是主权威：可写团队会话进入 implementation，只读验证会话
         // 进入 verification；普通会话仍完全沿用用户工作流分类。
-        const executionScope = teamOps ? yield* teamOps.scopeOf(sessionID) : undefined
         const verifying = executionScope?.purpose === "verification"
         // 覆盖之后日志要打"生效中的 phase"：`workflowState` 是 `beginTurn` 的快照，
         // 覆盖不会回写它。照旧打快照值会让日志与门禁的判断对不上（门禁看的是库里
@@ -4214,20 +4253,16 @@ ${text}
             effectivePhase = executionPhase
           }
         }
-        // 计划刚被批准：用户的授权是主权威，`beginTurn` 按 plan_exit 注入的合成消息
-        // 分类出的 grill-me 让位。否则用户刚点完「开始执行」，模型第一个写工具就被
-        // 工作流门禁拦一次 —— 与上面运行策略同理。团队会话按自己的运行策略走。
-        //
-        // 还要求"会话此刻确实已经不在计划模式"：用户批准后又把模式切回 plan 时，
-        // 这条覆盖会让门禁在计划模式下放行写工具 —— 权限模式才是计划模式的权威。
-        if (workflowPolicy && workflowState && !executionScope && approvedByPlanExit(msgs, lastUserMessage)) {
-          const currentMode =
-            (yield* sessions.permissionModeOf(sessionID).pipe(Effect.catch(() => Effect.succeed(undefined)))) ??
-            session.permissionMode
-          if (currentMode !== "plan" && effectivePhase !== "implementation") {
-            yield* workflowPolicy.setPhase({ sessionID, phase: "implementation" })
-            effectivePhase = "implementation"
-          }
+        // beginTurn returns existing state for the same real user turn. Resume
+        // its planning phase after approval without rewinding later phases.
+        if (
+          workflowPolicy &&
+          effectivePhase &&
+          approvedExecution &&
+          WorkflowPolicy.needsApprovedExecutionHandoff(effectivePhase)
+        ) {
+          yield* workflowPolicy.setPhase({ sessionID, phase: "implementation" })
+          effectivePhase = "implementation"
         }
         if (workflowState) {
           yield* slog.info("workflow policy", {
@@ -4359,6 +4394,39 @@ ${text}
                 .filter(Boolean)
                 .join("\n")
             : ""
+          const looksLikeEmptyPlan = isEmptyPlanReply(assistantText)
+          if (looksLikeEmptyPlan && emptyPlanContinuations < MAX_EMPTY_PLAN_CONTINUATIONS) {
+            emptyPlanContinuations++
+            yield* slog.warn("empty plan reply; requesting deliverable", {
+              finish: lastAssistant.finish,
+              toolCalls: hasToolCalls,
+              textLength: assistantText.length,
+              continuation: emptyPlanContinuations,
+            })
+            const feedback: MessageV2.User = {
+              id: MessageID.ascending(),
+              sessionID,
+              role: "user",
+              time: { created: Date.now() },
+              agent: lastUser.agent,
+              model: lastUser.model,
+            }
+            yield* sessions.updateMessage(feedback)
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: feedback.id,
+              sessionID,
+              type: "text",
+              synthetic: true,
+              text: [
+                "<completion-reminder>",
+                "Your previous response only announced intended work and did not provide the requested result. Do the requested work now and report the concrete result. If a genuine blocker prevents progress, explain it clearly; do not merely announce another plan.",
+                "</completion-reminder>",
+              ].join(NL),
+            } satisfies MessageV2.TextPart)
+            step++
+            continue
+          }
           const looksLikeNakedQuestion =
             /(?:请告诉我|请提供|你希望|请选择|是否需要|哪一个|哪个方案|需要确认)[^。！？\n]*[？?]\s*$/i.test(
               assistantText,
@@ -4862,6 +4930,7 @@ ${text}
                   processor: handle,
                   bypassAgentCheck,
                   messages: msgs,
+                  turnID: workflowTurnID,
                 })
 
           if (session.scope !== "global" && lastUser.format?.type === "json_schema") {
@@ -6245,3 +6314,17 @@ const placeholderRegex = /\$(\d+)/g
 const quoteTrimRegex = /^["']|["']$/g
 
 export * as SessionPrompt from "./prompt"
+
+export const isEmptyPlanReply = (text: string) => {
+  const normalized = text.trim()
+  if (normalized.length < 1 || normalized.length > 400) return false
+  const hasDeliverable =
+    /(?:```|^\s*[-*#]|\b(?:because|therefore|recommend|analysis|result|implemented|fixed|created|updated|tested)\b|建议|原因|结论|结果|已完成|已修复|已创建|已更新|测试通过)/im.test(
+      normalized,
+    )
+  const announcesOnly =
+    /^(?:(?:好的|明白|收到|可以)[，,。.!！\s]*)?(?:(?:我|我们)(?:会|将|先|现在|马上|接下来)|(?:i|we)(?:'ll| will| am going to| are going to))[^。！？!?\n]*(?:[。.!！\s]+(?:(?:我|我们)(?:会|将|先|现在|马上|接下来)|(?:i|we)(?:'ll| will| am going to| are going to))[^。！？!?\n]*)*[。.!！\s]*$/i.test(
+      normalized,
+    )
+  return announcesOnly && !hasDeliverable
+}

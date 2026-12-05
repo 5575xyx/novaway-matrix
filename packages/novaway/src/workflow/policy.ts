@@ -88,6 +88,20 @@ export function classify(input: string): { route: Route; questionBudget: number 
   return { route: "l1", questionBudget: 1 }
 }
 
+// Only a standalone instruction from the user can finish clarification without a plan.
+export function requestsDirectImplementation(text: string) {
+  return /^(?:(?:需求(?:已经)?(?:确认了?|聊完了?)[，,。；;\s]*)?(?:请)?(?:直接|现在|可以)?(?:开始(?:写代码|改代码|编码|实现|实施|开发)|直接(?:写代码|改代码|实现|实施))|(?:please\s+)?(?:start coding|start implementation|go ahead and implement))[。.!！\s]*$/iu.test(text.trim())
+}
+
+export function initialPhase(route: Route, approvedExecution = false): Phase {
+  if (approvedExecution) return "implementation"
+  return route === "non-coding" || route === "l0" || route === "l1" ? "grill-me" : "design"
+}
+
+export function needsApprovedExecutionHandoff(phase: Phase) {
+  return phase === "intake" || phase === "grill-me" || phase === "design" || phase === "plan"
+}
+
 function fromRow(row: typeof SessionWorkflowPolicyTable.$inferSelect): State {
   return {
     sessionID: row.session_id as SessionID,
@@ -107,7 +121,12 @@ function fromRow(row: typeof SessionWorkflowPolicyTable.$inferSelect): State {
 
 export interface Interface {
   readonly get: (sessionID: SessionID) => Effect.Effect<State | undefined>
-  readonly beginTurn: (input: { sessionID: SessionID; turnID: string; text: string }) => Effect.Effect<State>
+  readonly beginTurn: (input: {
+    sessionID: SessionID
+    turnID: string
+    text: string
+    approvedExecution?: boolean
+  }) => Effect.Effect<State>
   readonly consumeQuestion: (sessionID: SessionID) => Effect.Effect<{ allowed: boolean; state: State | undefined }>
   readonly recordSkill: (input: { sessionID: SessionID; name: string }) => Effect.Effect<State | undefined>
   readonly setPhase: (input: { sessionID: SessionID; phase: Phase }) => Effect.Effect<State | undefined>
@@ -210,6 +229,7 @@ export const layer = Layer.effect(
       sessionID: SessionID
       turnID: string
       text: string
+      approvedExecution?: boolean
     }) {
       const existing = yield* read(input.sessionID)
       if (existing?.turnID === input.turnID) return existing
@@ -219,10 +239,7 @@ export const layer = Layer.effect(
         sessionID: input.sessionID,
         turnID: input.turnID,
         route: classified.route,
-        phase:
-          classified.route === "non-coding" || classified.route === "l0" || classified.route === "l1"
-            ? "grill-me"
-            : "design",
+        phase: initialPhase(classified.route, input.approvedExecution),
         routeLocked: true,
         questionCalls: 0,
         questionBudget: classified.questionBudget,

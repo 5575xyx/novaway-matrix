@@ -16,6 +16,15 @@ import { trimDiff } from "./edit"
 import { Snapshot } from "@/snapshot"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import * as Bom from "@/util/bom"
+import {
+  checkAfterWrite,
+  commitApprovedWrite,
+  formatWrittenFile,
+  inspectWriteTarget,
+  readEditableFile,
+  withWriteLocks,
+  writeRecovery,
+} from "./approved-write"
 import { record as recordTempFile } from "@/session/temp-files"
 
 const MAX_PROJECT_DIAGNOSTICS_FILES = 5
@@ -42,38 +51,39 @@ export const WriteTool = Tool.define(
     const readState = yield* ReadState.Service
 
     return {
-      description: DESCRIPTION,
+      description: DESCRIPTION + writeRecovery,
       parameters: Parameters,
       execute: (params: { content: string; filePath: string }, ctx: Tool.Context) =>
         Effect.gen(function* () {
+          const warnings: string[] = []
           const instance = yield* InstanceState.context
           const filepath = path.isAbsolute(params.filePath)
             ? params.filePath
             : path.join(ctx.directory ?? instance.directory, params.filePath)
           yield* assertExternalDirectoryEffect(ctx, filepath)
 
-          const exists = yield* fs.existsSafe(filepath)
+          const info = yield* inspectWriteTarget(fs, filepath)
+          const exists = !!info
 
           // Mirrors Claude Code's FileWriteTool: overwriting an existing file
           // requires that the model read the current contents first, and that
           // the file has not changed since that read.
-          if (exists) {
+          if (info) {
             const entry = yield* readState.get(ctx.sessionID, filepath)
             if (!entry) {
               throw new Error(
-                `File has not been read yet: ${filepath}. Read the file first with the read tool before writing to it.`,
+                `[READ_REQUIRED] File has not been read yet: ${filepath}. Read the file first with the read tool before writing to it.`,
               )
             }
-            const info = yield* fs.stat(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            const mtime = info ? Option.getOrElse(info.mtime, () => new Date(0)).getTime() : 0
-            if (mtime > entry.mtime) {
+            const mtime = Option.getOrElse(info.mtime, () => new Date(0)).getTime()
+            if (mtime !== entry.mtime || Number(info.size) !== entry.size) {
               throw new Error(
-                `File has been modified since it was last read: ${filepath}. Read the file again before writing to it.`,
+                `[FILE_CHANGED] File has been modified since it was last read: ${filepath}. Read the file again before writing to it.`,
               )
             }
           }
 
-          const source = exists ? yield* Bom.readFile(fs, filepath) : { bom: false, text: "" }
+          const source = exists ? yield* readEditableFile(fs, filepath) : { bom: false, text: "" }
           const next = Bom.split(params.content)
           const desiredBom = source.bom || next.bom
           const contentOld = source.text
@@ -102,30 +112,33 @@ export const WriteTool = Tool.define(
             },
           })
 
-          yield* fs.writeWithDirs(filepath, Bom.join(contentNew, desiredBom))
-          // 只有"新建的文件"才进入临时文件清单（修改已有文件不属于临时产物）。
-          if (!exists) {
-            yield* Effect.promise(() =>
-              recordTempFile({
-                sessionID: ctx.sessionID,
-                worktree: ctx.directory ?? (instance.worktree === "/" ? instance.directory : instance.worktree),
-                file: filepath,
-                tool: "write",
-              }),
-            ).pipe(Effect.ignore)
-          }
-          if (yield* format.file(filepath)) {
-            yield* Bom.syncFile(fs, filepath, desiredBom)
-          }
-          const written = yield* fs.stat(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
-          if (written) {
-            yield* readState.record(ctx.sessionID, filepath, {
-              timestamp: Date.now(),
-              mtime: Option.getOrElse(written.mtime, () => new Date(0)).getTime(),
-              size: Number(written.size),
-              partial: false,
-            })
-          }
+          yield* withWriteLocks(
+            [filepath],
+            Effect.gen(function* () {
+              yield* commitApprovedWrite(fs, filepath, exists ? source : undefined, Bom.join(contentNew, desiredBom))
+              // 只有"新建的文件"才进入临时文件清单（修改已有文件不属于临时产物）。
+              if (!exists) {
+                yield* Effect.promise(() =>
+                  recordTempFile({
+                    sessionID: ctx.sessionID,
+                    worktree: ctx.directory ?? (instance.worktree === "/" ? instance.directory : instance.worktree),
+                    file: filepath,
+                    tool: "write",
+                  }),
+                ).pipe(Effect.ignore)
+              }
+              yield* formatWrittenFile(format, fs, filepath, desiredBom, warnings)
+              const written = yield* fs.stat(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
+              if (written) {
+                yield* readState.record(ctx.sessionID, filepath, {
+                  timestamp: Date.now(),
+                  mtime: Option.getOrElse(written.mtime, () => new Date(0)).getTime(),
+                  size: Number(written.size),
+                  partial: false,
+                })
+              }
+            }),
+          )
           yield* bus.publish(File.Event.Edited, { file: filepath })
           yield* bus.publish(FileWatcher.Event.Updated, {
             file: filepath,
@@ -133,8 +146,12 @@ export const WriteTool = Tool.define(
           })
 
           let output = "Wrote file successfully."
-          yield* lsp.touchFile(filepath, "document")
-          const diagnostics = yield* lsp.diagnostics()
+          const diagnostics =
+            (yield* checkAfterWrite(
+              "language diagnostics",
+              warnings,
+              lsp.touchFile(filepath, "document").pipe(Effect.andThen(lsp.diagnostics())),
+            )) ?? {}
           const normalizedFilepath = AppFileSystem.normalizePath(filepath)
           let projectDiagnosticsCount = 0
           for (const [file, issues] of Object.entries(diagnostics)) {
@@ -149,6 +166,8 @@ export const WriteTool = Tool.define(
             projectDiagnosticsCount++
             output += `\n\nLSP errors detected in other files:\n${block}`
           }
+
+          if (warnings.length) output += `\n\n${warnings.join("\n")}`
 
           return {
             title: path.relative(permissionRoot(instance, ctx.directory), filepath),

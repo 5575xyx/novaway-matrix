@@ -43,15 +43,14 @@ export const PlanExitTool = Tool.define(
     return {
       description: EXIT_DESCRIPTION,
       parameters: Parameters,
-      execute: (_params: {}, ctx: Tool.Context) =>
+      execute: (_params: {}, ctx: Tool.Context): Effect.Effect<Tool.ExecuteResult> =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
           const info = yield* session.get(ctx.sessionID)
-          const plan = path.relative(instance.worktree, Session.plan(info, instance))
-          const planText = yield* files.readFileStringSafe(Session.plan(info, instance)).pipe(
-            Effect.map((value) => value ?? ""),
-            Effect.orElseSucceed(() => ""),
-          )
+          const planPath = Session.plan(info, instance)
+          const plan = path.relative(instance.worktree, planPath)
+          const planSnapshot = yield* files.readFileStringSafe(planPath).pipe(Effect.orElseSucceed(() => undefined))
+          const planText = planSnapshot ?? ""
           const planPreview = planText.trim().slice(0, 12_000)
           const permissionMode = yield* session.permissionModeOf(ctx.sessionID)
           let executeInGoalMode = false
@@ -151,17 +150,6 @@ export const PlanExitTool = Tool.define(
                 })
               },
             })
-            yield* ctx.metadata({
-              title: decision.approved ? "计划已批准" : "继续完善计划",
-              metadata: {
-                approvalState: decision.approved ? "approved" : "continue",
-                ...(approvalRequestID ? { requestID: approvalRequestID } : {}),
-                plan,
-                planText: planPreview,
-                ...(decision.feedback ? { feedback: decision.feedback } : {}),
-                ...(decision.execution ? { execution: decision.execution } : {}),
-              },
-            })
             if (!decision.approved) {
               return {
                 title: "继续完善计划",
@@ -170,6 +158,7 @@ export const PlanExitTool = Tool.define(
                   : "The plan remains active. Continue refining it based on the user's feedback.",
                 metadata: {
                   approvalState: "continue",
+                  ...(approvalRequestID ? { requestID: approvalRequestID } : {}),
                   ...(decision.feedback ? { feedback: decision.feedback } : {}),
                   plan,
                   planText: planPreview,
@@ -178,20 +167,38 @@ export const PlanExitTool = Tool.define(
             }
             executeInGoalMode = decision.execution === "goal"
             executeAsLongTask = decision.execution === "long_task"
-            if (executeInGoalMode) {
-              const goalService = goals
-              if (!goalService)
-                return yield* Effect.die(new Error("Interactive goal execution is unavailable in this session."))
-              const goal = yield* goalService.create({
-                sessionId: ctx.sessionID,
-                title: `执行计划：${plan}`,
-                description: planText,
-                status: "in_progress",
-                successCriteria: ["完成计划文件中的全部实施步骤", "运行计划中要求的验证并提供可复核证据"],
-                executionConfig: { maxIterations: 20, verifier: "agent", mode: "interactive" },
-              })
-              interactiveGoalID = goal.id
+          }
+
+          // A change saved while the dialog is open requires fresh approval.
+          if (permissionMode === "plan") {
+            const currentPlan = yield* files.readFileStringSafe(planPath)
+            if (currentPlan !== planSnapshot) {
+              return {
+                title: "计划已变更，需要重新审批",
+                output:
+                  "The plan changed while awaiting approval. Remain in plan mode and request approval for the updated plan.",
+                metadata: {
+                  approvalState: "continue",
+                  plan,
+                  ...(approvalRequestID ? { requestID: approvalRequestID } : {}),
+                },
+              }
             }
+          }
+
+          if (executeInGoalMode) {
+            const goalService = goals
+            if (!goalService)
+              return yield* Effect.die(new Error("Interactive goal execution is unavailable in this session."))
+            const goal = yield* goalService.create({
+              sessionId: ctx.sessionID,
+              title: `执行计划：${plan}`,
+              description: planText,
+              status: "in_progress",
+              successCriteria: ["完成计划文件中的全部实施步骤", "运行计划中要求的验证并提供可复核证据"],
+              executionConfig: { maxIterations: 20, verifier: "agent", mode: "interactive" },
+            })
+            interactiveGoalID = goal.id
           }
 
           const returnMode = yield* session.planReturnModeOf(ctx.sessionID)

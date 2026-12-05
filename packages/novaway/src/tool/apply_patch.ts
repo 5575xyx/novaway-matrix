@@ -1,6 +1,18 @@
 import * as path from "path"
 import { Effect, Option, Schema } from "effect"
 import * as Tool from "./tool"
+import {
+  checkAfterWrite,
+  commitApprovedWrite,
+  formatWrittenFile,
+  inspectWriteTarget,
+  readEditableFile,
+  verifyVersion,
+  withWriteLocks,
+  writePathKey,
+  type FileVersion,
+  writeRecovery,
+} from "./approved-write"
 import { ReadState } from "./read-state"
 import { Bus } from "../bus"
 import { FileWatcher } from "../file/watcher"
@@ -69,19 +81,20 @@ export const ApplyPatchTool = Tool.define(
       // on disk. Without this an update silently replaces lines the model is
       // reasoning about from memory.
       const assertFresh = Effect.fn("ApplyPatchTool.assertFresh")(function* (filePath: string) {
-        const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
+        const info = yield* inspectWriteTarget(afs, filePath)
         if (!info) return
         const entry = yield* readState.get(ctx.sessionID, filePath)
         if (!entry) {
           throw new Error(
-            `File has not been read yet: ${filePath}. Read the file first with the read tool before patching it.`,
+            `[READ_REQUIRED] File has not been read yet: ${filePath}. Read the file first with the read tool before patching it.`,
           )
         }
-        if (mtimeOf(info) > entry.mtime) {
+        if (mtimeOf(info) !== entry.mtime || Number(info.size) !== entry.size) {
           throw new Error(
-            `File has been modified since it was last read: ${filePath}. Read the file again before patching it.`,
+            `[FILE_CHANGED] File has been modified since it was last read: ${filePath}. Read the file again before patching it.`,
           )
         }
+        return info
       })
 
       /** Keep the session's read state in sync, like Edit/Write do after a change. */
@@ -107,9 +120,9 @@ export const ApplyPatchTool = Tool.define(
         additions: number
         deletions: number
         bom: boolean
+        source: FileVersion
+        destination?: FileVersion
       }> = []
-
-      let totalDiff = ""
 
       for (const hunk of hunks) {
         const filePath = path.resolve(ctx.directory ?? instance.directory, hunk.path)
@@ -119,9 +132,9 @@ export const ApplyPatchTool = Tool.define(
           case "add": {
             // `Add File` is a write: overwriting a file the model has not read
             // (or that changed since it read) would discard unseen content.
-            const existing = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (existing && existing.type !== "Directory") yield* assertFresh(filePath)
-            const oldContent = ""
+            const existing = yield* assertFresh(filePath)
+            const source = existing ? yield* readEditableFile(afs, filePath) : undefined
+            const oldContent = source?.text ?? ""
             const newContent =
               hunk.contents.length === 0 || hunk.contents.endsWith("\n") ? hunk.contents : `${hunk.contents}\n`
             const next = Bom.split(newContent)
@@ -142,24 +155,23 @@ export const ApplyPatchTool = Tool.define(
               diff,
               additions,
               deletions,
-              bom: next.bom,
+              bom: source?.bom || next.bom,
+              source,
             })
 
-            totalDiff += diff + "\n"
             break
           }
 
           case "update": {
             // Check if file exists for update
-            const stats = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (!stats || stats.type === "Directory") {
+            const stats = yield* assertFresh(filePath)
+            if (!stats) {
               return yield* Effect.fail(
                 new Error(`apply_patch verification failed: Failed to read file to update: ${filePath}`),
               )
             }
-            yield* assertFresh(filePath)
 
-            const source = yield* Bom.readFile(afs, filePath)
+            const source = yield* readEditableFile(afs, filePath)
             const oldContent = source.text
             let newContent = oldContent
             let bom = source.bom
@@ -190,6 +202,11 @@ export const ApplyPatchTool = Tool.define(
               ? path.resolve(ctx.directory ?? instance.directory, hunk.move_path)
               : undefined
             yield* assertExternalDirectoryEffect(ctx, movePath)
+            if (movePath && writePathKey(movePath) === writePathKey(filePath)) {
+              return yield* Effect.fail(new Error(`Move destination is the source: ${filePath}`))
+            }
+            const destinationInfo = movePath ? yield* assertFresh(movePath) : undefined
+            const destination = movePath && destinationInfo ? yield* readEditableFile(afs, movePath) : undefined
 
             fileChanges.push({
               filePath,
@@ -197,19 +214,20 @@ export const ApplyPatchTool = Tool.define(
               newContent,
               type: hunk.move_path ? "move" : "update",
               movePath,
+              source,
+              destination,
               diff,
               additions,
               deletions,
               bom,
             })
 
-            totalDiff += diff + "\n"
             break
           }
 
           case "delete": {
             yield* assertFresh(filePath)
-            const source = yield* Bom.readFile(afs, filePath).pipe(
+            const source = yield* readEditableFile(afs, filePath).pipe(
               Effect.catch((error) =>
                 Effect.fail(
                   new Error(
@@ -232,31 +250,86 @@ export const ApplyPatchTool = Tool.define(
               additions: 0,
               deletions,
               bom: source.bom,
+              source,
             })
 
-            totalDiff += deleteDiff + "\n"
             break
           }
         }
       }
 
-      // Build per-file metadata for UI rendering (used for both permission and result)
-      const files = fileChanges.map((change) => ({
-        filePath: change.filePath,
-        relativePath: path.relative(root, change.movePath ?? change.filePath).replaceAll("\\", "/"),
-        type: change.type,
-        patch: change.diff,
-        additions: change.additions,
-        deletions: change.deletions,
-        movePath: change.movePath,
-      }))
+      const targets = fileChanges.flatMap((change) =>
+        change.movePath ? [change.filePath, change.movePath] : [change.filePath],
+      )
+      const targetKeys = new Set<string>()
+      for (const target of targets) {
+        const key = writePathKey(target)
+        if (targetKeys.has(key)) {
+          return yield* Effect.fail(
+            new Error(
+              `[PATCH_PATH_CONFLICT] Multiple operations target ${target}; combine them into one operation per file.`,
+            ),
+          )
+        }
+        targetKeys.add(key)
+      }
+      for (const target of targetKeys) {
+        for (let parent = path.dirname(target); parent !== path.dirname(parent); parent = path.dirname(parent)) {
+          if (!targetKeys.has(parent)) continue
+          return yield* Effect.fail(
+            new Error(
+              `[PATCH_PATH_CONFLICT] ${parent} cannot be both a file and a parent of ${target}. Split the patch into separate operations.`,
+            ),
+          )
+        }
+      }
 
-      // Check permissions if needed
-      //
-      // 移动（`*** Move to:`）会同时在两个路径上动手：删掉源文件、写到目标文件。
-      // 只报源路径等于给"把计划目录里的文件挪到 src/"开了后门 —— 目标路径也必须
-      // 参与判定，否则计划模式下的一次移动就能把内容落到计划目录之外。
+      // A move over an existing file has two independent effects. Show both
+      // real diffs instead of only showing edits to the source document.
       const relativePathOf = (target: string) => path.relative(root, target).replaceAll("\\", "/")
+      const files = fileChanges.flatMap((change) => {
+        if (change.movePath && change.destination) {
+          const destination = change.movePath
+          const counts = diffLines(change.destination.text, change.newContent)
+          return [
+            {
+              filePath: change.filePath,
+              relativePath: relativePathOf(change.filePath),
+              type: "delete" as const,
+              movePath: undefined,
+              patch: trimDiff(createTwoFilesPatch(change.filePath, change.filePath, change.oldContent, "")),
+              additions: 0,
+              deletions: diffLines(change.oldContent, "")[0]?.count ?? 0,
+            },
+            {
+              filePath: destination,
+              relativePath: relativePathOf(destination),
+              type: "update" as const,
+              movePath: undefined,
+              patch: trimDiff(
+                createTwoFilesPatch(destination, destination, change.destination.text, change.newContent),
+              ),
+              additions: counts.reduce((total, line) => total + (line.added ? (line.count ?? 0) : 0), 0),
+              deletions: counts.reduce((total, line) => total + (line.removed ? (line.count ?? 0) : 0), 0),
+            },
+          ]
+        }
+        return [
+          {
+            filePath: change.filePath,
+            relativePath: relativePathOf(change.movePath ?? change.filePath),
+            type: change.type === "add" && change.source ? ("update" as const) : change.type,
+            patch: change.diff,
+            additions: change.additions,
+            deletions: change.deletions,
+            movePath: change.movePath,
+          },
+        ]
+      })
+      const totalDiff = files.map((file) => file.patch).join("\n")
+
+      // Both paths of a move participate in permission checks, even if one is
+      // within a directory with different plan-mode rules.
       const relativePaths = fileChanges.flatMap((change) =>
         change.movePath
           ? [relativePathOf(change.filePath), relativePathOf(change.movePath)]
@@ -280,87 +353,79 @@ export const ApplyPatchTool = Tool.define(
         },
       })
 
-      // Apply the changes
-      const updates: Array<{ file: string; event: "add" | "change" | "unlink" }> = []
-
-      for (const change of fileChanges) {
-        const edited = change.type === "delete" ? undefined : (change.movePath ?? change.filePath)
-        switch (change.type) {
-          case "add":
-            // Create parent directories (recursive: true is safe on existing/root dirs)
-
-            yield* afs.writeWithDirs(change.filePath, Bom.join(change.newContent, change.bom))
-            yield* recordWrite(change.filePath)
-            updates.push({ file: change.filePath, event: "add" })
-            yield* Effect.promise(() =>
-              recordTempFile({
-                sessionID: ctx.sessionID,
-                worktree: instance.worktree === "/" ? instance.directory : instance.worktree,
-                file: change.filePath,
-                tool: "apply_patch",
-              }),
-            ).pipe(Effect.ignore)
-            break
-
-          case "update":
-            yield* afs.writeWithDirs(change.filePath, Bom.join(change.newContent, change.bom))
-            yield* recordWrite(change.filePath)
-            updates.push({ file: change.filePath, event: "change" })
-            break
-
-          case "move":
-            if (change.movePath) {
-              // Create parent directories (recursive: true is safe on existing/root dirs)
-
-              yield* afs.writeWithDirs(change.movePath!, Bom.join(change.newContent, change.bom))
-              yield* afs.remove(change.filePath)
-              yield* recordWrite(change.movePath!)
-              yield* readState.forget(ctx.sessionID, change.filePath)
-              updates.push({ file: change.filePath, event: "unlink" })
-              updates.push({ file: change.movePath, event: "add" })
-              yield* Effect.promise(() =>
-                recordTempFile({
-                  sessionID: ctx.sessionID,
-                  worktree: instance.worktree === "/" ? instance.directory : instance.worktree,
-                  file: change.movePath!,
-                  tool: "apply_patch",
-                }),
-              ).pipe(Effect.ignore)
-            }
-            break
-
-          case "delete":
-            yield* afs.remove(change.filePath)
-            yield* readState.forget(ctx.sessionID, change.filePath)
-            updates.push({ file: change.filePath, event: "unlink" })
-            break
-        }
-
-        if (edited) {
-          if (yield* format.file(edited)) {
-            yield* Bom.syncFile(afs, edited, change.bom)
+      const warnings: string[] = []
+      const applied: string[] = []
+      const planned = fileChanges.flatMap((change) => {
+        if (change.movePath) return [`wrote ${change.movePath}`, `removed ${change.filePath}`]
+        return [`${change.type === "delete" ? "removed" : "wrote"} ${change.filePath}`]
+      })
+      yield* withWriteLocks(
+        targets,
+        Effect.gen(function* () {
+          // Check every approved version before mutating any file in the batch.
+          for (const change of fileChanges) {
+            yield* verifyVersion(afs, change.filePath, change.source)
+            if (change.movePath) yield* verifyVersion(afs, change.movePath, change.destination)
           }
-          yield* bus.publish(File.Event.Edited, { file: edited })
-        }
-      }
 
-      // Publish file change events
-      for (const update of updates) {
-        yield* bus.publish(FileWatcher.Event.Updated, update)
-      }
+          for (const change of fileChanges) {
+            const target = change.movePath ?? change.filePath
+            if (change.type !== "delete") {
+              const expected = change.movePath ? change.destination : change.source
+              if (change.movePath) yield* verifyVersion(afs, change.filePath, change.source)
+              yield* commitApprovedWrite(afs, target, expected, Bom.join(change.newContent, change.bom))
+              applied.push(`wrote ${target}`)
+              yield* formatWrittenFile(format, afs, target, change.bom, warnings)
+              yield* recordWrite(target)
+              yield* bus.publish(File.Event.Edited, { file: target })
+              yield* bus.publish(FileWatcher.Event.Updated, { file: target, event: expected ? "change" : "add" })
+              if (!expected && (change.type === "add" || change.movePath)) {
+                yield* Effect.promise(() =>
+                  recordTempFile({ sessionID: ctx.sessionID, worktree: root, file: target, tool: "apply_patch" }),
+                ).pipe(Effect.ignore)
+              }
+            }
+            if (change.type === "delete" || change.movePath) {
+              yield* verifyVersion(afs, change.filePath, change.source)
+              yield* afs.remove(change.filePath)
+              applied.push(`removed ${change.filePath}`)
+              yield* readState.forget(ctx.sessionID, change.filePath)
+              yield* bus.publish(FileWatcher.Event.Updated, { file: change.filePath, event: "unlink" })
+            }
+          }
+        }),
+      ).pipe(
+        Effect.mapError((error) => {
+          if (!applied.length) return error
+          const remaining = planned
+            .slice(applied.length)
+            .map((item) => `- ${item}`)
+            .join("\n")
+          return new Error(
+            `[PARTIAL_WRITE] ${error.message}\nAlready applied:\n${applied.join("\n")}\nNot confirmed:\n${remaining}\nInspect the remaining changes before retrying.`,
+            { cause: error },
+          )
+        }),
+      )
 
       // Notify LSP of file changes and collect diagnostics
-      for (const change of fileChanges) {
-        if (change.type === "delete") continue
-        const target = change.movePath ?? change.filePath
-        yield* lsp.touchFile(target, "document")
-      }
-      const diagnostics = yield* lsp.diagnostics()
+      const diagnostics =
+        (yield* checkAfterWrite(
+          "language diagnostics",
+          warnings,
+          Effect.gen(function* () {
+            for (const change of fileChanges) {
+              if (change.type !== "delete") yield* lsp.touchFile(change.movePath ?? change.filePath, "document")
+            }
+            return yield* lsp.diagnostics()
+          }),
+        )) ?? {}
 
       // Generate output summary
       const summaryLines = fileChanges.map((change) => {
+        if (change.movePath) return `R ${relativePathOf(change.filePath)} -> ${relativePathOf(change.movePath)}`
         if (change.type === "add") {
-          return `A ${path.relative(root, change.filePath).replaceAll("\\", "/")}`
+          return `${change.source ? "M" : "A"} ${relativePathOf(change.filePath)}`
         }
         if (change.type === "delete") {
           return `D ${path.relative(root, change.filePath).replaceAll("\\", "/")}`
@@ -379,6 +444,8 @@ export const ApplyPatchTool = Tool.define(
         output += `\n\nLSP errors detected in ${rel}, please fix:\n${block}`
       }
 
+      if (warnings.length) output += `\n\n${warnings.join("\n")}`
+
       return {
         title: output,
         metadata: {
@@ -391,7 +458,7 @@ export const ApplyPatchTool = Tool.define(
     })
 
     return {
-      description: DESCRIPTION,
+      description: DESCRIPTION + writeRecovery,
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         run(params, ctx).pipe(Effect.orDie),

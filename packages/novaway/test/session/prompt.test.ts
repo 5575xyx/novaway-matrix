@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/unstable/http"
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { BlobWriter, TextReader, ZipWriter } from "@zip.js/zip.js"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect"
 import path from "path"
@@ -22,6 +22,7 @@ import { Image } from "../../src/image/image"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Question } from "../../src/question"
 import { Todo } from "../../src/session/todo"
+import { SessionTurn } from "../../src/session/turn"
 import { Session } from "@/session/session"
 import { SessionMessageTable } from "../../src/session/session.sql"
 import { LLM } from "../../src/session/llm"
@@ -474,6 +475,44 @@ const boot = Effect.fn("test.boot")(function* (input?: { title?: string }) {
   yield* config.get()
   const chat = yield* sessions.create(input ?? { title: "Pinned" })
   return { prompt, run, sessions, chat }
+})
+
+test("workflow turn anchor ignores synthetic user continuation messages", () => {
+  const sessionID = SessionID.make("ses_turn_anchor")
+  const message = (id: string, synthetic: boolean): MessageV2.WithParts => ({
+    info: {
+      id: MessageID.make(id),
+      sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: "build",
+      model: ref,
+    },
+    parts: [
+      {
+        id: PartID.ascending(),
+        sessionID,
+        messageID: MessageID.make(id),
+        type: "text",
+        text: id,
+        synthetic,
+      },
+    ],
+  })
+  const actual = message("msg_actual", false)
+  const continuation = message("msg_synthetic", true)
+  expect(SessionTurn.latestUser([actual, continuation])?.info.id).toBe(actual.info.id)
+  expect(SessionTurn.latestUser([continuation])).toBeUndefined()
+})
+
+test("empty plan reply guard only catches short plan-only responses", () => {
+  expect(SessionPrompt.isEmptyPlanReply("我会先按区域梳理现有实现，然后给出优化方案。")).toBe(true)
+  expect(
+    SessionPrompt.isEmptyPlanReply("I'll first inspect the implementation and then report the concrete findings."),
+  ).toBe(true)
+  expect(SessionPrompt.isEmptyPlanReply("我会先检查当前实现。建议统一使用同一套 provider 请求构造。")).toBe(false)
+  expect(SessionPrompt.isEmptyPlanReply("你更希望我优先处理桌面版还是 Web 版？")).toBe(false)
+  expect(SessionPrompt.isEmptyPlanReply("建议先对比已安装版与开发版的 API 请求地址。")).toBe(false)
 })
 
 // Loop semantics
@@ -2257,48 +2296,41 @@ it.instance(
 )
 
 it.instance(
-  "failed subtask preserves metadata on error tool state",
+  "failed subtask preserves metadata and provider error on tool state",
   () =>
     Effect.gen(function* () {
-      const { llm } = yield* useServerConfig((url) => ({
-        ...providerCfg(url),
-        agent: {
-          general: {
-            model: "test/missing-model",
-          },
-        },
-      }))
+      const { llm } = yield* useServerConfig(providerCfg)
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
-      const chat = yield* sessions.create({ title: "Pinned" })
+      const chat = yield* sessions.create({ title: "Subagent provider failure" })
       yield* llm.tool("task", {
-        description: "inspect bug",
-        prompt: "look into the cache key path",
+        description: "inspect provider failure",
+        prompt: "inspect the issue",
         subagent_type: "general",
       })
-      yield* llm.text("done")
-      const msg = yield* user(chat.id, "hello")
+      yield* llm.error(403, "<!doctype html><html><body>blocked by gateway policy</body></html>")
+      yield* llm.text("The worker request failed; I will report the blocker.")
+      const msg = yield* user(chat.id, "Ask a worker to inspect this")
       yield* addSubtask(chat.id, msg.id)
 
-      const result = yield* prompt.loop({ sessionID: chat.id })
-      expect(result.info.role).toBe("assistant")
-      expect(yield* llm.calls).toBe(2)
+      yield* prompt.loop({ sessionID: chat.id })
 
       const msgs = yield* MessageV2.filterCompactedEffect(chat.id)
       const taskMsg = msgs.find((item) => item.info.role === "assistant" && item.info.agent === "general")
       expect(taskMsg?.info.role).toBe("assistant")
       if (!taskMsg || taskMsg.info.role !== "assistant") return
-
       const tool = errorTool(taskMsg.parts)
-      if (!tool) return
-
-      expect(tool.state.error).toContain("Tool execution failed")
-      expect(tool.state.metadata).toBeDefined()
-      expect(tool.state.metadata?.sessionId).toBeDefined()
+      expect(tool?.state.status).toBe("error")
+      if (!tool || tool.state.status !== "error") return
+      expect(tool.state.error).toContain("Forbidden")
+      expect(tool.state.error).toContain("blocked by gateway policy")
+      expect(tool.state.error).toContain("test/test-model")
+      expect(tool.state.error).toContain("endpoint")
       expect(tool.state.metadata?.model).toEqual({
         providerID: ProviderID.make("test"),
-        modelID: ModelID.make("missing-model"),
+        modelID: ModelID.make("test-model"),
       })
+      expect(yield* llm.calls).toBe(3)
     }),
   { git: true },
 )

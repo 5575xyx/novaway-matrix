@@ -48,9 +48,37 @@ function isOverflow(message: string) {
   return /^4(00|13)\s*(status code)?\s*\(no body\)/i.test(message)
 }
 
+const REQUEST_ID_HEADERS = ["x-request-id", "request-id", "x-correlation-id", "x-amzn-requestid", "cf-ray"]
+
+function requestID(headers: Record<string, string> | undefined) {
+  return Object.entries(headers ?? {})
+    .find(([key]) => REQUEST_ID_HEADERS.includes(key.toLowerCase()))?.[1]
+    ?.slice(0, 128)
+}
+
+function safeRequestURL(value: string | undefined) {
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    return url.origin + url.pathname
+  } catch {
+    return undefined
+  }
+}
 function message(providerID: ProviderID, e: APICallError) {
   return iife(() => {
     const msg = e.message
+    if (e.responseBody && /^\s*<!doctype|^\s*<html/i.test(e.responseBody) && [401, 403].includes(e.statusCode ?? 0)) {
+      const label = e.statusCode === 401 ? "Unauthorized" : "Forbidden"
+      const id = requestID(e.responseHeaders)
+      return (
+        label +
+        ": request was blocked by a gateway or proxy" +
+        (id ? " (request ID " + id + ")" : "") +
+        ". Check the provider credentials, endpoint, and gateway policy."
+      )
+    }
+
     if (msg === "") {
       if (e.responseBody) return e.responseBody
       if (e.statusCode) {
@@ -192,7 +220,9 @@ export function parseAPICallError(input: { providerID: ProviderID; error: APICal
     }
   }
 
-  const metadata = input.error.url ? { url: input.error.url } : undefined
+  const url = safeRequestURL(input.error.url)
+  const id = requestID(input.error.responseHeaders)
+  const metadata = url || id ? { ...(url ? { url } : {}), ...(id ? { requestID: id } : {}) } : undefined
   return {
     type: "api_error",
     message: m,

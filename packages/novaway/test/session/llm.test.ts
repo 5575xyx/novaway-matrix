@@ -479,6 +479,7 @@ describe("session.llm.stream", () => {
         expect(systemText).toContain("powersnexus_grill-me")
         expect(systemText).toContain("需求清晰时零提问")
         expect(systemText).toContain("最多一次 question")
+        expect(systemText).toContain("不能只说‘我会先分析/接下来会做’就结束")
         expect(systemText).toContain("L2+ 加载 powersnexus_brainstorming")
 
         const maxTokens = (body.max_tokens as number | undefined) ?? (body.max_output_tokens as number | undefined)

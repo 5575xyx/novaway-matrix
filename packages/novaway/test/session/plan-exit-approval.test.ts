@@ -154,6 +154,30 @@ describe("approvedByPlanExit", () => {
     expect(check(messages, later)).toBe(false)
   })
 
+  test("internal reminders do not discard execution approval for the same turn", () => {
+    const reminder = userMessage("msg_reminder", { synthetic: true })
+    const messages = [
+      userMessage("msg_human"),
+      assistantMessage("msg_approve", [planExitPart({ status: "completed", metadata: { execution: "standard" } })]),
+      userMessage("msg_handoff", { synthetic: true }),
+      assistantMessage("msg_check", [otherToolPart()]),
+      reminder,
+    ]
+    expect(check(messages, reminder)).toBe(true)
+  })
+
+  test("continuing planning does not reuse an earlier approval", () => {
+    const later = userMessage("msg_later", { synthetic: true })
+    const messages = [
+      userMessage("msg_human"),
+      assistantMessage("msg_approve", [planExitPart({ status: "completed", metadata: { execution: "standard" } })]),
+      userMessage("msg_handoff", { synthetic: true }),
+      assistantMessage("msg_revise", [planExitPart({ status: "completed", metadata: { approvalState: "continue" } })]),
+      later,
+    ]
+    expect(check(messages, later)).toBe(false)
+  })
+
   test("a real user message is reclassified on its own merits", () => {
     // 用户自己敲了新话：这一轮的原因是那句话，不是上一轮的批准。
     const human = userMessage("msg_human")

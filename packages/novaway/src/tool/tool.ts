@@ -16,6 +16,8 @@ export type DynamicDescription = (agent: Agent.Info) => Effect.Effect<string>
 export type Context<M extends Metadata = Metadata> = {
   sessionID: SessionID
   messageID: MessageID
+  /** Stable external user turn anchor; synthetic continuation messages keep the same value. */
+  turnID?: string
   agent: string
   /** Working directory override (worktree-isolated sessions). */
   directory?: string

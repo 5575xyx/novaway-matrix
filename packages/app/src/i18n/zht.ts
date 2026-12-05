@@ -575,6 +575,8 @@ export const dict = {
   "session.review.feedback": "調整意見",
   "session.review.reviseHint": "寫下你的調整意見，提交後代理會按意見修改並重新提交評審。",
   "session.review.revisePlaceholder": "例如：把登入方式改成手機號驗證碼；MVP 不要包含社群模組…",
+  "session.review.result.approved": "評審通過",
+  "session.review.result.revise": "已提交調整",
   "session.review.approved": "已通過評審，正在繼續下一步",
   "session.review.revising": "已提交調整意見，正在按意見修改",
   "session.review.pending": "等待評審",

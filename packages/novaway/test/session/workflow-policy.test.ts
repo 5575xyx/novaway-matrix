@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { classify } from "../../src/workflow/policy"
+import { checkTool } from "../../src/workflow/guard"
+import { classify, initialPhase, needsApprovedExecutionHandoff, requestsDirectImplementation } from "../../src/workflow/policy"
 
 describe("workflow policy classifier", () => {
   test("routes mechanical edits to L0 with one-question budget", () => {
@@ -25,4 +26,29 @@ describe("workflow policy classifier", () => {
   test("keeps non-coding requests out of the coding ladder", () => {
     expect(classify("写一份产品 PRD 和运营方案")).toEqual({ route: "non-coding", questionBudget: 8 })
   })
+})
+
+describe("approved workflow execution", () => {
+  test("approval allows the first write without requiring a read first", () => {
+    const tool = { id: "write" }
+    expect(checkTool(initialPhase("l0"), tool).allowed).toBe(false)
+    expect(checkTool(initialPhase("l0", true), tool).allowed).toBe(true)
+  })
+
+  test("a replayed approval does not rewind verification or delivery", () => {
+    expect(needsApprovedExecutionHandoff("grill-me")).toBe(true)
+    expect(needsApprovedExecutionHandoff("verification")).toBe(false)
+    expect(needsApprovedExecutionHandoff("delivery")).toBe(false)
+  })
+})
+
+describe("direct implementation intent", () => {
+  test.each(["开始写代码", "需求确认了，开始写代码", "直接开始实施", "Start coding!"])("accepts %s", (text) => {
+    expect(requestsDirectImplementation(text)).toBe(true)
+  })
+
+  test.each(["先别开始写代码", "可以开始写代码吗？", "讨论完再开始写代码", "引用：开始写代码"])(
+    "rejects %s",
+    (text) => expect(requestsDirectImplementation(text)).toBe(false),
+  )
 })

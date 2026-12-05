@@ -19,6 +19,15 @@ import { Snapshot } from "@/snapshot"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import * as Bom from "@/util/bom"
+import {
+  checkAfterWrite,
+  commitApprovedWrite,
+  formatWrittenFile,
+  inspectWriteTarget,
+  readEditableFile,
+  withWriteLocks,
+  writeRecovery,
+} from "./approved-write"
 
 function normalizeLineEndings(text: string): string {
   return text.replaceAll("\r\n", "\n")
@@ -70,7 +79,7 @@ export const EditTool = Tool.define(
     const readState = yield* ReadState.Service
 
     return {
-      description: DESCRIPTION,
+      description: DESCRIPTION + writeRecovery,
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
@@ -82,6 +91,7 @@ export const EditTool = Tool.define(
             throw new Error("No changes to apply: oldString and newString are identical.")
           }
 
+          const warnings: string[] = []
           const instance = yield* InstanceState.context
           const filePath = path.isAbsolute(params.filePath)
             ? params.filePath
@@ -91,19 +101,19 @@ export const EditTool = Tool.define(
           const mtimeOf = (info: { mtime: Option.Option<Date> }) =>
             Option.getOrElse(info.mtime, () => new Date(0)).getTime()
 
-          const assertReadable = Effect.fn("EditTool.assertReadable")(function* (exists: boolean) {
-            if (!exists) return
+          const assertReadable = Effect.fn("EditTool.assertReadable")(function* (
+            info: Effect.Success<ReturnType<typeof inspectWriteTarget>>,
+          ) {
+            if (!info) return
             const entry = yield* readState.get(ctx.sessionID, filePath)
             if (!entry) {
               throw new Error(
-                `File has not been read yet: ${filePath}. Read the file first with the read tool before editing it.`,
+                `[READ_REQUIRED] File has not been read yet: ${filePath}. Read the file first with the read tool before editing it.`,
               )
             }
-            const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (!info) return
-            if (mtimeOf(info) > entry.mtime) {
+            if (mtimeOf(info) !== entry.mtime || Number(info.size) !== entry.size) {
               throw new Error(
-                `File has been modified since it was last read: ${filePath}. Read the file again before editing it.`,
+                `[FILE_CHANGED] File has been modified since it was last read: ${filePath}. Read the file again before editing it.`,
               )
             }
           })
@@ -125,9 +135,10 @@ export const EditTool = Tool.define(
           yield* lock(filePath).withPermits(1)(
             Effect.gen(function* () {
               if (params.oldString === "") {
-                const existed = yield* afs.existsSafe(filePath)
-                yield* assertReadable(existed)
-                const source = existed ? yield* Bom.readFile(afs, filePath) : { bom: false, text: "" }
+                const info = yield* inspectWriteTarget(afs, filePath)
+                const existed = !!info
+                yield* assertReadable(info)
+                const source = existed ? yield* readEditableFile(afs, filePath) : { bom: false, text: "" }
                 const next = Bom.split(params.newString)
                 const desiredBom = source.bom || next.bom
                 contentOld = source.text
@@ -142,11 +153,19 @@ export const EditTool = Tool.define(
                     diff,
                   },
                 })
-                yield* afs.writeWithDirs(filePath, Bom.join(contentNew, desiredBom))
-                if (yield* format.file(filePath)) {
-                  contentNew = yield* Bom.syncFile(afs, filePath, desiredBom)
-                }
-                yield* recordWrite()
+                yield* withWriteLocks(
+                  [filePath],
+                  Effect.gen(function* () {
+                    yield* commitApprovedWrite(
+                      afs,
+                      filePath,
+                      existed ? source : undefined,
+                      Bom.join(contentNew, desiredBom),
+                    )
+                    contentNew = (yield* formatWrittenFile(format, afs, filePath, desiredBom, warnings)) ?? contentNew
+                    yield* recordWrite()
+                  }),
+                )
                 yield* bus.publish(File.Event.Edited, { file: filePath })
                 yield* bus.publish(FileWatcher.Event.Updated, {
                   file: filePath,
@@ -155,11 +174,10 @@ export const EditTool = Tool.define(
                 return
               }
 
-              const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
+              const info = yield* inspectWriteTarget(afs, filePath)
               if (!info) throw new Error(`File ${filePath} not found`)
-              if (info.type === "Directory") throw new Error(`Path is a directory, not a file: ${filePath}`)
-              yield* assertReadable(true)
-              const source = yield* Bom.readFile(afs, filePath)
+              yield* assertReadable(info)
+              const source = yield* readEditableFile(afs, filePath)
               contentOld = source.text
 
               const ending = detectLineEnding(contentOld)
@@ -188,11 +206,14 @@ export const EditTool = Tool.define(
                 },
               })
 
-              yield* afs.writeWithDirs(filePath, Bom.join(contentNew, desiredBom))
-              if (yield* format.file(filePath)) {
-                contentNew = yield* Bom.syncFile(afs, filePath, desiredBom)
-              }
-              yield* recordWrite()
+              yield* withWriteLocks(
+                [filePath],
+                Effect.gen(function* () {
+                  yield* commitApprovedWrite(afs, filePath, source, Bom.join(contentNew, desiredBom))
+                  contentNew = (yield* formatWrittenFile(format, afs, filePath, desiredBom, warnings)) ?? contentNew
+                  yield* recordWrite()
+                }),
+              )
               yield* bus.publish(File.Event.Edited, { file: filePath })
               yield* bus.publish(FileWatcher.Event.Updated, {
                 file: filePath,
@@ -231,11 +252,17 @@ export const EditTool = Tool.define(
           })
 
           let output = "Edit applied successfully."
-          yield* lsp.touchFile(filePath, "document")
-          const diagnostics = yield* lsp.diagnostics()
+          const diagnostics =
+            (yield* checkAfterWrite(
+              "language diagnostics",
+              warnings,
+              lsp.touchFile(filePath, "document").pipe(Effect.andThen(lsp.diagnostics())),
+            )) ?? {}
           const normalizedFilePath = AppFileSystem.normalizePath(filePath)
           const block = LSP.Diagnostic.report(filePath, diagnostics[normalizedFilePath] ?? [])
           if (block) output += `\n\nLSP errors detected in this file, please fix:\n${block}`
+
+          if (warnings.length) output += `\n\n${warnings.join("\n")}`
 
           return {
             metadata: {

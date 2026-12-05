@@ -2,7 +2,7 @@
   /* Reset & Base Typography */
   min-width: 0;
   max-width: 100%;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   /* 正文 `text-ui-base leading-[1.75] tracking-wide`；标题按 Markdown type scale
      —— h1=text-ui-xl、h2=text-ui-lg、h3~h6 统一 text-ui-base，靠字重区分层级。
      旧版标题是 24/20/18/16px 的「文档式」层级，比现刻度大一到两档。 */
@@ -266,6 +266,8 @@
 
   [data-component="markdown-code"] {
     position: relative;
+    min-width: 0;
+    max-width: 100%;
   }
 
   [data-slot="markdown-copy-button"] {
@@ -339,12 +341,9 @@
   pre {
     margin-top: 12px;
     margin-bottom: 32px;
-    overflow: auto;
-
-    scrollbar-width: none;
-    &::-webkit-scrollbar {
-      display: none;
-    }
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
   }
 
   /* DESIGN.md：行内代码 `font-mono text-ui-sm`，背景用 markdown-inline-code token（= tag 层级）。 */
@@ -363,6 +362,8 @@
   /* Tables */
   table {
     width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
     border-collapse: collapse;
     margin: 24px 0;
     font-size: var(--font-size-ui-base);
@@ -396,6 +397,11 @@
   }
 
   /* Images */
+  :is(img, video, svg, iframe) {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
   img {
     max-width: 100%;
     height: auto;

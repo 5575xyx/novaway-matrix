@@ -214,14 +214,7 @@
     background-color: var(--surface);
     width: 100%;
     min-width: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
-
-  [data-slot="session-turn-diff-view"]::-webkit-scrollbar {
-    display: none;
+    overflow: auto;
   }
 }
 

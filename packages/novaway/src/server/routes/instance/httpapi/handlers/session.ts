@@ -29,6 +29,7 @@ import * as InstanceState from "@/effect/instance-state"
 import { SessionSummary } from "@/session/summary"
 import { SessionPortability } from "@/session/portability"
 import { Todo } from "@/session/todo"
+import { SessionTurn } from "@/session/turn"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { NamedError } from "@novaway/core/util/error"
 import { Cause, Effect, Option, Schema, Scope } from "effect"
@@ -120,7 +121,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
 
     const todo = Effect.fn("SessionHttpApi.todo")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* requireSession(ctx.params.sessionID)
-      return yield* todoSvc.get(ctx.params.sessionID)
+      const messages = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
+      const turnID = SessionTurn.latestUser(messages)?.info.id
+      return yield* todoSvc.get(ctx.params.sessionID, turnID)
     })
 
     const diff = Effect.fn("SessionHttpApi.diff")(function* (ctx: {

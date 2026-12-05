@@ -74,17 +74,18 @@ export const TodoWriteTool = Tool.define<typeof Parameters, Metadata, Todo.Servi
             metadata: {},
           })
 
-          const previous = yield* todo.get(ctx.sessionID)
+          const previous = yield* todo.get(ctx.sessionID, ctx.turnID)
           // Claude Code clears the stored list once every item is completed:
           // a finished checklist should not linger in the panel (or in the next
           // request) and the model already has the result it wrote.
           const allDone = params.todos.length > 0 && params.todos.every((item) => item.status === "completed")
-          const stored = allDone ? [] : params.todos
+          const stored = allDone && params.todos.every((item) => !item.goalId) ? [] : params.todos
           yield* todo.update({
             sessionID: ctx.sessionID,
+            turnID: ctx.turnID,
             todos: stored,
           })
-          yield* announceTodoChanges(hooks, ctx.sessionID, previous, stored)
+          yield* announceTodoChanges(hooks, ctx.sessionID, previous, params.todos)
 
           return {
             title: `${stored.filter((x) => x.status !== "completed").length} todos`,
@@ -170,7 +171,7 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
             metadata: {},
           })
 
-          const current = yield* todo.get(ctx.sessionID)
+          const current = yield* todo.get(ctx.sessionID, ctx.turnID)
           // 越界与缺参在这里拦下,而不是让 updateSingle 抛异常:抛异常会被工具包装层 orDie 变成缺陷,
           // 直接打死会话;返回可读文本则让模型自己改参数重试。
           const rejected = (message: string) => ({
@@ -198,6 +199,7 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
           if (params.action === "add") {
             yield* todo.add({
               sessionID: ctx.sessionID,
+              turnID: ctx.turnID,
               content: params.content!.trim(),
               priority: params.priority,
               goalId: params.goalId,
@@ -210,23 +212,25 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
             focusedPosition = params.position
           } else if (params.action === "remove") {
             // remove 不能走 updateSingle:那里只有一个字段可改,空 set 会让 drizzle 抛 "No values to set"。
-            yield* todo.remove({ sessionID: ctx.sessionID, position: params.position! })
+            yield* todo.remove({ sessionID: ctx.sessionID, turnID: ctx.turnID, position: params.position! })
           } else {
             const status = STATUS_BY_ACTION[params.action]
             yield* todo.updateSingle({
               sessionID: ctx.sessionID,
+              turnID: ctx.turnID,
               position: params.position!,
               ...(status === undefined ? {} : { status }),
               ...(params.action === "edit" ? { content: params.content!.trim() } : {}),
             })
           }
 
-          const next = yield* todo.get(ctx.sessionID)
+          const next = yield* todo.get(ctx.sessionID, ctx.turnID)
           const done = next.filter((item) => item.status === "completed").length
           // Same rule as todowrite: a fully completed checklist is dropped.
           const allDone = next.length > 0 && next.every((item) => item.status === "completed")
-          if (allDone) yield* todo.update({ sessionID: ctx.sessionID, todos: [] })
-          yield* announceTodoChanges(hooks, ctx.sessionID, current, allDone ? [] : next)
+          const clear = allDone && next.every((item) => !item.goalId)
+          if (clear) yield* todo.update({ sessionID: ctx.sessionID, turnID: ctx.turnID, todos: [] })
+          yield* announceTodoChanges(hooks, ctx.sessionID, current, next)
           return {
             title: `todoedit: ${params.action}`,
             output: [
@@ -236,7 +240,7 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
               ...(focusedPosition === undefined
                 ? []
                 : [`Focused item ${focusedPosition}: ${next[focusedPosition]?.content ?? ""}`]),
-              ...(allDone ? ["All items are complete; the checklist was cleared."] : []),
+              ...(clear ? ["All items are complete; the checklist was cleared."] : []),
             ].join("\n"),
             metadata: (() => {
               const automaticFocus =
@@ -249,7 +253,7 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
                 })()
               return {
                 ...(automaticFocus === undefined ? {} : { focusPosition: automaticFocus }),
-                todos: allDone ? [] : next,
+                todos: clear ? [] : next,
               }
             })(),
           }

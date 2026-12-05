@@ -23,6 +23,7 @@ const LARGE_TEXT_COMMIT_SIZE = 32_768
 
 type PendingTextChunks = { sessionID: string; messageID: string; chunks: string[]; length: number }
 const pendingTextBySetter = new WeakMap<SetStoreFunction<State>, Map<string, PendingTextChunks>>()
+const activeTodoTurnBySetter = new WeakMap<SetStoreFunction<State>, Map<string, string>>()
 
 function pendingText(setStore: SetStoreFunction<State>, partID: string, sessionID: string, messageID: string) {
   let map = pendingTextBySetter.get(setStore)
@@ -300,7 +301,15 @@ export function applyDirectoryEvent(input: {
       break
     }
     case "todo.updated": {
-      const props = event.properties as { sessionID: string; todos: Todo[] }
+      const props = event.properties as { sessionID: string; turnID?: string; reset?: boolean; todos: Todo[] }
+      let active = activeTodoTurnBySetter.get(input.setStore)
+      if (!active) {
+        active = new Map()
+        activeTodoTurnBySetter.set(input.setStore, active)
+      }
+      if (props.reset && props.turnID) active.set(props.sessionID, props.turnID)
+      const currentTurn = active.get(props.sessionID)
+      if (currentTurn && props.turnID && props.turnID !== currentTurn) break
       input.setStore("todo", props.sessionID, reconcile(props.todos, { key: "id" }))
       input.setSessionTodo?.(props.sessionID, props.todos)
       break

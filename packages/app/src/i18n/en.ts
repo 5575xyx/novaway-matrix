@@ -1484,6 +1484,8 @@ export const dict = {
   "session.review.reviseHint":
     "Describe what to change. Submitting sends the feedback to the agent, which revises the document and submits it again.",
   "session.review.revisePlaceholder": "e.g. use phone + OTP for login; drop the community module from the MVP…",
+  "session.review.result.approved": "Approved",
+  "session.review.result.revise": "Feedback sent",
   "session.review.approved": "Approved — continuing",
   "session.review.revising": "Feedback sent — revising",
   "session.review.pending": "Paused · awaiting review",

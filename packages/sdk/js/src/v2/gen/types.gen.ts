@@ -5544,6 +5544,8 @@ export type EventTodoUpdated = {
   type: "todo.updated"
   properties: {
     sessionID: string
+    turnID: string
+    reset?: boolean
     todos: Array<Todo>
   }
 }

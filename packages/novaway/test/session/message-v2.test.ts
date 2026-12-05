@@ -1462,6 +1462,43 @@ describe("session.message-v2.fromError", () => {
     })
   })
 
+  test("summarizes gateway HTML failures and keeps a safe request diagnostic", () => {
+    const error = new APICallError({
+      message: "Forbidden",
+      url: "https://gateway.example/v1/chat/completions?token=do-not-store",
+      requestBodyValues: {},
+      statusCode: 403,
+      responseHeaders: { "content-type": "text/html", "x-request-id": "gw-req-123" },
+      responseBody: "<!doctype html><html><body>blocked</body></html>",
+      isRetryable: false,
+    })
+    const result = MessageV2.fromError(error, { providerID })
+    expect(MessageV2.APIError.isInstance(result)).toBe(true)
+    if (!MessageV2.APIError.isInstance(result)) return
+    expect(result.data.message).toContain("blocked by a gateway or proxy")
+    expect(result.data.message).toContain("gw-req-123")
+    expect(result.data.metadata?.url).toBe("https://gateway.example/v1/chat/completions")
+    expect(result.data.metadata?.url).not.toContain("do-not-store")
+    expect(result.data.metadata?.requestID).toBe("gw-req-123")
+
+    const emptyMessage = MessageV2.fromError(
+      new APICallError({
+        message: "",
+        url: "https://gateway.example/v1/chat/completions",
+        requestBodyValues: {},
+        statusCode: 403,
+        responseHeaders: { "content-type": "text/html", "x-request-id": "gw-req-123" },
+        responseBody: "<!doctype html><html><body>blocked</body></html>",
+        isRetryable: false,
+      }),
+      { providerID },
+    )
+    expect(MessageV2.APIError.isInstance(emptyMessage)).toBe(true)
+    if (MessageV2.APIError.isInstance(emptyMessage)) {
+      expect(emptyMessage.data.message).toContain("blocked by a gateway or proxy")
+    }
+  })
+
   test("detects context overflow from context_length_exceeded code in response body", () => {
     const error = new APICallError({
       message: "Request failed",

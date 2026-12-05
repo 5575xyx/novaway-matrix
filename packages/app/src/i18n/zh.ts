@@ -1433,6 +1433,8 @@ export const dict = {
   "session.review.feedback": "调整意见",
   "session.review.reviseHint": "写下你的调整意见，提交后代理会按意见修改并重新提交评审。",
   "session.review.revisePlaceholder": "例如：把登录方式改成手机号验证码；MVP 不要包含社区模块…",
+  "session.review.result.approved": "评审通过",
+  "session.review.result.revise": "已提交调整",
   "session.review.approved": "已通过评审，正在继续下一步",
   "session.review.revising": "已提交调整意见，正在按意见修改",
   "session.review.pending": "已暂停 · 等待评审",

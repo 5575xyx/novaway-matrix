@@ -22,7 +22,7 @@ export type Status = Schema.Schema.Type<typeof Status>
 export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly status: () => Effect.Effect<Status[]>
-  readonly file: (filepath: string) => Effect.Effect<boolean>
+  readonly file: (filepath: string, onFailure?: (formatter: string) => void) => Effect.Effect<boolean>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@novaway/Format") {}
@@ -73,7 +73,7 @@ export const layer = Layer.effect(
             .map((x) => ({ item: x.item, cmd: x.cmd }))
         }
 
-        function formatFile(filepath: string) {
+        function formatFile(filepath: string, onFailure?: (formatter: string) => void) {
           return Effect.gen(function* () {
             log.info("formatting", { file: filepath })
             const formatters = yield* Effect.promise(() => getFormatter(path.extname(filepath)))
@@ -105,11 +105,13 @@ export const layer = Layer.effect(
                         file: filepath,
                         cause: errorMessage(error.cause ?? error),
                       })
+                      onFailure?.(item.name)
                       return undefined
                     }),
                   ),
                 )
               if (result && result.exitCode !== 0) {
+                onFailure?.(item.name)
                 log.error("failed", {
                   command: cmd,
                   ...item.environment,
@@ -191,9 +193,9 @@ export const layer = Layer.effect(
       return result
     })
 
-    const file = Effect.fn("Format.file")(function* (filepath: string) {
+    const file = Effect.fn("Format.file")(function* (filepath: string, onFailure?: (formatter: string) => void) {
       const { formatFile } = yield* InstanceState.get(state)
-      return yield* formatFile(filepath)
+      return yield* formatFile(filepath, onFailure)
     })
 
     return Service.of({ init, status, file })

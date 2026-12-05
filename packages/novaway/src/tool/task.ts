@@ -3,9 +3,11 @@ import DESCRIPTION from "./task.txt"
 import { ToolJsonSchema } from "./json-schema"
 import { BackgroundJob } from "@/background/job"
 import { Bus } from "@/bus"
+import { errorMessage } from "@/util/error"
 import { Session } from "@/session/session"
 import { SessionID, MessageID } from "../session/schema"
 import { ModelID, ProviderID } from "../provider/schema"
+import { Provider } from "@/provider/provider"
 import { MessageV2 } from "../session/message-v2"
 import { Agent } from "../agent/agent"
 import { deriveSubagentSessionPermission } from "../agent/subagent-permissions"
@@ -652,7 +654,8 @@ export const TaskTool = Tool.define(
       // A task uses the parent's selected model by default. Only an explicit task
       // override or a roster employee's declared model may switch providers; an
       // agent's stale default must not silently route child requests elsewhere.
-      const model = requestedModel ??
+      const model =
+        requestedModel ??
         (declaredModel
           ? { providerID: ProviderID.make(declaredModel.providerID), modelID: ModelID.make(declaredModel.modelID) }
           : inheritedModel)
@@ -700,6 +703,32 @@ export const TaskTool = Tool.define(
               }),
           parts,
         })
+        if (result.info.role === "assistant" && result.info.error) {
+          const error = result.info.error
+          const status = MessageV2.APIError.isInstance(error) ? error.data.statusCode : undefined
+          const requestID = MessageV2.APIError.isInstance(error)
+            ? Object.entries(error.data.responseHeaders ?? {}).find(([key]) =>
+                ["x-request-id", "request-id", "x-correlation-id", "x-amzn-requestid", "cf-ray"].includes(
+                  key.toLowerCase(),
+                ),
+              )?.[1]
+            : undefined
+          const endpoint = MessageV2.APIError.isInstance(error) ? error.data.metadata?.url : undefined
+          const proxy = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
+            .map((key) => process.env[key])
+            .find((value) => value?.trim())
+          const diagnostic = [
+            model.providerID + "/" + model.modelID,
+            "proxy=" + (proxy ? "env-configured" : "not-in-env"),
+            status ? "HTTP " + status : undefined,
+            endpoint ? "endpoint " + endpoint.slice(0, 256) : undefined,
+            requestID ? "request ID " + requestID.slice(0, 128) : undefined,
+          ]
+            .filter(Boolean)
+            .join(", ")
+          const suffix = diagnostic ? " (" + diagnostic + ")" : ""
+          return yield* Effect.die(new Error("Subagent request failed" + suffix + ": " + errorMessage(error)))
+        }
         return result.parts.findLast((item) => item.type === "text")?.text ?? ""
       })
 

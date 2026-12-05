@@ -3,7 +3,7 @@ import { Bus } from "@/bus"
 import { SessionID } from "./schema"
 import { Effect, Layer, Context, Schema } from "effect"
 import { Database } from "@/storage/db"
-import { asc, and, eq, sql } from "drizzle-orm"
+import { asc, and, eq, isNotNull, like, or, sql } from "drizzle-orm"
 import { TodoTable } from "./session.sql"
 
 export const Info = Schema.Struct({
@@ -21,16 +21,24 @@ export const Event = {
     "todo.updated",
     Schema.Struct({
       sessionID: SessionID,
+      turnID: Schema.String,
+      reset: Schema.optional(Schema.Boolean),
       todos: Schema.Array(Info),
     }),
   ),
 }
 
+const legacyScope = "legacy"
+const turnScope = (turnID: string) => "turn:" + turnID
+const goalScope = (goalID: string) => "goal:" + goalID
+
 export interface Interface {
-  readonly update: (input: { sessionID: SessionID; todos: Info[] }) => Effect.Effect<void>
-  readonly get: (sessionID: SessionID) => Effect.Effect<Info[]>
+  readonly update: (input: { sessionID: SessionID; turnID?: string; todos: Info[] }) => Effect.Effect<void>
+  readonly get: (sessionID: SessionID, turnID?: string) => Effect.Effect<Info[]>
+  readonly activate: (input: { sessionID: SessionID; turnID: string }) => Effect.Effect<void>
   readonly add: (input: {
     sessionID: SessionID
+    turnID?: string
     content: string
     priority?: Info["priority"]
     goalId?: string
@@ -38,10 +46,11 @@ export interface Interface {
   readonly updateSingle: (input: {
     position: number
     sessionID: SessionID
+    turnID?: string
     status?: Info["status"]
     content?: string
   }) => Effect.Effect<Info>
-  readonly remove: (input: { sessionID: SessionID; position: number }) => Effect.Effect<void>
+  readonly remove: (input: { sessionID: SessionID; turnID?: string; position: number }) => Effect.Effect<void>
   readonly getByGoal: (input: { goalId: string; sessionID: SessionID }) => Effect.Effect<Info[]>
 }
 
@@ -51,67 +60,123 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
-
-    const update = Effect.fn("Todo.update")(function* (input: { sessionID: SessionID; todos: Info[] }) {
-      yield* Effect.sync(() =>
-        Database.transaction((db) => {
-          db.delete(TodoTable).where(eq(TodoTable.session_id, input.sessionID)).run()
-          if (input.todos.length === 0) return
-          db.insert(TodoTable)
-            .values(
-              input.todos.map((todo, position) => ({
-                session_id: input.sessionID,
-                content: todo.content,
-                status: todo.status,
-                priority: todo.priority,
-                goal_id: todo.goalId ?? null,
-                position,
-              })),
+    const visibleWhere = (sessionID: SessionID, turnID?: string) =>
+      and(
+        eq(TodoTable.session_id, sessionID),
+        turnID
+          ? or(
+              eq(TodoTable.scope_id, turnScope(turnID)),
+              like(TodoTable.scope_id, "goal:%"),
+              and(eq(TodoTable.scope_id, legacyScope), isNotNull(TodoTable.goal_id)),
             )
-            .run()
-        }),
+          : or(eq(TodoTable.scope_id, legacyScope), like(TodoTable.scope_id, "goal:%")),
       )
-      yield* bus.publish(Event.Updated, input)
-    })
 
-    const get = Effect.fn("Todo.get")(function* (sessionID: SessionID) {
-      const rows = yield* Effect.sync(() =>
+    const rows = Effect.fnUntraced(function* (sessionID: SessionID, turnID?: string) {
+      return yield* Effect.sync(() =>
         Database.use((db) =>
-          db.select().from(TodoTable).where(eq(TodoTable.session_id, sessionID)).orderBy(asc(TodoTable.position)).all(),
+          db
+            .select()
+            .from(TodoTable)
+            .where(visibleWhere(sessionID, turnID))
+            .orderBy(asc(TodoTable.position), asc(TodoTable.scope_id))
+            .all(),
         ),
       )
-      return rows.map((row) => ({
-        content: row.content,
-        status: row.status,
-        priority: row.priority,
-        goalId: row.goal_id ?? undefined,
-      }))
     })
 
-    // 单条写入的方法也必须发同一条 Updated 事件,否则侧栏和插件槽收不到变更。
-    const publishUpdated = (sessionID: SessionID) =>
+    const toInfo = (row: typeof TodoTable.$inferSelect): Info => ({
+      content: row.content,
+      status: row.status,
+      priority: row.priority,
+      goalId: row.goal_id ?? undefined,
+    })
+
+    const get = Effect.fn("Todo.get")(function* (sessionID: SessionID, turnID?: string) {
+      return (yield* rows(sessionID, turnID)).map(toInfo)
+    })
+
+    const publishUpdated = (sessionID: SessionID, turnID?: string, reset?: boolean) =>
       Effect.gen(function* () {
-        yield* bus.publish(Event.Updated, { sessionID, todos: yield* get(sessionID) })
+        yield* bus.publish(Event.Updated, {
+          sessionID,
+          turnID: turnID ?? legacyScope,
+          ...(reset ? { reset: true } : {}),
+          todos: yield* get(sessionID, turnID),
+        })
       })
+
+    const activate = Effect.fn("Todo.activate")(function* (input: { sessionID: SessionID; turnID: string }) {
+      yield* publishUpdated(input.sessionID, input.turnID, true)
+    })
+
+    const update = Effect.fn("Todo.update")(function* (input: {
+      sessionID: SessionID
+      turnID?: string
+      todos: Info[]
+    }) {
+      const currentScope = input.turnID ? turnScope(input.turnID) : legacyScope
+      yield* Effect.sync(() =>
+        Database.transaction((db) => {
+          db.delete(TodoTable)
+            .where(and(eq(TodoTable.session_id, input.sessionID), eq(TodoTable.scope_id, currentScope)))
+            .run()
+
+          if (!input.turnID) {
+            if (input.todos.length === 0) return
+            db.insert(TodoTable)
+              .values(
+                input.todos.map((todo, position) => ({
+                  session_id: input.sessionID,
+                  scope_id: legacyScope,
+                  content: todo.content,
+                  status: todo.status,
+                  priority: todo.priority,
+                  goal_id: todo.goalId ?? null,
+                  position,
+                })),
+              )
+              .run()
+            return
+          }
+
+          const goalScopes = new Set(input.todos.flatMap((todo) => (todo.goalId ? [goalScope(todo.goalId)] : [])))
+          for (const scope of goalScopes) {
+            db.delete(TodoTable)
+              .where(and(eq(TodoTable.session_id, input.sessionID), eq(TodoTable.scope_id, scope)))
+              .run()
+          }
+          const values = input.todos.map((todo, position) => ({
+            session_id: input.sessionID,
+            scope_id: todo.goalId ? goalScope(todo.goalId) : currentScope,
+            content: todo.content,
+            status: todo.status,
+            priority: todo.priority,
+            goal_id: todo.goalId ?? null,
+            position,
+          }))
+          if (values.length > 0) db.insert(TodoTable).values(values).run()
+        }),
+      )
+      yield* publishUpdated(input.sessionID, input.turnID)
+    })
 
     const add = Effect.fn("Todo.add")(function* (input: {
       sessionID: SessionID
+      turnID?: string
       content: string
       priority?: Info["priority"]
       goalId?: string
     }) {
       const result = yield* Effect.sync(() =>
         Database.transaction((db) => {
-          const maxPosition = db
-            .select({ value: sql<number>`max(${TodoTable.position})` })
-            .from(TodoTable)
-            .where(eq(TodoTable.session_id, input.sessionID))
-            .get()
-          const position = (maxPosition?.value ?? -1) + 1
-
+          const scope = input.turnID ? (input.goalId ? goalScope(input.goalId) : turnScope(input.turnID)) : legacyScope
+          const visible = db.select().from(TodoTable).where(visibleWhere(input.sessionID, input.turnID)).all()
+          const position = Math.max(-1, ...visible.map((row) => row.position)) + 1
           db.insert(TodoTable)
             .values({
               session_id: input.sessionID,
+              scope_id: scope,
               content: input.content,
               status: "pending",
               priority: input.priority ?? "medium",
@@ -119,7 +184,6 @@ export const layer = Layer.effect(
               position,
             })
             .run()
-
           return {
             content: input.content,
             status: "pending",
@@ -128,91 +192,95 @@ export const layer = Layer.effect(
           }
         }),
       )
-      yield* publishUpdated(input.sessionID)
+      yield* publishUpdated(input.sessionID, input.turnID)
       return result
     })
 
     const updateSingle = Effect.fn("Todo.updateSingle")(function* (input: {
       position: number
       sessionID: SessionID
+      turnID?: string
       status?: Info["status"]
       content?: string
     }) {
       const result = yield* Effect.sync(() =>
         Database.transaction((db) => {
-          const todo = db
+          const visible = db
             .select()
             .from(TodoTable)
-            .where(and(eq(TodoTable.session_id, input.sessionID), eq(TodoTable.position, input.position)))
-            .get()
-
-          if (!todo) throw new Error(`Todo not found at position ${input.position}`)
-
+            .where(visibleWhere(input.sessionID, input.turnID))
+            .orderBy(asc(TodoTable.position), asc(TodoTable.scope_id))
+            .all()
+          const row = visible[input.position]
+          if (!row) throw new Error(`Todo not found at position ${input.position}`)
           db.update(TodoTable)
             .set({
-              ...(input.status && { status: input.status }),
-              ...(input.content && { content: input.content }),
+              ...(input.status !== undefined ? { status: input.status } : {}),
+              ...(input.content !== undefined ? { content: input.content } : {}),
             })
-            .where(and(eq(TodoTable.session_id, input.sessionID), eq(TodoTable.position, input.position)))
+            .where(
+              and(
+                eq(TodoTable.session_id, input.sessionID),
+                eq(TodoTable.scope_id, row.scope_id),
+                eq(TodoTable.position, row.position),
+              ),
+            )
             .run()
-
-          return {
-            content: input.content ?? todo.content,
-            status: input.status ?? todo.status,
-            priority: todo.priority,
-            goalId: todo.goal_id ?? undefined,
-          }
-        }),
-      )
-      yield* publishUpdated(input.sessionID)
-      return result
-    })
-
-    const remove = Effect.fn("Todo.remove")(function* (input: { sessionID: SessionID; position: number }) {
-      yield* Effect.sync(() =>
-        Database.transaction((db) => {
-          db.delete(TodoTable)
-            .where(and(eq(TodoTable.session_id, input.sessionID), eq(TodoTable.position, input.position)))
-            .run()
-
-          const remaining = db
-            .select()
-            .from(TodoTable)
-            .where(eq(TodoTable.session_id, input.sessionID))
-            .orderBy(asc(TodoTable.position))
-            .all()
-
-          remaining.forEach((todo, index) => {
-            if (todo.position === index) return
-            db.update(TodoTable)
-              .set({ position: index })
-              .where(and(eq(TodoTable.session_id, input.sessionID), eq(TodoTable.position, todo.position)))
-              .run()
+          return toInfo({
+            ...row,
+            ...(input.status !== undefined ? { status: input.status } : {}),
+            ...(input.content !== undefined ? { content: input.content } : {}),
           })
         }),
       )
-      yield* publishUpdated(input.sessionID)
+      yield* publishUpdated(input.sessionID, input.turnID)
+      return result
+    })
+
+    const remove = Effect.fn("Todo.remove")(function* (input: {
+      sessionID: SessionID
+      turnID?: string
+      position: number
+    }) {
+      yield* Effect.sync(() =>
+        Database.transaction((db) => {
+          const visible = db
+            .select()
+            .from(TodoTable)
+            .where(visibleWhere(input.sessionID, input.turnID))
+            .orderBy(asc(TodoTable.position), asc(TodoTable.scope_id))
+            .all()
+          const row = visible[input.position]
+          if (!row) return
+          db.delete(TodoTable)
+            .where(
+              and(
+                eq(TodoTable.session_id, input.sessionID),
+                eq(TodoTable.scope_id, row.scope_id),
+                eq(TodoTable.position, row.position),
+              ),
+            )
+            .run()
+        }),
+      )
+      yield* publishUpdated(input.sessionID, input.turnID)
     })
 
     const getByGoal = Effect.fn("Todo.getByGoal")(function* (input: { goalId: string; sessionID: SessionID }) {
-      const rows = yield* Effect.sync(() =>
+      const result = yield* Effect.sync(() =>
         Database.use((db) =>
           db
             .select()
             .from(TodoTable)
             .where(and(eq(TodoTable.goal_id, input.goalId), eq(TodoTable.session_id, input.sessionID)))
+            .orderBy(asc(TodoTable.position))
             .all(),
         ),
       )
-      return rows.map((row) => ({
-        content: row.content,
-        status: row.status,
-        priority: row.priority,
-        goalId: row.goal_id ?? undefined,
-      }))
+      return result.map(toInfo)
     })
 
-    return Service.of({ update, get, add, updateSingle, remove, getByGoal })
+    return Service.of({ update, get, activate, add, updateSingle, remove, getByGoal })
   }),
 )
 

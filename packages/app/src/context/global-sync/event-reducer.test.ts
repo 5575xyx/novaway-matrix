@@ -7,6 +7,7 @@ import type {
   Project,
   QuestionRequest,
   Session,
+  Todo,
 } from "@novaway/sdk/v2/client"
 import { createStore } from "solid-js/store"
 import type { State } from "./types"
@@ -145,6 +146,30 @@ describe("applyGlobalEvent", () => {
 })
 
 describe("applyDirectoryEvent", () => {
+  test("ignores a late todo update from a previous turn after the active turn resets", () => {
+    const sessionID = "ses_todo_turn"
+    const [store, setStore] = createStore(baseState())
+    let cached: Todo[] | undefined
+    const applyTodo = (turnID: string, todos: Todo[], reset = false) =>
+      applyDirectoryEvent({
+        event: { type: "todo.updated", properties: { sessionID, turnID, reset, todos } },
+        store,
+        setStore,
+        push() {},
+        directory: "/tmp",
+        loadLsp() {},
+        setSessionTodo(id, value) {
+          if (id === sessionID) cached = value
+        },
+      })
+
+    applyTodo("msg_turn_a", [{ content: "old", status: "in_progress", priority: "high" }], true)
+    applyTodo("msg_turn_b", [{ content: "new", status: "pending", priority: "medium" }], true)
+    applyTodo("msg_turn_a", [{ content: "late old", status: "in_progress", priority: "high" }])
+
+    expect(store.todo[sessionID]?.map((item) => item.content)).toEqual(["new"])
+    expect(cached?.map((item) => item.content)).toEqual(["new"])
+  })
   test("refreshes Agent and Command snapshots when a plugin changes", () => {
     const [store, setStore] = createStore(baseState())
     let agents = 0

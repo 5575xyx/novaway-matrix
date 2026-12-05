@@ -220,4 +220,64 @@ describe("Todo service", () => {
       expect(yield* list(sessionID)).toEqual([])
     }),
   )
+
+  it.instance("isolates ordinary todos by turn and preserves earlier turn records", () =>
+    Effect.gen(function* () {
+      const sessionID = freshSession()
+      const svc = yield* Todo.Service
+      yield* svc.update({
+        sessionID,
+        turnID: "msg_turn_a",
+        todos: [{ content: "first turn", status: "in_progress", priority: "high" }],
+      })
+      yield* svc.update({
+        sessionID,
+        turnID: "msg_turn_b",
+        todos: [{ content: "second turn", status: "pending", priority: "medium" }],
+      })
+
+      expect((yield* svc.get(sessionID, "msg_turn_a")).map((item) => item.content)).toEqual(["first turn"])
+      expect((yield* svc.get(sessionID, "msg_turn_b")).map((item) => item.content)).toEqual(["second turn"])
+      expect(yield* svc.get(sessionID, "msg_turn_c")).toEqual([])
+    }),
+  )
+
+  it.instance("keeps goal todos durable while hiding unrelated prior-turn todos", () =>
+    Effect.gen(function* () {
+      const sessionID = freshSession()
+      const goalId = `goal_${uid()}`
+      const svc = yield* Todo.Service
+      yield* svc.update({
+        sessionID,
+        turnID: "msg_goal_turn_a",
+        todos: [
+          { content: "durable goal item", status: "completed", priority: "high", goalId },
+          { content: "temporary item", status: "in_progress", priority: "medium" },
+        ],
+      })
+
+      expect((yield* svc.get(sessionID, "msg_goal_turn_b")).map((item) => item.content)).toEqual(["durable goal item"])
+      expect((yield* svc.getByGoal({ goalId, sessionID })).map((item) => item.content)).toEqual(["durable goal item"])
+    }),
+  )
+
+  it.instance("updates the selected durable goal row by its visible turn position", () =>
+    Effect.gen(function* () {
+      const sessionID = freshSession()
+      const goalId = `goal_${uid()}`
+      const svc = yield* Todo.Service
+      yield* svc.update({
+        sessionID,
+        turnID: "msg_edit_turn_a",
+        todos: [
+          { content: "goal item", status: "pending", priority: "medium", goalId },
+          { content: "turn item", status: "pending", priority: "low" },
+        ],
+      })
+      yield* svc.updateSingle({ sessionID, turnID: "msg_edit_turn_b", position: 0, status: "completed" })
+
+      expect((yield* svc.getByGoal({ goalId, sessionID }))[0]?.status).toBe("completed")
+      expect((yield* svc.get(sessionID, "msg_edit_turn_b")).map((item) => item.content)).toEqual(["goal item"])
+    }),
+  )
 })

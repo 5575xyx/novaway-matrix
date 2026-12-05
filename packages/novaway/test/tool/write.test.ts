@@ -1,5 +1,7 @@
 import { afterEach, describe, expect } from "bun:test"
-import { Effect, Layer, Option } from "effect"
+import { Cause, Effect, Exit, Layer, Option } from "effect"
+import { systemError } from "effect/PlatformError"
+import { commitApprovedWrite } from "../../src/tool/approved-write"
 import path from "path"
 import fs from "fs/promises"
 import { WriteTool } from "../../src/tool/write"
@@ -287,7 +289,156 @@ describe("tool.write", () => {
     )
   })
 
+  for (const existing of [true, false]) {
+    it.instance(`preserves a file changed during approval (existed: ${existing})`, () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "approval-race.txt")
+        if (existing) yield* seed(filepath, "before approval")
+        const exit = yield* run(
+          { filePath: filepath, content: "approved content" },
+          {
+            ...ctx,
+            ask: () => Effect.promise(() => fs.writeFile(filepath, "changed externally", "utf-8")),
+          },
+        ).pipe(Effect.exit)
+        expect(exit._tag).toBe("Failure")
+        expect(yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))).toBe("changed externally")
+      }),
+    )
+  }
+
   describe("error handling", () => {
+    it.instance("retries a busy open and replaces the whole file without leaving trailing bytes", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "busy.txt")
+        const original = "long previous content"
+        yield* seed(filepath, original)
+        const filesystem = yield* AppFileSystem.Service
+        let attempts = 0
+        const open: AppFileSystem.Interface["open"] = (target, options) =>
+          Effect.suspend(() => {
+            attempts++
+            if (attempts === 1) return Effect.fail(systemError({ _tag: "Busy", module: "FileSystem", method: "open" }))
+            return filesystem.open(target, options)
+          })
+        yield* commitApprovedWrite({ ...filesystem, open }, filepath, { text: original, bom: false }, "新")
+        expect(attempts).toBe(2)
+        expect(yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))).toBe("新")
+      }),
+    )
+
+    it.instance("rechecks the file after a busy open and never overwrites a newer version", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "busy-changed.txt")
+        yield* seed(filepath, "original")
+        const filesystem = yield* AppFileSystem.Service
+        const open: AppFileSystem.Interface["open"] = () =>
+          Effect.promise(() => fs.writeFile(filepath, "newer version")).pipe(
+            Effect.andThen(Effect.fail(systemError({ _tag: "Busy", module: "FileSystem", method: "open" }))),
+          )
+        const exit = yield* commitApprovedWrite(
+          { ...filesystem, open },
+          filepath,
+          { text: "original", bom: false },
+          "replacement",
+        ).pipe(Effect.exit)
+        expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("[FILE_CHANGED]")
+        expect(yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))).toBe("newer version")
+      }),
+    )
+
+    it.instance("does not replay a write after bytes may already have changed", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "partial-io.txt")
+        yield* seed(filepath, "original")
+        const filesystem = yield* AppFileSystem.Service
+        let attempts = 0
+        const open: AppFileSystem.Interface["open"] = (target, options) =>
+          Effect.suspend(() => {
+            attempts++
+            return filesystem.open(target, options).pipe(
+              Effect.map((handle) => ({
+                ...handle,
+                truncate: handle.truncate.bind(handle),
+                writeAll: (bytes: Uint8Array) =>
+                  handle
+                    .writeAll(bytes.subarray(0, 1))
+                    .pipe(
+                      Effect.andThen(Effect.fail(systemError({ _tag: "Busy", module: "FileSystem", method: "write" }))),
+                    ),
+              })),
+            )
+          })
+        const exit = yield* commitApprovedWrite(
+          { ...filesystem, open },
+          filepath,
+          { text: "original", bom: false },
+          "replacement",
+        ).pipe(Effect.exit)
+        expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("[WRITE_UNCERTAIN]")
+        expect(attempts).toBe(1)
+        expect(yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))).toBe("rriginal")
+      }),
+    )
+
+    it.instance("rejects invalid UTF-8 without requesting approval or changing the original bytes", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "original.txt")
+        yield* seed(filepath, "a")
+        yield* Effect.promise(() => fs.writeFile(filepath, Uint8Array.of(0xff)))
+        const state = yield* ReadState.Service
+        const info = yield* Effect.promise(() => fs.stat(filepath))
+        yield* state.record(ctx.sessionID, filepath, {
+          timestamp: Date.now(),
+          mtime: info.mtime.getTime(),
+          size: info.size,
+          partial: false,
+        })
+        const exit = yield* run(
+          { filePath: filepath, content: "replacement" },
+          {
+            ...ctx,
+            ask: () => Effect.die(new Error("unexpected approval")),
+          },
+        ).pipe(Effect.exit)
+        expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("[UNSUPPORTED_ENCODING]")
+        expect(Array.from(yield* Effect.promise(() => fs.readFile(filepath)))).toEqual([0xff])
+      }),
+    )
+
+    it.instance("rejects a directory before requesting edit approval", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const exit = yield* run(
+          { filePath: test.directory, content: "data" },
+          {
+            ...ctx,
+            ask: () => Effect.die(new Error("unexpected approval")),
+          },
+        ).pipe(Effect.exit)
+        expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("[INVALID_WRITE_TARGET]")
+      }),
+    )
+
+    it.instance(
+      "reports a failed formatter without failing an already completed write",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* TestInstance
+          const filepath = path.join(test.directory, "format-failure.testfmt")
+          const result = yield* run({ filePath: filepath, content: "saved content" })
+          expect(result.output).toContain("Wrote file successfully")
+          expect(result.output).toContain("[POST_WRITE_WARNING]")
+          expect(yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))).toBe("saved content")
+        }),
+      { config: { formatter: { broken: { extensions: [".testfmt"], command: ["node", "-e", "process.exit(1)"] } } } },
+    )
+
     it.instance("throws error when OS denies write access", () =>
       Effect.gen(function* () {
         const test = yield* TestInstance

@@ -72047,6 +72047,12 @@
                 "type": "string",
                 "pattern": "^ses"
               },
+              "turnID": {
+                "type": "string"
+              },
+              "reset": {
+                "type": "boolean"
+              },
               "todos": {
                 "type": "array",
                 "items": {
@@ -72054,7 +72060,7 @@
                 }
               }
             },
-            "required": ["sessionID", "todos"],
+            "required": ["sessionID", "turnID", "todos"],
             "additionalProperties": false
           }
         },

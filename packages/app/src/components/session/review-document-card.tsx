@@ -73,6 +73,7 @@ export function ReviewDocumentCard(props: ToolProps) {
     if (value === "approved" || value === "revise" || value === "pending" || value === "cancelled") return value
     return undefined
   })
+  const settled = () => decision() === "approved" || decision() === "revise"
   const feedback = createMemo(() => {
     const value = local()?.feedback ?? props.metadata?.feedback
     return typeof value === "string" && value.trim() ? value.trim() : undefined
@@ -120,16 +121,16 @@ export function ReviewDocumentCard(props: ToolProps) {
     const id = requestID()
     const sessionID = props.sessionID ?? ""
     if (!id || busy()) return
+    if (!sessionID) {
+      showToast({ title: t("session.review.stale") })
+      return
+    }
     const feedback = note?.trim() || undefined
     setBusy(true)
     // 本地先落结论：卡片马上从"待评审"切到"已通过 / 正在修改"，
     // 不用等网络往返。
     const previous = local()
     setLocal({ decision: next, feedback })
-    if (next === "revise") {
-      setEditing(false)
-      setDraft("")
-    }
     // 评审工具已经不阻塞（登记完就返回、本轮结束），所以真正让代理继续的
     // 是下面这条用户消息 —— 相当于"评审完自动续上上一轮"。
     // 服务端 reply 只做结算（让其他界面/事件同步），失败了也不影响续跑。
@@ -143,10 +144,6 @@ export function ReviewDocumentCard(props: ToolProps) {
     })
       .catch(() => undefined)
       .then(() => {
-        if (!sessionID) {
-          showToast({ title: t("session.review.stale") })
-          return
-        }
         const text =
           next === "approved"
             ? t("session.review.message.approved", { title: title(), path: path() })
@@ -156,6 +153,10 @@ export function ReviewDocumentCard(props: ToolProps) {
                 feedback: feedback ?? "",
               })
         return sendReviewAsMessage({ client: sdk.client, directory: sdk.directory, sessionID, text })
+      })
+      .then(() => {
+        setEditing(false)
+        setDraft("")
       })
       .catch((error: unknown) => {
         // 消息没发出去 = 代理不会被唤醒，卡片状态要退回去，避免用户以为已经通过。
@@ -181,78 +182,107 @@ export function ReviewDocumentCard(props: ToolProps) {
     return undefined
   })
 
-  return (
-    <div data-component="document-review-card" data-state={decision() ?? "awaiting"}>
-      <div data-slot="document-review-body">
-        <div data-slot="document-review-head">
-          <span data-slot="document-review-kind">
-            <Icon name="checklist" size="small" />
-            <span>{t(kind())}</span>
-          </span>
-          <div data-slot="document-review-meta-group">
-            <Show when={waited()}>
-              <span data-slot="document-review-wait" class="tabular-nums">
-                <Icon name="lu-clock" size="small" />
-                {waited()}
-              </span>
-            </Show>
-            <Show when={meta()}>
-              <span data-slot="document-review-meta" class="tabular-nums">
-                {meta()}
-              </span>
-            </Show>
-          </div>
+  const ReviewBody = () => (
+    <div data-slot="document-review-body">
+      <div data-slot="document-review-head">
+        <span data-slot="document-review-kind">
+          <Icon name="checklist" size="small" />
+          <span>{t(kind())}</span>
+        </span>
+        <div data-slot="document-review-meta-group">
+          <Show when={waited()}>
+            <span data-slot="document-review-wait" class="tabular-nums">
+              <Icon name="lu-clock" size="small" />
+              {waited()}
+            </span>
+          </Show>
+          <Show when={meta()}>
+            <span data-slot="document-review-meta" class="tabular-nums">
+              {meta()}
+            </span>
+          </Show>
         </div>
-
-        <div data-slot="document-review-title">{title()}</div>
-
-        <Show when={path()}>
-          <button type="button" data-slot="document-review-path" onClick={openDocument}>
-            <Icon name="folder" size="small" />
-            <span>{path()}</span>
-          </button>
-        </Show>
-
-        <Show when={summary()}>
-          <p data-slot="document-review-summary">{summary()}</p>
-        </Show>
-
-        <Show when={highlights().length > 0}>
-          <ul data-slot="document-review-list">
-            <For each={highlights()}>
-              {(item) => (
-                <li>
-                  <span data-slot="document-review-dot" />
-                  <span>{item}</span>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-
-        <Show when={questions().length > 0}>
-          <div data-slot="document-review-questions">
-            <div data-slot="document-review-questions-title">{t("session.review.questions")}</div>
-            <For each={questions()}>{(item) => <div data-slot="document-review-question">· {item}</div>}</For>
-          </div>
-        </Show>
-
-        <Show when={feedback()}>
-          <div data-slot="document-review-feedback">
-            <div data-slot="document-review-questions-title">{t("session.review.feedback")}</div>
-            <div data-slot="document-review-feedback-text">{feedback()}</div>
-          </div>
-        </Show>
-
-        <Show when={statusLine()}>
-          {(line) => (
-            <div data-slot="document-review-status" data-tone={line().tone}>
-              <Icon name={line().icon} size="small" />
-              <span>{line().text}</span>
-            </div>
-          )}
-        </Show>
       </div>
+
+      <div data-slot="document-review-title">{title()}</div>
+
+      <Show when={path()}>
+        <button type="button" data-slot="document-review-path" onClick={openDocument}>
+          <Icon name="folder" size="small" />
+          <span>{path()}</span>
+        </button>
+      </Show>
+
+      <Show when={summary()}>
+        <p data-slot="document-review-summary">{summary()}</p>
+      </Show>
+
+      <Show when={highlights().length > 0}>
+        <ul data-slot="document-review-list">
+          <For each={highlights()}>
+            {(item) => (
+              <li>
+                <span data-slot="document-review-dot" />
+                <span>{item}</span>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+
+      <Show when={questions().length > 0}>
+        <div data-slot="document-review-questions">
+          <div data-slot="document-review-questions-title">{t("session.review.questions")}</div>
+          <For each={questions()}>{(item) => <div data-slot="document-review-question">· {item}</div>}</For>
+        </div>
+      </Show>
+
+      <Show when={feedback()}>
+        <div data-slot="document-review-feedback">
+          <div data-slot="document-review-questions-title">{t("session.review.feedback")}</div>
+          <div data-slot="document-review-feedback-text">{feedback()}</div>
+        </div>
+      </Show>
+
+      <Show when={!settled() && statusLine()}>
+        {(line) => (
+          <div data-slot="document-review-status" data-tone={line().tone}>
+            <Icon name={line().icon} size="small" />
+            <span>{line().text}</span>
+          </div>
+        )}
+      </Show>
+    </div>
+  )
+
+  return (
+    <div
+      data-component="document-review-card"
+      data-state={decision() ?? "awaiting"}
+      data-settled={settled() || undefined}
+    >
+      <Show when={settled()} fallback={<ReviewBody />}>
+        <details data-slot="document-review-disclosure">
+          <summary data-slot="document-review-result">
+            <Icon name="chevron-right" size="small" />
+            <span data-slot="document-review-result-title" title={title()}>
+              {title() || t(kind())}
+            </span>
+            <Show when={version()}>
+              <span data-slot="document-review-result-version">{version()}</span>
+            </Show>
+            <Show when={statusLine()}>
+              {(line) => (
+                <span data-slot="document-review-status" data-tone={line().tone} title={line().text}>
+                  <Icon name={line().icon} size="small" />
+                  {t(decision() === "approved" ? "session.review.result.approved" : "session.review.result.revise")}
+                </span>
+              )}
+            </Show>
+          </summary>
+          <ReviewBody />
+        </details>
+      </Show>
 
       <Show when={actionable()}>
         {/* 浮层：盖在被模糊的正文上、上下左右居中。按钮就长在正文这块区域里，
