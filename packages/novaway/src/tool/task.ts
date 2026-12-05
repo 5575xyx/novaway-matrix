@@ -640,19 +640,22 @@ export const TaskTool = Tool.define(
       const msg = yield* MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).pipe(Effect.orDie)
       if (msg.info.role !== "assistant") return yield* Effect.fail(new Error("Not an assistant message"))
 
-      /**
-       * 员工声明的模型优先于 agent 的默认模型。
-       *
-       * fork 例外：fork 的目的是复用父会话的请求前缀（含提示词缓存），换模型会让
-       * 缓存整段失效，fork 也就不再便宜 —— 那里的优先级留给 `next.model`。
-       */
+      const modelOverride = params.model?.split("/") ?? []
+      if (params.model && (modelOverride.length < 2 || !modelOverride[0] || !modelOverride.slice(1).join("/"))) {
+        return yield* Effect.fail(new Error("Task model override must use provider/model format"))
+      }
+      const requestedModel = params.model
+        ? { providerID: ProviderID.make(modelOverride[0]!), modelID: ModelID.make(modelOverride.slice(1).join("/")) }
+        : undefined
       const declaredModel = !forkMode ? TeamEffective.parseModel(person?.employee.model) : undefined
-      const model = declaredModel
-        ? { providerID: ProviderID.make(declaredModel.providerID), modelID: ModelID.make(declaredModel.modelID) }
-        : (next.model ?? {
-            modelID: msg.info.modelID,
-            providerID: msg.info.providerID,
-          })
+      const inheritedModel = { modelID: msg.info.modelID, providerID: msg.info.providerID }
+      // A task uses the parent's selected model by default. Only an explicit task
+      // override or a roster employee's declared model may switch providers; an
+      // agent's stale default must not silently route child requests elsewhere.
+      const model = requestedModel ??
+        (declaredModel
+          ? { providerID: ProviderID.make(declaredModel.providerID), modelID: ModelID.make(declaredModel.modelID) }
+          : inheritedModel)
       const metadata = {
         parentSessionId: ctx.sessionID,
         sessionId: nextSession.id,

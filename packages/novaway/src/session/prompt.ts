@@ -2246,6 +2246,13 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       const promptOps = yield* ops()
       const { task: taskTool } = yield* registry.named()
       const taskModel = task.model ? yield* getModel(task.model.providerID, task.model.modelID, sessionID) : model
+      log.info("starting subtask request", {
+        agent: task.agent,
+        description: task.description,
+        providerID: taskModel.providerID,
+        modelID: taskModel.id,
+        inheritedParentModel: taskModel.providerID === model.providerID && taskModel.id === model.id,
+      })
       const assistantMessage: MessageV2.Assistant = yield* sessions.updateMessage({
         id: MessageID.ascending(),
         role: "assistant",
@@ -2330,7 +2337,13 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           Effect.catchCause((cause) => {
             const defect = Cause.squash(cause)
             error = defect instanceof Error ? defect : new Error(String(defect))
-            log.error("subtask execution failed", { error, agent: task.agent, description: task.description })
+            log.error("subtask execution failed", {
+              error,
+              agent: task.agent,
+              description: task.description,
+              providerID: taskModel.providerID,
+              modelID: taskModel.id,
+            })
             return Effect.void
           }),
           Effect.onInterrupt(() =>

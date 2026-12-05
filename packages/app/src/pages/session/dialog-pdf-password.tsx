@@ -66,7 +66,7 @@ export function PdfPasswordDialog(props: {
         </>
       }
     >
-      <form class="flex flex-col gap-3 p-5" onSubmit={submit}>
+      <form class="flex flex-col gap-3 p-5" onSubmit={submit} data-component="dialog-form">
         <label class="text-14-medium text-foreground">密码</label>
         <input
           class="flex h-10 w-full rounded-[8px] border border-border bg-surface px-3 text-14-regular text-foreground placeholder:text-foreground-subtle outline-none focus:border-interactive-focus"

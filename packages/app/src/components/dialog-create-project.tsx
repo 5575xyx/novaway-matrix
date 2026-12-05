@@ -73,7 +73,19 @@ export function DialogCreateProject(props: DialogCreateProjectProps) {
   }
 
   return (
-    <Dialog title={language.t("command.project.create.dialog.title")}>
+    <Dialog
+      title={language.t("command.project.create.dialog.title")}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => dialog.close()}>
+            {language.t("command.project.create.dialog.cancel")}
+          </Button>
+          <Button variant="primary" onClick={() => void handleCreate()}>
+            {language.t("command.project.create.dialog.confirm")}
+          </Button>
+        </>
+      }
+    >
       <div class="flex flex-col gap-5 p-5">
         <div class="flex flex-col gap-2">
           <label class="text-14-medium text-foreground">{language.t("command.project.create.dialog.name")}</label>
@@ -116,14 +128,6 @@ export function DialogCreateProject(props: DialogCreateProjectProps) {
           </Show>
         </div>
 
-        <div class="flex items-center justify-end gap-3 pt-2">
-          <Button variant="secondary" onClick={() => dialog.close()}>
-            {language.t("command.project.create.dialog.cancel")}
-          </Button>
-          <Button variant="primary" onClick={() => void handleCreate()}>
-            {language.t("command.project.create.dialog.confirm")}
-          </Button>
-        </div>
       </div>
     </Dialog>
   )

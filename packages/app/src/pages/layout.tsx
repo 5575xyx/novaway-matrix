@@ -2481,23 +2481,25 @@ export default function Layout(props: ParentProps) {
     }
 
     return (
-      <Dialog title={language.t("workspace.delete.title")} fit>
-        <div class="flex flex-col gap-4 pl-6 pr-2.5 pb-3">
-          <div class="flex flex-col gap-1">
-            <span class="text-14-regular text-foreground">
-              {language.t("workspace.delete.confirm", { name: name() })}
-            </span>
-            <span class="text-12-regular text-foreground-subtle">{description()}</span>
-          </div>
-          <div class="flex justify-end gap-2">
+      <Dialog
+        title={language.t("workspace.delete.title")}
+        fit
+        variant="danger"
+        footer={
+          <>
             <Button variant="ghost" size="large" onClick={() => dialog.close()}>
               {language.t("common.cancel")}
             </Button>
-            <Button variant="primary" size="large" disabled={data.status === "loading"} onClick={handleDelete}>
+            <Button variant="destructive" size="large" disabled={data.status === "loading"} onClick={handleDelete}>
               {language.t("workspace.delete.button")}
             </Button>
-          </div>
-        </div>
+          </>
+        }
+      >
+      <div class="flex flex-col gap-1 px-6 pb-4">
+          <span class="text-14-regular text-foreground">{language.t("workspace.delete.confirm", { name: name() })}</span>
+          <span class="text-12-regular text-foreground-subtle">{description()}</span>
+      </div>
       </Dialog>
     )
   }
@@ -2555,25 +2557,27 @@ export default function Layout(props: ParentProps) {
     }
 
     return (
-      <Dialog title={language.t("workspace.reset.title")} fit>
-        <div class="flex flex-col gap-4 pl-6 pr-2.5 pb-3">
-          <div class="flex flex-col gap-1">
-            <span class="text-14-regular text-foreground">
-              {language.t("workspace.reset.confirm", { name: name() })}
-            </span>
-            <span class="text-12-regular text-foreground-subtle">
-              {description()} {archivedLabel()} {language.t("workspace.reset.note")}
-            </span>
-          </div>
-          <div class="flex justify-end gap-2">
+      <Dialog
+        title={language.t("workspace.reset.title")}
+        fit
+        variant="danger"
+        footer={
+          <>
             <Button variant="ghost" size="large" onClick={() => dialog.close()}>
               {language.t("common.cancel")}
             </Button>
-            <Button variant="primary" size="large" disabled={state.status === "loading"} onClick={handleReset}>
+            <Button variant="destructive" size="large" disabled={state.status === "loading"} onClick={handleReset}>
               {language.t("workspace.reset.button")}
             </Button>
-          </div>
-        </div>
+          </>
+        }
+      >
+      <div class="flex flex-col gap-1 px-6 pb-4">
+          <span class="text-14-regular text-foreground">{language.t("workspace.reset.confirm", { name: name() })}</span>
+          <span class="text-12-regular text-foreground-subtle">
+            {description()} {archivedLabel()} {language.t("workspace.reset.note")}
+          </span>
+      </div>
       </Dialog>
     )
   }
@@ -2592,17 +2596,22 @@ export default function Layout(props: ParentProps) {
     }
 
     return (
-      <Dialog title={language.t("common.rename")} fit>
-        <form onSubmit={submit} class="flex flex-col gap-4 pl-6 pr-2.5 pb-3">
-          <TextField autofocus label={language.t("common.rename")} value={value()} onChange={setValue} />
-          <div class="flex justify-end gap-2">
+      <Dialog
+        title={language.t("common.rename")}
+        fit
+        footer={
+          <>
             <Button variant="ghost" size="large" onClick={() => dialog.close()}>
               {language.t("common.cancel")}
             </Button>
-            <Button type="submit" variant="primary" size="large">
+            <Button type="submit" form="workspace-rename-form" variant="primary" size="large">
               {language.t("common.save")}
             </Button>
-          </div>
+          </>
+        }
+      >
+        <form id="workspace-rename-form" onSubmit={submit} class="px-6 pb-4" data-component="dialog-form">
+          <TextField autofocus label={language.t("common.rename")} value={value()} onChange={setValue} />
         </form>
       </Dialog>
     )

@@ -326,6 +326,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
         seen: seenFor(directory),
         keep: sessionID,
         limit: SESSION_CACHE_LIMIT,
+        preserve: [sessionID],
       })
       evict(directory, setStore, stale)
     }

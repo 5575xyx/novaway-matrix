@@ -2198,8 +2198,32 @@ export default function Page() {
     // 确认对话框：列出这次回滚会改动哪些文件。列表为空时说明白"只有对话记录会被撤销"，
     // 而不是让用户对着一个空框点确认。
     void dialog.show(() => (
-      <Dialog title={language.t("dialog.revert.title")}>
-        <div class="flex w-[min(560px,80vw)] flex-col gap-3 p-4">
+      <Dialog
+        title={language.t("dialog.revert.title")}
+        fit
+        variant="danger"
+        footer={
+          <>
+            <span class="mr-auto text-12-regular text-foreground-subtlest">
+              <Show when={affected.size > 0}>{language.t("dialog.revert.count", { count: affected.size })}</Show>
+            </span>
+            <Button variant="ghost" onClick={() => dialog.close()}>
+              {language.t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                dialog.close()
+                // 用户确认后才真正执行回滚
+                revertMutation.mutate({ ...input })
+              }}
+            >
+              {language.t("dialog.revert.confirm")}
+            </Button>
+          </>
+        }
+      >
+        <div class="flex flex-col gap-3 p-4">
           <p class="text-13-regular text-foreground-subtle">{language.t("dialog.revert.description")}</p>
           <div class="max-h-[300px] overflow-y-auto rounded-xl border border-border bg-surface p-1">
             <Show
@@ -2223,26 +2247,6 @@ export default function Page() {
                 </For>
               </ul>
             </Show>
-          </div>
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-12-regular text-foreground-subtlest">
-              <Show when={affected.size > 0}>{language.t("dialog.revert.count", { count: affected.size })}</Show>
-            </span>
-            <div class="flex gap-2">
-              <Button variant="secondary" onClick={() => dialog.close()}>
-                {language.t("common.cancel")}
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  dialog.close()
-                  // 用户确认后才真正执行回滚
-                  revertMutation.mutate({ ...input })
-                }}
-              >
-                {language.t("dialog.revert.confirm")}
-              </Button>
-            </div>
           </div>
         </div>
       </Dialog>

@@ -439,21 +439,28 @@ export const SettingsMemory: Component<{ embedded?: boolean; directory?: string 
   }))
   const confirmRemoveEntry = (item: { id: string; summary?: string; content: string }) => {
     dialog.show(() => (
-      <Dialog title={language.t("common.delete")} description={item.summary || item.content} fit>
-        <div class="flex justify-end gap-2 px-4 pb-4">
-          <Button variant="ghost" onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => {
-              removeEntry.mutate(item.id)
-              dialog.close()
-            }}
-          >
-            {language.t("common.delete")}
-          </Button>
-        </div>
+      <Dialog
+        title={language.t("common.delete")}
+        description={item.summary || item.content}
+        fit
+        variant="danger"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => dialog.close()}>
+              {language.t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                removeEntry.mutate(item.id)
+                dialog.close()
+              }}
+            >
+              {language.t("common.delete")}
+            </Button>
+          </>
+        }
+      >
       </Dialog>
     ))
   }

@@ -9,7 +9,7 @@ import type {
   SnapshotFileDiff,
   Todo,
 } from "@novaway/sdk/v2/client"
-import { dropSessionCaches, pickSessionCacheEvictions } from "./session-cache"
+import { SESSION_CACHE_LIMIT, dropSessionCaches, pickSessionCacheEvictions } from "./session-cache"
 
 const msg = (id: string, sessionID: string) =>
   ({
@@ -112,5 +112,19 @@ describe("app session cache", () => {
 
     expect(stale).toEqual(["ses_2", "ses_3"])
     expect([...seen]).toEqual(["ses_1", "ses_4"])
+  })
+
+  test("keeps the active session when its message cache is touched", () => {
+    const seen = new Set(Array.from({ length: 41 }, (_, index) => `ses_${index}`))
+
+    const stale = pickSessionCacheEvictions({
+      seen,
+      keep: "ses_active",
+      limit: SESSION_CACHE_LIMIT,
+      preserve: ["ses_active"],
+    })
+
+    expect(stale).not.toContain("ses_active")
+    expect(seen.has("ses_active")).toBe(true)
   })
 })

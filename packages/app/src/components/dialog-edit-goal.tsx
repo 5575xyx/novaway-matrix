@@ -58,8 +58,20 @@ export function DialogEditGoal(props: {
   }
 
   return (
-    <Dialog title={language.t("prompt.goal.editTitle" as never)} class="w-full max-w-[560px] mx-auto">
-      <form onSubmit={save} class="flex flex-col gap-4 p-6 pt-0">
+    <Dialog
+      title={language.t("prompt.goal.editTitle" as never)}
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={() => dialog.close()}>
+            {language.t("common.cancel")}
+          </Button>
+          <Button type="submit" form="edit-goal-form" variant="primary" disabled={store.saving || !store.title.trim()}>
+            {store.saving ? language.t("common.saving" as never) : language.t("common.save" as never)}
+          </Button>
+        </>
+      }
+    >
+      <form id="edit-goal-form" onSubmit={save} class="flex flex-col gap-4 p-6 pt-0" data-component="dialog-form">
         <TextField
           autofocus
           label={language.t("prompt.goal.editName" as never)}
@@ -85,14 +97,6 @@ export function DialogEditGoal(props: {
             onInput={(event) => setStore("successCriteria", event.currentTarget.value)}
           />
         </label>
-        <div class="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="secondary" onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </Button>
-          <Button type="submit" variant="primary" disabled={store.saving || !store.title.trim()}>
-            {store.saving ? language.t("common.saving" as never) : language.t("common.save" as never)}
-          </Button>
-        </div>
       </form>
     </Dialog>
   )

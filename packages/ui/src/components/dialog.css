@@ -1,4 +1,5 @@
-[data-component="dialog-overlay"] {
+[data-component="dialog-overlay"],
+[data-component="confirmation-overlay"] {
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -10,6 +11,70 @@
   &[data-closed] {
     animation: overlayHide var(--transition-overlay-ms, 180ms) ease-in forwards;
   }
+}
+
+[data-component="modal-layer"],
+[data-component="confirmation-layer"] {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+[data-component="modal-layer"][data-layer-type="dialog"] > [data-component="dialog-overlay"],
+[data-component="confirmation-layer"] > [data-component="confirmation-overlay"] {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+[data-component="modal-layer"][data-layer-type="dialog"] > [data-component="dialog-overlay"] + [data-component="dialog"],
+[data-component="confirmation-layer"] > [data-component="confirmation-overlay"] + [data-component="dialog"] {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+
+  [data-slot="dialog-container"] {
+    width: min(calc(100vw - 24px), var(--dialog-width, 640px));
+    max-height: min(calc(100dvh - 24px), var(--dialog-height, 512px));
+    pointer-events: none;
+
+    [data-slot="dialog-content"] {
+      max-height: min(calc(100dvh - 24px), var(--dialog-height, 512px));
+      pointer-events: auto;
+    }
+  }
+}
+
+[data-component="modal-layer"][data-layer-type="drawer"] {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+}
+
+[data-component="modal-layer"][data-layer-type="drawer"] > [data-component="drawer-overlay"] {
+  position: absolute;
+  inset: 0;
+}
+
+[data-component="modal-layer"][data-layer-type="drawer"] > [data-component="drawer-overlay"] + [data-component="drawer"] {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+[data-component="modal-layer"][data-layer-type="drawer"] > [data-component="drawer-overlay"] + [data-component="drawer"] {
+  position: absolute;
+  inset: 0;
 }
 
 :is([data-component="dialog"], dialog[data-nested-dialog]) {
@@ -32,18 +97,16 @@ dialog[data-nested-dialog] {
 }
 
 [data-component="dialog"] {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
+  position: static;
+  inset: auto;
+  z-index: auto;
+  display: block;
+  pointer-events: auto;
 
   [data-slot="dialog-container"] {
     position: relative;
     z-index: 100;
-    width: min(calc(100vw - 24px), var(--dialog-width, 640px));
+    width: 100%;
     max-height: min(calc(100dvh - 24px), var(--dialog-height, 512px));
     display: flex;
     flex-direction: column;
@@ -124,6 +187,11 @@ dialog[data-nested-dialog] {
         padding: 12px var(--dialog-padding);
         border-top: 1px solid var(--dialog-edge);
       }
+
+      [data-slot="dialog-body"] > [data-component="dialog-form"] {
+        flex: 0 0 auto;
+        padding: 16px var(--dialog-padding);
+      }
       &:focus-visible {
         outline: none;
       }
@@ -141,6 +209,10 @@ dialog[data-nested-dialog] {
 
   &[data-size="x-large"] {
     --dialog-width: 960px;
+    --dialog-height: 600px;
+  }
+
+  &:not([data-fit]):not([data-size="large"]):not([data-size="x-large"]) {
     --dialog-height: 600px;
   }
 }
@@ -163,6 +235,32 @@ dialog[data-nested-dialog] {
 
   &[data-expanded] {
     animation: contentShow var(--transition-overlay-ms, 180ms) cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+[data-component="confirmation-layer"] [data-slot="dialog-content"] {
+  animation: contentHide var(--transition-overlay-ms, 180ms) ease-in forwards;
+
+  &[data-expanded] {
+    animation: contentShow var(--transition-overlay-ms, 180ms) cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+[data-slot="dialog-content"]:has(> [data-slot="dialog-body"] > div.flex.justify-end.gap-2),
+[data-slot="dialog-content"]:has(> [data-slot="dialog-body"] > form.flex.justify-end.gap-2) {
+  [data-slot="dialog-body"] > div.flex.justify-end.gap-2,
+  [data-slot="dialog-body"] > form.flex.justify-end.gap-2 {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: auto;
+    padding: 12px var(--dialog-padding);
+    border-top: 1px solid var(--dialog-edge);
+    background: var(--dialog-paper);
   }
 }
 

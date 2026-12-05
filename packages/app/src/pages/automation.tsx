@@ -502,8 +502,21 @@ const AutomationDialog: Component<{
   }
 
   return (
-    <Dialog title={language.t("automation.create" as never)} transition class="w-[min(calc(100vw-40px),620px)]">
-      <form class="flex flex-col gap-4 px-2.5 pb-3" onSubmit={(event) => void submit(event)}>
+    <Dialog
+      title={language.t("automation.create" as never)}
+      transition
+      footer={
+        <>
+          <Button type="button" variant="ghost" disabled={saving()} onClick={() => dialog.close()}>
+            {language.t("common.cancel")}
+          </Button>
+          <Button type="submit" form="automation-create-form" icon="check" disabled={saving()}>
+            {language.t("automation.save" as never)}
+          </Button>
+        </>
+      }
+    >
+      <form id="automation-create-form" class="flex flex-col gap-4 px-2.5 pb-3" onSubmit={(event) => void submit(event)} data-component="dialog-form">
         <TextField
           label={language.t("automation.field.title" as never)}
           value={title()}
@@ -573,14 +586,6 @@ const AutomationDialog: Component<{
         <Show when={error()}>
           <span class="text-12-regular text-critical-base">{error()}</span>
         </Show>
-        <div class="flex justify-end gap-2">
-          <Button type="button" variant="secondary" disabled={saving()} onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </Button>
-          <Button type="submit" icon="check" disabled={saving()}>
-            {language.t("automation.save" as never)}
-          </Button>
-        </div>
       </form>
     </Dialog>
   )

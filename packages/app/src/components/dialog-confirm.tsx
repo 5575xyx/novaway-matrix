@@ -39,52 +39,54 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       }}
     >
       <Kobalte.Portal>
-        <Kobalte.Overlay data-component="dialog-overlay" onClick={props.onClose} />
-        <Dialog
-          title={props.title}
-          fit
-          variant={isUninstall() ? "uninstall" : isDanger() ? "danger" : "default"}
-          class="[&_[data-slot=dialog-title]]:flex-1"
-          footer={
-            <>
-              <Button variant="ghost" size="large" onClick={props.onClose}>
-                {props.cancelText || language.t("common.cancel")}
-              </Button>
-              <Button
-                variant={isDanger() ? "destructive" : "primary"}
-                size="large"
-                onClick={() => {
-                  props.onConfirm()
-                  props.onClose()
-                }}
-              >
-                {props.confirmText || language.t("common.confirm")}
-              </Button>
-            </>
-          }
-        >
-          <div class="flex items-start gap-3 px-5 py-4">
-            <Show when={isDanger()}>
+        <div data-component="confirmation-layer">
+          <Kobalte.Overlay data-component="confirmation-overlay" onClick={props.onClose} />
+          <Dialog
+            title={props.title}
+            fit
+            variant={isUninstall() ? "uninstall" : isDanger() ? "danger" : "default"}
+            class="[&_[data-slot=dialog-title]]:flex-1"
+            footer={
+              <>
+                <Button variant="ghost" size="large" onClick={props.onClose}>
+                  {props.cancelText || language.t("common.cancel")}
+                </Button>
+                <Button
+                  variant={isDanger() ? "destructive" : "primary"}
+                  size="large"
+                  onClick={() => {
+                    props.onConfirm()
+                    props.onClose()
+                  }}
+                >
+                  {props.confirmText || language.t("common.confirm")}
+                </Button>
+              </>
+            }
+          >
+            <div class="flex items-start gap-3 px-5 py-4">
+              <Show when={isDanger()}>
+                <div
+                  class="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full"
+                  classList={{
+                    "bg-surface-critical-weak text-text-critical-base": true,
+                  }}
+                >
+                  <Icon name={isUninstall() ? "trash" : "warning"} size="normal" />
+                </div>
+              </Show>
               <div
-                class="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full"
+                class="min-w-0 text-14-regular leading-6"
                 classList={{
-                  "bg-surface-critical-weak text-text-critical-base": true,
+                  "text-foreground-subtle": !isDanger(),
+                  "text-foreground": isDanger(),
                 }}
               >
-                <Icon name={isUninstall() ? "trash" : "warning"} size="normal" />
+                {props.description}
               </div>
-            </Show>
-            <div
-              class="min-w-0 text-14-regular leading-6"
-              classList={{
-                "text-foreground-subtle": !isDanger(),
-                "text-foreground": isDanger(),
-              }}
-            >
-              {props.description}
             </div>
-          </div>
-        </Dialog>
+          </Dialog>
+        </div>
       </Kobalte.Portal>
     </Kobalte>
   )

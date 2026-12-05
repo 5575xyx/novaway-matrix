@@ -2044,23 +2044,25 @@ export function MessageTimeline(props: {
     }
 
     return (
-      <Dialog title={language.t("session.delete.title")} fit>
-        <div class="flex flex-col gap-4 pl-6 pr-2.5 pb-3">
-          <div class="flex flex-col gap-1">
-            <span class="text-14-regular text-foreground">
-              {language.t("session.delete.confirm", { name: name() })}
-            </span>
-          </div>
-          <div class="flex justify-end gap-2">
+    <Dialog
+        title={language.t("session.delete.title")}
+        fit
+        variant="danger"
+        footer={
+          <>
             <Button variant="ghost" size="large" onClick={() => dialog.close()}>
               {language.t("common.cancel")}
             </Button>
-            <Button variant="primary" size="large" onClick={handleDelete}>
+            <Button variant="destructive" size="large" onClick={handleDelete}>
               {language.t("session.delete.button")}
             </Button>
-          </div>
-        </div>
-      </Dialog>
+          </>
+        }
+      >
+      <p class="break-words px-6 pb-4 text-14-regular text-foreground">
+          {language.t("session.delete.confirm", { name: name() })}
+      </p>
+    </Dialog>
     )
   }
 

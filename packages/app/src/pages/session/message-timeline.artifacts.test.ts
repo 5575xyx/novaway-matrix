@@ -1,0 +1,46 @@
+import { describe, expect, test } from "bun:test"
+import type { AssistantMessage, Part, UserMessage } from "@novaway/sdk/v2"
+import { previewCandidatesForTurn } from "./message-timeline.artifacts"
+
+const user = { id: "usr_1", sessionID: "ses_1", role: "user", time: { created: 1 }, agent: "build", model: { providerID: "builtin", modelID: "gpt-6-luna" } } as UserMessage
+
+const assistant = (id: string, completed?: number) => ({
+  id,
+  sessionID: "ses_1",
+  role: "assistant",
+  parentID: user.id,
+  time: { created: 2, ...(completed === undefined ? {} : { completed }) },
+}) as AssistantMessage
+
+const serverPart = (messageID: string, status: "running" | "completed", url: string): Part => ({
+  id: `part_${messageID}`,
+  sessionID: "ses_1",
+  messageID,
+  type: "tool",
+  callID: "call_1",
+  tool: "bash",
+  state: {
+    status,
+    input: {},
+    time: { start: 3, ...(status === "completed" ? { end: 4 } : {}) },
+    ...(status === "completed" ? { output: `ready at ${url}` } : {}),
+  },
+}) as Part
+
+describe("previewCandidatesForTurn", () => {
+  test("does not flash a local server card while its assistant turn is still running", () => {
+    const running = assistant("asst_running")
+    const parts = new Map([[running.id, [serverPart(running.id, "running", "http://localhost:4444")]]])
+
+    expect(previewCandidatesForTurn(user, [running], "E:/workspace", (id) => parts.get(id) ?? [])).toBeUndefined()
+  })
+
+  test("keeps completed tool server URLs as deliverable cards", () => {
+    const completed = assistant("asst_completed", 5)
+    const parts = new Map([[completed.id, [serverPart(completed.id, "completed", "http://localhost:4444")]]])
+
+    expect(previewCandidatesForTurn(user, [completed], "E:/workspace", (id) => parts.get(id) ?? [])?.candidates).toMatchObject([
+      { kind: "server", url: "http://localhost:4444" },
+    ])
+  })
+})

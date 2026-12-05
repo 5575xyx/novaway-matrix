@@ -11,9 +11,10 @@ export function previewCandidatesForTurn(
   directory: string,
   partsOf: (id: string) => readonly Part[],
 ) {
-  // Don't read streaming parts until the whole turn has finished.
-  if (!assistants.length || assistants.some((item) => typeof item.time.completed !== "number")) return
-  const parts = assistants.flatMap((message) => partsOf(message.id))
+  // Do not create transient server cards from a URL that appears only in a running tool output.
+  if (!assistants.length) return
+  const completedAssistants = assistants.filter((item) => typeof item.time.completed === "number")
+  const parts = completedAssistants.flatMap((message) => partsOf(message.id))
   const text: string[] = []
   const urls = new Set<string>()
   for (const part of parts) {

@@ -2990,6 +2990,14 @@ export const layer = Layer.effect(
             timeout: false,
           })
 
+          if (model.providerID === "builtin") {
+            log.info("builtin gateway model request", {
+              modelID: model.id,
+              url: input instanceof Request ? input.url : String(input),
+              status: res.status,
+            })
+          }
+
           if (!chunkAbortCtl) return res
           return wrapSSE(res, chunkTimeout, chunkAbortCtl)
         }

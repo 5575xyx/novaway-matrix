@@ -294,24 +294,31 @@ export const SettingsMemoryEvolution: Component<{ directory?: string }> = (props
   const clearScope = (title: string, list: Memory[]) => {
     if (list.length === 0) return
     dialog.show(() => (
-      <Dialog title={`清空${title}`} description={`将删除 ${list.length} 条记忆，此操作不可撤销。`} fit>
-        <div class="flex justify-end gap-2 px-4 pb-4">
-          <Button variant="ghost" onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => {
-              dialog.close()
-              void (async () => {
-                for (const item of list) await removeEntry.mutateAsync(item.id)
-                void queryClient.invalidateQueries({ queryKey: ["settings", "memory", "entries-simple"] })
-              })()
-            }}
-          >
-            {language.t("common.delete")}
-          </Button>
-        </div>
+      <Dialog
+        title={`清空${title}`}
+        description={`将删除 ${list.length} 条记忆，此操作不可撤销。`}
+        fit
+        variant="danger"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => dialog.close()}>
+              {language.t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                dialog.close()
+                void (async () => {
+                  for (const item of list) await removeEntry.mutateAsync(item.id)
+                  void queryClient.invalidateQueries({ queryKey: ["settings", "memory", "entries-simple"] })
+                })()
+              }}
+            >
+              {language.t("common.delete")}
+            </Button>
+          </>
+        }
+      >
       </Dialog>
     ))
   }
