@@ -3179,6 +3179,9 @@ export function MessageTimeline(props: {
   const [todoSectionTouched, setTodoSectionTouched] = createStore<Record<string, boolean>>({})
   const [todoAutoCollapsed, setTodoAutoCollapsed] = createStore<Record<string, boolean>>({})
 
+  const [todoOverviewOpen, setTodoOverviewOpen] = createStore<Record<string, boolean>>({})
+  const [todoOverviewTouched, setTodoOverviewTouched] = createStore<Record<string, boolean>>({})
+
   const formatTodoDuration = (ms: number | undefined) => {
     if (ms === undefined || ms < 0) return undefined
     const seconds = Math.round(ms / 1000)
@@ -3345,82 +3348,89 @@ export function MessageTimeline(props: {
       }
       return language.t("session.turn.fold.summary", { duration: formatTodoDuration(ms) ?? "" })
     })
+    const overviewKey = () => props.row().userMessageID
+    const expanded = createMemo(() => {
+      if (todoOverviewTouched[overviewKey()]) return todoOverviewOpen[overviewKey()] ?? false
+      return live()
+    })
+    const toggleOverview = () => {
+      const next = !expanded()
+      setTodoOverviewTouched(overviewKey(), true)
+      setTodoOverviewOpen(overviewKey(), next)
+    }
+    const activeItem = createMemo(() => items().find((item) => item.status === "in_progress"))
+    const progressSummary = createMemo(() => {
+      if (live()) {
+        const phrase = todoActivityPhrase() || activeItem()?.content || language.t("session.turn.fold.working")
+        return `${phrase} · ${language.t("session.todo.grouped.counts", { done: done(), total: total() })}`
+      }
+      return `${language.t("session.todo.grouped.counts", { done: done(), total: total() })}${totalLabel() ? ` · ${totalLabel()}` : ""}`
+    })
     return (
       <Show when={total() > 0}>
-        <div data-component="todo-grouped-overview" class="w-full rounded-xl border border-border bg-panel px-4 py-3.5">
-          <div class="flex items-start gap-2.5">
-            <span class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-surface-interactive-weak text-icon-interactive-base">
-              <Icon name="lu-list-checks" size="normal" />
+        <section data-component="todo-grouped-overview" class="w-full">
+          <button
+            type="button"
+            class="flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-13-regular text-foreground-subtle transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive-base"
+            aria-expanded={expanded()}
+            onClick={toggleOverview}
+          >
+            <Icon
+              name={expanded() ? "chevron-down" : "chevron-right"}
+              size="small"
+              class="shrink-0 text-foreground-subtlest"
+            />
+            <Icon
+              name={live() ? "lu-loader" : "lu-list-checks"}
+              size="small"
+              class={live() ? "shrink-0 text-interactive-base novaway-spinner" : "shrink-0 text-foreground-subtlest"}
+            />
+            <span class="min-w-0 flex-1 truncate" classList={{ "novaway-breathe": live() }}>
+              {progressSummary()}
             </span>
-            <div class="min-w-0 flex-1">
-              <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                <span class="min-w-0 truncate text-16-semibold tracking-[-0.01em] text-foreground">
+            <Show when={total() > 1}>
+              <span class="shrink-0 text-12-regular tabular-nums text-foreground-subtlest">
+                {done()}/{total()}
+              </span>
+            </Show>
+          </button>
+          <Show when={expanded()}>
+            <div class="ml-3 border-l border-border py-1 pl-3">
+              <div class="mb-1 flex items-center justify-between gap-2 px-1.5">
+                <span class="text-12-medium text-foreground-subtle">
                   {language.t("session.todo.grouped.overview")}
                 </span>
-                <Show when={totalLabel()}>
-                  {(label) => (
-                    <span
-                      class="flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-12-medium tabular-nums"
-                      classList={{
-                        "bg-surface-interactive-weak text-interactive-base": live(),
-                        "bg-surface text-foreground-subtle": !live(),
-                      }}
-                    >
-                      <Icon
-                        name={live() ? "lu-loader" : "lu-clock"}
-                        size="small"
-                        class={live() ? "novaway-spinner" : "text-foreground-subtlest"}
-                      />
-                      <span classList={{ "novaway-breathe": live() }}>{label()}</span>
-                    </span>
-                  )}
-                </Show>
                 <Show when={anyDetail()}>
                   <button
                     type="button"
-                    class="ml-auto flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-12-regular text-foreground-subtle transition-colors hover:border-border-hover hover:text-foreground"
+                    class="rounded-full border border-border px-2 py-0.5 text-12-regular text-foreground-subtle transition-colors hover:border-border-hover hover:text-foreground"
                     aria-pressed={allOpen()}
                     onClick={toggleAll}
                   >
-                    <Icon name={allOpen() ? "collapse" : "expand"} size="small" />
                     {language.t(allOpen() ? "session.todo.grouped.hideProcess" : "session.todo.grouped.showProcess")}
                   </button>
                 </Show>
               </div>
-              <div class="mt-1.5 flex items-center gap-2.5">
-                <span class="shrink-0 text-12-regular tabular-nums text-foreground-subtle">
-                  {language.t("session.todo.grouped.counts", { done: done(), total: total() })}
-                </span>
-                <div class="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-surface">
-                  <div
-                    class="h-full rounded-full bg-surface-interactive-base transition-[width] duration-500"
-                    style={{ width: `${total() > 0 ? (done() / total()) * 100 : 0}%` }}
+              <For each={items()}>
+                {(item) => (
+                  <TimelineTodoItem
+                    id={item.id}
+                    content={item.content}
+                    status={item.status}
+                    now={now}
+                    live={live()}
+                    stoppedAt={stoppedAt()}
+                    reveal={revealItem}
+                    detail={sectionByTitle().get(item.content)}
                   />
-                </div>
-              </div>
+                )}
+              </For>
             </div>
-          </div>
-          <div class="mt-1.5 flex flex-col">
-            <For each={items()}>
-              {(item) => (
-                <TimelineTodoItem
-                  id={item.id}
-                  content={item.content}
-                  status={item.status}
-                  now={now}
-                  live={live()}
-                  stoppedAt={stoppedAt()}
-                  reveal={revealItem}
-                  detail={sectionByTitle().get(item.content)}
-                />
-              )}
-            </For>
-          </div>
-        </div>
+          </Show>
+        </section>
       </Show>
     )
   }
-
   // 轮次过程折叠的展开状态:按 userMessageID 记录手动选择。
   // 跑完的轮次默认收起成一行"已执行 X";运行中的容器默认展开(过程在动,收起等于看不见进度),
   // 轮次结束后自动收起 —— 但用户手动点过之后以用户的选择为准。

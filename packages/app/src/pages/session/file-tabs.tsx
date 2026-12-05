@@ -4680,7 +4680,7 @@ export function FileTabContent(props: { tab: string }) {
                 <Show when={showDiff() && diff() ? `diff:${diffStyle()}` : "file"} keyed>
                   {(mode) =>
                     mode !== "file" && diff() ? (
-                      renderDiff(() => liveDiff() ?? diff()!)
+                      renderDiff(() => (followTab() ? liveDiff() : undefined) ?? diff()!)
                     ) : (
                       <>
                         {/* 实况预览：排版好的样子，双击某一段就在原地改它的源码。
