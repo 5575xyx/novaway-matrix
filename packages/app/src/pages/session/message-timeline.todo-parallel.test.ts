@@ -45,9 +45,12 @@ const toolPart = (
     },
   } as Partial<Part>)
 
-const assistantRow = (ref: { messageID: string; partID: string }): TimelineRow.TimelineRow =>
+const assistantRow = (
+  ref: { messageID: string; partID: string },
+  userMessageID = "msg_user",
+): TimelineRow.TimelineRow =>
   new TimelineRow.AssistantPart({
-    userMessageID: "msg_user",
+    userMessageID,
     group: { key: ref.partID, type: "part", ref },
     previousAssistantPart: false,
     lastAssistantPart: false,
@@ -83,6 +86,41 @@ describe("TodoGrouping.group malformed parallel todos", () => {
       ]),
     )
   }
+
+  test("keeps each turn's checklist and execution sections in that turn", () => {
+    parts.clear()
+    parts.set("p_first", todoPart("p_first", [{ content: "前一轮任务", status: "completed" }]))
+    parts.set("p_second", todoPart("p_second", [{ content: "当前轮任务", status: "in_progress" }]))
+    const firstUser = new TimelineRow.UserMessage({
+      userMessageID: "msg_user_1",
+      anchor: true,
+      previousUserMessage: false,
+    })
+    const secondUser = new TimelineRow.UserMessage({
+      userMessageID: "msg_user_2",
+      anchor: true,
+      previousUserMessage: true,
+    })
+
+    const grouped = TodoGrouping.group(
+      [
+        firstUser,
+        assistantRow(ref("p_first"), "msg_user_1"),
+        secondUser,
+        assistantRow(ref("p_second"), "msg_user_2"),
+      ],
+      { getPart },
+    )
+    const cards = grouped.filter((row): row is TimelineRow.TodoOverview => row._tag === "TodoOverview")
+
+    expect(cards).toHaveLength(2)
+    expect(cards.map((card) => card.userMessageID)).toEqual(["msg_user_1", "msg_user_2"])
+    expect(cards.map((card) => card.todos.map((todo) => todo.content))).toEqual([
+      ["前一轮任务"],
+      ["当前轮任务"],
+    ])
+    expect(cards.map((card) => card.anchorPartID)).toEqual(["p_first", "p_second"])
+  })
 
   test("does not guess an untagged row into the first parallel item", () => {
     setup()

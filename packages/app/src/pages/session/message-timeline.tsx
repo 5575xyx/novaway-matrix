@@ -3198,25 +3198,9 @@ export function MessageTimeline(props: {
   }
 
   function TimelineTodoOverview(props: { row: Accessor<TimelineRowByTag<"TodoOverview">> }) {
-    // 清单是唯一入口:全部待办项铺在卡里,已开始/已完成的项可原地展开看细节。
-    // 项与状态优先实时 session_todo;打开 idle 会话时用最新快照兜底。
-    const liveTodos = createMemo(() => {
-      const id = sessionID()
-      if (!id) return []
-      return globalSync.data.session_todo[id] ?? []
-    })
-    const snapshotRows = createMemo(() => TodoGrouping.latestSnapshot(sessionMessages(), getMsgParts))
-    const items = createMemo(() => {
-      const live = liveTodos()
-      if (live.length > 0) {
-        return live.map((todo, index) => ({
-          id: String((todo as { id?: string }).id ?? index),
-          content: todo.content,
-          status: todo.status,
-        }))
-      }
-      return snapshotRows()
-    })
+    // 清单快照随 TodoOverview 一起按用户轮次保存；不读 session_todo 全局状态，
+    // 否则后续轮次的列表会覆盖历史轮次中同一张卡片。
+    const items = createMemo(() => props.row().todos)
     const done = createMemo(
       () => items().filter((item) => item.status === "completed" || item.status === "cancelled").length,
     )

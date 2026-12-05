@@ -363,7 +363,7 @@ describe("TurnFold.fold", () => {
     const parts = [[toolPart(1000, 2000)]]
     const rows = [
       assistantPartRow(parts[0]!, { last: true }),
-      new TimelineRow.TodoOverview({ anchorPartID: "prt_tool_1", done: 0, total: 2, sections: [] }),
+      new TimelineRow.TodoOverview({ userMessageID: "msg_user", anchorPartID: "prt_tool_1", done: 0, total: 2, todos: [], sections: [] }),
     ]
 
     const out = TurnFold.fold(rows, {
@@ -566,7 +566,7 @@ describe("TurnFold.fold", () => {
     })
     const rows = [
       new TimelineRow.UserMessage({ userMessageID: "msg_user", anchor: true, previousUserMessage: false }),
-      new TimelineRow.TodoOverview({ anchorPartID: "prt_todo", done: 1, total: 1, sections: [section] }),
+      new TimelineRow.TodoOverview({ userMessageID: "msg_user", anchorPartID: "prt_todo", done: 1, total: 1, todos: [], sections: [section] }),
     ]
 
     const out = TurnFold.fold(rows, {

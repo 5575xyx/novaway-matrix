@@ -171,9 +171,12 @@ export namespace TimelineRow {
   }> {}
   export class BottomSpacer extends Data.TaggedClass("BottomSpacer")<{}> {}
   export class TodoOverview extends Data.TaggedClass("TodoOverview")<{
+    /** 所属用户轮次；待办列表不能借用其他轮次的会话级实时状态。 */
+    userMessageID: string
     anchorPartID: string
     done: number
     total: number
+    todos: Array<{ id: string; content: string; status: string; focused?: boolean }>
     sections: TodoSection[]
     /** 清单首次开始执行的时间(最早一条工具调用);头部总计时从它起算。 */
     startedAt?: number
@@ -837,9 +840,11 @@ export namespace TurnFold {
     })
     if (!changed) return overview
     return new TimelineRow.TodoOverview({
+      userMessageID: overview.userMessageID,
       anchorPartID: overview.anchorPartID,
       done: overview.done,
       total: overview.total,
+      todos: overview.todos,
       sections,
       startedAt: overview.startedAt,
       activity: overview.activity,
@@ -1049,6 +1054,31 @@ export namespace TodoGrouping {
   }
 
   export function group(rows: TimelineRow.TimelineRow[], options: GroupOptions): TimelineRow.TimelineRow[] {
+    const userMessageIDs = new Set(
+      rows.flatMap((row) => ("userMessageID" in row ? [row.userMessageID] : [])),
+    )
+    if (userMessageIDs.size <= 1) return groupTurn(rows, options, userMessageIDs.values().next().value)
+
+    const turns: Array<{ userMessageID?: string; rows: TimelineRow.TimelineRow[] }> = []
+    let turn: { userMessageID?: string; rows: TimelineRow.TimelineRow[] } = { rows: [] }
+    for (const row of rows) {
+      const rowUserMessageID = "userMessageID" in row ? row.userMessageID : undefined
+      if (rowUserMessageID && turn.userMessageID && rowUserMessageID !== turn.userMessageID) {
+        turns.push(turn)
+        turn = { rows: [] }
+      }
+      if (rowUserMessageID && !turn.userMessageID) turn.userMessageID = rowUserMessageID
+      turn.rows.push(row)
+    }
+    if (turn.rows.length > 0) turns.push(turn)
+    return turns.flatMap((turn) => groupTurn(turn.rows, options, turn.userMessageID))
+  }
+
+  function groupTurn(
+    rows: TimelineRow.TimelineRow[],
+    options: GroupOptions,
+    userMessageID = "",
+  ): TimelineRow.TimelineRow[] {
     const hasTodoTool = TodoGrouping.hasTodoTool(rows, options.getPart)
     // 快路径:整个会话没有用过待办工具,原样返回,零开销。
     if (!hasTodoTool) return rows
@@ -1062,6 +1092,7 @@ export namespace TodoGrouping {
     let overviewAnchor = ""
     let overviewDone = 0
     let overviewTotal = 0
+    let overviewTodos: SnapshotTodo[] = []
     const sections: TimelineRow.TodoSection[] = []
     type Bucket = {
       todoID: string
@@ -1154,6 +1185,7 @@ export namespace TodoGrouping {
           // 清单卡计数跟随最新快照(渲染层有实时 session_todo 时优先实时值)。
           overviewDone = snapshot.filter((todo) => todo.status === "completed").length
           overviewTotal = snapshot.length
+          overviewTodos = snapshot
           flush()
           if (!overviewInserted) {
             overviewInserted = true
@@ -1162,9 +1194,11 @@ export namespace TodoGrouping {
             // 占位:sections 在循环结束后回填(所有区间收集完毕才知道完整列表)。
             out.push(
               new TimelineRow.TodoOverview({
+                userMessageID,
                 anchorPartID: todoCall.id,
                 done: overviewDone,
                 total: overviewTotal,
+                todos: overviewTodos,
                 sections: [],
               }),
             )
@@ -1277,9 +1311,11 @@ export namespace TodoGrouping {
         section.rows.flatMap((row) => (row._tag === "AssistantPart" ? groupPartsOf(row.group, options.getPart) : [])),
       )
       out[overviewIndex] = new TimelineRow.TodoOverview({
+        userMessageID,
         anchorPartID: overviewAnchor,
         done: overviewDone,
         total: overviewTotal,
+        todos: overviewTodos,
         sections,
         startedAt: starts.length > 0 ? Math.min(...starts) : undefined,
         activity: sectionParts.length > 0 ? workingActivity({ status: undefined, parts: sectionParts }) : undefined,
