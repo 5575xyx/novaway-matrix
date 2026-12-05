@@ -42,6 +42,12 @@ export function checkTool(
   if (["intake", "grill-me", "design", "plan", "review", "delivery"].includes(phase)) {
     if (["question", "skill", "task", "git_status", "git_diff", "git_log", "search", "read"].includes(tool.id))
       return { allowed: true }
+    if (phase === "grill-me") {
+      return {
+        allowed: false,
+        reason: `clarification is read-only; wait for the user's instruction to implement or enter plan mode to write the plan (tool: ${tool.id})`,
+      }
+    }
     return { allowed: false, reason: `phase ${phase} does not permit workspace-mutating tool ${tool.id}` }
   }
   return { allowed: true }

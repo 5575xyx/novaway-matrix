@@ -146,6 +146,13 @@ describe("tool.plan_enter", () => {
         })
         expect(before.phase).not.toBe("plan")
 
+        const discussion = yield* workflow.beginTurn({
+          sessionID: chat.id,
+          turnID: "turn_discussion",
+          text: "数据库模块先别改",
+        })
+        expect(discussion.phase).toBe("grill-me")
+
         const info = yield* PlanEnterTool
         const tool = yield* info.init()
         yield* tool.execute({}, { ...ctx(), sessionID: chat.id } as Tool.Context)
@@ -157,6 +164,16 @@ describe("tool.plan_enter", () => {
         yield* sessions.setPermissionMode({ sessionID: chat.id, mode: "default" })
         expect(yield* sessions.permissionModeOf(chat.id)).toBe("default")
         expect((yield* workflow.get(chat.id))?.phase).toBe(before.phase)
+
+        const implementation = yield* workflow.beginTurn({
+          sessionID: chat.id,
+          turnID: "turn_implementation",
+          text: "行，按刚才说的，把登录页改了吧",
+          approvedExecution: true,
+        })
+        expect(implementation.phase).toBe("implementation")
+        expect((yield* workflow.get(chat.id))?.phase).toBe("implementation")
+        expect(yield* sessions.permissionModeOf(chat.id)).toBe("default")
       }).pipe(provideInstance(process.cwd())),
     30_000,
   )

@@ -1759,6 +1759,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                       // revoke the write tools that were already authorized.
                       yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase: "grill-me" })
                     } else if (
+                      policy?.phase !== "grill-me" &&
                       item.id === "task" &&
                       typeof args === "object" &&
                       args !== null &&
@@ -1766,7 +1767,13 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                     ) {
                       yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase: "verification" })
                       yield* workflowPolicy.setVerification({ sessionID: ctx.sessionID, status: "pending" })
-                    } else if (item.id !== "skill" && !planMode && !isReadOnlyTeamRun && !isCollaborationLookup) {
+                    } else if (
+                      item.id !== "skill" &&
+                      policy?.phase !== "grill-me" &&
+                      !planMode &&
+                      !isReadOnlyTeamRun &&
+                      !isCollaborationLookup
+                    ) {
                       // 计划模式不推进 phase：探索/写计划都属于规划阶段，退出计划模式后
                       // 若 phase 已被推到 implementation，门禁就形同虚设。
                       yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase: "implementation" })
@@ -4216,11 +4223,11 @@ ${text}
               ),
             )
           : ""
-        const directExecutionRequested =
-          priorPolicy?.phase === "grill-me" &&
-          turnUser?.info.id === lastUser.id &&
-          priorPolicy.turnID !== workflowTurnID &&
-          WorkflowPolicy.requestsDirectImplementation(workflowText)
+        const directExecutionRequested = WorkflowPolicy.canStartDirectImplementation({
+          phase: priorPolicy?.phase,
+          newUserTurn: turnUser?.info.id === lastUser.id && priorPolicy?.turnID !== workflowTurnID,
+          text: workflowText,
+        })
         const approvedExecution =
           workflowPolicy && !executionScope && (directExecutionRequested || approvedByPlanExit(msgs, lastUserMessage))
             ? ((yield* sessions.permissionModeOf(sessionID)) ?? (yield* config.get()).permission_mode) !== "plan"

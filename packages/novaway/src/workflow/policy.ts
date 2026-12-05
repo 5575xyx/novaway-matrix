@@ -88,9 +88,26 @@ export function classify(input: string): { route: Route; questionBudget: number 
   return { route: "l1", questionBudget: 1 }
 }
 
-// Only a standalone instruction from the user can finish clarification without a plan.
+// Match user directives, not isolated write-related words in discussion or quoted text.
 export function requestsDirectImplementation(text: string) {
-  return /^(?:(?:需求(?:已经)?(?:确认了?|聊完了?)[，,。；;\s]*)?(?:请)?(?:直接|现在|可以)?(?:开始(?:写代码|改代码|编码|实现|实施|开发)|直接(?:写代码|改代码|实现|实施))|(?:please\s+)?(?:start coding|start implementation|go ahead and implement))[。.!！\s]*$/iu.test(text.trim())
+  const line = text.trim().replace(/[。.!！]+$/u, "")
+  if (
+    !line ||
+    /[?？「」『』“”"`\r\n]|不要|不用|别急|先别|暂不|暂缓|仅讨论|只讨论|先讨论|只读|只看|只分析|不实施|不执行|不(?:要|用|能|应|必)改|如果|假如|是否|等到|之后再|之前|怎么|如何|吗$|\b(?:not|never|if|whether|how|should|could|would|later)\b|don['’]t/iu.test(line)
+  )
+    return false
+  const command = line
+    .replace(/^(?:(?:好(?:的)?|行|可以|同意|确认|没问题|需求(?:已经)?(?:确认了?|聊完了?))[，,。；;\s]+)+/u, "")
+    .replace(/^(?:那就|就)?(?:按(?:照)?(?:刚才说的|刚才的方案|这个方案|上述方案|已确认的需求))[，,\s]*/u, "")
+    .replace(/^(?:那就|请|直接|现在|可以|帮我)+\s*/u, "")
+  return /^(?:(?:开始)?(?:写代码|改代码|编码|实现|实施|开发)(?:吧|了吧)?|(?:改|做)(?:吧|了吧)|把[^，,。；;]{1,100}(?:改掉|改了|改好|做了|做好|实现|修好)(?:吧)?|(?:修复|修改|实现|优化|调整|添加|新增|重构)[\s\S]{1,100}|(?:please\s+)?(?:start coding|start implementation|go ahead and implement|(?:fix|implement|update|rename|add)\s+[^.!;]{1,100}))$/iu.test(command)
+}
+
+export function canStartDirectImplementation(input: { phase?: Phase; newUserTurn: boolean; text: string }) {
+  if (!input.newUserTurn || !requestsDirectImplementation(input.text)) return false
+  if (input.phase === "grill-me") return true
+  // Preserve the initial design gate for requests routed to more complex work.
+  return input.phase === undefined && ["l0", "l1"].includes(classify(input.text).route)
 }
 
 export function initialPhase(route: Route, approvedExecution = false): Phase {
@@ -239,7 +256,10 @@ export const layer = Layer.effect(
         sessionID: input.sessionID,
         turnID: input.turnID,
         route: classified.route,
-        phase: initialPhase(classified.route, input.approvedExecution),
+        phase:
+          existing?.phase === "grill-me" && !input.approvedExecution
+            ? "grill-me"
+            : initialPhase(classified.route, input.approvedExecution),
         routeLocked: true,
         questionCalls: 0,
         questionBudget: classified.questionBudget,
