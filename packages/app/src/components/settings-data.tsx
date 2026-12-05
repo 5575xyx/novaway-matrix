@@ -51,10 +51,10 @@ export const SettingsData: Component = () => {
   })
   const desktop = () => window.api?.getResourceReport !== undefined
 
-  const refresh = async () => {
-    if (!desktop()) return
+  const refresh = async (force = false) => {
+    if (!desktop() || state.loading) return
     setState({ loading: true, failed: false })
-    const reportRequest = window.api?.getResourceReport?.()
+    const reportRequest = window.api?.getResourceReport?.(force)
     const cleanupRequest = window.api?.getResourceCleanupConfig?.()
     const report = reportRequest ? await reportRequest.catch(() => undefined) : undefined
     const cleanup = cleanupRequest ? await cleanupRequest.catch(() => undefined) : undefined
@@ -315,7 +315,7 @@ export const SettingsData: Component = () => {
                       variant="secondary"
                       size="small"
                       icon="trash"
-                      disabled={state.cleaning}
+                      disabled={state.cleaning || state.loading}
                       onClick={() => void clean()}
                     >
                       {state.cleaning ? "…" : language.t("settings.data.cleanNow" as never)}
@@ -354,8 +354,8 @@ export const SettingsData: Component = () => {
                 variant="ghost"
                 size="small"
                 icon="refresh"
-                disabled={state.loading}
-                onClick={() => void refresh()}
+                disabled={state.loading || state.cleaning}
+                onClick={() => void refresh(true)}
               >
                 {language.t("settings.data.refresh" as never)}
               </Button>

@@ -31,6 +31,9 @@ let directory = "/repo/main"
 let selected = "/repo/worktree-a"
 let variant: string | undefined
 let afterPrompt: (() => void) | undefined
+let onStopRequest: (() => Promise<void>) | undefined
+const stopRequests: string[] = []
+const toasts: unknown[] = []
 
 const promptValue: Prompt = [{ type: "text", content: "ls", start: 0, end: 2 }]
 
@@ -69,7 +72,11 @@ const clientFor = (directory: string) => {
         return { data: undefined }
       },
       command: async () => ({ data: undefined }),
-      abort: async () => ({ data: undefined }),
+      abort: async (input: { sessionID: string }) => {
+        stopRequests.push(input.sessionID)
+        await onStopRequest?.()
+        return { data: true }
+      },
     },
     worktree: {
       create: async () => {
@@ -92,7 +99,7 @@ beforeAll(async () => {
   }))
 
   mock.module("@novaway/ui/toast", () => ({
-    showToast: () => 0,
+    showToast: (toast: unknown) => toasts.push(toast),
   }))
 
   mock.module("@novaway/core/util/encode", () => ({
@@ -199,6 +206,7 @@ beforeAll(async () => {
 
   mock.module("@/context/global-sync", () => ({
     useGlobalSync: () => ({
+      todo: { set: () => undefined },
       child: (directory: string) => {
         syncedDirectories.push(directory)
         storedSessions[directory] ??= []
@@ -251,11 +259,55 @@ beforeEach(() => {
   sentShell.length = 0
   prompted.length = 0
   afterPrompt = undefined
+  onStopRequest = undefined
+  stopRequests.length = 0
+  toasts.length = 0
   createdWorktrees.length = 0
   syncedDirectories.length = 0
   selected = "/repo/worktree-a"
   variant = undefined
   for (const key of Object.keys(storedSessions)) delete storedSessions[key]
+})
+
+test("deduplicates pending stop requests, reports failures, and allows a manual retry", async () => {
+  const gate = Promise.withResolvers<void>()
+  onStopRequest = () => gate.promise
+  const submit = createPromptSubmit({
+    info: () => undefined,
+    imageAttachments: () => [],
+    commentCount: () => 0,
+    autoAccept: () => false,
+    permissionMode: () => "default",
+    mode: () => "shell",
+    working: () => true,
+    editor: () => undefined,
+    queueScroll: () => undefined,
+    promptLength: () => 0,
+    addToHistory: () => undefined,
+    resetHistoryNavigation: () => undefined,
+    setMode: () => undefined,
+    setPopover: () => undefined,
+    newSessionWorktree: () => selected,
+    onNewSessionWorktreeReset: () => undefined,
+    onSubmit: () => undefined,
+  })
+
+  const first = submit.abort("running")
+  await submit.abort("running")
+  expect(stopRequests).toEqual(["running"])
+  gate.reject(new Error("connection lost"))
+  await first
+  expect(toasts).toMatchObject([{ variant: "error", description: "connection lost" }])
+
+  onStopRequest = undefined
+  await submit.abort("running")
+  expect(stopRequests).toEqual(["running", "running"])
+  expect(toasts).toHaveLength(1)
+  expect(submit.stopPhase("running")).toBe("waiting")
+  await submit.abort("running")
+  expect(stopRequests).toHaveLength(2)
+  submit.confirmStopped("running")
+  expect(submit.stopPhase("running")).toBeUndefined()
 })
 
 describe("prompt submit worktree selection", () => {

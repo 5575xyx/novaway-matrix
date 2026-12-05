@@ -5,6 +5,23 @@ import { uniqueSummaryDiffs } from "./message-timeline.summary-diffs"
 import { buildPreviewCardCandidates, selectPrimaryDeliverables } from "./preview-card-extract"
 import { collectTurnWrittenPaths } from "./written-files"
 
+// Solid stores can update a tool part in place; compare the output as well as the part identity.
+const toolPreviewUrls = new WeakMap<Part, { output: string; urls: readonly string[] }>()
+
+function previewUrlsForTool(part: Part, output: string) {
+  const cached = toolPreviewUrls.get(part)
+  if (cached?.output === output) return cached.urls
+
+  const urls = new Set<string>()
+  for (const match of stripAnsi(output).matchAll(LOCAL_URL)) {
+    const url = normalizeLocalUrl(match[0])
+    if (url) urls.add(url)
+  }
+  const result = [...urls]
+  toolPreviewUrls.set(part, { output, urls: result })
+  return result
+}
+
 export function previewCandidatesForTurn(
   message: UserMessage,
   assistants: readonly AssistantMessage[],
@@ -21,10 +38,7 @@ export function previewCandidatesForTurn(
     if (part.type === "text" && !part.synthetic && !part.ignored && part.text) text.push(part.text)
     if (part.type !== "tool" || !("output" in part.state) || typeof part.state.output !== "string") continue
     if (!part.state.output) continue
-    for (const match of stripAnsi(part.state.output).matchAll(LOCAL_URL)) {
-      const url = normalizeLocalUrl(match[0])
-      if (url) urls.add(url)
-    }
+    for (const url of previewUrlsForTool(part, part.state.output)) urls.add(url)
   }
 
   // HTML/Markdown cards need write evidence from either the turn diff or the write tool.

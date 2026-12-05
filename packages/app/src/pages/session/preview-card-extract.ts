@@ -48,6 +48,11 @@ const PREVIEW_FILE_EXTENSIONS: readonly { extensions: readonly string[]; kind: P
 
 const EXTENSION_ALTERNATION = "md|html?|docx|xlsx|pptx|pdf|png|jpe?g|gif|webp|bmp|ico|avif|svg"
 
+const FILE_REFERENCE_HINT_RE = new RegExp(
+  ["file://", ...PREVIEW_FILE_EXTENSIONS.flatMap((entry) => entry.extensions.map((ext) => ext.replace(".", "\\.")))].join("|"),
+  "i",
+)
+
 const FILE_URL_RE = /\bfile:\/\/[^\s<>()\]`"'*“”‘’，。！？；：、]+/gi
 const MARKDOWN_LINK_RE = /\[([^\]\n]*)\]\(([^)\n]+)\)/g
 // u 标志下字符类里不能有 \` 这类转义,反引号用变量拼进来源串
@@ -209,7 +214,8 @@ function resolveCitationKind(path: string, artifactKind: string | undefined): Pr
 }
 
 export function extractAnswerFileReferences(content: string, workspacePath: string): PreviewFileReference[] {
-  if (!content.trim()) return []
+  // A file URL can percent-encode its extension, including inside links or directives.
+  if (!FILE_REFERENCE_HINT_RE.test(content)) return []
 
   const references: PreviewFileReference[] = []
   const protectedRanges: Array<readonly [number, number]> = []
@@ -333,7 +339,7 @@ function cleanMarkdownLinkTitle(title: string): string | null {
 /** 正文里的本地服务地址(localhost/内网),标题优先取 markdown 链接文字。
  * 注意不能用 normalizeLocalUrl —— 那是 dev server 探测的 origin 归一化,会把路径剥掉。 */
 export function extractAnswerWebsites(content: string): { url: string; title: string; start: number }[] {
-  if (!content.trim()) return []
+  if (!content.includes("http")) return []
   const linkTitles = new Map<string, string>()
   for (const match of content.matchAll(MARKDOWN_LINK_RE)) {
     const label = cleanMarkdownLinkTitle(match[1] ?? "")
@@ -408,22 +414,26 @@ const ABSOLUTE_REFERENCE_RE = /^(?:[a-zA-Z]:[\\/]|[\\/]|file:\/\/)/i
  * 只靠 diff 时,非 git 工作区(快照不可用)会永远拿不到证明,产物卡就时有时无。
  * 相对路径仍然必须命中证明,避免把正文里随口提到的文档变成卡片。
  */
-function matchChangedFilePath(reference: PreviewFileReference, changedFilePaths: readonly string[]): string | null {
-  const cleanedRaw = cleanPreviewPathCandidate(reference.raw)
-  const normalizedReference = normalizePathForCompare(reference.path)
-  const normalizedChanged = changedFilePaths.map((path) => ({
-    path,
-    normalized: normalizePathForCompare(path),
-  }))
-  const exact = normalizedChanged.find((candidate) => candidate.normalized === normalizedReference)
-  if (exact) return exact.path
+function indexChangedFilePaths(changedFilePaths: readonly string[]) {
+  const exact = new Map<string, string>()
+  const leaves = new Map<string, string | null>()
+  for (const path of changedFilePaths) {
+    const normalized = normalizePathForCompare(path)
+    if (!exact.has(normalized)) exact.set(normalized, path)
+    const leaf = normalized.slice(normalized.lastIndexOf("/") + 1)
+    leaves.set(leaf, leaves.has(leaf) ? null : path)
+  }
+  return { exact, leaves }
+}
 
+function matchChangedFilePath(reference: PreviewFileReference, index: ReturnType<typeof indexChangedFilePaths>) {
+  const exact = index.exact.get(normalizePathForCompare(reference.path))
+  if (exact !== undefined) return exact
+
+  const cleanedRaw = cleanPreviewPathCandidate(reference.raw)
   if (ABSOLUTE_REFERENCE_RE.test(cleanedRaw)) return reference.path
   if (cleanedRaw.includes("/") || cleanedRaw.includes("\\")) return null
-  const leafMatches = normalizedChanged.filter(
-    (candidate) => candidate.normalized.split("/").at(-1) === cleanedRaw.toLowerCase(),
-  )
-  return leafMatches.length === 1 ? leafMatches[0].path : null
+  return index.leaves.get(cleanedRaw.toLowerCase()) ?? null
 }
 
 export const PREVIEW_CARD_CANDIDATE_LIMIT = 15
@@ -475,7 +485,7 @@ export function buildPreviewCardCandidates(input: BuildPreviewCardsInput): Previ
   const workspacePath = input.workspacePath
   if (!turnText.trim() && !(input.bashUrls ?? []).length) return []
 
-  const changedFilePaths = input.changedFilePaths ?? []
+  let changedFileIndex: ReturnType<typeof indexChangedFilePaths> | undefined
   const websites = extractAnswerWebsites(turnText)
   const positioned: Array<{ position: number; candidate: PreviewCardCandidate }> = []
 
@@ -494,7 +504,8 @@ export function buildPreviewCardCandidates(input: BuildPreviewCardsInput): Previ
     if (reference.kind === "html" && hasLocalHttpPreview) continue
     let path = reference.path
     if (reference.kind === "markdown" || reference.kind === "html") {
-      const changedPath = matchChangedFilePath(reference, changedFilePaths)
+      changedFileIndex ??= indexChangedFilePaths(input.changedFilePaths ?? [])
+      const changedPath = matchChangedFilePath(reference, changedFileIndex)
       if (!changedPath) continue
       path = changedPath
     }

@@ -20,6 +20,19 @@ describe("cleanPreviewPathCandidate", () => {
 })
 
 describe("extractAnswerFileReferences", () => {
+  test("没有候选文件或网址的长日志不生成产物卡", () => {
+    const text = "[build] /workspace/cache worker 处理完成\n".repeat(10_000)
+    expect(buildPreviewCardCandidates({ turnText: text, workspacePath: WS })).toEqual([])
+  })
+
+  test("预筛选不漏掉编码后的扩展名或大写扩展名", () => {
+    const url = "FILE:///E:/proj/Report%2e%50%44%46"
+    for (const text of [url, `[报告](${url})`, `:nova-file-citation{path=${url};artifact_kind=pdf}`]) {
+      expect(extractAnswerFileReferences(text, WS).map((ref) => ref.path)).toEqual(["E:/proj/Report.PDF"])
+    }
+    expect(extractAnswerFileReferences("报告是 Report.PDF", WS).map((ref) => ref.path)).toEqual(["E:/proj/Report.PDF"])
+  })
+
   test("裸路径:中英文标点边界", () => {
     const refs = extractAnswerFileReferences("报告在 .claude/order-demo/reconciliation-report.html，请查收", WS)
     expect(refs).toHaveLength(1)
@@ -131,6 +144,22 @@ describe("buildPreviewCardCandidates", () => {
       changedFilePaths: ["E:/proj/x/a.html", "E:/proj/y/a.html"],
     })
     expect(candidates).toHaveLength(0)
+  })
+
+  test("同批多文件引用优先匹配首个精确路径，只用唯一叶子名兜底", () => {
+    const candidates = buildPreviewCardCandidates({
+      turnText: "[精确](report.html) [唯一](notes.md) [歧义](ambiguous.html)",
+      workspacePath: WS,
+      changedFilePaths: [
+        "E:\\proj\\REPORT.HTML",
+        "E:/proj/report.html",
+        "E:/proj/nested/report.html",
+        "E:/proj/docs/notes.md",
+        "E:/proj/a/ambiguous.html",
+        "E:/proj/b/AMBIGUOUS.HTML",
+      ],
+    })
+    expect(candidates.map((candidate) => candidate.path)).toEqual(["E:/proj/docs/notes.md", "E:\\proj\\REPORT.HTML"])
   })
 
   test("office/pdf/图片引用不需要 diff 证明", () => {

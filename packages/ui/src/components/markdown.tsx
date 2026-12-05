@@ -9,10 +9,14 @@ import { copyMediaToClipboard } from "../util/clipboard"
 import { downloadFile, filenameFromUrl } from "../util/download"
 import { ComponentProps, createEffect, createMemo, createResource, createSignal, onCleanup, splitProps } from "solid-js"
 import { isServer } from "solid-js/web"
+import { sharePendingMarkdown } from "./markdown-pending"
 import { plainStreamingRender, stream } from "./markdown-stream"
 import { dirPath, filePath, urlPattern } from "./markdown-file-path"
 import { chooseIconName } from "./file-icons/choose"
 import sprite from "./file-icons/sprite.svg"
+
+type MarkdownPaint = { html: string; head?: string; tail?: string }
+const emptyPaint: MarkdownPaint = { html: "" }
 
 type Entry = {
   hash: string
@@ -560,6 +564,7 @@ export function Markdown(
     "onTaskToggle",
   ])
   const marked = useMarked()
+  const parsePending = sharePendingMarkdown(async (source) => sanitize(await marked.parse(source)))
   const i18n = useI18n()
   const dialog = useDialog()
   const [root, setRoot] = createSignal<HTMLDivElement>()
@@ -574,27 +579,27 @@ export function Markdown(
     return render
   })
   let streamParseFrame: number | undefined
-  let cancelQueuedStreamParse: ((value: string) => void) | undefined
+  let cancelQueuedStreamParse: ((value: MarkdownPaint) => void) | undefined
   const cancelStreamParse = () => {
     if (streamParseFrame !== undefined) cancelAnimationFrame(streamParseFrame)
     streamParseFrame = undefined
-    cancelQueuedStreamParse?.("")
+    cancelQueuedStreamParse?.(emptyPaint)
     cancelQueuedStreamParse = undefined
   }
-  const scheduleStreamParse = (parse: () => Promise<string>) =>
-    new Promise<string>((resolve) => {
+  const scheduleStreamParse = (parse: () => Promise<MarkdownPaint>) =>
+    new Promise<MarkdownPaint>((resolve) => {
       cancelStreamParse()
       cancelQueuedStreamParse = resolve
       streamParseFrame = requestAnimationFrame(() => {
         streamParseFrame = undefined
         cancelQueuedStreamParse = undefined
-        void parse().then(resolve, () => resolve(""))
+        void parse().then(resolve, () => resolve(emptyPaint))
       })
     })
   createEffect(() => {
     if (plainRender()) cancelStreamParse()
   })
-  const [html] = createResource(
+  const [parsed] = createResource(
     () => {
       if (plainRender()) return false
       return {
@@ -604,13 +609,13 @@ export function Markdown(
       }
     },
     (src) => {
-      if (isServer) return fallback(src.text)
+      if (isServer) return { html: fallback(src.text) }
       if (!src.text) {
         cancelStreamParse()
-        return ""
+        return emptyPaint
       }
 
-      const parse = () => {
+      const parse = (): Promise<MarkdownPaint> => {
         const base = src.key ?? checksum(src.text)
         return Promise.all(
           stream(src.text, src.streaming).map(async (block, index) => {
@@ -625,14 +630,16 @@ export function Markdown(
               }
             }
 
-            const next = await Promise.resolve(marked.parse(block.src))
-            const safe = sanitize(next)
+            const safe = await parsePending(block.src)
             if (key && hash) touch(key, { hash, html: safe })
             return safe
           }),
         )
-          .then((list) => list.join(""))
-          .catch(() => fallback(src.text))
+          .then((list) => ({
+            html: list.join(""),
+            ...(src.streaming && list.length === 2 ? { head: list[0], tail: list[1] } : {}),
+          }))
+          .catch(() => ({ html: fallback(src.text) }))
       }
       if (!src.streaming) {
         cancelStreamParse()
@@ -640,15 +647,19 @@ export function Markdown(
       }
       return scheduleStreamParse(parse)
     },
-    { initialValue: fallback(local.text) },
+    { initialValue: { html: fallback(local.text) } },
   )
 
-  // Until an async parse settles, `html.latest` can still be the last rendered value.
-  // The raw text may change many times without changing the HTML we should paint.
-  const displayedHtml = createMemo(() => {
-    if (!local.text) return ""
-    return plainRender()?.html ?? html.latest ?? html() ?? ""
-  })
+  // Pending parsing keeps the previous paint; identical HTML does not trigger decoration again.
+  const displayed = createMemo(
+    () => {
+      if (!local.text) return emptyPaint
+      const plain = plainRender()
+      return plain ? { html: plain.html } : parsed.latest ?? parsed() ?? emptyPaint
+    },
+    emptyPaint,
+    { equals: (a, b) => a.html === b.html && a.head === b.head && a.tail === b.tail },
+  )
 
   const openImagePreview = (url: string, alt?: string) => {
     dialog.show(() => <ImagePreview src={url} alt={alt} />)
@@ -663,15 +674,23 @@ export function Markdown(
   let previousPlainParagraphCount = 0
   let previousPlainPrefix = ""
   let previousPlainTail = ""
+  let previousCodeTail: {
+    head: string
+    element: Element
+    labels: CopyLabels
+    onFileOpen: typeof local.onFileOpen
+  } | undefined
 
   createEffect(() => {
     const container = root()
-    const content = displayedHtml()
+    const paint = displayed()
+    const content = paint.html
     const plain = plainRender()
     if (!container) return
     if (isServer) return
 
     if (!content) {
+      previousCodeTail = undefined
       container.innerHTML = ""
       previousPlainParagraphCount = 0
       previousPlainPrefix = ""
@@ -708,13 +727,9 @@ export function Markdown(
       copyVideo: i18n.t("ui.message.copyVideo"),
       download: i18n.t("ui.message.download"),
     }
-    const temp = document.createElement("div")
-    temp.innerHTML = content
-    decorate(temp, labels, openImagePreview, local.onFileOpen)
-
-    morphdom(container, temp, {
-      childrenOnly: true,
-      onBeforeElUpdated: (fromEl, toEl) => {
+    const onFileOpen = local.onFileOpen
+    const morphOptions = {
+      onBeforeElUpdated: (fromEl: Element, toEl: Element) => {
         if (
           fromEl instanceof HTMLButtonElement &&
           toEl instanceof HTMLButtonElement &&
@@ -724,10 +739,44 @@ export function Markdown(
         ) {
           setCopyState(toEl, labels, true)
         }
-        if (fromEl.isEqualNode(toEl)) return false
-        return true
+        return !fromEl.isEqualNode(toEl)
       },
-    })
+    }
+    const temp = document.createElement("div")
+    let standaloneTail: HTMLPreElement | undefined
+    if (paint.head !== undefined && paint.tail !== undefined && !local.onTaskToggle) {
+      // Only a single sanitized fenced block is safe to morph without touching its siblings.
+      temp.innerHTML = paint.tail
+      const pre = temp.firstElementChild
+      if (
+        pre instanceof HTMLPreElement &&
+        Array.from(temp.childNodes).every((node) => node === pre || (node instanceof Text && !node.data.trim()))
+      ) standaloneTail = pre
+      if (
+        standaloneTail &&
+        previousCodeTail?.head === paint.head &&
+        previousCodeTail.element === container.lastElementChild &&
+        previousCodeTail.onFileOpen === onFileOpen &&
+        Object.entries(labels).every(([key, value]) => previousCodeTail?.labels[key as keyof CopyLabels] === value)
+      ) {
+        decorate(temp, labels, openImagePreview, onFileOpen)
+        const tail = temp.firstElementChild
+        if (tail?.getAttribute("data-component") === "markdown-code") {
+          morphdom(previousCodeTail.element, tail, morphOptions)
+          previousCodeTail.element = container.lastElementChild!
+          return
+        }
+      }
+    }
+
+    temp.innerHTML = content
+    const tailIsLast = !!standaloneTail && standaloneTail.isEqualNode(temp.lastElementChild)
+    decorate(temp, labels, openImagePreview, onFileOpen)
+    morphdom(container, temp, { ...morphOptions, childrenOnly: true })
+    const element = container.lastElementChild
+    previousCodeTail = tailIsLast && paint.head !== undefined && element?.getAttribute("data-component") === "markdown-code"
+      ? { head: paint.head, element, labels, onFileOpen }
+      : undefined
     previousPlainParagraphCount = plain?.paragraphCount ?? 0
     previousPlainTail = plain?.tailText ?? ""
     const lastParagraphStart = plain ? content.lastIndexOf("<p>") : -1

@@ -464,7 +464,7 @@ declare global {
       canMigrateStorage?: () => Promise<boolean>
       prepareStorageMigration?: () => Promise<{ token: string; target: string; required: number; available: number } | null>
       migrateStorage?: (token: string) => Promise<boolean>
-      getResourceReport?: () => Promise<{
+      getResourceReport?: (force?: boolean) => Promise<{
         generatedAt: number
         totalSize: number
         locations: Array<{

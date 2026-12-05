@@ -50,6 +50,25 @@ describe("验证结果只收截图工具的产物", () => {
     expect(collectEvidenceImages(parts)).toEqual([])
   })
 
+  test("只读需要展示的最近截图，并保持原有排列顺序", () => {
+    const older = {
+      tool: "browser_screenshot",
+      get state(): unknown {
+        throw new Error("older screenshots should not be read")
+      },
+    }
+    const previous = { tool: "computer_screenshot", state: image("previous") }
+    const latest = {
+      tool: "browser_screenshot",
+      state: { attachments: [...image("first").attachments, null, ...image("latest").attachments] },
+    }
+    const nonEvidence = { tool: "read", state: image("ignored") }
+    const parts = [older, previous, latest, nonEvidence]
+    expect(collectEvidenceImages(parts, 3).map((item) => item.url)).toEqual(["previous", "first", "latest"])
+    expect(collectEvidenceImages(parts, 1).map((item) => item.url)).toEqual(["latest"])
+    expect(collectEvidenceImages(parts, 0)).toEqual([])
+  })
+
   test("工具名白名单", () => {
     expect(isVerificationTool("browser_screenshot")).toBe(true)
     expect(isVerificationTool("computer_screenshot")).toBe(true)

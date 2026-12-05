@@ -101,6 +101,8 @@ import {
   TimelineRow,
   TimelineRowMap,
 } from "./message-timeline.data"
+import { resolveTimelineViewportAnchor, timelineRecoveryWindow, type TimelineViewportAnchor } from "./message-timeline.viewport"
+import { reuseKeyedRows } from "./message-timeline.reuse"
 import { collectEvidenceImages, isVerificationTool } from "./message-timeline.evidence"
 import type { WorkingActivity } from "./working-status"
 import { useWorkingPhrase } from "./use-working-phrase"
@@ -346,28 +348,9 @@ function sameStableTimelineRow(a: TimelineRow.TimelineRow, b: TimelineRow.Timeli
 }
 
 function reuseTimelineRows(previous: TimelineRow.TimelineRow[] | undefined, rows: TimelineRow.TimelineRow[]) {
-  if (!previous?.length) return rows
-  const sameKeysInOrder =
-    previous.length === rows.length &&
-    rows.every((row, index) => TimelineRow.key(previous[index]!) === TimelineRow.key(row))
-  if (sameKeysInOrder) {
-    const reused = rows.map((row, index) => {
-      const existing = previous[index]!
-      if (existing === row || sameStableTimelineRow(existing, row)) return existing
-      return TimelineRow.equals(existing, row) ? existing : row
-    })
-    return reused.length === previous.length && reused.every((row, index) => row === previous[index])
-      ? previous
-      : reused
-  }
-  const byKey = new Map(previous.map((row) => [TimelineRow.key(row), row] as const))
-  const reused = rows.map((row) => {
-    const existing = byKey.get(TimelineRow.key(row))
-    if (!existing) return row
-    if (existing === row || sameStableTimelineRow(existing, row)) return existing
-    return TimelineRow.equals(existing, row) ? existing : row
-  })
-  return reused.every((row, index) => row === previous[index]) ? previous : reused
+  return reuseKeyedRows(previous, rows, TimelineRow.key, (existing, row) =>
+    sameStableTimelineRow(existing, row) || TimelineRow.equals(existing, row),
+  )
 }
 
 const taskDescription = (part: PartType, sessionID: string) => {
@@ -1230,15 +1213,20 @@ export function MessageTimeline(props: {
           { equals: (a, b) => a?.signature === b?.signature },
         )
         const evidence = createMemo(() => {
-          const images = assistants().flatMap((message) =>
-            collectEvidenceImages(
-              getMsgParts(message.id).filter(
-                (part): part is ToolPart => part.type === "tool" && isVerificationTool(part.tool),
+          const limit = 12
+          const messages = assistants()
+          const images: ReturnType<typeof collectEvidenceImages> = []
+          for (let index = messages.length - 1; index >= 0 && images.length < limit; index--) {
+            images.unshift(
+              ...collectEvidenceImages(
+                getMsgParts(messages[index]!.id).filter(
+                  (part): part is ToolPart => part.type === "tool" && isVerificationTool(part.tool),
+                ),
+                limit - images.length,
               ),
-            ),
-          )
-          if (images.length > 0)
-            return new TimelineRow.ToolEvidence({ userMessageID: userMessage.id, images: images.slice(-12) })
+            )
+          }
+          if (images.length > 0) return new TimelineRow.ToolEvidence({ userMessageID: userMessage.id, images })
         })
         const artifact = createMemo(() => {
           const entry = preview()
@@ -1391,6 +1379,8 @@ export function MessageTimeline(props: {
   createEffect(
     on(sessionKey, () => {
       setVirtualFallback(false)
+      setFallbackKey(undefined)
+      readingAnchor = undefined
       recoverAttempts = 0
       widthAnchor = undefined
       previewAnchor = undefined
@@ -1424,6 +1414,11 @@ export function MessageTimeline(props: {
     props.setRevealMessage?.((id) => {
       const index = messageRowIndex().get(id)
       if (index === undefined) return
+      if (virtualFallback()) {
+        const key = timelineRowKeys()[index]
+        if (key) showFallbackRow({ key, offset: 0 }, true)
+        return
+      }
       virtualizer?.scrollToIndex(index, { align: "center" })
     })
   })
@@ -1486,10 +1481,44 @@ export function MessageTimeline(props: {
   // 虚拟列表的强制重建计数：见 nudgeViewport 的说明。
   const [virtualGeneration, setVirtualGeneration] = createSignal(0)
   // virtua 在极端情况下（首次测量时容器不可见）会一直渲染 0 行。
-  // 自动恢复多次仍失败就降级为「不虚拟化」直接渲染，先保证内容可见；
+  // 自动恢复多次仍失败时只渲染一段消息，不能让整份长历史阻塞主线程。
   // 切换会话时重置，下次回到正常的虚拟列表。
   const [virtualFallback, setVirtualFallback] = createSignal(false)
+  const [fallbackKey, setFallbackKey] = createSignal<string>()
+  const emptyFallbackWindow = timelineRecoveryWindow([])
+  const fallbackWindow = createMemo(() =>
+    virtualFallback() ? timelineRecoveryWindow(timelineRowKeys(), fallbackKey()) : emptyFallbackWindow,
+  )
+  let fallbackRows: HTMLDivElement | undefined
+  let fallbackFrame: number | undefined
+  let readingAnchor: TimelineViewportAnchor | undefined
+
+  const showFallbackRow = (anchor: TimelineViewportAnchor, center = false) => {
+    setFallbackKey(anchor.key)
+    if (fallbackFrame !== undefined) cancelAnimationFrame(fallbackFrame)
+    const session = sessionKey()
+    fallbackFrame = requestAnimationFrame(() => {
+      fallbackFrame = undefined
+      if (!virtualFallback() || sessionKey() !== session || !listRoot?.isConnected) return
+      const row = fallbackRows?.querySelector<HTMLElement>(`[data-fallback-row="${CSS.escape(anchor.key)}"]`)
+      if (!row) return
+      const rect = row.getBoundingClientRect()
+      const viewport = listRoot.getBoundingClientRect()
+      listRoot.scrollTop += rect.top - viewport.top + (center ? -(listRoot.clientHeight - rect.height) / 2 : anchor.offset)
+      props.onScheduleScrollState(listRoot)
+    })
+  }
+
+  const resumeTimelineScroll = () => {
+    if (virtualFallback()) {
+      if (fallbackFrame !== undefined) cancelAnimationFrame(fallbackFrame)
+      fallbackFrame = undefined
+      setFallbackKey(undefined)
+    }
+    props.onResumeScroll()
+  }
   let recoverAttempts = 0
+  let recoveryAnchorFrame: number | undefined
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined
   let restoreViewportPadding: (() => void) | undefined
   let disposed = false
@@ -1507,11 +1536,11 @@ export function MessageTimeline(props: {
   // Follow actual layout changes, not the working flag. Virtua measures rows asynchronously;
   // its container grows when those measurements land, including after images or tools expand.
   function scheduleMeasuredBottomAnchor() {
-    if (!listRoot || !props.shouldAnchorBottom() || bottomAnchorFrame !== undefined) return
+    if (!listRoot || !props.shouldAnchorBottom() || fallbackKey() !== undefined || bottomAnchorFrame !== undefined) return
     bottomAnchorFrame = requestAnimationFrame(() => {
       bottomAnchorFrame = undefined
       const root = listRoot
-      if (!root?.isConnected || !props.shouldAnchorBottom()) return
+      if (!root?.isConnected || !props.shouldAnchorBottom() || fallbackKey() !== undefined) return
       const lastIndex = timelineRowKeys().length - 1
       if (lastIndex < 0 || isMeasuredBottom(root)) return
       if (virtualizer && !virtualFallback()) {
@@ -1558,8 +1587,8 @@ export function MessageTimeline(props: {
     const handle = virtualizer
     const anchor = widthAnchor ?? previewAnchor
     if (!handle || !anchor) return
-    const index = Math.min(anchor.index, timelineRowKeys().length - 1)
-    root.scrollTop = handle.getItemOffset(index) + anchor.fraction
+    const position = resolveTimelineViewportAnchor(anchor, timelineRowKeys())
+    if (position) root.scrollTop = handle.getItemOffset(position.index) + position.offset
   }
 
   const nudgeViewport = () => {
@@ -1601,7 +1630,11 @@ export function MessageTimeline(props: {
         }
         recoverAttempts += 1
         if (recoverAttempts >= 3) {
+          const anchor = props.shouldAnchorBottom() ? undefined : widthAnchor ?? previewAnchor ?? readingAnchor
+          setFallbackKey(anchor?.key)
           setVirtualFallback(true)
+          if (anchor) showFallbackRow(anchor)
+          else scheduleMeasuredBottomAnchor()
           return
         }
         setVirtualGeneration((value) => value + 1)
@@ -1668,11 +1701,9 @@ export function MessageTimeline(props: {
         // 文件读取可能很慢：单独保存预览前的阅读位置，不为此逐帧扫描时间线。
         if (!path) previewAnchor = undefined
         if (handle && !props.shouldAnchorBottom() && hasVisibleRow()) {
-          const offset = handle.scrollOffset
-          const index = handle.findItemIndex(offset + 1)
-          const anchor = { index, fraction: offset - handle.getItemOffset(index) }
+          const anchor = captureViewportAnchor(handle)
           if (path) previewAnchor = anchor
-          if (paneChanged) {
+          if (paneChanged && anchor) {
             widthAnchor = anchor
             widthAnchorFrames = 60
             widthAnchorTicks = 0
@@ -1759,8 +1790,11 @@ export function MessageTimeline(props: {
     // Programmatic virtualizer scrolls already follow the active bottom anchor.
     // Avoid scroll-state/scrollHeight work unless a recent user gesture can change it.
     if (!props.hasScrollGesture()) return
+    if (fallbackFrame !== undefined) cancelAnimationFrame(fallbackFrame)
+    fallbackFrame = undefined
     widthAnchor = undefined
     previewAnchor = undefined
+    if (virtualizer) readingAnchor = captureViewportAnchor(virtualizer)
     measuredBottomAnchored = isMeasuredBottom(event.currentTarget)
     props.onUserScroll()
     props.onAutoScrollHandleScroll()
@@ -1774,7 +1808,14 @@ export function MessageTimeline(props: {
   // 内容会整体漂移,长会话能一路漂回第一条。记录视口顶部行,列宽变化稳定后若首屏行
   // 已经漂走再把它滚回原位;virtua 自身校正成功时这里不动作。
   let lastListWidth = 0
-  let previewAnchor: { index: number; fraction: number } | undefined
+  const captureViewportAnchor = (handle: VirtualizerHandle): TimelineViewportAnchor | undefined => {
+    const offset = handle.scrollOffset
+    const index = handle.findItemIndex(offset + 1)
+    const key = timelineRowKeys()[index]
+    if (key === undefined) return
+    return { key, offset: offset - handle.getItemOffset(index) }
+  }
+  let previewAnchor: TimelineViewportAnchor | undefined
   let widthAnchor: typeof previewAnchor
   let widthAnchorFrame: number | undefined
   let widthAnchorFrames = 0
@@ -1789,7 +1830,8 @@ export function MessageTimeline(props: {
     const anchor = widthAnchor
     if (!handle || !anchor) return
     const keys = timelineRowKeys()
-    if (props.shouldAnchorBottom() || anchor.index >= keys.length) {
+    const position = resolveTimelineViewportAnchor(anchor, keys)
+    if (props.shouldAnchorBottom() || !position) {
       widthAnchor = undefined
       return
     }
@@ -1801,8 +1843,8 @@ export function MessageTimeline(props: {
       return
     }
     const topIndex = handle.findItemIndex(handle.scrollOffset + 1)
-    if (topIndex !== anchor.index) {
-      handle.scrollTo(handle.getItemOffset(anchor.index) + anchor.fraction)
+    if (topIndex !== position.index) {
+      handle.scrollTo(handle.getItemOffset(position.index) + position.offset)
       widthAnchor = undefined
       return
     }
@@ -1832,9 +1874,7 @@ export function MessageTimeline(props: {
       // 空白列表的 scrollOffset 已被钳到 0，据此记锚点会把好锚点覆盖成"回到顶部"。
       // 侧栏过渡开始前已经预记录了锚点（见侧栏 effect），这里保住它。
       if (blank || widthAnchor) return
-      const offset = handle.scrollOffset
-      const index = handle.findItemIndex(offset + 1)
-      widthAnchor = { index, fraction: offset - handle.getItemOffset(index) }
+      widthAnchor = captureViewportAnchor(handle)
       widthAnchorFrames = 12
       if (widthAnchorFrame === undefined) widthAnchorFrame = requestAnimationFrame(widthAnchorTick)
     },
@@ -1843,6 +1883,8 @@ export function MessageTimeline(props: {
   onCleanup(() => {
     disposed = true
     if (recoveryTimer !== undefined) clearTimeout(recoveryTimer)
+    if (recoveryAnchorFrame !== undefined) cancelAnimationFrame(recoveryAnchorFrame)
+    if (fallbackFrame !== undefined) cancelAnimationFrame(fallbackFrame)
     restoreViewportPadding?.()
     if (listFrame !== undefined) cancelAnimationFrame(listFrame)
     if (bottomAnchorFrame !== undefined) cancelAnimationFrame(bottomAnchorFrame)
@@ -3844,7 +3886,7 @@ export function MessageTimeline(props: {
       >
         <button
           class="pointer-events-auto flex items-center justify-center w-10 h-8 bg-transparent border-none cursor-pointer p-0 group"
-          onClick={props.onResumeScroll}
+          onClick={resumeTimelineScroll}
         >
           <div
             class="flex items-center justify-center w-8 h-6 rounded-[6px] border border-border bg-[color-mix(in_srgb,var(--popover)_80%,transparent)] backdrop-blur-[0.75px] transition-colors group-hover:border-[var(--border)] group-hover:[--icon-base:var(--foreground)]"
@@ -3996,8 +4038,31 @@ export function MessageTimeline(props: {
           <Show
             when={!virtualFallback()}
             fallback={
-              <div class="flex flex-col">
-                <For each={timelineRowKeys()}>{(key) => <TimelineRowView rowKey={key} />}</For>
+              <div class="flex flex-col" ref={fallbackRows} data-slot="timeline-recovery-window">
+                <Show when={fallbackWindow().start > 0}>
+                  <Button variant="ghost" class="self-center" onClick={() => {
+                    const key = timelineRowKeys()[fallbackWindow().start - 1]
+                    if (key) showFallbackRow({ key, offset: 0 }, true)
+                  }}>
+                    {language.t("session.messages.renderEarlier")}
+                  </Button>
+                </Show>
+                <For each={fallbackWindow().keys}>
+                  {(key) => <div data-fallback-row={key}><TimelineRowView rowKey={key} /></div>}
+                </For>
+                <Show when={fallbackWindow().end < timelineRowKeys().length}>
+                  <div class="flex justify-center gap-2">
+                    <Button variant="ghost" onClick={() => {
+                      const key = timelineRowKeys()[fallbackWindow().end]
+                      if (key) showFallbackRow({ key, offset: 0 }, true)
+                    }}>
+                      {language.t("session.messages.renderLater")}
+                    </Button>
+                    <Button variant="ghost" onClick={resumeTimelineScroll}>
+                      {language.t("session.messages.jumpToLatest")}
+                    </Button>
+                  </div>
+                </Show>
               </div>
             }
           >
@@ -4024,6 +4089,16 @@ export function MessageTimeline(props: {
                       virtualizerSessionKey = cacheSessionKey
                       virtualizerRowKeys = cacheRowKeys
                       maybeAnchorBottom()
+                      if (recoverAttempts > 0) {
+                        const key = sessionKey()
+                        if (recoveryAnchorFrame !== undefined) cancelAnimationFrame(recoveryAnchorFrame)
+                        recoveryAnchorFrame = requestAnimationFrame(() => {
+                          recoveryAnchorFrame = undefined
+                          if (disposed || virtualizer !== handle || sessionKey() !== key) return
+                          const target = listRoot
+                          if (target?.isConnected) restoreAfterBlank(target)
+                        })
+                      }
                       // 首次挂载时容器可能还在隐藏的过渡层里，virtua 收不到尺寸回调。
                       // 这里在几帧之后补一次强制测量，否则会出现「有数据但空白」。
                       setTimeout(nudgeViewport, 0)

@@ -72,44 +72,58 @@ export function createStreamEventDrainer<T>(input: {
   const maxDurationMs = Math.max(1, input.maxDurationMs ?? 4)
   const now = input.now ?? (() => performance.now())
   const schedule = input.schedule ?? scheduleTimeout
-  let pending: T[] = []
+  type Chunk = { events: readonly T[]; next?: Chunk }
+  let head: Chunk | undefined
+  let tail: Chunk | undefined
   let cursor = 0
   let cancel: (() => void) | undefined
+  let draining = false
   let disposed = false
 
   const drain = () => {
     cancel = undefined
-    if (disposed || cursor >= pending.length) return
-    const end = Math.min(pending.length, cursor + maxItems)
+    if (disposed || !head) return
+    draining = true
     const started = now()
-    input.batch(() => {
-      while (cursor < end) {
-        input.emit(pending[cursor++])
-        if (cursor < end && now() - started >= maxDurationMs) break
-      }
-    })
-    if (cursor < pending.length) cancel = schedule(drain, 0)
-    else {
-      pending = []
-      cursor = 0
+    try {
+      input.batch(() => {
+        for (let count = 0; count < maxItems && head; count++) {
+          const event = head.events[cursor++]!
+          if (cursor === head.events.length) {
+            head = head.next
+            cursor = 0
+            if (!head) tail = undefined
+          }
+          input.emit(event)
+          if (now() - started >= maxDurationMs) break
+        }
+      })
+    } finally {
+      draining = false
+      scheduleDrain()
     }
   }
 
   const scheduleDrain = () => {
-    if (!cancel && !disposed && cursor < pending.length) cancel = schedule(drain, 0)
+    if (!cancel && !draining && !disposed && head) cancel = schedule(drain, 0)
   }
 
   return {
+    /** Enqueue a batch without copying it. The caller must not mutate it. */
     push(events: readonly T[]) {
       if (disposed || events.length === 0) return
-      pending.push(...events)
+      const chunk: Chunk = { events }
+      if (tail) tail.next = chunk
+      if (!head) head = chunk
+      tail = chunk
       scheduleDrain()
     },
     dispose() {
       disposed = true
       cancel?.()
       cancel = undefined
-      pending = []
+      head = undefined
+      tail = undefined
       cursor = 0
     },
   }

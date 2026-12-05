@@ -11,6 +11,7 @@ import {
   setSessionPrefetch,
 } from "./global-sync/session-prefetch"
 import { useGlobalSync } from "./global-sync"
+import { useGlobalSDK } from "./global-sdk"
 import { useSDK } from "./sdk"
 import type { Message, Part, SessionMessagesResponse } from "@novaway/sdk/v2/client"
 import { SESSION_CACHE_LIMIT, dropSessionCaches, pickSessionCacheEvictions } from "./global-sync/session-cache"
@@ -210,6 +211,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
   name: "Sync",
   init: () => {
     const globalSync = useGlobalSync()
+    const globalSDK = useGlobalSDK()
     const sdk = useSDK()
 
     type Child = ReturnType<(typeof globalSync)["child"]>
@@ -336,12 +338,13 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       sessionID: string
       limit: number
       before?: string
+      signal?: AbortSignal
     }) => {
       const messages = await retry(() =>
         input.client.session.messages(
           { sessionID: input.sessionID, limit: input.limit, before: input.before },
           {
-            signal: AbortSignal.timeout(20_000),
+            signal: input.signal ?? AbortSignal.timeout(20_000),
           },
         ),
       )
@@ -525,6 +528,32 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
             message,
             parts: input.parts,
           })
+        },
+        async recoverOutput(sessionID: string, signal: AbortSignal) {
+          const directory = sdk.directory
+          const client = sdk.client
+          const [store, setStore] = globalSync.child(directory, { bootstrap: false })
+          const key = keyFor(directory, sessionID)
+          const canApply = () =>
+            !signal.aborted && sdk.directory === directory && tracked(directory, sessionID) &&
+            !store.session_working(sessionID) && !meta.loading[key] && !inflight.has(key)
+          await globalSDK.event.settle(signal)
+          if (!canApply()) return false
+
+          let changed = false
+          const unsubscribe = sdk.event.listen((entry) => {
+            if (!entry.name.startsWith("message.") && entry.name !== "session.status") return
+            const props = entry.details.properties
+            if ("sessionID" in props && props.sessionID === sessionID) changed = true
+          })
+          return fetchMessages({ client, sessionID, limit: meta.limit[key] ?? INITIAL_SESSION_MESSAGE_LIMIT, signal })
+            .then(async (page) => {
+              await globalSDK.event.settle(signal)
+              if (changed || !canApply()) return false
+              applyMessagePage({ directory, setStore, sessionID }, page)
+              return true
+            })
+            .finally(unsubscribe)
         },
         async sync(sessionID: string, opts?: { force?: boolean }) {
           const directory = sdk.directory

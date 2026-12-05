@@ -39,14 +39,13 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
  * 只做证据收集，不做存在性校验 —— 那是调用方的 stat 校验负责的事。
  */
 export function collectTurnWrittenPaths(parts: readonly PartType[], workspacePath: string): string[] {
-  const paths: string[] = []
+  const paths = new Set<string>()
   const add = (value: unknown) => {
     if (typeof value !== "string") return
     const trimmed = value.trim().replace(/^['"`]|['"`]$/g, "")
     if (!trimmed) return
     const resolved = resolveWorkspacePath(trimmed, workspacePath)
-    if (!resolved || paths.includes(resolved)) return
-    paths.push(resolved)
+    if (resolved) paths.add(resolved)
   }
 
   for (const part of parts) {
@@ -70,5 +69,5 @@ export function collectTurnWrittenPaths(parts: readonly PartType[], workspacePat
     }
   }
 
-  return paths
+  return [...paths]
 }

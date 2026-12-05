@@ -104,7 +104,7 @@ const messages = Array.from({ length: turnCount }, (_, index) => {
 
 declare global {
   interface Window {
-    interactionFixture?: { push: (payload: object) => void }
+    interactionFixture?: { push: (payload: object) => void; close: () => void; attempt: number }
   }
 }
 
@@ -126,7 +126,8 @@ async function openFixture(
           projects: { local: [{ worktree: directory, expanded: true }] },
         }),
       )
-      // Drive the generated SDK and real event reducer, without a backend or reconnect timer.
+      // Drive the generated SDK and real event reducer without a live backend.
+      let attempt = 0
       const originalFetch = window.fetch.bind(window)
       window.fetch = (input, init) => {
         const url = input instanceof Request ? input.url : String(input)
@@ -137,6 +138,8 @@ async function openFixture(
               start(controller) {
                 const encode = new TextEncoder()
                 window.interactionFixture = {
+                  attempt: ++attempt,
+                  close: () => controller.close(),
                   push: (payload) =>
                     controller.enqueue(encode.encode(`data: ${JSON.stringify({ directory, payload })}\n\n`)),
                 }
@@ -427,6 +430,225 @@ test("opening a file preview keeps chat readable without another scroll", async 
   } finally {
     pendingFile.resolve('{"second": true}')
   }
+})
+
+test("reconnect verifies only task status and does not overwrite newer status events", async ({ page }) => {
+  await openFixture(page, true)
+  await expect(page.getByText("An answer in progress", { exact: true })).toBeInViewport({ timeout: 40_000 })
+  await expect.poll(() => page.evaluate(() => window.interactionFixture?.attempt)).toBe(1)
+  const statusRequested = Promise.withResolvers<void>()
+  const finishStatus = Promise.withResolvers<void>()
+  await page.route(`${mock}/session/status**`, async (route) => {
+    statusRequested.resolve()
+    await finishStatus.promise
+    await route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: { [sessionID]: { type: "busy" } },
+    })
+  })
+  const requests: string[] = []
+  page.on("request", (request) => {
+    if (request.url().startsWith(mock) && request.method() === "POST") requests.push(request.url())
+  })
+  const pushStatus = (type: "busy" | "idle") =>
+    page.evaluate(({ sessionID, type }) => {
+      window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type } } })
+    }, { sessionID, type })
+  const banner = page.locator('[data-slot="session-connection-status"]')
+  try {
+    await pushStatus("busy")
+    await page.evaluate(() => window.interactionFixture!.close())
+    await expect(banner).toHaveText(/Reconnecting|正在重连/)
+    await expect.poll(() => page.evaluate(() => window.interactionFixture?.attempt)).toBeGreaterThan(1)
+    await pushStatus("busy")
+    await statusRequested.promise
+    await expect(banner).toHaveText(/Checking task status|正在核对任务状态/)
+    await pushStatus("idle")
+    const stop = page.getByRole("button", { name: /^(Stop|停止|停止任务)$/ })
+    await expect(stop).toHaveCount(0)
+    finishStatus.resolve()
+    await expect(banner).toHaveCount(0)
+    await expect(stop).toHaveCount(0)
+    expect(requests).toEqual([])
+  } finally {
+    finishStatus.resolve()
+  }
+})
+
+test("reconnect restores persisted missed output only when the current task is idle", async ({ page }) => {
+  await openFixture(page, true)
+  await expect(page.getByText("An answer in progress", { exact: true })).toBeInViewport({ timeout: 40_000 })
+  const pushStatus = (type: "busy" | "idle") =>
+    page.evaluate(({ sessionID, type }) => {
+      window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type } } })
+    }, { sessionID, type })
+  const response = Promise.withResolvers<void>()
+  const requested = Promise.withResolvers<void>()
+  let reads = 0
+  await page.route(`${mock}/session/${sessionID}/message**`, async (route) => {
+    reads++
+    requested.resolve()
+    await response.promise
+    await route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: messages.map((message) => message.info.id !== lastAssistant ? message : {
+        ...message,
+        info: { ...message.info, time: { ...message.info.time, completed: Date.now() } },
+        parts: message.parts.map((part) => part.id !== textPart ? part : { ...part, text: "Recovered offline reply." }),
+      }),
+    })
+  })
+  const banner = page.locator('[data-slot="session-connection-status"]')
+  try {
+    await pushStatus("busy")
+    await page.evaluate(() => window.interactionFixture!.close())
+    await expect(banner).toHaveText(/Reconnecting|正在重连/)
+    await expect.poll(() => page.evaluate(() => window.interactionFixture?.attempt)).toBeGreaterThan(1)
+    await pushStatus("busy")
+    await expect(banner).toHaveCount(0)
+    expect(reads).toBe(0)
+
+    await pushStatus("idle")
+    await requested.promise
+    await expect(banner).toHaveText(/Checking for missed output|正在补齐断线期间的输出/)
+    response.resolve()
+    await expect(page.getByText("Recovered offline reply.", { exact: true })).toBeVisible()
+    await expect(banner).toHaveCount(0)
+  } finally {
+    response.resolve()
+  }
+})
+
+test("stop stays pending until the task reports idle, even after HTTP acknowledgement", async ({ page }) => {
+  await openFixture(page, true)
+  const stop = page.getByRole("button", { name: /^(Stop|停止)$/ })
+  await expect(stop).toBeEnabled({ timeout: 40_000 })
+  const request = Promise.withResolvers<void>()
+  const acknowledge = Promise.withResolvers<void>()
+  let aborts = 0
+  await page.route(`${mock}/session/${sessionID}/abort**`, async (route) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST, OPTIONS",
+      "access-control-allow-headers": route.request().headers()["access-control-request-headers"] ?? "*",
+    }
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers })
+    aborts++
+    request.resolve()
+    await acknowledge.promise
+    await route.fulfill({ headers, json: true })
+  })
+  try {
+    await stop.click()
+    await request.promise
+    await expect(page.getByRole("button", { name: /Sending stop request|正在发送停止请求/ })).toBeDisabled()
+    acknowledge.resolve()
+    await expect(page.getByRole("button", { name: /Waiting for the task to stop|正在等待任务停止/ })).toBeDisabled()
+    await page.evaluate((sessionID) => {
+      window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+    }, sessionID)
+    await expect(page.getByRole("button", { name: /Waiting for the task to stop|正在等待任务停止/ })).toHaveCount(0)
+    await expect(stop).toHaveCount(0)
+    expect(aborts).toBe(1)
+  } finally {
+    acknowledge.resolve()
+  }
+})
+
+test("rich streamed code keeps stable blocks while the tail updates", async ({ page }) => {
+  await page.addInitScript(() => {
+    const queryAll = Element.prototype.querySelectorAll
+    Element.prototype.querySelectorAll = function (selectors: string) {
+      const matches = queryAll.call(this, selectors)
+      if (selectors === "pre" && !this.isConnected && this.tagName === "DIV") {
+        const stable = Array.from(matches).filter((node) => node.textContent?.includes("StableBlock")).length
+        const data = document.documentElement.dataset
+        data.richStableDecorations = String(Number(data.richStableDecorations ?? 0) + stable)
+      }
+      return matches
+    }
+  })
+  const stableCount = 12
+  const prefix = Array.from({ length: stableCount }, (_, index) =>
+    ["```js", `const StableBlock${index} = ${index}`, "```", ""].join("\n"),
+  ).join("\n")
+  const original = "```js\nconst LiveStart = 1\n"
+  const history = messages.map((message) => message.info.id !== lastAssistant ? message : {
+    ...message,
+    parts: message.parts.map((part) => part.id !== textPart ? part : { ...part, text: `${prefix}\n${original}` }),
+  })
+  await openFixture(page, true, undefined, history)
+  const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
+  await expect(viewport.locator("pre").filter({ hasText: "StableBlock" })).toHaveCount(stableCount, { timeout: 40_000 })
+  await expect(viewport.locator("pre").filter({ hasText: "LiveStart" })).toBeVisible()
+  const stableBlock = await viewport.locator("pre").filter({ hasText: "StableBlock0" }).elementHandle()
+  await page.evaluate(() => { document.documentElement.dataset.richStableDecorations = "0" })
+  for (let index = 0; index < 6; index++) {
+    const marker = `LiveSample${index}`
+    await page.evaluate(({ sessionID, lastAssistant, textPart, marker }) => {
+      window.interactionFixture!.push({
+        type: "message.part.delta",
+        properties: { sessionID, messageID: lastAssistant, partID: textPart, field: "text", delta: `const ${marker} = 1\n` },
+      })
+    }, { sessionID, lastAssistant, textPart, marker })
+    await expect(viewport.locator("pre").filter({ hasText: marker })).toBeAttached()
+  }
+  const value = await page.locator("html").getAttribute("data-rich-stable-decorations")
+  console.info("rich-markdown-stable-decorations", { updates: 6, stableBlocks: stableCount, processed: Number(value) })
+  expect(Number(value)).toBe(0)
+  expect(await stableBlock.evaluate((node) => node.isConnected)).toBe(true)
+  await expect(viewport.locator("pre").filter({ hasText: "StableBlock" })).toHaveCount(stableCount)
+
+  const assistant = history.find((message) => message.info.id === lastAssistant)!.info
+  await page.evaluate(({ sessionID, assistant, textPart }) => {
+    window.interactionFixture!.push({
+      type: "message.part.delta",
+      properties: {
+        sessionID, messageID: assistant.id, partID: textPart, field: "text",
+        delta: "```\n\n**Final rich reply**\n\n<span data-safety-probe onclick=\"void 0\">Safe markup</span>",
+      },
+    })
+    window.interactionFixture!.push({
+      type: "message.updated",
+      properties: { sessionID, info: { ...assistant, time: { ...assistant.time, completed: Date.now() } } },
+    })
+  }, { sessionID, assistant, textPart })
+  await expect(viewport.locator("strong").filter({ hasText: "Final rich reply" })).toBeAttached()
+  const probe = viewport.locator("[data-safety-probe]")
+  await expect(probe).toHaveText("Safe markup")
+  expect(await probe.getAttribute("onclick")).toBeNull()
+  await expect(viewport.locator("pre").filter({ hasText: "LiveSample5" })).toHaveCount(1)
+})
+
+test("blank virtual viewport degrades to bounded, navigable history", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openFixture(page, true)
+  const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
+  const latest = viewport.getByText("An answer in progress", { exact: true })
+  await expect(latest).toBeInViewport({ timeout: 40_000 })
+
+  const fault = await page.addStyleTag({
+    content: '[data-timeline-row]:not([data-fallback-row] [data-timeline-row]) { visibility: hidden !important; }',
+  })
+  await page.setViewportSize({ width: 1500, height: 850 })
+  const recovery = viewport.locator('[data-slot="timeline-recovery-window"]')
+  await expect(recovery).toBeVisible()
+  await fault.evaluate((style) => style.remove())
+  const rows = recovery.locator("[data-fallback-row]")
+  const keys = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-fallback-row")))
+  const latestKeys = await keys()
+  expect(latestKeys).toHaveLength(48)
+  await expect(latest).toBeInViewport()
+
+  await recovery.getByRole("button", { name: /Render earlier messages|显示更早/ }).click()
+  await expect(recovery.getByRole("button", { name: /Show newer messages|显示较新的消息/ })).toBeVisible()
+  const olderKeys = await keys()
+  expect(olderKeys).toHaveLength(48)
+  expect(olderKeys[0]).not.toBe(latestKeys[0])
+  expect(olderKeys.some((key) => latestKeys.includes(key))).toBe(true)
+  await recovery.getByRole("button", { name: /Jump to latest|跳转到最新/ }).click()
+  await expect.poll(keys).toEqual(latestKeys)
+  await expect(latest).toBeInViewport()
 })
 
 test("completing a turn does not rescan old artifacts or clone the composer DOM while typing", async ({ page }) => {

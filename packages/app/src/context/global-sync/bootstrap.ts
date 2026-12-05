@@ -16,6 +16,7 @@ import { retry } from "@novaway/core/util/retry"
 import { batch } from "solid-js"
 import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import type { State, VcsCache } from "./types"
+import { captureSessionStatusSnapshot } from "./session-status-snapshot"
 import { cmp, normalizeAgentList, normalizeProviderList } from "./utils"
 import { formatServerError } from "@/utils/server-errors"
 import { QueryClient, queryOptions } from "@tanstack/solid-query"
@@ -151,8 +152,9 @@ export async function loadSessionActivity(input: {
   store: Store<State>
   setStore: SetStoreFunction<State>
 }) {
+  const guard = captureSessionStatusSnapshot(input.setStore)
   const status = await retry(() => input.sdk.session.status().then((x) => x.data ?? {}))
-  input.setStore("session_status", reconcile(status))
+  input.setStore("session_status", reconcile(guard.merge(input.store.session_status, status)))
   const permissions = await retry(() => input.sdk.permission.list().then((x) => x.data ?? []))
   const grouped = groupBySession(permissions.filter((p): p is PermissionRequest => !!p?.id && !!p.sessionID))
   batch(() => {

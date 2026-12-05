@@ -1,6 +1,6 @@
 import { Icon } from "@novaway/ui/icon"
 import { Popover } from "@novaway/ui/popover"
-import { For, Show, onMount, type Component } from "solid-js"
+import { For, Show, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { formatResourceSize } from "./settings-data"
@@ -17,17 +17,27 @@ export const ResourceMonitorButton: Component = () => {
     report: undefined as Report | undefined,
     cleanup: { olderThanDays: 3, lastRunAt: null } as Cleanup,
     cleaning: false,
+    loading: false,
+    failed: false,
     message: "",
     tab: "resources" as "resources" | "ports",
   })
   const available = () => window.api?.getResourceReport !== undefined
   const locationLabel = (id: string) => language.t(`settings.data.location.${id}` as never)
 
-  const refresh = async () => {
-    const report = await window.api?.getResourceReport?.()
-    const cleanup = await window.api?.getResourceCleanupConfig?.()
-    if (report) setState("report", report as Report)
-    if (cleanup) setState("cleanup", cleanup as Cleanup)
+  const refresh = async (force = false) => {
+    const api = window.api
+    if (!api?.getResourceReport || state.loading) return
+    setState({ loading: true, failed: false })
+    try {
+      const [report, cleanup] = await Promise.all([api.getResourceReport(force), api.getResourceCleanupConfig?.()])
+      if (report) setState("report", report as Report)
+      if (cleanup) setState("cleanup", cleanup as Cleanup)
+    } catch {
+      setState("failed", true)
+    } finally {
+      setState("loading", false)
+    }
   }
   const clean = async () => {
     if (!window.api?.cleanResources || state.cleaning) return
@@ -50,7 +60,6 @@ export const ResourceMonitorButton: Component = () => {
       setState("cleaning", false)
     }
   }
-  onMount(() => void refresh())
 
   return (
     <Popover
@@ -58,7 +67,7 @@ export const ResourceMonitorButton: Component = () => {
       gutter={8}
       style={{ width: "360px", padding: 0 }}
       onOpenChange={(open) => {
-        if (open) void refresh()
+        if (open && state.tab === "resources") void refresh()
       }}
       onOpenAutoFocus={(event) => event.preventDefault()}
       triggerAs="button"
@@ -80,7 +89,8 @@ export const ResourceMonitorButton: Component = () => {
             <button
               type="button"
               class="rounded p-1 text-foreground-subtle hover:bg-hover hover:text-foreground"
-              onClick={() => void refresh()}
+              disabled={state.loading || state.cleaning}
+              onClick={() => void refresh(true)}
               aria-label={language.t("settings.data.refresh" as never)}
             >
               <Icon name="refresh" size="small" />
@@ -97,7 +107,10 @@ export const ResourceMonitorButton: Component = () => {
             role="tab"
             aria-selected={state.tab === "resources"}
             class={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-12-medium transition-colors ${state.tab === "resources" ? "bg-background text-foreground shadow-sm" : "text-foreground-subtle hover:text-foreground"}`}
-            onClick={() => setState("tab", "resources")}
+            onClick={() => {
+              setState("tab", "resources")
+              void refresh()
+            }}
           >
             <Icon name="chart" size="small" />
             {language.t("settings.monitor.resourcesTab" as never)}
@@ -123,7 +136,14 @@ export const ResourceMonitorButton: Component = () => {
                 </div>
               }
             >
-              <Show when={state.report} fallback={<div class="py-3 text-12-regular text-foreground-subtle">…</div>}>
+              <Show
+                when={state.report}
+                fallback={
+                  <div class="py-3 text-12-regular text-foreground-subtle">
+                    {language.t(state.failed ? "settings.data.loadFailed" : "settings.data.loading")}
+                  </div>
+                }
+              >
                 {(report) => (
                   <>
                     <div class="rounded-lg border border-border bg-surface px-3 py-2">
@@ -166,7 +186,7 @@ export const ResourceMonitorButton: Component = () => {
                       <button
                         type="button"
                         class="flex items-center gap-1 rounded-md bg-surface-critical-weak px-2 py-1.5 text-11-medium text-foreground transition-colors hover:bg-surface-critical-base/20"
-                        disabled={state.cleaning}
+                        disabled={state.cleaning || state.loading}
                         onClick={() => void clean()}
                       >
                         <Icon name="trash" size="small" />

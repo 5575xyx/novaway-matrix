@@ -2246,7 +2246,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     autoAcceptEffective() ? language.t("permissions.prompt.tooltip.on") : language.t("permissions.prompt.tooltip.off"),
   )
 
-  const { abort, handleSubmit: submitPrompt } = createPromptSubmit({
+  const { abort, handleSubmit: submitPrompt, stopPhase, confirmStopped, disposeStopConfirmation } = createPromptSubmit({
     info,
     imageAttachments,
     commentCount,
@@ -2279,6 +2279,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     longTask: () => ({ enabled: prompt.goal.state.longTaskEnabled }),
     createLongTask,
   })
+
+  const pendingStop = () => stopPhase(sessionID() ?? "")
+  const pendingStopLabel = () =>
+    language.t(pendingStop() === "requesting" ? "prompt.action.stopRequesting" : "prompt.action.stopWaiting")
+  createEffect(() => {
+    const id = sessionID()
+    if (id && pendingStop() && !working()) confirmStopped(id)
+  })
+  onCleanup(disposeStopConfirmation)
+
   const handleSubmit = (event: Event) => {
     if (officeUnavailable() && !(working() && blank())) {
       event.preventDefault()
@@ -3897,6 +3907,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   </Show>
                 </Show>
               </Show>
+              <Show when={pendingStop()}>
+                <span role="status" class="text-12-regular text-foreground-subtle">{pendingStopLabel()}</span>
+              </Show>
               <Tooltip
                 placement="top"
                 inactive={(!working() && blank()) || store.optimizing || agentsLoading() || providersLoading()}
@@ -3906,19 +3919,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   data-action="prompt-submit"
                   type="submit"
                   disabled={
-                    (!working() && blank()) ||
-                    (officeUnavailable() && !(working() && blank())) ||
-                    store.optimizing ||
-                    agentsLoading() ||
-                    providersLoading() ||
-                    !local.agent.current() ||
-                    !local.model.current()
+                    stopping()
+                      ? !!pendingStop()
+                      : blank() || officeUnavailable() || store.optimizing || agentsLoading() || providersLoading() ||
+                        !local.agent.current() || !local.model.current()
                   }
                   tabIndex={store.mode === "normal" ? undefined : -1}
                   icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "paper-plane"}
                   variant="primary"
                   class="size-8"
-                  aria-label={stopping() ? language.t("prompt.action.stop") : language.t("prompt.action.send")}
+                  aria-label={
+                    stopping() ? (pendingStop() ? pendingStopLabel() : language.t("prompt.action.stop")) : language.t("prompt.action.send")
+                  }
                 />
               </Tooltip>
             </div>

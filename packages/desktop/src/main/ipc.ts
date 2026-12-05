@@ -1,3 +1,4 @@
+import { createResourceReportCache } from "./resource-report-cache"
 import { writeLocalFileBase64Atomically } from "./conditional-file-write"
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
@@ -632,7 +633,7 @@ export function registerIpcHandlers(deps: Deps) {
     return { size, fileCount, lastModified }
   }
 
-  const resourceReport = async (): Promise<ResourceReport> => {
+  const resourceReports = createResourceReportCache(async (): Promise<ResourceReport> => {
     const defaults = resourceDefaults()
     const paths = resourcePaths()
     const locations = await Promise.all(
@@ -656,7 +657,7 @@ export function registerIpcHandlers(deps: Deps) {
       totalSize: locations.reduce((total, location) => total + location.size, 0),
       locations,
     }
-  }
+  })
 
   const cleanupResourceDirectory = (
     root: string,
@@ -692,24 +693,28 @@ export function registerIpcHandlers(deps: Deps) {
   const runScheduledCleanup = async () => {
     const config = readCleanupConfig()
     const interval = config.interval === "weekly" ? 7 : 1
-    if (!config.enabled || (config.lastRunAt !== null && Date.now() - config.lastRunAt < interval * 86400000)) return
-    const paths = resourcePaths()
-    const defaults = resourceDefaults()
-    const result = await Promise.all(
-      ["temp", "cache", "logs"].map((id) =>
-        cleanupResourceDirectory(
-          paths[id as ResourceLocationId],
-          Date.now() - config.olderThanDays * 86400000,
-          id === "temp" && paths[id as ResourceLocationId] === defaults.temp,
+    if (resourceReports.busy() || !config.enabled || (config.lastRunAt !== null && Date.now() - config.lastRunAt < interval * 86400000)) return
+    return resourceReports.mutate(async () => {
+      const paths = resourcePaths()
+      const defaults = resourceDefaults()
+      const result = await Promise.all(
+        ["temp", "cache", "logs"].map((id) =>
+          cleanupResourceDirectory(
+            paths[id as ResourceLocationId],
+            Date.now() - config.olderThanDays * 86400000,
+            id === "temp" && paths[id as ResourceLocationId] === defaults.temp,
+          ),
         ),
-      ),
-    )
-    resourceStore().set(resourceStoreKey("cleanup"), JSON.stringify({ ...config, lastRunAt: Date.now() }))
-    return result
+      )
+      resourceStore().set(resourceStoreKey("cleanup"), JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }))
+      return result
+    })
   }
   const armScheduledCleanup = () => {
     if (cleanupTimer) clearInterval(cleanupTimer)
-    cleanupTimer = setInterval(() => void runScheduledCleanup(), 60_000)
+    cleanupTimer = setInterval(() => {
+      void runScheduledCleanup().catch((error) => getLogger()?.warn("Scheduled resource cleanup failed", error))
+    }, 60_000)
   }
   armScheduledCleanup()
 
@@ -726,17 +731,19 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("resource:can-migrate", () => deps.migrationAvailable)
   ipcMain.handle("resource:prepare-migration", () => deps.prepareStorageMigration())
   ipcMain.handle("resource:migrate", (_event, token: string) => deps.migrateStorage(token))
-  ipcMain.handle("resource:get-report", () => resourceReport())
+  ipcMain.handle("resource:get-report", (_event, force?: boolean) => resourceReports.get(force === true))
   ipcMain.handle(
     "resource:set-location",
     async (_event: IpcMainInvokeEvent, id: ResourceLocationId, nextPath: string) => {
       if (!resourceIds.includes(id) || typeof nextPath !== "string" || !nextPath.trim())
         throw new Error("Invalid resource location")
       const resolved = path.resolve(nextPath)
-      await mkdir(resolved, { recursive: true })
-      const paths = resourcePaths()
-      resourceStore().set(resourceStoreKey("paths"), JSON.stringify({ ...paths, [id]: resolved }))
-      return resourceReport()
+      await resourceReports.mutate(async () => {
+        await mkdir(resolved, { recursive: true })
+        const paths = resourcePaths()
+        resourceStore().set(resourceStoreKey("paths"), JSON.stringify({ ...paths, [id]: resolved }))
+      })
+      return resourceReports.get()
     },
   )
   ipcMain.handle("resource:get-cleanup-config", () => readCleanupConfig())
@@ -754,33 +761,35 @@ export function registerIpcHandlers(deps: Deps) {
       return config
     },
   )
-  ipcMain.handle("resource:clean", async (_event: IpcMainInvokeEvent, olderThanDays: number) => {
-    const days = Math.min(365, Math.max(1, Math.floor(Number(olderThanDays) || 3)))
-    const paths = resourcePaths()
-    const defaults = resourceDefaults()
-    const result = await Promise.all(
-      ["temp", "cache", "logs"].map((id) =>
-        cleanupResourceDirectory(
-          paths[id as ResourceLocationId],
-          Date.now() - days * 86400000,
-          id === "temp" && paths[id as ResourceLocationId] === defaults.temp,
+  ipcMain.handle("resource:clean", (_event: IpcMainInvokeEvent, olderThanDays: number) =>
+    resourceReports.mutate(async () => {
+      const days = Math.min(365, Math.max(1, Math.floor(Number(olderThanDays) || 3)))
+      const paths = resourcePaths()
+      const defaults = resourceDefaults()
+      const result = await Promise.all(
+        ["temp", "cache", "logs"].map((id) =>
+          cleanupResourceDirectory(
+            paths[id as ResourceLocationId],
+            Date.now() - days * 86400000,
+            id === "temp" && paths[id as ResourceLocationId] === defaults.temp,
+          ),
         ),
-      ),
-    )
-    const total = result.reduce(
-      (summary, item) => ({
-        scannedFiles: summary.scannedFiles + item.scannedFiles,
-        eligibleFiles: summary.eligibleFiles + item.eligibleFiles,
-        deletedFiles: summary.deletedFiles + item.deletedFiles,
-        deletedBytes: summary.deletedBytes + item.deletedBytes,
-        failedFiles: summary.failedFiles + item.failedFiles,
-        failedDirectories: summary.failedDirectories + item.failedDirectories,
-      }),
-      { scannedFiles: 0, eligibleFiles: 0, deletedFiles: 0, deletedBytes: 0, failedFiles: 0, failedDirectories: 0 },
-    )
-    resourceStore().set(resourceStoreKey("cleanup"), JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }))
-    return total
-  })
+      )
+      const total = result.reduce(
+        (summary, item) => ({
+          scannedFiles: summary.scannedFiles + item.scannedFiles,
+          eligibleFiles: summary.eligibleFiles + item.eligibleFiles,
+          deletedFiles: summary.deletedFiles + item.deletedFiles,
+          deletedBytes: summary.deletedBytes + item.deletedBytes,
+          failedFiles: summary.failedFiles + item.failedFiles,
+          failedDirectories: summary.failedDirectories + item.failedDirectories,
+        }),
+        { scannedFiles: 0, eligibleFiles: 0, deletedFiles: 0, deletedBytes: 0, failedFiles: 0, failedDirectories: 0 },
+      )
+      resourceStore().set(resourceStoreKey("cleanup"), JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }))
+      return total
+    }),
+  )
 
   ipcMain.handle(
     "open-directory-picker",

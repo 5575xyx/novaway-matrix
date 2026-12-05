@@ -3,7 +3,7 @@ import { showToast } from "@novaway/ui/toast"
 import { base64Encode } from "@novaway/core/util/encode"
 import { Binary } from "@novaway/core/util/binary"
 import { useNavigate, useParams } from "@solidjs/router"
-import { batch, type Accessor } from "solid-js"
+import { batch, createSignal, type Accessor } from "solid-js"
 import type { FileSelection } from "@/context/file"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
@@ -19,6 +19,7 @@ import { TeamSelection } from "@/context/team-selection"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts } from "./build-request-parts"
+import { createStopConfirmation, type StopPhase } from "./stop-confirmation"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { markSessionFresh } from "@/pages/session/fresh-session"
@@ -307,9 +308,29 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     return language.t("common.requestFailed")
   }
 
+  const stopping = new Set<string>()
+  const [stopPhases, setStopPhases] = createSignal<Record<string, StopPhase>>({})
+  const stopConfirmation = createStopConfirmation({
+    onChange(sessionID, phase) {
+      setStopPhases((previous) => {
+        const next = { ...previous }
+        if (phase) next[sessionID] = phase
+        else delete next[sessionID]
+        return next
+      })
+    },
+    onTimeout(sessionID) {
+      if (params.id !== sessionID) return
+      showToast({ title: language.t("prompt.action.stopUnconfirmed"), variant: "error" })
+    },
+    schedule(expire) {
+      const timer = setTimeout(expire, 12_000)
+      return () => clearTimeout(timer)
+    },
+  })
   const abort = async (targetSessionID = params.id) => {
     const sessionID = targetSessionID
-    if (!sessionID) return Promise.resolve()
+    if (!sessionID || stopping.has(sessionID) || stopPhases()[sessionID]) return
 
     globalSync.todo.set(sessionID, [])
     const [, setStore] = globalSync.child(sdk.directory)
@@ -324,11 +345,24 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       pending.delete(sessionID)
       return Promise.resolve()
     }
+    if (!stopConfirmation.begin(sessionID)) return
+    stopping.add(sessionID)
     return sdk.client.session
-      .abort({
-        sessionID,
+      .abort({ sessionID }, { signal: AbortSignal.timeout(12_000) })
+      .then((response) => {
+        if (response.data !== true) throw new Error(language.t("prompt.action.stopUnconfirmed"))
+        stopConfirmation.acknowledge(sessionID)
       })
-      .catch(() => {})
+      .catch((error: unknown) => {
+        if (!stopPhases()[sessionID]) return
+        stopConfirmation.clear(sessionID)
+        showToast({
+          title: language.t("common.requestFailed"),
+          description: formatServerError(error, language.t, language.t("common.requestFailed")),
+          variant: "error",
+        })
+      })
+      .finally(() => stopping.delete(sessionID))
   }
 
   const restoreCommentItems = (items: CommentItem[]) => {
@@ -748,5 +782,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   return {
     abort,
     handleSubmit,
+    stopPhase: (sessionID: string) => stopPhases()[sessionID],
+    confirmStopped: stopConfirmation.clear,
+    disposeStopConfirmation: stopConfirmation.dispose,
   }
 }

@@ -1,3 +1,4 @@
+import { captureSessionStatusSnapshot } from "./global-sync/session-status-snapshot"
 import type {
   Config,
   NovawayClient,
@@ -489,7 +490,9 @@ function createGlobalSync(sessionCacheIdentity?: string) {
         const [store, setStore] = children.ensureChild(directory)
         const sdk = sdkFor(directory)
         if (key === "global-chat") {
-          setStore("session_status", reconcile((await sdk.session.status()).data ?? {}))
+          const guard = captureSessionStatusSnapshot(setStore)
+          const status = (await sdk.session.status()).data ?? {}
+          setStore("session_status", reconcile(guard.merge(store.session_status, status)))
         } else {
           await loadSessionActivity({ sdk, store, setStore })
         }

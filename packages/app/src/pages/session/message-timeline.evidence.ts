@@ -37,13 +37,18 @@ export function isVerificationTool(name: string | undefined): boolean {
  * 只看工具名，不看结果里有没有图 —— 白名单之外的附件一律不展示，
  * 调研过程读进来的图片不该冒充验证证据。
  */
-export function collectEvidenceImages(parts: ReadonlyArray<{ tool: string; state: unknown }>): EvidenceImage[] {
+export function collectEvidenceImages(
+  parts: ReadonlyArray<{ tool: string; state: unknown }>,
+  limit = Infinity,
+): EvidenceImage[] {
   const images: EvidenceImage[] = []
-  for (const part of parts) {
+  for (let index = parts.length - 1; index >= 0 && images.length < limit; index--) {
+    const part = parts[index]!
     if (!isVerificationTool(part.tool)) continue
     const attachments = (part.state as { attachments?: unknown } | null | undefined)?.attachments
     if (!Array.isArray(attachments)) continue
-    for (const item of attachments) {
+    for (let index = attachments.length - 1; index >= 0 && images.length < limit; index--) {
+      const item: unknown = attachments[index]
       if (!item || typeof item !== "object") continue
       const file = item as { mime?: unknown; url?: unknown; filename?: unknown }
       if (typeof file.mime !== "string" || !file.mime.startsWith("image/")) continue
@@ -55,5 +60,5 @@ export function collectEvidenceImages(parts: ReadonlyArray<{ tool: string; state
       })
     }
   }
-  return images
+  return images.reverse()
 }

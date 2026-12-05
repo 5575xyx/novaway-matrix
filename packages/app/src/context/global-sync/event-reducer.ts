@@ -13,6 +13,7 @@ import type {
   Todo,
 } from "@novaway/sdk/v2/client"
 import type { State, VcsCache } from "./types"
+import { markSessionStatusEvent } from "./session-status-snapshot"
 import { trimSessions } from "./session-trim"
 import { dropSessionCaches } from "./session-cache"
 import { diffs as list, message as clean } from "@/utils/diffs"
@@ -309,6 +310,7 @@ export function applyDirectoryEvent(input: {
       if (props.status.type === "idle") {
         flushPendingTextForSession(input.store, input.setStore, props.sessionID)
       }
+      markSessionStatusEvent(input.setStore, props.sessionID)
       input.setStore("session_status", props.sessionID, reconcile(props.status))
       break
     }

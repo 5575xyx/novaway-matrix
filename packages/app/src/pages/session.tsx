@@ -1,3 +1,6 @@
+import { captureSessionStatusSnapshot } from "@/context/global-sync/session-status-snapshot"
+import { createFrameCoalescer } from "@novaway/ui/util/frame-coalesce"
+import { measureSessionScroll } from "./session/session-scroll-state"
 import type { Project, UserMessage } from "@novaway/sdk/v2"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { createQuery, skipToken, useMutation, useQueryClient } from "@tanstack/solid-query"
@@ -1087,6 +1090,82 @@ export default function Page() {
     setUi("scrollGesture", Date.now())
   }
 
+  const [recoveryAttempt, setRecoveryAttempt] = createSignal(0)
+  const [recoveryResult, setRecoveryResult] = createSignal<{
+    directory: string
+    id: string
+    version: number
+    attempt: number
+    success: boolean
+  }>()
+  const [outputRecovery, setOutputRecovery] = createSignal<{ request: NonNullable<ReturnType<typeof recoveryResult>>; success: boolean }>()
+  const recoveryState = createMemo(() => {
+    if (!params.id) return
+    const connection = globalSDK.event.connection()
+    if (connection === "reconnecting") return "reconnecting"
+    const version = globalSDK.event.reconnectVersion()
+    if (connection !== "online" || version === 0) return
+    const result = recoveryResult()
+    if (
+      result?.id !== params.id ||
+      result.directory !== sdk.directory ||
+      result.version !== version ||
+      result.attempt !== recoveryAttempt()
+    ) return "reconciling"
+    if (!result.success) return "failed"
+    if (sync.data.session_working(result.id)) return
+    const output = outputRecovery()
+    if (output?.request !== result) return "restoring"
+    if (!output.success) return "outputFailed"
+  })
+
+  createEffect(
+    on(
+      () => [sdk.directory, params.id, globalSDK.event.connection(), globalSDK.event.reconnectVersion(), recoveryAttempt()] as const,
+      ([directory, id, connection, version, attempt]) => {
+        if (!id || connection !== "online" || version === 0) return
+        const controller = new AbortController()
+        onCleanup(() => controller.abort())
+        const current = () =>
+          !controller.signal.aborted && sdk.directory === directory && params.id === id &&
+          globalSDK.event.connection() === "online" && globalSDK.event.reconnectVersion() === version
+        const [, setChild] = globalSync.child(directory, { bootstrap: false })
+        const guard = captureSessionStatusSnapshot(setChild)
+        void sdk.client.session
+          .status(undefined, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
+          .then((response) => {
+            if (!current()) return
+            if (!guard.changed(id) && !response.data) throw new Error("Missing session status snapshot")
+            if (!guard.changed(id)) setChild("session_status", id, response.data?.[id] ?? { type: "idle" })
+            setRecoveryResult({ directory, id, version, attempt, success: true })
+          })
+          .catch(() => {
+            if (current()) setRecoveryResult({ directory, id, version, attempt, success: guard.changed(id) })
+          })
+      },
+    ),
+  )
+
+  createEffect(
+    on(
+      () => [recoveryResult(), recoveryAttempt(), sdk.directory, params.id, globalSDK.event.connection(),
+        globalSDK.event.reconnectVersion(), sync.data.session_working(params.id ?? "")] as const,
+      ([request, attempt, directory, id, connection, version, working]) => {
+        if (!request?.success || request.attempt !== attempt || request.directory !== directory || request.id !== id ||
+          request.version !== version || connection !== "online" || working || outputRecovery()?.request === request) return
+        const controller = new AbortController()
+        onCleanup(() => controller.abort())
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+        void sync.session.recoverOutput(request.id, signal)
+          .then(async (success) => success || (!signal.aborted && await sync.session.recoverOutput(request.id, signal)))
+          .catch(() => false)
+          .then((success) => {
+            if (!controller.signal.aborted) setOutputRecovery({ request, success })
+          })
+      },
+    ),
+  )
+
   const hasScrollGesture = () => Date.now() - ui.scrollGesture < scrollGestureWindowMs
 
   createResource(
@@ -1754,43 +1833,24 @@ export default function Page() {
     resizeHandledExternally: true,
   })
 
-  let scrollStateFrame: number | undefined
-  let scrollStateTarget: HTMLDivElement | undefined
   let fillFrame: number | undefined
 
-  const jumpThreshold = (el: HTMLDivElement) => Math.max(400, el.clientHeight)
-
-  const updateScrollState = (el: HTMLDivElement) => {
-    const max = el.scrollHeight - el.clientHeight
-    const distance = max - el.scrollTop
-    const overflow = max > 1
-    const bottom = !overflow || distance <= 2
-    const jump = overflow && distance > jumpThreshold(el)
-
-    if (ui.scroll.overflow === overflow && ui.scroll.bottom === bottom && ui.scroll.jump === jump) return
-    setUi("scroll", { overflow, bottom, jump })
-  }
+  const scrollStateMeasurement = createFrameCoalescer<HTMLDivElement>((target) => {
+    const next = measureSessionScroll(target, scroller, !autoScroll.userScrolled())
+    if (!next) return
+    if (ui.scroll.overflow === next.overflow && ui.scroll.bottom === next.bottom && ui.scroll.jump === next.jump) return
+    setUi("scroll", next)
+  })
 
   const scheduleScrollState = (el: HTMLDivElement) => {
-    // While following the active reply, the bottom state is known without layout
-    // reads. Content/virtualizer ResizeObserver callbacks can otherwise measure
-    // scrollHeight repeatedly during every streamed text growth.
+    if (el !== scroller) return
+    // While following the active reply, the bottom state is known without layout reads.
     if (!autoScroll.userScrolled()) {
+      scrollStateMeasurement.cancel()
       if (!ui.scroll.bottom || ui.scroll.jump) setUi("scroll", { bottom: true, jump: false })
       return
     }
-    scrollStateTarget = el
-    if (scrollStateFrame !== undefined) return
-
-    scrollStateFrame = requestAnimationFrame(() => {
-      scrollStateFrame = undefined
-
-      const target = scrollStateTarget
-      scrollStateTarget = undefined
-      if (!target) return
-
-      updateScrollState(target)
-    })
+    scrollStateMeasurement.push(el)
   }
 
   const resumeScroll = () => {
@@ -1808,6 +1868,7 @@ export default function Page() {
       autoScroll.userScrolled,
       (scrolled) => {
         if (scrolled) return
+        if (scroller) scheduleScrollState(scroller)
         setStore("messageId", undefined)
         clearMessageHash()
       },
@@ -1818,6 +1879,7 @@ export default function Page() {
   let fill = () => {}
 
   const setScrollRef = (el: HTMLDivElement | undefined) => {
+    if (scroller !== el) scrollStateMeasurement.cancel()
     scroller = el
     setScrollerEl(el)
     autoScroll.scrollRef(el)
@@ -2347,7 +2409,7 @@ export default function Page() {
     if (todoTimer !== undefined) window.clearTimeout(todoTimer)
     if (diffFrame !== undefined) cancelAnimationFrame(diffFrame)
     if (diffTimer !== undefined) window.clearTimeout(diffTimer)
-    if (scrollStateFrame !== undefined) cancelAnimationFrame(scrollStateFrame)
+    scrollStateMeasurement.cancel()
     if (fillFrame !== undefined) cancelAnimationFrame(fillFrame)
   })
 
@@ -2502,7 +2564,23 @@ export default function Page() {
 
                     {/* Session view (message timeline) */}
                     <Show when={params.id && !mobileChanges()}>
-                      <div class="h-full">
+                      <div class="relative h-full">
+                        <Show when={recoveryState()}>
+                          {(state) => (
+                            <div
+                              role="status"
+                              data-slot="session-connection-status"
+                              class="absolute top-3 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-border bg-surface-base px-3 py-1.5 text-12-medium text-foreground shadow-sm"
+                            >
+                              {language.t(`session.connection.${state()}`)}
+                              <Show when={state() === "failed" || state() === "outputFailed"}>
+                                <Button size="small" variant="ghost" onClick={() => setRecoveryAttempt((value) => value + 1)}>
+                                  {language.t("session.connection.retry")}
+                                </Button>
+                              </Show>
+                            </div>
+                          )}
+                        </Show>
                         <Show
                           when={timelineReady()}
                           fallback={

@@ -170,6 +170,58 @@ describe("SSE event draining", () => {
     drainer.dispose()
   })
 
+  test("drains a large burst and later batches in order without expanding the burst into function arguments", () => {
+    const jobs: Array<() => void> = []
+    let next = 0
+    let inOrder = true
+    const drainer = createStreamEventDrainer({
+      maxItems: 128,
+      now: () => 0,
+      schedule(callback) {
+        jobs.push(callback)
+        return () => {}
+      },
+      batch: (run) => run(),
+      emit(value: number) {
+        if (value !== next++) inOrder = false
+      },
+    })
+    const size = 250_000
+    drainer.push(Array.from({ length: size }, (_, index) => index))
+    jobs.shift()?.()
+    expect(next).toBe(128)
+    drainer.push([size, size + 1])
+    expect(jobs).toHaveLength(1)
+    while (jobs.length) jobs.shift()?.()
+    expect(next).toBe(size + 2)
+    expect(inOrder).toBe(true)
+    drainer.push([size + 2])
+    jobs.shift()?.()
+    expect(next).toBe(size + 3)
+    expect(inOrder).toBe(true)
+  })
+
+  test("stops immediately when a subscriber disposes the drainer during emission", () => {
+    const jobs: Array<() => void> = []
+    const received: number[] = []
+    const drainer = createStreamEventDrainer({
+      schedule(callback) {
+        jobs.push(callback)
+        return () => {}
+      },
+      batch: (run) => run(),
+      emit(value: number) {
+        received.push(value)
+        drainer.dispose()
+      },
+    })
+    drainer.push([1, 2])
+    drainer.push([3])
+    jobs.shift()?.()
+    expect(received).toEqual([1])
+    expect(jobs).toHaveLength(0)
+  })
+
   test("dispose cancels pending slices", () => {
     const jobs: Array<() => void> = []
     const received: number[] = []

@@ -43,4 +43,19 @@ describe("previewCandidatesForTurn", () => {
       { kind: "server", url: "http://localhost:4444" },
     ])
   })
+
+  test("reuses unchanged tool output and invalidates when the same part gets new output", () => {
+    const completed = assistant("asst_updated", 5)
+    const part = serverPart(completed.id, "completed", "http://local\x1b[32mhost:4444\x1b[0m")
+    if (part.type !== "tool" || part.state.status !== "completed") throw new Error("expected a completed tool")
+    const preview = () => previewCandidatesForTurn(user, [completed], "E:/workspace", () => [part])
+    const first = preview()
+    expect(first?.candidates).toMatchObject([{ kind: "server", url: "http://localhost:4444" }])
+    expect(preview()).toEqual(first)
+
+    part.state.output = "ready at http://localhost:5555"
+    expect(preview()?.candidates).toMatchObject([{ kind: "server", url: "http://localhost:5555" }])
+    part.state.output = "server stopped"
+    expect(preview()).toBeUndefined()
+  })
 })

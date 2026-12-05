@@ -2,7 +2,7 @@ import type { Event } from "@novaway/sdk/v2/client"
 import { createSimpleContext } from "@novaway/ui/context"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
 import { makeEventListener } from "@solid-primitives/event-listener"
-import { batch, onCleanup, onMount } from "solid-js"
+import { batch, createSignal, onCleanup, onMount } from "solid-js"
 import { authTokenFromCredentials, createSdkForServer } from "@/utils/server"
 import { useLanguage } from "./language"
 import { usePlatform } from "./platform"
@@ -19,6 +19,8 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
     const server = useServer()
     const platform = usePlatform()
     const abort = new AbortController()
+    const [connection, setConnection] = createSignal<"connecting" | "online" | "reconnecting">("connecting")
+    const [reconnectVersion, setReconnectVersion] = createSignal(0)
 
     const eventFetch = (() => {
       if (!platform.fetch || !server.current) return
@@ -48,8 +50,11 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
     const STREAM_YIELD_MS = 64
     const RECONNECT_DELAY_MS = 250
     const queue = createStreamEventQueue()
-    const drainer = createStreamEventDrainer({
-      emit: ({ directory, payload }: { directory: string; payload: Event }) => emitter.emit(directory, payload),
+    const drainer = createStreamEventDrainer<{ directory: string; payload: Event } | { settled: () => void }>({
+      emit: (event) => {
+        if ("settled" in event) event.settled()
+        else emitter.emit(event.directory, event.payload)
+      },
       batch,
       maxItems: 32,
       maxDurationMs: 4,
@@ -66,6 +71,20 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
       drainer.push(events)
     }
 
+    // Put a read-only barrier behind events already accepted by the connection.
+    const settle = (signal: AbortSignal) => new Promise<void>((resolve) => {
+      if (signal.aborted || abort.signal.aborted) return resolve()
+      const done = () => {
+        signal.removeEventListener("abort", done)
+        abort.signal.removeEventListener("abort", done)
+        resolve()
+      }
+      signal.addEventListener("abort", done, { once: true })
+      abort.signal.addEventListener("abort", done, { once: true })
+      flush()
+      drainer.push([{ settled: done }])
+    })
+
     const schedule = () => {
       if (timer !== undefined) return
       const elapsed = Date.now() - last
@@ -79,7 +98,16 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
     let attempt: AbortController | undefined
     let run: Promise<void> | undefined
     let started = false
-    const heartbeat = createStreamHeartbeat({ timeoutMs: 15_000, onTimeout: () => attempt?.abort() })
+    const disconnected = () => {
+      if (started && !abort.signal.aborted) setConnection("reconnecting")
+    }
+    const heartbeat = createStreamHeartbeat({
+      timeoutMs: 15_000,
+      onTimeout: () => {
+        disconnected()
+        attempt?.abort()
+      },
+    })
 
     const start = () => {
       if (started) return run
@@ -98,6 +126,7 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
               signal: attempt.signal,
               onSseError: (error) => {
                 if (aborted(error)) return
+                disconnected()
                 if (streamErrorLogged) return
                 streamErrorLogged = true
                 console.error("[global-sdk] event stream error", {
@@ -112,6 +141,13 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
             for await (const event of events.stream) {
               heartbeat.received()
               streamErrorLogged = false
+              const recovered = connection() === "reconnecting"
+              if (connection() !== "online") {
+                batch(() => {
+                  setConnection("online")
+                  if (recovered) setReconnectVersion((version) => version + 1)
+                })
+              }
               const directory = event.directory ?? "global"
               if (event.payload.type === "sync") {
                 continue
@@ -142,6 +178,7 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
           }
 
           if (abort.signal.aborted || !started) return
+          disconnected()
           await wait(RECONNECT_DELAY_MS)
         }
       })().finally(() => {
@@ -201,6 +238,9 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
         on: emitter.on.bind(emitter),
         listen: emitter.listen.bind(emitter),
         start,
+        connection,
+        reconnectVersion,
+        settle,
       },
       createClient(opts: Omit<Parameters<typeof createSdkForServer>[0], "server" | "fetch">) {
         const s = server.current
