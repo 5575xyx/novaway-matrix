@@ -220,31 +220,9 @@ export function ElicitationDialog(props: { directory: string }) {
   return (
     <Kobalte modal preventScroll={false} open={!!current()} onOpenChange={(open: boolean) => !open && dismiss()}>
       <Kobalte.Portal>
-        <div data-component="confirmation-layer">
-          <Kobalte.Overlay data-component="confirmation-overlay" />
-          <Dialog
-            title={title()}
-            fit
-            footer={
-              <Show when={current()} keyed>
-                {(request) => (
-                  <>
-                    <Button variant="ghost" size="large" onClick={dismiss} disabled={busy()}>
-                      {language.t("common.cancel")}
-                    </Button>
-                    <Button variant="ghost" size="large" onClick={() => reply("decline")} disabled={busy()}>
-                      {language.t("elicitation.decline")}
-                    </Button>
-                    <Button variant="primary" size="large" onClick={() => reply("accept")} disabled={busy()}>
-                      <Icon name="check-small" size="small" />
-                      {request.mode === "url" ? language.t("elicitation.done") : language.t("elicitation.accept")}
-                    </Button>
-                  </>
-                )}
-              </Show>
-            }
-          >
-            <Show when={current()}>
+        <Kobalte.Overlay data-component="dialog-overlay" />
+        <Dialog title={title()} fit>
+          <Show when={current()}>
             {(request) => (
               <>
                 <div data-slot="dialog-body" class="flex flex-col gap-3 p-4">
@@ -301,11 +279,22 @@ export function ElicitationDialog(props: { directory: string }) {
                     </div>
                   </Show>
                 </div>
+                <div class="flex justify-end gap-2 p-4 pt-0">
+                  <Button variant="ghost" size="large" onClick={dismiss} disabled={busy()}>
+                    {language.t("common.cancel")}
+                  </Button>
+                  <Button variant="ghost" size="large" onClick={() => reply("decline")} disabled={busy()}>
+                    {language.t("elicitation.decline")}
+                  </Button>
+                  <Button variant="primary" size="large" onClick={() => reply("accept")} disabled={busy()}>
+                    <Icon name="check-small" size="small" />
+                    {request().mode === "url" ? language.t("elicitation.done") : language.t("elicitation.accept")}
+                  </Button>
+                </div>
               </>
             )}
           </Show>
-          </Dialog>
-        </div>
+        </Dialog>
       </Kobalte.Portal>
     </Kobalte>
   )

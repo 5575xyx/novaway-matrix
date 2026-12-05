@@ -112,10 +112,8 @@ function init() {
             }}
           >
             <Kobalte.Portal>
-              <div data-component={`${type}-layer`}>
-                <Kobalte.Overlay data-component={type === "drawer" ? "drawer-overlay" : "dialog-overlay"} onClick={close} />
-                {element()}
-              </div>
+              <Kobalte.Overlay data-component={`${type}-overlay`} onClick={close} />
+              {element()}
             </Kobalte.Portal>
           </Kobalte>
         )
