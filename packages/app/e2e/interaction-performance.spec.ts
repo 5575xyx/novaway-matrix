@@ -215,6 +215,55 @@ async function openFixture(
   return { archiveCalls: () => archiveCalls }
 }
 
+test("long HTML code scrolls inside the conversation column without widening the surrounding Markdown", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const prose = `After the code: ${"the explanation should wrap inside the conversation column. ".repeat(8)}`
+  const text = [
+    "Before the code",
+    "",
+    "```html",
+    `<div style="${"padding: 1px; ".repeat(140)}">Prototype</div>`,
+    "```",
+    "",
+    prose,
+    "",
+    "| Check | Result |",
+    "| --- | --- |",
+    "| Layout | Pass |",
+  ].join("\n")
+  const history = messages.slice(-2).map((message) => ({
+    ...message,
+    parts: message.parts.map((part) => (part.id === textPart ? { ...part, text } : part)),
+  }))
+  await openFixture(page, true, undefined, history)
+  const markdown = page.locator('[data-component="markdown"]').filter({ hasText: "Before the code" })
+  const code = markdown.locator("pre")
+  await expect(code).toContainText("Prototype", { timeout: 40_000 })
+  await expect(markdown.locator("table")).toContainText("Layout")
+
+  for (const width of [1440, 800]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect
+      .poll(() =>
+        markdown.evaluate((root) => {
+          const column = root.closest('[data-slot="session-turn-message-container"]')!
+          const right = column.getBoundingClientRect().right - parseFloat(getComputedStyle(column).paddingRight)
+          const content = [root, ...root.querySelectorAll("pre, p, table")]
+          return Math.max(...content.map((node) => node.getBoundingClientRect().right - right))
+        }),
+      )
+      .toBeLessThanOrEqual(1)
+    expect(
+      await code.evaluate((pre) => {
+        pre.scrollLeft = pre.scrollWidth
+        return pre.scrollLeft
+      }),
+    ).toBeGreaterThan(0)
+  }
+})
+
 const taskRow = '[data-component="task-row"]'
 
 test("only the visible sidebar mounts its tasks; drawer and desktop share collapse and archive state", async ({

@@ -230,6 +230,8 @@
 
 /* 正文不属于工具/思考的头像时间线：与「执行 N 步」摘要使用同一左列。 */
 [data-timeline-row="AssistantPart"] .session-assistant-text-row {
+  /* The message column aligns children to start; do not size this row from a long <pre>. */
+  align-self: stretch;
   gap: 0 !important;
 }
 
