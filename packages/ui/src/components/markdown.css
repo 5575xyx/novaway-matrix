@@ -1,7 +1,9 @@
 [data-component="markdown"] {
   /* Reset & Base Typography */
+  width: 100%;
   min-width: 0;
   max-width: 100%;
+  box-sizing: border-box;
   overflow-wrap: anywhere;
   /* 正文 `text-ui-base leading-[1.75] tracking-wide`；标题按 Markdown type scale
      —— h1=text-ui-xl、h2=text-ui-lg、h3~h6 统一 text-ui-base，靠字重区分层级。
@@ -266,8 +268,18 @@
 
   [data-component="markdown-code"] {
     position: relative;
+    width: 100%;
     min-width: 0;
     max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  [data-component="markdown-code"] > pre {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-x: auto;
   }
 
   [data-slot="markdown-copy-button"] {

@@ -244,6 +244,10 @@
   margin-top: 24px;
 
   [data-slot="text-part-body"] {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
     margin-top: 0;
   }
 
