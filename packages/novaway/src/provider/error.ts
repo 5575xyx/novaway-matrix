@@ -65,10 +65,23 @@ function safeRequestURL(value: string | undefined) {
     return undefined
   }
 }
+function isFirewallBlock(error: APICallError) {
+  const body = error.responseBody ?? ""
+  return error.statusCode === 403 && /^\s*(?:<!doctype|<html)/i.test(body) && /web application firewall/i.test(body)
+}
+
 function message(providerID: ProviderID, e: APICallError) {
   return iife(() => {
     const msg = e.message
     if (e.responseBody && /^\s*<!doctype|^\s*<html/i.test(e.responseBody) && [401, 403].includes(e.statusCode ?? 0)) {
+      if (isFirewallBlock(e)) {
+        const id = requestID(e.responseHeaders)
+        return (
+          "HTTP 403: blocked by the gateway's web application firewall before reaching the model service" +
+          (id ? ` (request ID ${id})` : "") +
+          ". Ask the gateway operator to check the firewall event. Retrying the same request will not resolve a policy block."
+        )
+      }
       const label = e.statusCode === 401 ? "Unauthorized" : "Forbidden"
       const id = requestID(e.responseHeaders)
       return (
@@ -222,14 +235,20 @@ export function parseAPICallError(input: { providerID: ProviderID; error: APICal
 
   const url = safeRequestURL(input.error.url)
   const id = requestID(input.error.responseHeaders)
-  const metadata = url || id ? { ...(url ? { url } : {}), ...(id ? { requestID: id } : {}) } : undefined
+  const firewall = isFirewallBlock(input.error)
+  const metadata =
+    url || id || firewall
+      ? { ...(url ? { url } : {}), ...(id ? { requestID: id } : {}), ...(firewall ? { kind: "gateway_firewall" } : {}) }
+      : undefined
   return {
     type: "api_error",
     message: m,
     statusCode: input.error.statusCode,
-    isRetryable: input.providerID.startsWith("openai") ? isOpenAiErrorRetryable(input.error) : input.error.isRetryable,
+    isRetryable:
+      !firewall &&
+      (input.providerID.startsWith("openai") ? isOpenAiErrorRetryable(input.error) : input.error.isRetryable),
     responseHeaders: input.error.responseHeaders,
-    responseBody: input.error.responseBody,
+    responseBody: firewall ? undefined : input.error.responseBody,
     metadata,
   }
 }

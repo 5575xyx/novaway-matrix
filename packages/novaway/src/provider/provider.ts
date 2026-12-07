@@ -48,6 +48,15 @@ import { discoverProviderModels } from "./model-discovery"
 
 const log = Log.create({ service: "provider" })
 
+function safeEndpoint(value: string) {
+  try {
+    const url = new URL(value)
+    return url.origin + url.pathname
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Emitted after periodic live model discovery changes the catalog. Clients
  * listen for it to re-fetch the provider/model lists; it carries no payload.
@@ -2993,7 +3002,7 @@ export const layer = Layer.effect(
           if (model.providerID === "builtin") {
             log.info("builtin gateway model request", {
               modelID: model.id,
-              url: input instanceof Request ? input.url : String(input),
+              endpoint: safeEndpoint(input instanceof Request ? input.url : String(input)),
               status: res.status,
             })
           }

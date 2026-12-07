@@ -12,6 +12,9 @@ function harness(opts: {
   prompt?: (sessionID: string) => Effect.Effect<unknown, unknown>
   /** 注入「读用量」的实现：验证派发方能把整棵子树的消耗算进来。 */
   usage?: { cost: number; tokens: number }
+  agentModel?: { providerID: string; modelID: string }
+  resultError?: unknown
+  resolvePromptParts?: RunAgentPromptOps["resolvePromptParts"]
 }) {
   const parentID = SessionID.make("ses_parent")
   const childID = SessionID.make("ses_child_1234")
@@ -19,6 +22,7 @@ function harness(opts: {
   const created: any[] = []
   const added: any[] = []
   const statuses: { sessionID: string; status: string }[] = []
+  const requestedModels: { providerID: string; modelID: string }[] = []
 
   const sessions = {
     get: (id: unknown) =>
@@ -32,7 +36,7 @@ function harness(opts: {
   } as any
 
   const agents = {
-    get: (name: string) => Effect.succeed({ name, permission: [], model: undefined }),
+    get: (name: string) => Effect.succeed({ name, permission: [], model: opts.agentModel }),
   } as any
 
   const teams = {
@@ -51,11 +55,16 @@ function harness(opts: {
   } as any
 
   const ops: RunAgentPromptOps = {
-    resolvePromptParts: () => Effect.succeed([]),
-    prompt: (input: any) =>
-      (opts.prompt ? opts.prompt(input.sessionID) : Effect.void).pipe(
-        Effect.as({ info: {}, parts: [{ type: "text", text: "done" }] }),
-      ) as any,
+    resolvePromptParts: opts.resolvePromptParts ?? (() => Effect.succeed([])),
+    prompt: (input) => {
+      if (input.model) requestedModels.push(input.model)
+      return (opts.prompt ? opts.prompt(input.sessionID) : Effect.void).pipe(
+        Effect.as({
+          info: opts.resultError ? { role: "assistant", error: opts.resultError } : {},
+          parts: [{ type: "text", text: "done" }],
+        }),
+      ) as any
+    },
   }
 
   const runAgent = makeRunAgent({
@@ -69,7 +78,7 @@ function harness(opts: {
     ...(opts.usage ? { readUsage: () => Effect.succeed(opts.usage!) } : {}),
   })
 
-  return { runAgent, created, added, statuses, childID, parentID }
+  return { runAgent, created, added, statuses, requestedModels, childID, parentID }
 }
 
 describe("session.agent-step.makeRunAgent", () => {
@@ -97,6 +106,21 @@ describe("session.agent-step.makeRunAgent", () => {
     ])
   })
 
+  test("inherits the caller model unless the run explicitly overrides it", async () => {
+    const h = harness({})
+    await Effect.runPromise(h.runAgent({ agent: "explore", prompt: "hello" }))
+    expect(h.requestedModels[0]).toEqual({ providerID: "test", modelID: "test-model" })
+
+    const configured = harness({ agentModel: { providerID: "profile", modelID: "profile-model" } })
+    await Effect.runPromise(configured.runAgent({ agent: "explore", prompt: "hello" }))
+    expect(configured.requestedModels[0]).toEqual({ providerID: "profile", modelID: "profile-model" })
+    const override = harness({})
+    await Effect.runPromise(
+      override.runAgent({ agent: "explore", prompt: "hello", model: { providerID: "other", modelID: "chosen" } }),
+    )
+    expect(override.requestedModels[0]).toEqual({ providerID: "other", modelID: "chosen" })
+  })
+
   test("reports what this run cost so the caller can settle instead of guessing", async () => {
     // 只返回文本时，账本只能把每笔预占记成「用量不明」—— 「花了多少」永远没人回答。
     const h = harness({ usage: { cost: 0.02, tokens: 1234 } })
@@ -119,6 +143,30 @@ describe("session.agent-step.makeRunAgent", () => {
       Effect.runPromise(h.runAgent({ agent: "explore", prompt: "hello", title: "Research" })),
     ).rejects.toThrow("boom")
 
+    expect(h.statuses).toEqual([
+      { sessionID: h.childID, status: "active" },
+      { sessionID: h.childID, status: "idle" },
+    ])
+  })
+
+  test("marks a worker idle when prompt preparation fails", async () => {
+    const h = harness({ resolvePromptParts: () => Effect.die(new Error("reference resolution failed")) })
+
+    await expect(Effect.runPromise(h.runAgent({ agent: "explore", prompt: "hello" }))).rejects.toThrow(
+      "reference resolution failed",
+    )
+    expect(h.statuses).toEqual([
+      { sessionID: h.childID, status: "active" },
+      { sessionID: h.childID, status: "idle" },
+    ])
+  })
+
+  test("propagates a child assistant error instead of returning an empty success", async () => {
+    const h = harness({ resultError: new Error("gateway denied") })
+
+    await expect(Effect.runPromise(h.runAgent({ agent: "explore", prompt: "hello" }))).rejects.toThrow(
+      "Subagent request failed",
+    )
     expect(h.statuses).toEqual([
       { sessionID: h.childID, status: "active" },
       { sessionID: h.childID, status: "idle" },

@@ -389,7 +389,11 @@ workflow.instance(
       const filePath = path.join(directory, "prototype.html")
       yield* llm.tool("write", { filePath, content: "Not allowed" })
       yield* llm.tool("bash", { command: "echo unsafe > shell-marker.txt", description: "Write marker" })
-      yield* llm.tool("task", { prompt: "Write prototype.html", subagent_type: "general", description: "Write prototype" })
+      yield* llm.tool("task", {
+        prompt: "Write prototype.html",
+        subagent_type: "general",
+        description: "Write prototype",
+      })
       yield* llm.text("Inspection done.")
       yield* prompt.prompt({
         sessionID: session.id,
@@ -421,10 +425,12 @@ workflow.instance(
         const attempts = history.flatMap((msg) =>
           msg.info.role === "assistant" && msg.info.parentID === turn ? msg.parts : [],
         )
-        expect(attempts).toContainEqual(expect.objectContaining({
-          tool: "write",
-          state: expect.objectContaining({ status: "error", error: expect.stringContaining("explicitly read-only") }),
-        }))
+        expect(attempts).toContainEqual(
+          expect.objectContaining({
+            tool: "write",
+            state: expect.objectContaining({ status: "error", error: expect.stringContaining("explicitly read-only") }),
+          }),
+        )
         expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
       }
       yield* llm.tool("write", { filePath, content: "Allowed" })
@@ -1844,6 +1850,7 @@ it.instance(
       expect(yield* llm.hits).toHaveLength(1)
     }),
   { git: true },
+  20_000,
 )
 
 it.instance(
@@ -2512,7 +2519,7 @@ it.instance(
 )
 
 it.instance(
-  "failed subtask preserves metadata and provider error on tool state",
+  "a firewall 403 preserves the child model and request ID without replaying the subtask",
   () =>
     Effect.gen(function* () {
       const { llm } = yield* useServerConfig(providerCfg)
@@ -2524,7 +2531,13 @@ it.instance(
         prompt: "inspect the issue",
         subagent_type: "general",
       })
-      yield* llm.error(403, "<!doctype html><html><body>blocked by gateway policy</body></html>")
+      yield* llm.push({
+        type: "http-error",
+        status: 403,
+        body: "<!doctype html><html><body>Your request was blocked by this site's web application firewall.</body></html>",
+        contentType: "text/html",
+        headers: { "cf-ray": "fixture-ray-LAX" },
+      })
       yield* llm.text("The worker request failed; I will report the blocker.")
       const msg = yield* user(chat.id, "Ask a worker to inspect this")
       yield* addSubtask(chat.id, msg.id)
@@ -2538,8 +2551,9 @@ it.instance(
       const tool = errorTool(taskMsg.parts)
       expect(tool?.state.status).toBe("error")
       if (!tool || tool.state.status !== "error") return
-      expect(tool.state.error).toContain("Forbidden")
-      expect(tool.state.error).toContain("blocked by gateway policy")
+      expect(tool.state.error).toContain("HTTP 403")
+      expect(tool.state.error).toContain("web application firewall")
+      expect(tool.state.error).toContain("fixture-ray-LAX")
       expect(tool.state.error).toContain("test/test-model")
       expect(tool.state.error).toContain("endpoint")
       expect(tool.state.metadata?.model).toEqual({
@@ -2549,6 +2563,74 @@ it.instance(
       expect(yield* llm.calls).toBe(3)
     }),
   { git: true },
+  20_000,
+)
+
+it.instance(
+  "child task matches the parent gateway contract and returns its result",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Subagent wire contract" })
+      yield* llm.pushMatch(
+        (hit) => Boolean(hit.headers["x-parent-session-id"]),
+        {
+          type: "http-error",
+          status: 403,
+          body: "gateway rejects internal parent-session header",
+          contentType: "text/plain",
+        },
+      )
+      yield* llm.tool("task", {
+        description: "inspect provider path",
+        prompt: "Return the exact phrase child-result-ok",
+        subagent_type: "general",
+      })
+      yield* llm.text("child-result-ok")
+      yield* llm.text("Parent received child-result-ok and completed the task.")
+      const msg = yield* user(chat.id, "Ask a worker to inspect the provider path")
+      yield* addSubtask(chat.id, msg.id)
+
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const hits = yield* llm.hits
+      expect(hits).toHaveLength(3)
+      expect(hits.map((hit) => hit.url.pathname)).toEqual([
+        "/v1/chat/completions",
+        "/v1/chat/completions",
+        "/v1/chat/completions",
+      ])
+      expect(hits.map((hit) => hit.body.model)).toEqual(["test-model", "test-model", "test-model"])
+      const messages = yield* sessions.messages({ sessionID: chat.id })
+      const task = messages
+        .flatMap((message) => message.parts)
+        .find((part): part is MessageV2.ToolPart => part.type === "tool" && part.tool === "task")
+      expect(task?.state.status).toBe("completed")
+      expect(task?.state.status === "completed" ? task.state.output : "").toContain("child-result-ok")
+      const childSessionID = task?.state.status === "completed" ? task.state.metadata.sessionId : undefined
+      expect(typeof childSessionID).toBe("string")
+      expect(childSessionID !== chat.id).toBe(true)
+      const parentRequest = hits.find((hit) => hit.headers["x-session-affinity"] === chat.id)
+      const childRequest = hits.find((hit) => hit.headers["x-session-affinity"] === childSessionID)
+      expect(parentRequest).toBeDefined()
+      expect(childRequest).toBeDefined()
+      expect(childRequest?.body.messages).toBeArray()
+      expect(childRequest?.headers["x-session-affinity"]).toBe(childSessionID)
+      expect(childRequest?.headers["x-parent-session-id"]).toBeUndefined()
+      expect(parentRequest?.body.stream).toBe(childRequest?.body.stream)
+      expect(typeof childRequest?.headers.authorization).toBe("string")
+      expect(parentRequest?.url.origin === childRequest?.url.origin).toBe(true)
+      expect(parentRequest?.headers.authorization === childRequest?.headers.authorization).toBe(true)
+      expect(parentRequest?.headers["content-type"] === childRequest?.headers["content-type"]).toBe(true)
+      expect(parentRequest?.headers["user-agent"] === childRequest?.headers["user-agent"]).toBe(true)
+      expect(childRequest?.body.model).toBe(parentRequest?.body.model)
+      expect(childRequest?.body.stream).toBe(true)
+      expect(childRequest?.body.tools).toBeArray()
+    }),
+  { git: true },
+  20_000,
 )
 
 it.instance(

@@ -18,6 +18,7 @@ type Flow =
 
 type Hit = {
   url: URL
+  headers: Record<string, string>
   body: Record<string, unknown>
 }
 
@@ -47,6 +48,8 @@ type HttpError = {
   type: "http-error"
   status: number
   body: unknown
+  contentType?: string
+  headers?: Record<string, string>
 }
 
 type JsonResponse = {
@@ -451,9 +454,11 @@ const reset = Effect.fn("TestLLMServer.reset")(function* (item: Sse) {
 })
 
 function fail(item: HttpError) {
-  return HttpServerResponse.text(JSON.stringify(item.body), {
+  const body = item.contentType && typeof item.body === "string" ? item.body : JSON.stringify(item.body)
+  return HttpServerResponse.text(body, {
     status: item.status,
-    contentType: "application/json",
+    contentType: item.contentType ?? "application/json",
+    headers: item.headers,
   })
 }
 
@@ -603,9 +608,10 @@ function item(input: Item | Reply) {
   return input instanceof Reply ? input.item() : input
 }
 
-function hit(url: string, body: unknown) {
+function hit(url: string, body: unknown, headers: Record<string, string>) {
   return {
     url: new URL(url, "http://localhost"),
+    headers,
     body: body && typeof body === "object" ? (body as Record<string, unknown>) : {},
   } satisfies Hit
 }
@@ -679,7 +685,7 @@ export class TestLLMServer extends Context.Service<TestLLMServer, TestLLMServer.
       const handle = Effect.fn("TestLLMServer.handle")(function* (mode: "chat" | "responses") {
         const req = yield* HttpServerRequest.HttpServerRequest
         const body = yield* req.json.pipe(Effect.orElseSucceed(() => ({})))
-        const current = hit(req.originalUrl, body)
+        const current = hit(req.originalUrl, body, req.headers)
         if (isTitleRequest(body)) {
           hits = [...hits, current]
           yield* notify()

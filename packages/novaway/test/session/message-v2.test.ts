@@ -1499,6 +1499,32 @@ describe("session.message-v2.fromError", () => {
     }
   })
 
+  test("classifies an explicit firewall 403 as non-retryable without storing the block page", () => {
+    const result = MessageV2.fromError(
+      new APICallError({
+        message: "Forbidden",
+        url: "https://gateway.example/v1/chat/completions?token=secret",
+        requestBodyValues: { messages: ["not part of the diagnostic"] },
+        statusCode: 403,
+        responseHeaders: { "content-type": "text/html", "cf-ray": "fixture-ray-LAX" },
+        responseBody: "<!doctype html><html><body>Your request was blocked by this site's web application firewall (WAF).</body></html>",
+        isRetryable: true,
+      }),
+      { providerID },
+    )
+    expect(MessageV2.APIError.isInstance(result)).toBe(true)
+    if (!MessageV2.APIError.isInstance(result)) return
+    expect(result.data.message).toContain("web application firewall before reaching the model service")
+    expect(result.data.message).toContain("fixture-ray-LAX")
+    expect(result.data.metadata).toEqual({
+      kind: "gateway_firewall",
+      requestID: "fixture-ray-LAX",
+      url: "https://gateway.example/v1/chat/completions",
+    })
+    expect(result.data.isRetryable).toBe(false)
+    expect(result.data.responseBody).toBeUndefined()
+  })
+
   test("detects context overflow from context_length_exceeded code in response body", () => {
     const error = new APICallError({
       message: "Request failed",

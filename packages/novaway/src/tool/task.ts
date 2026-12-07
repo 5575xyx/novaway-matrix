@@ -3,7 +3,6 @@ import DESCRIPTION from "./task.txt"
 import { ToolJsonSchema } from "./json-schema"
 import { BackgroundJob } from "@/background/job"
 import { Bus } from "@/bus"
-import { errorMessage } from "@/util/error"
 import { Session } from "@/session/session"
 import { SessionID, MessageID } from "../session/schema"
 import { ModelID, ProviderID } from "../provider/schema"
@@ -13,6 +12,7 @@ import { Agent } from "../agent/agent"
 import { deriveSubagentSessionPermission } from "../agent/subagent-permissions"
 import type { SessionPrompt } from "../session/prompt"
 import { SessionStatus } from "@/session/status"
+import { SubagentRun } from "@/session/subagent-run"
 import { Config } from "@/config/config"
 import { TuiEvent } from "@/server/tui-event"
 import { Cause, Effect, Exit, Fiber, Option, Schema, Scope } from "effect"
@@ -654,11 +654,13 @@ export const TaskTool = Tool.define(
       // A task uses the parent's selected model by default. Only an explicit task
       // override or a roster employee's declared model may switch providers; an
       // agent's stale default must not silently route child requests elsewhere.
-      const model =
-        requestedModel ??
-        (declaredModel
+      const model = SubagentRun.resolveModel(
+        requestedModel,
+        declaredModel
           ? { providerID: ProviderID.make(declaredModel.providerID), modelID: ModelID.make(declaredModel.modelID) }
-          : inheritedModel)
+          : undefined,
+        inheritedModel,
+      )
       const metadata = {
         parentSessionId: ctx.sessionID,
         sessionId: nextSession.id,
@@ -677,58 +679,48 @@ export const TaskTool = Tool.define(
 
       const runTask = Effect.fn("TaskTool.runTask")(function* () {
         // fork 不追加岗位说明：fork 的意义是「和父会话同一段前缀」，改了就白 fork。
-        const parts = yield* ops.resolvePromptParts(
-          forkMode
-            ? forkDirective(params.prompt)
-            : (assembledPrompt?.prompt ?? TeamEffective.compose(person, params.prompt)),
-        )
-        const result = yield* ops.prompt({
-          messageID: MessageID.ascending(),
-          sessionID: nextSession.id,
-          model: {
-            modelID: model.modelID,
-            providerID: model.providerID,
+        const httpProxyEnvConfigured = SubagentRun.hasHttpProxyEnv()
+        const result = yield* SubagentRun.execute({
+          spec: {
+            parentSessionID: ctx.sessionID,
+            childSessionID: nextSession.id,
+            agent: next.name,
+            model,
+            runID,
+            context: forkMode ? "fork" : session ? "resume" : "fresh",
+            execution: runInBackground ? "background" : "foreground",
+            workspace: isolated ? "isolated" : "shared",
           },
-          agent: next.name,
-          // Forks send no overrides: the tool pool must match the parent's for
-          // the request prefix (and therefore the cache) to line up.
-          ...(forkMode
-            ? {}
-            : {
-                tools: {
-                  ...(next.permission.some((rule) => rule.permission === "todowrite") ? {} : { todowrite: false }),
-                  ...(next.permission.some((rule) => rule.permission === id) ? {} : { task: false }),
-                  ...Object.fromEntries((cfg.experimental?.primary_tools ?? []).map((item) => [item, false])),
-                },
-              }),
-          parts,
+          httpProxyEnvConfigured,
+          prepare: Effect.gen(function* () {
+            const parts = yield* ops.resolvePromptParts(
+              forkMode
+                ? forkDirective(params.prompt)
+                : (assembledPrompt?.prompt ?? TeamEffective.compose(person, params.prompt)),
+            )
+            return ops.prompt({
+              messageID: MessageID.ascending(),
+              sessionID: nextSession.id,
+              model: {
+                modelID: model.modelID,
+                providerID: model.providerID,
+              },
+              agent: next.name,
+              // Forks send no overrides: the tool pool must match the parent's for
+              // the request prefix (and therefore the cache) to line up.
+              ...(forkMode
+                ? {}
+                : {
+                    tools: {
+                      ...(next.permission.some((rule) => rule.permission === "todowrite") ? {} : { todowrite: false }),
+                      ...(next.permission.some((rule) => rule.permission === id) ? {} : { task: false }),
+                      ...Object.fromEntries((cfg.experimental?.primary_tools ?? []).map((item) => [item, false])),
+                    },
+                  }),
+              parts,
+            })
+          }),
         })
-        if (result.info.role === "assistant" && result.info.error) {
-          const error = result.info.error
-          const status = MessageV2.APIError.isInstance(error) ? error.data.statusCode : undefined
-          const requestID = MessageV2.APIError.isInstance(error)
-            ? Object.entries(error.data.responseHeaders ?? {}).find(([key]) =>
-                ["x-request-id", "request-id", "x-correlation-id", "x-amzn-requestid", "cf-ray"].includes(
-                  key.toLowerCase(),
-                ),
-              )?.[1]
-            : undefined
-          const endpoint = MessageV2.APIError.isInstance(error) ? error.data.metadata?.url : undefined
-          const proxy = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
-            .map((key) => process.env[key])
-            .find((value) => value?.trim())
-          const diagnostic = [
-            model.providerID + "/" + model.modelID,
-            "proxy=" + (proxy ? "env-configured" : "not-in-env"),
-            status ? "HTTP " + status : undefined,
-            endpoint ? "endpoint " + endpoint.slice(0, 256) : undefined,
-            requestID ? "request ID " + requestID.slice(0, 128) : undefined,
-          ]
-            .filter(Boolean)
-            .join(", ")
-          const suffix = diagnostic ? " (" + diagnostic + ")" : ""
-          return yield* Effect.die(new Error("Subagent request failed" + suffix + ": " + errorMessage(error)))
-        }
         return result.parts.findLast((item) => item.type === "text")?.text ?? ""
       })
 

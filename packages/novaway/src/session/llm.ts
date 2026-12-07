@@ -2,9 +2,10 @@ import { Provider } from "@/provider/provider"
 import * as Log from "@novaway/core/util/log"
 import { Context, Effect, Layer, Record, Schema } from "effect"
 import * as Stream from "effect/Stream"
-import { streamText, wrapLanguageModel, type ModelMessage, type Tool, tool, jsonSchema } from "ai"
+import { APICallError, streamText, wrapLanguageModel, type ModelMessage, type Tool, tool, jsonSchema } from "ai"
 import { mergeDeep } from "remeda"
 import { GitLabWorkflowLanguageModel } from "gitlab-ai-provider"
+import { ProviderError } from "@/provider/error"
 import { ProviderTransform } from "@/provider/transform"
 import { Config } from "@/config/config"
 import type { Agent } from "@/agent/agent"
@@ -43,6 +44,15 @@ ProtocolRegistry.registerImageProtocol("sensenova-image", SenseNovaImage.senseno
 // 等后续用 AI SDK generateImage / experimental_generateVideo 重构后再加回来。
 
 const log = Log.create({ service: "llm" })
+
+function safeEndpoint(value: string) {
+  try {
+    const url = new URL(value)
+    return url.origin + url.pathname
+  } catch {
+    return undefined
+  }
+}
 export const OUTPUT_TOKEN_MAX = ProviderTransform.OUTPUT_TOKEN_MAX
 type Result = Awaited<ReturnType<typeof streamText>>
 
@@ -123,19 +133,29 @@ const live: Layer.Layer<
     const httpOk = HttpClient.filterStatusOk(http)
 
     const run = Effect.fn("LLM.run")(function* (input: StreamRequest) {
-      const l = log
-        .clone()
-        .tag("providerID", input.model.providerID)
-        .tag("modelID", input.model.id)
-        .tag("session.id", input.sessionID)
-        .tag("small", (input.small ?? false).toString())
-        .tag("agent", input.agent.name)
-        .tag("mode", input.agent.mode)
-      l.info("stream", {
-        modelID: input.model.id,
+      // Do not mutate the cached service logger with request-specific tags: concurrent
+      // parent and child streams would overwrite each other's session/agent labels.
+      const baseTrace = {
+        llmTraceID: crypto.randomUUID(),
         providerID: input.model.providerID,
-      })
-
+        modelID: input.model.id,
+        providerProtocol: input.model.api.id,
+        providerSDK: input.model.api.npm,
+        "session.id": input.sessionID,
+        parentSessionID: input.parentSessionID,
+        sessionKind: input.parentSessionID ? "child" : "root",
+        messageCount: input.messages.length,
+        messageRoleCounts: input.messages.reduce<Record<string, number>>((counts, message) => {
+          counts[message.role] = (counts[message.role] ?? 0) + 1
+          return counts
+        }, {}),
+        toolCount: Object.keys(input.tools).length,
+        toolNames: Object.keys(input.tools).sort(),
+        systemSegmentCount: input.system.length,
+        small: input.small ?? false,
+        agent: input.agent.name,
+        mode: input.agent.mode,
+      }
       const [language, cfg, item, info] = yield* Effect.all(
         [
           provider.getLanguage(input.model),
@@ -146,6 +166,15 @@ const live: Layer.Layer<
         { concurrency: "unbounded" },
       )
 
+      const endpoint = [
+        item.options?.baseURL,
+        input.model.options?.baseURL,
+        item.options?.endpoint,
+        input.model.options?.endpoint,
+        input.model.api.url,
+      ].find((value): value is string => typeof value === "string" && value.length > 0)
+      const trace = { ...baseTrace, configuredEndpoint: endpoint ? safeEndpoint(endpoint) : undefined }
+      log.info("stream", trace)
       // TODO: move this to a proper hook
       const isOpenaiOauth = item.id === "openai" && info?.type === "oauth"
 
@@ -392,7 +421,8 @@ const live: Layer.Layer<
         )
         runtimeParams = outcome.output
         if (outcome.skipped.length > 0) {
-          l.warn("runtime chat.params interceptor skipped", {
+          log.warn("runtime chat.params interceptor skipped", {
+            ...trace,
             skipped: outcome.skipped.map(({ pluginID, name, reason }) => ({ pluginID, name, reason })),
           })
         }
@@ -545,9 +575,31 @@ const live: Layer.Layer<
         : undefined
 
       return streamText({
-        onError(error) {
-          l.error("stream error", {
-            error,
+        onError(event) {
+          if (APICallError.isInstance(event.error)) {
+            const failure = ProviderError.parseAPICallError({ providerID: input.model.providerID, error: event.error })
+            const safeFailure = {
+              ...trace,
+              errorType: failure.type === "context_overflow" ? "context_overflow" : "api_error",
+              statusCode: failure.type === "api_error" ? failure.statusCode : undefined,
+              isRetryable: failure.type === "api_error" ? failure.isRetryable : false,
+              gatewayRequestID: failure.type === "api_error" ? failure.metadata?.requestID : undefined,
+              endpoint:
+                (failure.type === "api_error" && failure.metadata?.url) || safeEndpoint(event.error.url),
+            }
+            if (failure.type === "api_error" && failure.metadata?.kind === "gateway_firewall") {
+              // The SDK error carries the entire request and the block page (which can include the client IP).
+              log.error("gateway firewall blocked model request", safeFailure)
+              return
+            }
+            // Never log the SDK error object: it contains request bodies and may contain credentials,
+            // prompt text, tool schemas, or a full gateway response page.
+            log.error("model request failed", safeFailure)
+            return
+          }
+          log.error("stream error", {
+            ...trace,
+            errorType: event.error instanceof Error ? event.error.name : typeof event.error,
           })
         },
         async experimental_repairToolCall(failed) {
@@ -560,7 +612,8 @@ const live: Layer.Layer<
           }
           const lower = failed.toolCall.toolName.toLowerCase()
           if (lower !== failed.toolCall.toolName && sortedTools[lower]) {
-            l.info("repairing tool call", {
+            log.info("repairing tool call", {
+              ...trace,
               tool: failed.toolCall.toolName,
               repaired: lower,
             })
@@ -588,8 +641,8 @@ const live: Layer.Layer<
         maxOutputTokens: params.maxOutputTokens,
         abortSignal: input.abort,
         headers: {
+          // Keep parent/child correlation local; non-standard parent headers can be rejected by provider gateways.
           "x-session-affinity": input.sessionID,
-          ...(input.parentSessionID ? { "x-parent-session-id": input.parentSessionID } : {}),
           "User-Agent": `NovaWay/${InstallationVersion}`,
           ...input.model.headers,
           ...headers,

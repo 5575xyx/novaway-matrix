@@ -10,6 +10,7 @@ import type { SessionPrompt } from "./prompt"
 import type { MessageV2 } from "./message-v2"
 import * as EmployeePromptAssembler from "@/team/employee-prompt"
 import { TeamVerifier, type Interpretation } from "@/team/verifier"
+import { SubagentRun } from "./subagent-run"
 
 // 共享执行原语:程序化跑一轮 agent(派生子会话)。
 // 供组合工作流执行引擎 (workflow/executor) 与子代理编排 (orchestrator) 复用,
@@ -282,31 +283,45 @@ export function makeRunAgent(config: MakeRunAgentConfig): RunAgent {
           ? teams.updateMember({ teamID: team.id, sessionID: child.id, status }).pipe(Effect.ignore)
           : Effect.void
 
+      const model = SubagentRun.resolveModel(input.model, next?.model, defaultModel)
+      const httpProxyEnvConfigured = SubagentRun.hasHttpProxyEnv()
       yield* mark("active")
 
-      const model = input.model ?? next?.model ?? defaultModel
-      // Verifiers receive literal task data, not a worker completion contract or expanded @references.
-      const parts: SessionPrompt.PromptInput["parts"] = verifying
-        ? [{ type: "text", text: input.prompt }]
-        : yield* ops.resolvePromptParts(assembled?.prompt ?? input.prompt)
-      const result = yield* ops
-        .prompt({
-          messageID: MessageID.ascending(),
-          sessionID: child.id,
-          model: { modelID: ModelID.make(model.modelID), providerID: ProviderID.make(model.providerID) },
+      const result = yield* SubagentRun.execute({
+        spec: {
+          parentSessionID,
+          childSessionID: child.id,
           agent: resolvedName,
-          parts,
-        })
-        .pipe(
-          Effect.ensuring(mark("idle")),
-          Effect.ensuring(
-            onFinish && effectiveScope ? onFinish({ sessionID: child.id, scope: effectiveScope }) : Effect.void,
-          ),
-        )
+          model,
+          runID: parent?.runID,
+          context: "fresh",
+          execution: "foreground",
+          workspace: input.directory && input.directory !== parent?.directory ? "isolated" : "shared",
+        },
+        httpProxyEnvConfigured,
+        prepare: Effect.gen(function* () {
+          // Verifiers receive literal task data, not a worker completion contract or expanded @references.
+          const parts: SessionPrompt.PromptInput["parts"] = verifying
+            ? [{ type: "text", text: input.prompt }]
+            : yield* ops.resolvePromptParts(assembled?.prompt ?? input.prompt)
+          return ops.prompt({
+            messageID: MessageID.ascending(),
+            sessionID: child.id,
+            model: { modelID: ModelID.make(model.modelID), providerID: ProviderID.make(model.providerID) },
+            agent: resolvedName,
+            parts,
+          })
+        }),
+      }).pipe(
+        Effect.ensuring(mark("idle")),
+        Effect.ensuring(
+          onFinish && effectiveScope ? onFinish({ sessionID: child.id, scope: effectiveScope }) : Effect.void,
+        ),
+      )
       // 用量必须在这一轮结束后立刻读：再晚一点，同一会话里后续的消耗会混进来。
       const usage = yield* readUsage(child.id)
       return {
-        text: result.parts.findLast((item) => item.type === "text")?.text ?? "",
+        text: SubagentRun.extractText(result.parts),
         ...(verifying
           ? {
               verification: TeamVerifier.interpretSession(
