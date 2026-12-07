@@ -113,7 +113,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
 import * as WorkflowPolicy from "@/workflow/policy"
-import { checkTool } from "@/workflow/guard"
+import { continuesTaskScope, requestsReadOnly, taskAccessDenial } from "@/workflow/guard"
 import { BackgroundJob } from "@/background/job"
 import { ToolBudget } from "./tool-budget"
 import { contextBudget, pendingTokens } from "./overflow"
@@ -1251,6 +1251,7 @@ export const layer = Layer.effect(
             `question_calls=${policy.questionCalls}; question_budget=${policy.questionBudget}`,
             `verification=${policy.verificationStatus}; delivery=${policy.deliveryStatus}`,
             "Follow this host-owned route. Escalate rather than downgrading when complexity appears.",
+            "Workflow phase tracks progress, not write permission. Follow the user’s scope and the active permission mode.",
             "</novaway-workflow-state>",
           ].join("\n"),
         })
@@ -1581,6 +1582,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       session: Session.Info
       tools?: Record<string, boolean>
       verification?: boolean
+      readOnlyTurn?: boolean
       processor: Pick<SessionProcessor.Handle, "message" | "updateToolCall" | "completeToolCall">
       bypassAgentCheck: boolean
       messages: MessageV2.WithParts[]
@@ -1641,6 +1643,12 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       const readOnlyWorker = runAttributed && execution?.readOnly !== false
       if (runAttributed && !execution) return tools
 
+      const access = input.verification ? "verification" : input.readOnlyTurn ? "read-only" : "normal"
+      const enforceTaskAccess = (id: string) => {
+        const reason = taskAccessDenial(access, id)
+        return reason ? Effect.fail(new Error(reason)) : Effect.void
+      }
+
       const registeredTools =
         input.session.scope === "global"
           ? []
@@ -1649,7 +1657,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               providerID: input.model.providerID,
               agent: input.agent,
               sessionID: input.session.id,
-              builtinOnly: input.verification || runAttributed,
+              builtinOnly: access !== "normal" || runAttributed,
             })
       for (const item of registeredTools) {
         if (input.verification && (!TeamVerifier.INSPECTION_TOOLS.has(item.id) || item.capabilities?.readOnly !== true))
@@ -1662,6 +1670,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
           execute(args, options) {
             return run.promise(
               Effect.gen(function* () {
+                yield* enforceTaskAccess(item.id)
                 const ctx = context(args, options)
                 const mode = Tool.concurrencySafe(item, args) ? "read" : "write"
                 // 锁的钥匙是工作区而不是会话（§10.1「团队内单写者」）：同一队的成员
@@ -1696,88 +1705,6 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                       always: ["*"],
                       metadata: {},
                     })
-                  }
-
-                  if (workflowPolicy) {
-                    const policy = yield* workflowPolicy.get(ctx.sessionID)
-                    // The dispatcher's read-only default is enforced again by the team runner.
-                    // This does not make writable dispatches safe in planning or verification.
-                    const isReadOnlyTeamRun =
-                      item.id === "team_run" &&
-                      typeof args === "object" &&
-                      args !== null &&
-                      (args.allowWrites === undefined || args.allowWrites === false)
-                    const workflowReadOnly = isReadOnlyTeamRun || item.capabilities?.readOnly === true
-                    const isCollaborationLookup = item.id === "team_list" || item.id === "team_run_status"
-                    const isVerificationTask =
-                      item.id === "task" &&
-                      typeof args === "object" &&
-                      args !== null &&
-                      (args as Record<string, unknown>).subagent_type === "verification"
-                    // 计划模式是本次会话的权威裁决：能写什么由 permission 层判定
-                    // （只放行计划目录下的 markdown 与只读 shell），phase 门禁必须让位，
-                    // 否则「写计划文件」和「phase 不许写」互相否决，计划一个字节也落不了盘。
-                    const permissionMode =
-                      (yield* sessions
-                        .permissionModeOf(ctx.sessionID)
-                        .pipe(Effect.catch(() => Effect.succeed(undefined)))) ?? input.session.permissionMode
-                    const planMode = permissionMode === "plan"
-                    if (
-                      !planMode &&
-                      policy?.phase === "verification" &&
-                      !isVerificationTask &&
-                      item.capabilities?.workspace !== false &&
-                      !workflowReadOnly
-                    ) {
-                      yield* Effect.fail(
-                        new Error(
-                          `Workflow phase verification forbids workspace-mutating tool ${item.id}; only read-only checks and the verification subagent are allowed.`,
-                        ),
-                      )
-                    }
-                    if (policy) {
-                      const decision = checkTool(
-                        policy.phase,
-                        {
-                          id: item.id,
-                          workspace:
-                            typeof item.capabilities?.workspace === "boolean" ? item.capabilities.workspace : undefined,
-                          readOnly: workflowReadOnly,
-                        },
-                        isVerificationTask,
-                        { permissionMode },
-                      )
-                      if (!decision.allowed) {
-                        yield* Effect.fail(
-                          new Error(`Workflow phase ${policy.phase} forbids tool ${item.id}: ${decision.reason}`),
-                        )
-                      }
-                    }
-                    if (item.id === "question" && ["intake", "grill-me"].includes(policy?.phase ?? "")) {
-                      // grill-me is the initial clarification gate. A later question
-                      // must not rewind an implementation/plan turn and suddenly
-                      // revoke the write tools that were already authorized.
-                      yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase: "grill-me" })
-                    } else if (
-                      policy?.phase !== "grill-me" &&
-                      item.id === "task" &&
-                      typeof args === "object" &&
-                      args !== null &&
-                      (args as Record<string, unknown>).subagent_type === "verification"
-                    ) {
-                      yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase: "verification" })
-                      yield* workflowPolicy.setVerification({ sessionID: ctx.sessionID, status: "pending" })
-                    } else if (
-                      item.id !== "skill" &&
-                      policy?.phase !== "grill-me" &&
-                      !planMode &&
-                      !isReadOnlyTeamRun &&
-                      !isCollaborationLookup
-                    ) {
-                      // 计划模式不推进 phase：探索/写计划都属于规划阶段，退出计划模式后
-                      // 若 phase 已被推到 implementation，门禁就形同虚设。
-                      yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase: "implementation" })
-                    }
                   }
 
                   const pre: HookResult = hooks
@@ -1923,6 +1850,22 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                       }),
                     ),
                   )
+                  if (workflowPolicy && access === "normal" && !scoped) {
+                    const verificationTask = item.id === "task" && effective?.subagent_type === "verification"
+                    const changedWorkspace = item.capabilities?.workspace !== false && Tool.destructive(item, effective)
+                    if (verificationTask || changedWorkspace) {
+                      yield* Effect.gen(function* () {
+                        const mode =
+                          (yield* sessions.permissionModeOf(ctx.sessionID)) ?? (yield* config.get()).permission_mode
+                        const policy = yield* workflowPolicy.get(ctx.sessionID)
+                        if (!policy || policy.turnID !== input.turnID || mode === "plan") return
+                        if (!WorkflowPolicy.needsApprovedExecutionHandoff(policy.phase) && policy.phase !== "implementation")
+                          return
+                        const phase = verificationTask ? "verification" : "implementation"
+                        if (policy.phase !== phase) yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase })
+                      }).pipe(Effect.catchCause((cause) => Effect.logWarning("Unable to update workflow progress", cause)))
+                    }
+                  }
                   // Keep the model's execution phase aligned with the visible
                   // checklist. A todo update resets the cadence; ordinary work
                   // gets an immediate boundary reminder, then one every three
@@ -2027,7 +1970,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         })
       }
 
-      if (input.verification || runAttributed) return tools
+      if (access !== "normal" || runAttributed) return tools
 
       const mcpTools = input.session.scope === "global" ? {} : yield* mcp.tools()
       type McpEntry = { key: string; item: any; execute: any; schema: JSONSchema7 }
@@ -2253,6 +2196,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
     const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* (input: {
       task: MessageV2.SubtaskPart
+      denial?: string
       model: Provider.Model
       lastUser: MessageV2.User
       sessionID: SessionID
@@ -2261,16 +2205,8 @@ NOTE: At any point in time through this workflow you should feel free to ask the
     }) {
       const { task, model, lastUser, sessionID, session, msgs } = input
       const ctx = yield* InstanceState.context
-      const promptOps = yield* ops()
-      const { task: taskTool } = yield* registry.named()
-      const taskModel = task.model ? yield* getModel(task.model.providerID, task.model.modelID, sessionID) : model
-      log.info("starting subtask request", {
-        agent: task.agent,
-        description: task.description,
-        providerID: taskModel.providerID,
-        modelID: taskModel.id,
-        inheritedParentModel: taskModel.providerID === model.providerID && taskModel.id === model.id,
-      })
+      const taskModel =
+        !input.denial && task.model ? yield* getModel(task.model.providerID, task.model.modelID, sessionID) : model
       const assistantMessage: MessageV2.Assistant = yield* sessions.updateMessage({
         id: MessageID.ascending(),
         role: "assistant",
@@ -2310,6 +2246,31 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         subagent_type: task.agent,
         command: task.command,
       }
+      if (input.denial) {
+        yield* sessions.updatePart({
+          ...part,
+          state: {
+            status: "error",
+            input: taskArgs,
+            error: input.denial,
+            time: { start: Date.now(), end: Date.now() },
+          },
+        })
+        assistantMessage.finish = "tool-calls"
+        assistantMessage.time.completed = Date.now()
+        yield* sessions.updateMessage(assistantMessage)
+        return
+      }
+
+      const promptOps = yield* ops()
+      const { task: taskTool } = yield* registry.named()
+      log.info("starting subtask request", {
+        agent: task.agent,
+        description: task.description,
+        providerID: taskModel.providerID,
+        modelID: taskModel.id,
+        inheritedParentModel: taskModel.providerID === model.providerID && taskModel.id === model.id,
+      })
       yield* plugin.trigger(
         "tool.execute.before",
         { tool: TaskTool.id, sessionID, callID: part.id },
@@ -4208,28 +4169,47 @@ ${text}
         if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
 
         const lastUserMessage = msgs.findLast((msg) => msg.info.role === "user")
-        const turnUser = SessionTurn.latestUser(msgs)
+        const visibleTurn = SessionTurn.latestUser(msgs)
+        // The model-visible history can start after the real turn (e.g. at a
+        // compaction summary). Resolve scope from persisted input, not summary text.
+        const taskUser =
+          visibleTurn?.info.id === lastUser.id
+            ? visibleTurn
+            : Iterator.from(MessageV2.stream(sessionID)).find(SessionTurn.isUserTurn)
         const priorPolicy = workflowPolicy ? yield* workflowPolicy.get(sessionID) : undefined
-        const workflowTurnID = turnUser?.info.id ?? priorPolicy?.turnID ?? lastUser.id
+        const workflowTurnID = taskUser?.info.id ?? priorPolicy?.turnID ?? lastUser.id
         if (activeTodoTurnID !== workflowTurnID) {
           activeTodoTurnID = workflowTurnID
           yield* todo.activate({ sessionID, turnID: workflowTurnID }).pipe(Effect.ignore)
         }
         const executionScope = teamOps ? yield* teamOps.scopeOf(sessionID) : undefined
-        const workflowText = turnUser
-          ? textFromParts(
-              turnUser.parts.filter(
-                (part): part is MessageV2.TextPart => part.type === "text" && !part.synthetic && !part.ignored,
-              ),
-            )
-          : ""
+        const userText = (message: MessageV2.WithParts) =>
+          textFromParts(
+            message.parts.filter(
+              (part): part is MessageV2.TextPart => part.type === "text" && !part.synthetic && !part.ignored,
+            ),
+          )
+        const workflowText = taskUser ? userText(taskUser) : ""
+        // A bare “continue” preserves scope without reusing the old workflow/todo turn ID.
+        // Look in persisted history so a summary cannot erase or supply this authorization.
+        const priorScope =
+          taskUser && continuesTaskScope(workflowText)
+            ? Iterator.from(MessageV2.stream(sessionID))
+                .filter((message) => message.info.id < taskUser.info.id && SessionTurn.isUserTurn(message))
+                .map(userText)
+                .find((text) => !continuesTaskScope(text))
+            : undefined
+        const readOnlyTurn = requestsReadOnly(priorScope ?? workflowText)
         const directExecutionRequested = WorkflowPolicy.canStartDirectImplementation({
           phase: priorPolicy?.phase,
-          newUserTurn: turnUser?.info.id === lastUser.id && priorPolicy?.turnID !== workflowTurnID,
+          newUserTurn: taskUser?.info.id === lastUser.id && priorPolicy?.turnID !== workflowTurnID,
           text: workflowText,
         })
         const approvedExecution =
-          workflowPolicy && !executionScope && (directExecutionRequested || approvedByPlanExit(msgs, lastUserMessage))
+          workflowPolicy &&
+          !readOnlyTurn &&
+          !executionScope &&
+          (directExecutionRequested || approvedByPlanExit(msgs, lastUserMessage))
             ? ((yield* sessions.permissionModeOf(sessionID)) ?? (yield* config.get()).permission_mode) !== "plan"
             : false
         const beginWorkflow = workflowPolicy?.beginTurn({
@@ -4243,15 +4223,9 @@ ${text}
               ? beginWorkflow
               : beginWorkflow.pipe(Effect.catchCause(() => Effect.succeed(undefined))))
           : undefined
-        // 编排内的子会话不是用户新开的一轮对话：它已经通过运行计划获得了
-        // 明确的执行档位。若仍按成员提示词重新分类，普通「把文件写好」会被
-        // 判成 grill-me，工作区写工具就在真正执行前被工作流门禁拦掉。
-        // 运行策略是主权威：可写团队会话进入 implementation，只读验证会话
-        // 进入 verification；普通会话仍完全沿用用户工作流分类。
+        // Reflect the team's actual execution scope in workflow progress. The
+        // tool boundary enforces that scope independently of the display phase.
         const verifying = executionScope?.purpose === "verification"
-        // 覆盖之后日志要打"生效中的 phase"：`workflowState` 是 `beginTurn` 的快照，
-        // 覆盖不会回写它。照旧打快照值会让日志与门禁的判断对不上（门禁看的是库里
-        // 的新值），排查时反而被误导。
         let effectivePhase = workflowState?.phase
         if (workflowPolicy && workflowState && executionScope) {
           const executionPhase = executionScope.readOnly === false ? "implementation" : "verification"
@@ -4722,7 +4696,12 @@ ${text}
         const task = tasks.pop()
 
         if (task?.type === "subtask") {
-          yield* handleSubtask({ task, model, lastUser, sessionID, session, msgs })
+          const denial = verifying
+            ? "Read-only verification cannot dispatch subtasks."
+            : executionScope?.readOnly
+              ? "This read-only team run cannot dispatch queued subtasks."
+              : taskAccessDenial(readOnlyTurn ? "read-only" : "normal", TaskTool.id)
+          yield* handleSubtask({ task, denial, model, lastUser, sessionID, session, msgs })
           continue
         }
 
@@ -4934,6 +4913,7 @@ ${text}
                   model,
                   tools: lastUser.tools,
                   verification: verifying,
+                  readOnlyTurn,
                   processor: handle,
                   bypassAgentCheck,
                   messages: msgs,
@@ -5139,6 +5119,11 @@ ${text}
             .join("\n\n")
           const dynamicSystem = [...instructionParts.triggered, ...env].filter(Boolean).join("\n\n")
           const system = [staticSystem, dynamicSystem].filter(Boolean)
+          if (readOnlyTurn) {
+            system.push(
+              "The user explicitly requested a read-only turn. Use inspection tools only. Do not write, execute shell commands, or delegate changes. A new user instruction is needed before making changes.",
+            )
+          }
           const goalService = session.scope === "global" || verifying ? undefined : yield* getGoalService()
           const goalContext = goalService
             ? yield* buildGoalContext(goalService, sessionID).pipe(Effect.catch(() => Effect.succeed("")))

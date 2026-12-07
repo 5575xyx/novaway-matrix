@@ -1,6 +1,7 @@
 import { PlanEnterTool, PlanExitTool } from "./plan"
 import { GoalTool } from "./goal"
 import { Service as WorkflowService, defaultLayer as WorkflowDefaultLayer } from "@/workflow/workflow"
+import { defaultLayer as WorkflowPolicyLayer } from "@/workflow/policy"
 import { Session } from "@/session/session"
 import { QuestionTool } from "./question"
 import { PowerShellTool, ShellTool } from "./shell"
@@ -1419,6 +1420,7 @@ export const layer: Layer.Layer<
   Layer.provide(HookLayer),
   Layer.provide(Goal.defaultLayer),
   Layer.provide(WorkflowDefaultLayer),
+  Layer.provide(WorkflowPolicyLayer),
   Layer.provide(OrchestratorDefaultLayer),
   Layer.provide(ActivationLayer),
   Layer.provide(ReadState.defaultLayer),

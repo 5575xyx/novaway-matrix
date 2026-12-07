@@ -9,6 +9,8 @@ import { Truncate } from "@/tool/truncate"
 import { testEffect } from "../lib/effect"
 import { Bus } from "../../src/bus"
 import { Session } from "../../src/session/session"
+import { Config } from "@/config/config"
+import * as WorkflowPolicy from "@/workflow/policy"
 
 const ctx = {
   sessionID: SessionID.make("ses_test-session"),
@@ -198,4 +200,103 @@ describe("tool.question (unattended)", () => {
       expect(yield* question.list()).toHaveLength(0)
     }),
   )
+})
+
+const workflowIt = testEffect(
+  Layer.mergeAll(
+    Question.defaultLayer,
+    Bus.layer,
+    CrossSpawnSpawner.defaultLayer,
+    Truncate.defaultLayer,
+    Agent.defaultLayer,
+    Session.defaultLayer,
+    Config.defaultLayer,
+    WorkflowPolicy.layer,
+  ),
+)
+
+describe("clarification card handoff", () => {
+  const cases: ReadonlyArray<{
+    name: string
+    prompt?: string
+    answers?: ReadonlyArray<Question.Answer>
+    stale?: boolean
+    advance?: boolean
+    mode?: "plan"
+    switchToPlan?: boolean
+    configuredPlan?: boolean
+    expected: WorkflowPolicy.Phase
+  }> = [
+    { name: "explicit approval advances progress in the same turn", expected: "implementation" },
+    { name: "a button label is not approval", prompt: "按钮文案是否使用‘开始实现’？", expected: "grill-me" },
+    {
+      name: "supports the recommended label",
+      prompt: "是否开始实现？",
+      answers: [["开始实现 (Recommended)"]],
+      expected: "implementation",
+    },
+    { name: "keep discussing does not advance progress", answers: [["继续讨论"]], expected: "grill-me" },
+    { name: "mixed answers do not advance progress", answers: [["开始实现", "继续讨论"]], expected: "grill-me" },
+    { name: "does not replace a newer turn", stale: true, expected: "grill-me" },
+    { name: "does not rewind verification", advance: true, expected: "verification" },
+    { name: "does not leave session plan mode", mode: "plan", expected: "grill-me" },
+    { name: "honors the configured plan mode", configuredPlan: true, expected: "grill-me" },
+    { name: "a plan mode change while pending still applies", switchToPlan: true, expected: "grill-me" },
+  ]
+
+  for (const item of cases) {
+    workflowIt.instance(
+      item.name,
+      () =>
+        Effect.gen(function* () {
+          const questions = yield* Question.Service
+          const sessions = yield* Session.Service
+          const policy = yield* WorkflowPolicy.Service
+          const session = yield* sessions.create({ title: "Clarification handoff", permissionMode: item.mode })
+          const input = { sessionID: session.id, turnID: MessageID.ascending(), text: "做一个原型" }
+          const before = yield* policy.beginTurn(input)
+          expect(before.phase).toBe("grill-me")
+
+          const info = yield* QuestionTool
+          const tool = yield* info.init()
+          const fiber = yield* tool
+            .execute(
+              {
+                questions: [
+                  {
+                    header: "下一步",
+                    question: item.prompt ?? "你希望如何让我产出遥控器原型文件？",
+                    options: [
+                      { label: "开始实现", description: "现在写入工作区" },
+                      { label: "继续讨论", description: "暂不写入" },
+                    ],
+                  },
+                ],
+              },
+              { ...ctx, sessionID: session.id },
+            )
+            .pipe(Effect.forkScoped)
+          const pendingQuestion = yield* pending(questions)
+          const activeTurn = item.stale ? { ...input, turnID: MessageID.ascending() } : input
+          if (item.stale) yield* policy.beginTurn(activeTurn)
+          if (item.advance) yield* policy.setPhase({ sessionID: session.id, phase: "verification" })
+          if (item.switchToPlan) yield* sessions.setPermissionMode({ sessionID: session.id, mode: "plan" })
+          yield* questions.reply({ requestID: pendingQuestion.id, answers: item.answers ?? [["开始实现"]] })
+          const result = yield* Fiber.join(fiber)
+
+          // Resuming the model re-enters beginTurn with the same real user turn.
+          const resumed = yield* policy.beginTurn(activeTurn)
+          expect(resumed.phase).toBe(item.expected)
+          expect(resumed.turnID).toBe(activeTurn.turnID)
+          expect(resumed.route).toBe(before.route)
+          expect(resumed.questionCalls).toBe(item.stale ? 0 : 1)
+          expect(result.output.includes("current workflow phase is now implementation")).toBe(
+            item.expected === "implementation",
+          )
+          expect(yield* sessions.permissionModeOf(session.id)).toBe(item.switchToPlan ? "plan" : item.mode)
+        }),
+      { config: item.configuredPlan ? { permission_mode: "plan" } : {} },
+      30_000,
+    )
+  }
 })

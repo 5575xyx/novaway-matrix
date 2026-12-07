@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect"
-import { and, eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { Database } from "@/storage/db"
 import { SessionWorkflowEventTable, SessionWorkflowPolicyTable } from "./policy.sql"
 import type { SessionID } from "@/session/schema"
@@ -145,6 +145,7 @@ export interface Interface {
     approvedExecution?: boolean
   }) => Effect.Effect<State>
   readonly consumeQuestion: (sessionID: SessionID) => Effect.Effect<{ allowed: boolean; state: State | undefined }>
+  readonly approveClarification: (input: { sessionID: SessionID; turnID: string }) => Effect.Effect<boolean>
   readonly recordSkill: (input: { sessionID: SessionID; name: string }) => Effect.Effect<State | undefined>
   readonly setPhase: (input: { sessionID: SessionID; phase: Phase }) => Effect.Effect<State | undefined>
   readonly setVerification: (input: {
@@ -337,6 +338,41 @@ export const layer = Layer.effect(
       return result
     })
 
+    const approveClarification = Effect.fn("WorkflowPolicy.approveClarification")(function* (input: {
+      sessionID: SessionID
+      turnID: string
+    }) {
+      // A reply to an older question must not advance a new turn or overwrite a later phase.
+      const row = yield* Effect.sync(() =>
+        Database.use(
+          (db) =>
+            db
+              .update(SessionWorkflowPolicyTable)
+              .set({
+                phase: "implementation",
+                updated_at: new Date(),
+                revision: sql`${SessionWorkflowPolicyTable.revision} + 1`,
+              })
+              .where(
+                and(
+                  eq(SessionWorkflowPolicyTable.session_id, input.sessionID),
+                  eq(SessionWorkflowPolicyTable.turn_id, input.turnID),
+                  eq(SessionWorkflowPolicyTable.phase, "grill-me"),
+                ),
+              )
+              .returning()
+              .all()[0],
+        ),
+      )
+      if (!row) return false
+      yield* emit({
+        state: fromRow(row),
+        type: "phase.changed",
+        payload: { phase: "implementation", source: "clarification-answer" },
+      })
+      return true
+    })
+
     const recordSkill = Effect.fn("WorkflowPolicy.recordSkill")(function* (input: {
       sessionID: SessionID
       name: string
@@ -463,6 +499,7 @@ export const layer = Layer.effect(
       get: read,
       beginTurn,
       consumeQuestion,
+      approveClarification,
       recordSkill,
       setPhase,
       setVerification,

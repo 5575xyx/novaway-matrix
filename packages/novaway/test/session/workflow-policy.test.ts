@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { checkTool } from "../../src/workflow/guard"
-import { canStartDirectImplementation, classify, initialPhase, needsApprovedExecutionHandoff, requestsDirectImplementation } from "../../src/workflow/policy"
+import {
+  canStartDirectImplementation,
+  classify,
+  initialPhase,
+  needsApprovedExecutionHandoff,
+  requestsDirectImplementation,
+} from "../../src/workflow/policy"
 
 describe("workflow policy classifier", () => {
   test("routes mechanical edits to L0 with one-question budget", () => {
@@ -29,10 +34,9 @@ describe("workflow policy classifier", () => {
 })
 
 describe("approved workflow execution", () => {
-  test("approval allows the first write without requiring a read first", () => {
-    const tool = { id: "write" }
-    expect(checkTool(initialPhase("l0"), tool).allowed).toBe(false)
-    expect(checkTool(initialPhase("l0", true), tool).allowed).toBe(true)
+  test("approval starts implementation progress instead of clarification", () => {
+    expect(initialPhase("l0")).toBe("grill-me")
+    expect(initialPhase("l0", true)).toBe("implementation")
   })
 
   test("a replayed approval does not rewind verification or delivery", () => {
@@ -47,19 +51,18 @@ describe("direct implementation intent", () => {
     expect(requestsDirectImplementation(text)).toBe(true)
   })
 
-  test.each(["先别开始写代码", "可以开始写代码吗？", "讨论完再开始写代码", "引用：开始写代码"])(
-    "rejects %s",
-    (text) => expect(requestsDirectImplementation(text)).toBe(false),
+  test.each(["先别开始写代码", "可以开始写代码吗？", "讨论完再开始写代码", "引用：开始写代码"])("rejects %s", (text) =>
+    expect(requestsDirectImplementation(text)).toBe(false),
   )
 })
 
 describe("clarification handoff", () => {
   const text = "行，按刚才说的，把登录页改了吧"
 
-  test("a natural user instruction allows the first edit after clarification", () => {
+  test("a natural user instruction advances progress after clarification", () => {
     const approved = canStartDirectImplementation({ phase: "grill-me", newUserTurn: true, text })
     expect(approved).toBe(true)
-    expect(checkTool(initialPhase("l1", approved), { id: "edit" }).allowed).toBe(true)
+    expect(initialPhase("l1", approved)).toBe("implementation")
   })
 
   test("does not treat a replay or formal planning as direct execution", () => {
@@ -68,7 +71,7 @@ describe("clarification handoff", () => {
     expect(canStartDirectImplementation({ phase: "verification", newUserTurn: true, text })).toBe(false)
   })
 
-  test("ordinary edits can start without a preliminary read, but initial architecture work retains its gate", () => {
+  test("ordinary edits can advance directly, while architecture work starts in design", () => {
     expect(canStartDirectImplementation({ newUserTurn: true, text: "修复登录按钮点击无响应" })).toBe(true)
     expect(canStartDirectImplementation({ newUserTurn: true, text: "重构核心架构" })).toBe(false)
   })

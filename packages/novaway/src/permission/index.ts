@@ -260,26 +260,11 @@ export const layer = Layer.effect(
       const cfg = yield* Effect.serviceOption(Config.Service)
       const mode: Mode =
         requested ?? (cfg._tag === "Some" ? ((yield* cfg.value.get()).permission_mode ?? "default") : "default")
-      const writeTool = PLAN_WRITE_TOOLS.has(request.permission) || request.permission === "shell"
       // 无人值守：完全不问人（权限这一层和 bypassPermissions 一样直接放行）。
       // 与 bypassPermissions 的差别在"要不要用户拿主意"那一层 —— 提问/评审
       // 由 question / plan_exit / review_document 自己按档位处理。
       if (mode === "unattended") return
       if (mode === "bypassPermissions") return
-      if (mode === "acceptEdits" && writeTool) return
-      if (request.id) {
-        const durable = Database.use((db) =>
-          db
-            .select()
-            .from(PermissionRequestTable)
-            .where(eq(PermissionRequestTable.id, String(request.id)))
-            .get(),
-        )
-        if (durable?.status === "approved") return
-        if (durable?.status === "rejected") return yield* new RejectedError()
-        const existing = pending.get(request.id)
-        if (existing) return yield* Deferred.await(existing.deferred)
-      }
       if (mode === "plan") {
         // 计划模式是"只读"的**权威裁决者**，必须在规则集之前做出判断。
         //
@@ -315,7 +300,7 @@ export const layer = Layer.effect(
       let needsAsk = false
 
       for (const pattern of request.patterns) {
-        const rule = evaluate(request.permission, pattern, ruleset, approved)
+        const rule = evaluate(request.permission, pattern, ruleset)
         log.info("evaluated", { permission: request.permission, pattern, action: rule })
         if (rule.action === "deny") {
           if (hooks) {
@@ -333,16 +318,31 @@ export const layer = Layer.effect(
             ruleset: ruleset.filter((rule) => Wildcard.match(request.permission, rule.permission)),
           })
         }
-        if (rule.action === "allow") continue
+        if (rule.action === "allow" || evaluate(request.permission, pattern, approved).action === "allow") continue
         needsAsk = true
       }
 
+      // A remembered confirmation never takes precedence over a current deny or the plan boundary.
+      if (request.id) {
+        const durable = Database.use((db) =>
+          db
+            .select()
+            .from(PermissionRequestTable)
+            .where(eq(PermissionRequestTable.id, String(request.id)))
+            .get(),
+        )
+        if (durable?.status === "approved") return
+        if (durable?.status === "rejected") return yield* new RejectedError()
+        const existing = pending.get(request.id)
+        if (existing) return yield* Deferred.await(existing.deferred)
+      }
       if (!needsAsk) return
+      if (mode === "acceptEdits" && PLAN_WRITE_TOOLS.has(request.permission)) return
 
       // 自主审批（acceptEdits）开启分类器后,让安全分类器先判断,把「明显安全」从询问里摘掉。
       // 旧档位 "auto" 保留同义行为,供仍写着它的历史会话/配置使用。
       // 分类器不可用/解析失败一律退回询问用户 —— 绝不因为调用失败而放行。
-      if (mode === "auto" || mode === "acceptEdits") {
+      if ((mode === "auto" || mode === "acceptEdits") && request.permission !== "external_directory") {
         const auto = cfg._tag === "Some" ? ((yield* cfg.value.get()).permission_auto ?? {}) : {}
         if (auto.classifier) {
           const limit = auto.denial_limit ?? 3

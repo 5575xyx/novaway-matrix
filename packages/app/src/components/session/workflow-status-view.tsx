@@ -254,6 +254,9 @@ export function WorkflowStatus() {
                   />
                   <WorkflowDetail label="版本" value={`r${item().revision ?? 0}`} />
                   <WorkflowDetail label="路由锁定" value={item().routeLocked ? "已锁定" : "未锁定"} />
+                  <p class="col-span-2 leading-4 text-foreground-subtle">
+                    阶段只表示任务进度。能否写入由当前权限模式和任务范围决定。
+                  </p>
                 </div>
 
                 <Show when={!editing()}>

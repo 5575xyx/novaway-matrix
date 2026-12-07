@@ -14,6 +14,7 @@ import { Config } from "@/config/config"
 import { LSP } from "@/lsp/lsp"
 import { MCP } from "../../src/mcp"
 import { Permission } from "../../src/permission"
+import { planFile } from "../../src/permission/plan"
 import { Plugin } from "../../src/plugin"
 import { Provider as ProviderSvc } from "@/provider/provider"
 import { Env } from "../../src/env"
@@ -71,6 +72,7 @@ import { ClientCapabilities } from "@/effect/client-capabilities"
 import { defaultLayer as CronDefaultLayer } from "@/cron/service"
 import { defaultLayer as DatabaseDefaultLayer } from "@/database/service"
 import { defaultLayer as TruncateDefaultLayer } from "@/tool/truncate"
+import * as WorkflowPolicy from "@/workflow/policy"
 
 void Log.init({ print: false })
 
@@ -181,7 +183,7 @@ const blockingProcessor = Layer.succeed(
   }),
 )
 
-function makeHttp(input?: { processor?: "blocking" }) {
+function makeHttp(input?: { processor?: "blocking"; workflow?: boolean }) {
   const deps = Layer.mergeAll(
     Session.defaultLayer,
     Snapshot.defaultLayer,
@@ -249,6 +251,7 @@ function makeHttp(input?: { processor?: "blocking" }) {
     TestLLMServer.layer,
     Goal.defaultLayer,
     SessionPrompt.layer.pipe(
+      Layer.provide(input?.workflow ? WorkflowPolicy.layer : Layer.empty),
       Layer.provide(SessionRevert.defaultLayer),
       Layer.provide(Image.defaultLayer),
       Layer.provide(Reference.defaultLayer),
@@ -268,6 +271,7 @@ function makeHttp(input?: { processor?: "blocking" }) {
 
 const it = testEffect(makeHttp() as any)
 const race = testEffect(makeHttp({ processor: "blocking" }) as any)
+const workflow = testEffect(makeHttp({ workflow: true }) as any)
 const unix = process.platform !== "win32" ? it.instance : it.instance.skip
 
 // Config that registers a custom "test" provider with a "test-model" model
@@ -316,6 +320,218 @@ function providerCfg(url: string) {
     },
   }
 }
+
+workflow.instance(
+  "writes during clarification without extra authorization and resumes after the question in the same turn",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const questions = yield* Question.Service
+      const session = yield* sessions.create({
+        title: "Prototype from clarification",
+        permissionMode: "acceptEdits",
+        permission: [{ permission: "edit", pattern: "protected.html", action: "deny" }],
+      })
+      const filePath = path.join(directory, "prototype.html")
+      const protectedPath = path.join(directory, "protected.html")
+      const content = "<main>Prototype</main>"
+      yield* llm.tool("write", { filePath: protectedPath, content: "Do not write" })
+      yield* llm.tool("write", { filePath, content })
+      yield* llm.tool("question", {
+        questions: [
+          {
+            question: "你希望如何让我产出遥控器原型文件？",
+            header: "下一步",
+            options: [
+              { label: "开始实现", description: "写入原型" },
+              { label: "继续讨论", description: "暂不写入" },
+            ],
+          },
+        ],
+      })
+      yield* llm.text("Prototype saved.")
+      const run = yield* prompt
+        .prompt({
+          sessionID: session.id,
+          model: ref,
+          parts: [{ type: "text", text: "做一个原型" }],
+        })
+        .pipe(Effect.forkScoped)
+      const question = yield* pollWithTimeout(
+        questions.list().pipe(Effect.map((items) => items.find((item) => item.sessionID === session.id))),
+        "waiting for clarification card",
+        "15 seconds",
+      )
+      expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe(content)
+      expect(yield* Effect.promise(() => Bun.file(protectedPath).exists())).toBe(false)
+      yield* questions.reply({ requestID: question.id, answers: [["开始实现"]] })
+      yield* awaitWithTimeout(Fiber.join(run), "prompt did not finish after approval", "20 seconds")
+      expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe(content)
+      const messages = yield* sessions.messages({ sessionID: session.id })
+      expect(messages.filter((msg) => msg.info.role === "user")).toHaveLength(1)
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "explicit read-only scope blocks writes even with bypass and survives bare continuations until implementation",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Task scope", permissionMode: "bypassPermissions" })
+      const filePath = path.join(directory, "prototype.html")
+      yield* llm.tool("write", { filePath, content: "Not allowed" })
+      yield* llm.tool("bash", { command: "echo unsafe > shell-marker.txt", description: "Write marker" })
+      yield* llm.tool("task", { prompt: "Write prototype.html", subagent_type: "general", description: "Write prototype" })
+      yield* llm.text("Inspection done.")
+      yield* prompt.prompt({
+        sessionID: session.id,
+        model: ref,
+        parts: [{ type: "text", text: "先分析，不要修改文件" }],
+      })
+      const messages = yield* sessions.messages({ sessionID: session.id })
+      const denied = messages.flatMap((msg) =>
+        msg.parts.flatMap((part) =>
+          part.type === "tool" && part.state.status === "error" && part.state.error.includes("explicitly read-only")
+            ? [part.tool]
+            : [],
+        ),
+      )
+      expect(denied).toEqual(["write", "bash", "task"])
+      expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+      expect(yield* Effect.promise(() => Bun.file(path.join(directory, "shell-marker.txt")).exists())).toBe(false)
+      expect(yield* sessions.children(session.id)).toHaveLength(0)
+      for (const text of ["继续", "请继续吧！"]) {
+        yield* llm.tool("write", { filePath, content: "Still not allowed" })
+        yield* llm.text("Continued inspection.")
+        const reply = yield* prompt.prompt({
+          sessionID: session.id,
+          model: ref,
+          parts: [{ type: "text", text }],
+        })
+        const turn = reply.info.role === "assistant" ? reply.info.parentID : reply.info.id
+        const history = yield* sessions.messages({ sessionID: session.id })
+        const attempts = history.flatMap((msg) =>
+          msg.info.role === "assistant" && msg.info.parentID === turn ? msg.parts : [],
+        )
+        expect(attempts).toContainEqual(expect.objectContaining({
+          tool: "write",
+          state: expect.objectContaining({ status: "error", error: expect.stringContaining("explicitly read-only") }),
+        }))
+        expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+      }
+      yield* llm.tool("write", { filePath, content: "Allowed" })
+      yield* llm.text("Prototype saved.")
+      yield* prompt.prompt({
+        sessionID: session.id,
+        model: ref,
+        parts: [{ type: "text", text: "现在开始实现原型" }],
+      })
+      expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe("Allowed")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "plan mode can write its plan but not source files during clarification",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        permissionMode: "plan",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      const source = path.join(directory, "prototype.html")
+      const plan = planFile({ slug: session.slug, created: session.time.created }, { directory, worktree: directory })
+      yield* llm.tool("write", { filePath: source, content: "Not allowed" })
+      yield* llm.tool("write", { filePath: plan, content: "# Prototype plan" })
+      yield* llm.text("The plan is ready.")
+      yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "做一个原型" }] })
+      expect(yield* Effect.promise(() => Bun.file(source).exists())).toBe(false)
+      expect(yield* Effect.promise(() => Bun.file(plan).text())).toBe("# Prototype plan")
+      expect(yield* sessions.permissionModeOf(session.id)).toBe("plan")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "explicit read-only scope survives a compaction that hides the original user turn",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ permissionMode: "bypassPermissions" })
+      const original = yield* user(session.id, "先分析，不要修改文件")
+      const compacted = yield* sessions.updateMessage({ ...original, id: MessageID.ascending() })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: compacted.id,
+        sessionID: session.id,
+        type: "compaction",
+        auto: true,
+      })
+      const summary = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        sessionID: session.id,
+        role: "assistant",
+        parentID: compacted.id,
+        ...ref,
+        mode: "build",
+        agent: "build",
+        path: { cwd: directory, root: directory },
+        time: { created: Date.now(), completed: Date.now() },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        summary: true,
+        finish: "stop",
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: summary.id,
+        sessionID: session.id,
+        type: "text",
+        text: "Resume the task.",
+      })
+      const continuation = yield* sessions.updateMessage({ ...original, id: MessageID.ascending() })
+      yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: continuation.id,
+        sessionID: session.id,
+        type: "text",
+        text: "Continue the task",
+        synthetic: true,
+      })
+      const visible = yield* MessageV2.filterCompactedEffect(session.id)
+      expect(visible.some((message) => message.info.id === original.id)).toBe(false)
+      const target = path.join(directory, "still-read-only.txt")
+      yield* llm.tool("write", { filePath: target, content: "Not allowed" })
+      yield* llm.text("Inspection done.")
+      yield* prompt.loop({ sessionID: session.id })
+      expect(yield* Effect.promise(() => Bun.file(target).exists())).toBe(false)
+      expect((yield* sessions.messages({ sessionID: session.id })).flatMap((message) => message.parts)).toContainEqual(
+        expect.objectContaining({
+          tool: "write",
+          state: expect.objectContaining({ status: "error", error: expect.stringContaining("explicitly read-only") }),
+        }),
+      )
+    }),
+  { git: true },
+  60_000,
+)
 
 const writeText = Effect.fn("test.writeText")(function* (file: string, text: string) {
   const fs = yield* AppFileSystem.Service

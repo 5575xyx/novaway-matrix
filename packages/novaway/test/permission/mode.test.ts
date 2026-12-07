@@ -23,19 +23,23 @@ const it = testEffect(env)
 const sessionID = SessionID.make("ses_mode")
 const messageID = MessageID.make("msg_mode")
 
-const ask = (mode: Permission.Mode | undefined, permission = "edit") =>
+const ask = (
+  mode: Permission.Mode | undefined,
+  permission = "edit",
+  patterns = ["*"],
+  ruleset: Permission.Ruleset = [],
+) =>
   Effect.gen(function* () {
     const svc = yield* Permission.Service
     return yield* svc
       .ask({
         sessionID,
         permission,
-        patterns: ["*"],
-        always: ["*"],
+        patterns,
+        always: patterns,
         metadata: {},
         tool: { messageID, callID: "call_1" },
-        // No ruleset: everything falls through to the mode decision.
-        ruleset: [],
+        ruleset,
         ...(mode ? { mode } : {}),
       })
       .pipe(Effect.exit, Effect.timeoutOption(Duration.millis(250)))
@@ -69,6 +73,27 @@ describe("permission mode", () => {
       const out = yield* ask("acceptEdits", "edit")
       expect(out._tag).toBe("Some")
       if (out._tag === "Some") expect(out.value._tag).toBe("Success")
+    }),
+  )
+
+  it.instance("acceptEdits denies a multi-file edit if any target is denied by the rules", () =>
+    Effect.gen(function* () {
+      const out = yield* ask(
+        "acceptEdits",
+        "edit",
+        ["src/app.ts", "protected/config.ts"],
+        [{ permission: "edit", pattern: "protected/*", action: "deny" }],
+      )
+      expect(out._tag).toBe("Some")
+      if (out._tag !== "Some") return
+      expect(out.value._tag).toBe("Failure")
+      if (out.value._tag === "Failure") expect(out.value.cause.toString()).toContain("PermissionDeniedError")
+    }),
+  )
+
+  it.instance("acceptEdits does not treat shell as a file editor", () =>
+    Effect.gen(function* () {
+      expect((yield* ask("acceptEdits", "shell", ["bun run test"]))._tag).toBe("None")
     }),
   )
 
@@ -137,6 +162,12 @@ describe("acceptEdits safety classifier", () => {
       const out = yield* ask("acceptEdits", "webfetch")
       expect(out._tag).toBe("Some")
       if (out._tag === "Some") expect(out.value._tag).toBe("Success")
+    }),
+  )
+
+  itClassifierAllow.instance("a classifier cannot authorize an external directory that needs confirmation", () =>
+    Effect.gen(function* () {
+      expect((yield* ask("acceptEdits", "external_directory"))._tag).toBe("None")
     }),
   )
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { isRiskyPermission } from "./permission-risk"
+import { autoApprovesRequest, isRiskyPermission } from "./permission-risk"
 
 const permission = (name: string, patterns: string[] = []) => ({ permission: name, patterns, metadata: {} })
 
@@ -53,6 +53,16 @@ describe("permission mode resolution", () => {
     expect(autoRespondsUnder("bypassPermissions")).toBe("always")
     // 无人值守连提问都不等人：权限这一层必须一路放行，否则弹窗会挂住整轮。
     expect(autoRespondsUnder("unattended")).toBe("always")
+  })
+
+  test("switching to plan mode never auto-approves queued requests", () => {
+    const edit = permission("edit", ["src/a.ts"])
+    const external = permission("external_directory", ["C:/other-project/*"])
+    expect(autoApprovesRequest("plan", edit)).toBe(false)
+    expect(autoApprovesRequest("default", edit)).toBe(false)
+    expect(autoApprovesRequest("acceptEdits", edit)).toBe(true)
+    expect(autoApprovesRequest("acceptEdits", external)).toBe(false)
+    expect(autoApprovesRequest("bypassPermissions", external)).toBe(true)
   })
 
   test("plan mode sits first and unattended last, each in its own group", () => {

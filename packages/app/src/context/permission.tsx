@@ -14,6 +14,7 @@ import {
   autoRespondsPermission,
 } from "./permission-auto-respond"
 import {
+  autoApprovesRequest,
   autoRespondsUnder,
   isRiskyPermission,
   legacyModeFrom,
@@ -305,16 +306,15 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
           })
           .catch(() => undefined)
       }
-      if (next === "default") return
       // 切到自动档位时，把已经挂在请求队列里的权限按新档位处理掉。
-      const behavior = autoRespondsUnder(next)
+      if (autoRespondsUnder(next) === "never") return
       globalSDK.client.permission
         .list({ directory })
         .then((x) => {
           for (const perm of x.data ?? []) {
             if (!perm?.id) continue
             if (perm.sessionID !== sessionID) continue
-            if (behavior === "risky" && isRiskyPermission(perm)) continue
+            if (mode(sessionID, directory) !== next || !autoApprovesRequest(next, perm)) continue
             respondOnce(perm, directory)
           }
         })
@@ -323,9 +323,9 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     function shouldAutoRespond(permission: PermissionRequest, directory?: string) {
       // 会话档位是唯一权威来源（会话 > 全局默认），内核与客户端用同一套值。
-      const behavior = autoRespondsUnder(mode(permission.sessionID, directory))
-      if (behavior === "always") return true
-      if (behavior === "risky") return !isRiskyPermission(permission)
+      const current = mode(permission.sessionID, directory)
+      if (current === "plan") return false
+      if (autoRespondsUnder(current) !== "never") return autoApprovesRequest(current, permission)
       // 旧版「当前会话/当前项目自动接受」开关仍生效，避免升级后行为突变。
       const session = directory ? globalSync.child(directory, { bootstrap: false })[0].session : []
       return autoRespondsPermission(store.autoAccept, session, permission, directory)

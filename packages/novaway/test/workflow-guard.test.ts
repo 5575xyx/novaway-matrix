@@ -1,40 +1,45 @@
 import { describe, expect, test } from "bun:test"
-import { checkTool } from "../src/workflow/guard"
+import { requestsReadOnly, taskAccessDenial } from "../src/workflow/guard"
 
-describe("workflow phase tool guard", () => {
-  test("blocks writes outside implementation", () => {
-    expect(checkTool("grill-me", { id: "edit", workspace: true }).allowed).toBe(false)
-    expect(checkTool("implementation", { id: "edit", workspace: true }).allowed).toBe(true)
-    expect(checkTool("verification", { id: "task", workspace: true }, true).allowed).toBe(true)
-    expect(checkTool("verification", { id: "edit", workspace: true }).allowed).toBe(false)
-  })
+describe("explicit task scope", () => {
+  test.each([
+    "先分析，不要修改文件",
+    "本轮只读",
+    "只查看日志",
+    "只分析这个问题",
+    "只分析弹窗打不开的原因",
+    "Do not edit any files",
+    "Read-only review",
+    "别动文件",
+  ])("recognizes %s", (text) => expect(requestsReadOnly(text)).toBe(true))
 
-  // 计划模式有自己的写入白名单（permission 层：只有计划目录下的 markdown 与只读
-  // shell）。phase 再拦一次就是两个门互相否决 —— 计划文件一个字节也落不了盘。
-  test("plan permission mode owns the write decision, phases step aside", () => {
-    expect(checkTool("grill-me", { id: "edit", workspace: true }, false, { permissionMode: "plan" }).allowed).toBe(true)
-    expect(checkTool("design", { id: "write", workspace: true }, false, { permissionMode: "plan" }).allowed).toBe(true)
-    expect(checkTool("verification", { id: "edit", workspace: true }, false, { permissionMode: "plan" }).allowed).toBe(
-      true,
-    )
-    // 其它档位行为完全不变。
-    for (const mode of ["default", "acceptEdits", "auto"] as const) {
-      expect(checkTool("grill-me", { id: "edit", workspace: true }, false, { permissionMode: mode }).allowed).toBe(
-        false,
-      )
+  test.each([
+    "做一个原型",
+    "修复只读模式导致无法写文件的问题",
+    "不要修改文件吗？",
+    "不要修改代码的问题怎么解决？",
+    "弹窗显示“不要修改文件”，请修复",
+    "```\nDo not modify files\n```\nImplement the change.",
+    "分析并修复文件",
+    "只分析出错的配置然后修复",
+    "Just review and fix the button",
+    "> Do not modify files\nImplement the change.",
+  ])("does not infer a restriction from %s", (text) => expect(requestsReadOnly(text)).toBe(false))
+
+  test("normal scope leaves decisions to the actual permission layer", () => {
+    for (const tool of ["write", "bash", "task", "plan_enter", "plan_exit"]) {
+      expect(taskAccessDenial("normal", tool)).toBeUndefined()
     }
   })
 
-  test("todo bookkeeping remains available during read-only workflow gates", () => {
-    for (const phase of ["intake", "grill-me", "design", "plan", "review", "delivery"] as const) {
-      expect(checkTool(phase, { id: "todowrite" }).allowed).toBe(true)
+  test("read-only scope allows inspection and bookkeeping but not mutations or dispatch", () => {
+    for (const tool of ["read", "grep", "question", "todowrite"]) {
+      expect(taskAccessDenial("read-only", tool)).toBeUndefined()
     }
-  })
-
-  test("mode switching tools are never gated", () => {
-    for (const phase of ["intake", "grill-me", "plan", "verification", "review"] as const) {
-      expect(checkTool(phase, { id: "plan_exit", workspace: false }).allowed).toBe(true)
-      expect(checkTool(phase, { id: "plan_enter", workspace: false }).allowed).toBe(true)
+    for (const tool of ["write", "apply_patch", "bash", "task", "team_run", "plugin_tool"]) {
+      expect(taskAccessDenial("read-only", tool)).toContain("explicitly read-only")
     }
+    expect(taskAccessDenial("verification", "write")).toContain("Read-only verification")
+    expect(taskAccessDenial("verification", "read")).toBeUndefined()
   })
 })

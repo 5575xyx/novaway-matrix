@@ -77,6 +77,14 @@ export function autoRespondsUnder(mode: SessionPermissionMode): "never" | "risky
   return "never"
 }
 
+export function autoApprovesRequest(
+  mode: SessionPermissionMode,
+  request: Pick<PermissionRequest, "permission" | "patterns" | "metadata">,
+) {
+  const behavior = autoRespondsUnder(mode)
+  return behavior === "always" || (behavior === "risky" && !isRiskyPermission(request))
+}
+
 export function normalizeMode(value: unknown): SessionPermissionMode | undefined {
   // 内核旧档位 "auto"（安全分类器）已并入自主审批：分类器改由
   // permission_auto.classifier 开关控制，历史会话/配置读到这里时迁移过去。
