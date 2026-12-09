@@ -2,16 +2,33 @@ import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Session } from "@novaway/sdk/v2/client"
-import { indexSidebarChildren } from "./sidebar-child-index"
+import { createRoot, createSignal } from "solid-js"
+import { isServer } from "solid-js/web"
+import { createSidebarChildIndex } from "./sidebar-child-index"
 
 const layoutSource = readFileSync(join(import.meta.dir, "..", "layout.tsx"), "utf8")
 const tasksSource = readFileSync(join(import.meta.dir, "sidebar-tasks.tsx"), "utf8")
+
+describe("sidebar selection avoids repeated route decoding", () => {
+  test("normalizes the active route once and compares cached row directory keys", () => {
+    expect(tasksSource).toContain("const selectedRoute = createMemo(() => {")
+    expect(tasksSource).toContain("return { id: params.id, directory: pathKey(directory) }")
+    expect(tasksSource).toContain("const sessionDirectory = pathKey(session.directory)")
+    expect(tasksSource).toContain("route?.id === session.id && route.directory === sessionDirectory")
+  })
+})
 
 describe("task filter drives the project badge", () => {
   test("uses the same filtered list for project counts and task rows", () => {
     expect(layoutSource).toContain("const projectTaskCount = () => model.sessions().length")
     expect(layoutSource).toContain("<ProjectTaskList {...taskListView} model={model} />")
     expect(tasksSource).toContain("props.bucketSessions?.() ?? allSessions()")
+  })
+
+  test("task list context menu can collapse or expand child conversations", () => {
+    expect(tasksSource).toContain("const setAllChildrenCollapsed = (collapsed: boolean) =>")
+    expect(tasksSource).toContain('language.t("session.contextMenu.collapseTaskTree")')
+    expect(tasksSource).toContain('language.t("session.contextMenu.expandTaskTree")')
   })
 
   test("asks for help when a non-default filter matches nothing", () => {
@@ -38,7 +55,7 @@ describe("sidebar project entry points", () => {
   test("every project row keeps its own new task action", () => {
     expect(layoutSource).toContain('aria-label={language.t("sidebar.newTask")}')
     expect(layoutSource).toContain("opacity-0 group-hover:opacity-100 focus-visible:opacity-100")
-    expect(layoutSource).toContain("navigateWithSidebarReset(`/${base64Encode(proj.worktree)}/session`)")
+    expect(layoutSource).toContain("navigateWithSidebarReset(`/${base64Encode(directory)}/session`)")
   })
 })
 
@@ -64,20 +81,43 @@ describe("sidebar child index", () => {
     const first = session("child-first", workspace, "root-0")
     const second = session("child-second", workspace, "root-0")
     const last = session("child-sandbox", sandbox, "root-0")
+    const duplicate = session(first.id, sandbox, "root-0")
     const sandboxChild = session("child-other-parent", sandbox, "sandbox-root")
     const rows = new Map([
       [workspace, [...roots, first, second, session(first.id, workspace, "root-0")]],
-      [sandbox, [session(first.id, sandbox, "root-0"), last, sandboxChild]],
+      [sandbox, [duplicate, last, sandboxChild]],
     ])
     const reads: string[] = []
-    const indexed = indexSidebarChildren([...roots, session("sandbox-root", sandbox)], (directory) => {
-      reads.push(directory)
-      return rows.get(directory)
+    createRoot((dispose) => {
+      const sandboxRoot = session("sandbox-root", sandbox)
+      const [visible, setVisible] = createSignal([...roots, sandboxRoot])
+      const [workspaceRows, setWorkspaceRows] = createSignal(rows.get(workspace))
+      const indexed = createSidebarChildIndex(visible, (directory) => {
+        reads.push(directory)
+        return directory === workspace ? workspaceRows() : rows.get(directory)
+      })
+      try {
+        expect(reads).toEqual([workspace, sandbox])
+        expect(indexed().get("root-0")).toEqual([first, second, last])
+        expect(indexed().get("root-0")?.[0]).toBe(first)
+        expect(indexed().get("sandbox-root")).toEqual([sandboxChild])
+        expect(indexed().has("root-1")).toBe(false)
+
+        // The default Bun runner resolves Solid's non-reactive SSR build.
+        if (isServer) return
+        const initial = indexed()
+        setVisible([...roots].reverse().concat(sandboxRoot))
+        expect(indexed()).toBe(initial)
+        expect(reads).toEqual([workspace, sandbox])
+
+        setWorkspaceRows([...roots, second])
+        expect(indexed().get("root-0")).toEqual([second, duplicate, last])
+
+        setVisible([sandboxRoot])
+        expect(indexed().get("root-0")).toEqual([duplicate, last])
+      } finally {
+        dispose()
+      }
     })
-    expect(reads).toEqual([workspace, sandbox])
-    expect(indexed.get("root-0")).toEqual([first, second, last])
-    expect(indexed.get("root-0")?.[0]).toBe(first)
-    expect(indexed.get("sandbox-root")).toEqual([sandboxChild])
-    expect(indexed.has("root-1")).toBe(false)
   })
 })

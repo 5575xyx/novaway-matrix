@@ -104,7 +104,7 @@ const messages = Array.from({ length: turnCount }, (_, index) => {
 
 declare global {
   interface Window {
-    interactionFixture?: { push: (payload: object) => void; close: () => void; attempt: number }
+    interactionFixture?: { push: (payload: object, scope?: string) => void; close: () => void; attempt: number }
   }
 }
 
@@ -140,8 +140,8 @@ async function openFixture(
                 window.interactionFixture = {
                   attempt: ++attempt,
                   close: () => controller.close(),
-                  push: (payload) =>
-                    controller.enqueue(encode.encode(`data: ${JSON.stringify({ directory, payload })}\n\n`)),
+                  push: (payload, scope = directory) =>
+                    controller.enqueue(encode.encode(`data: ${JSON.stringify({ directory: scope, payload })}\n\n`)),
                 }
               },
             }),
@@ -265,6 +265,49 @@ test("long HTML code scrolls inside the conversation column without widening the
 })
 
 const taskRow = '[data-component="task-row"]'
+
+test("desktop sidebar follows the pointer without a width transition during resizing", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page)
+  const nav = page.locator('[data-component="sidebar-nav-desktop"]')
+  const panel = nav.locator('[data-component="sidebar-panel-slot"]')
+  await expect(panel.locator(taskRow).first()).toBeVisible()
+  await expect(panel).toHaveCSS("transition-property", "width")
+  const handle = page.locator('[data-component="resize-handle"]').first()
+  const bounds = await handle.boundingBox()
+  if (!bounds) throw new Error("Sidebar resize handle is not visible")
+  const x = bounds.x + bounds.width / 2
+  const y = bounds.y + bounds.height / 2
+  const before = await panel.evaluate((el) => el.getBoundingClientRect().width)
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(x + 48, y)
+    await expect(panel).not.toHaveCSS("transition-property", "width")
+    await expect(nav).not.toHaveCSS("transition-property", "width")
+    await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(before)
+  } finally {
+    await page.mouse.up()
+  }
+  await expect(panel).toHaveCSS("transition-property", "width")
+})
+
+test("project metadata refresh keeps existing sidebar task rows mounted", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page)
+  const nav = page.locator('[data-component="sidebar-nav-desktop"]')
+  const row = nav.locator(`${taskRow}[data-level="1"]`).filter({ hasText: rootTask.title })
+  await expect(row).toBeVisible()
+  await row.evaluate((el) => el.setAttribute("data-test-mount-marker", "original"))
+  await expect.poll(() => page.evaluate(() => !!window.interactionFixture)).toBe(true)
+  const renamed = "Renamed performance workspace"
+  await page.evaluate(
+    (properties) => window.interactionFixture!.push({ type: "project.updated", properties }, "global"),
+    { ...project, name: renamed },
+  )
+  await expect(nav.getByText(renamed, { exact: true })).toBeVisible()
+  await expect(row).toHaveAttribute("data-test-mount-marker", "original")
+})
 
 test("only the visible sidebar mounts its tasks; drawer and desktop share collapse and archive state", async ({
   page,
@@ -394,7 +437,12 @@ test("streaming follows new content, quiet tool work stays idle, and scrolling u
         requestAnimationFrame(tick)
       }),
   )
-  await streamText(page, "Second streamed block")
+  const editor = page.locator('[data-component="prompt-input"]')
+  await editor.focus()
+  const draft = "Keep this unsent draft while the answer streams"
+  await Promise.all([editor.pressSequentially(draft, { delay: 8 }), streamText(page, "Second streamed block")])
+  await expect(editor).toHaveText(draft)
+  await expect(editor).toBeFocused()
   // The active turn remains mounted while reading earlier turns; an SSE update must not jump to it.
   await expect(page.getByText("Second streamed block paragraph 9.", { exact: true })).toBeAttached()
   await expect.poll(bottomGap).toBeGreaterThan(350)
@@ -934,8 +982,10 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
       (_, index) => `Completed response paragraph ${index}: a previously streamed paragraph remains unchanged.`,
     ).join("\n\n") + "\n\nLong session streaming answer"
   const history = Array.from({ length: count }, (_, index) => {
-    const userID = `msg_long_${index}_u`
-    const assistantID = `msg_long_${index}_a`
+    // Message IDs sort in chronological order in the real timeline.
+    const key = String(index).padStart(3, "0")
+    const userID = `msg_long_${key}_0`
+    const assistantID = `msg_long_${key}_1`
     const created = timestamp - (count - index) * 1000
     const active = index === count - 1
     return [
@@ -985,7 +1035,7 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
       },
     ]
   }).flat()
-  const latestAssistant = `msg_long_${count - 1}_a`
+  const latestAssistant = history.at(-1)!.info.id
   const latestPart = `part_long_${count - 1}_a`
 
   await openFixture(page, true, undefined, history)

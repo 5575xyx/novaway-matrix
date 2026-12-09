@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, onCleanup, Show, type Accessor } from "s
 import { produce } from "solid-js/store"
 import { useNavigate, useParams } from "@solidjs/router"
 import { Icon } from "@novaway/ui/icon"
+import { ContextMenu } from "@novaway/ui/context-menu"
 import { useGlobalSync } from "@/context/global-sync"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useLanguage } from "@/context/language"
@@ -15,26 +16,34 @@ import { pathKey } from "@/utils/path-key"
 import { decode64 } from "@/utils/base64"
 import { roots, sessionStatusOf, sortedRootSessionsFrom, withinRecency, requestCloseFramePages } from "./helpers"
 import { TaskRow } from "@/components/session/task-row"
-import { indexSidebarChildren } from "./sidebar-child-index"
+import { createSidebarChildIndex } from "./sidebar-child-index"
 
 export type TaskFilter = "all" | "running" | "waiting" | "archived"
 
 export type TaskFilterBarId = TaskFilter | "projects"
 
+// Compare identities, not IDs: a replacement session object must still reach the row.
+const sameItems = <T,>(previous: readonly T[], next: readonly T[]) =>
+  previous.length === next.length && previous.every((item, index) => item === next[index])
+
 function useProjectDirectories(project: () => LocalProject) {
-  return createMemo(() => {
-    const seen = new Set<string>()
-    const result: string[] = []
-    const item = project()
-    for (const dir of [item.worktree, ...(item.sandboxes ?? [])]) {
-      if (!dir) continue
-      const key = pathKey(dir)
-      if (seen.has(key)) continue
-      seen.add(key)
-      result.push(dir)
-    }
-    return result
-  })
+  return createMemo(
+    () => {
+      const seen = new Set<string>()
+      const result: string[] = []
+      const item = project()
+      for (const dir of [item.worktree, ...(item.sandboxes ?? [])]) {
+        if (!dir) continue
+        const key = pathKey(dir)
+        if (seen.has(key)) continue
+        seen.add(key)
+        result.push(dir)
+      }
+      return result
+    },
+    [],
+    { equals: sameItems },
+  )
 }
 
 type ProjectTaskListOptions = {
@@ -53,20 +62,37 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
   const notification = useNotification()
   const directories = useProjectDirectories(() => props.project)
   const stores = createMemo(() => directories().map((dir) => globalSync.child(dir, { bootstrap: false })[0]))
-  const sessions = createMemo(() => {
-    const filter = props.filter()
-    if (filter === "archived") return (props.archived() ?? []).filter((s) => !!s.time?.archived)
-    const now = props.sortNow()
-    const recency = props.recency?.() ?? "all"
-    return sortedRootSessionsFrom(stores(), now, props.pinned?.(), props.sort?.()).filter((session) => {
-      if (!withinRecency(session, recency, now)) return false
-      if (filter === "all") return true
-      const status = sessionStatusOf(globalSync, permission, notification, session)
-      return status === filter || (filter === "running" && status === "failed")
-    })
-  })
-  const childrenByParent = createMemo(() =>
-    indexSidebarChildren(sessions(), (dir) => globalSync.child(dir, { bootstrap: false })[0].session),
+  const archived = createMemo(() => props.filter() === "archived")
+  const sorted = createMemo(
+    () => {
+      if (archived()) return []
+      const order = props.sort?.() ?? "recent"
+      // Only recent ordering changes with the clock. Filter and status changes should not re-sort.
+      return sortedRootSessionsFrom(stores(), order === "recent" ? props.sortNow() : 0, props.pinned?.(), order)
+    },
+    [],
+    { equals: sameItems },
+  )
+  const sessions = createMemo(
+    () => {
+      const filter = props.filter()
+      if (filter === "archived") return (props.archived() ?? []).filter((s) => !!s.time?.archived)
+      const recency = props.recency?.() ?? "all"
+      if (filter === "all" && recency === "all") return sorted()
+      const now = recency === "all" ? 0 : props.sortNow()
+      return sorted().filter((session) => {
+        if (!withinRecency(session, recency, now)) return false
+        if (filter === "all") return true
+        const status = sessionStatusOf(globalSync, permission, notification, session)
+        return status === filter || (filter === "running" && status === "failed")
+      })
+    },
+    [],
+    { equals: sameItems },
+  )
+  const childrenByParent = createSidebarChildIndex(
+    sessions,
+    (dir) => globalSync.child(dir, { bootstrap: false })[0].session,
   )
   const listStates = createMemo(() => stores().map((store) => store.sessionList))
   const retry = () => {
@@ -106,6 +132,7 @@ export function useTaskCounts(props: {
   return createMemo<TaskCounts>(() => {
     const counts: TaskCounts = { all: 0, running: 0, waiting: 0, archived: 0 }
     const recency = props.recency?.() ?? "all"
+    const now = recency === "all" ? 0 : props.sortNow()
     for (const project of props.projects()) {
       const dirs: string[] = []
       const seen = new Set<string>()
@@ -121,7 +148,7 @@ export function useTaskCounts(props: {
         for (const session of roots(store)) {
           if (counted.has(session.id)) continue
           counted.add(session.id)
-          if (!withinRecency(session, recency, props.sortNow())) continue
+          if (!withinRecency(session, recency, now)) continue
           counts.all += 1
           const status = sessionStatusOf(globalSync, permission, notification, session)
           if (status === "waiting") counts.waiting += 1
@@ -144,6 +171,7 @@ export function ProjectTaskList(props: {
   sidebarExpanded: () => boolean
   prefetchSession: (session: Session, priority?: "high" | "low") => void
   archiveSession: (session: Session) => Promise<void>
+  refreshTasks: () => void
   filter: () => TaskFilter
   childCollapsed: (sessionID: string) => boolean
   toggleChildren: (sessionID: string) => void
@@ -164,12 +192,27 @@ export function ProjectTaskList(props: {
   const layout = useLayout()
   const params = useParams()
   const navigate = useNavigate()
+  const selectedRoute = createMemo(() => {
+    if (!params.id || !params.dir) return undefined
+    const directory = decode64(params.dir)
+    if (!directory) return undefined
+    return { id: params.id, directory: pathKey(directory) }
+  })
 
   const { sessions: allSessions, childrenByParent, listStates, retry } = props.model
   const sessions = () => props.bucketSessions?.() ?? allSessions()
   const loading = () =>
     props.filter() !== "archived" && listStates().some((state) => state === "idle" || state === "loading")
   const failed = () => props.filter() !== "archived" && listStates().includes("error")
+  const hasChildren = createMemo(() => [...childrenByParent().values()].some((children) => children.length > 0))
+  const setAllChildrenCollapsed = (collapsed: boolean) => {
+    const children = childrenByParent()
+    for (const session of sessions()) {
+      if ((children.get(session.id)?.length ?? 0) > 0 && props.childCollapsed(session.id) !== collapsed) {
+        props.toggleChildren(session.id)
+      }
+    }
+  }
 
   // 任务行的三项操作（重命名 / 归档 / 删除）都写回 globalSync 的会话列表。
   // 直接用会话自己的 directory：任务行可能来自 worktree 的 sandbox，不是项目根。
@@ -202,9 +245,12 @@ export function ProjectTaskList(props: {
 
   const rowFor = (session: Session, level: number) => {
     const status = createMemo(() => sessionStatusOf(globalSync, permission, notification, session))
+    const sessionDirectory = pathKey(session.directory)
     const [child] = globalSync.child(session.directory, { bootstrap: false })
     const kids = () => childrenByParent().get(session.id) ?? []
     return (
+      <ContextMenu>
+        <ContextMenu.Trigger as="div" class="contents">
       <TaskRow
         title={() => displaySessionTitle(session.title, language.t("workspace.header.untitled"))}
         status={status}
@@ -216,10 +262,8 @@ export function ProjectTaskList(props: {
         waitingBadge={() => status() === "waiting"}
         level={level}
         selected={() => {
-          if (!params.id || params.id !== session.id) return false
-          const directory = decode64(params.dir)
-          if (!directory) return false
-          return pathKey(directory) === pathKey(session.directory)
+          const route = selectedRoute()
+          return route?.id === session.id && route.directory === sessionDirectory
         }}
         modeColor={() =>
           layout.mode.all().find((mode) => mode.id === layout.mode.projectMode(session.directory))?.color
@@ -269,10 +313,45 @@ export function ProjectTaskList(props: {
           removeSessionFromStore(session)
         }}
       />
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content class="novaway-remote-menu z-[200]">
+            <div class="novaway-remote-menu__label">{language.t("session.contextMenu.task")}</div>
+            <ContextMenu.Item
+              class="novaway-remote-menu__key"
+              onSelect={() => {
+                notification.session.markViewed(session.id)
+                requestCloseFramePages()
+                const tab = Object.values(layout.sidePane.dynamicTabs()).find((item) => item.sessionID === session.id)
+                if (tab) {
+                  layout.sidePane.openSession(tab)
+                  return
+                }
+                navigate(`/${base64Encode(session.directory)}/session/${session.id}`)
+              }}
+            >
+              <Icon name="play" size="small" />
+              {language.t("common.open")}
+            </ContextMenu.Item>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => layout.pinned.toggleSession(session.id)}>
+              <Icon name="pin" size="small" />
+              {language.t(layout.pinned.session(session.id) ? "session.contextMenu.unpinTask" : "session.contextMenu.pinTask")}
+            </ContextMenu.Item>
+            <Show when={props.filter() !== "archived"}>
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => void props.archiveSession(session)}>
+                <Icon name="archive" size="small" />
+                {language.t("common.archive")}
+              </ContextMenu.Item>
+            </Show>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu>
     )
   }
 
   return (
+    <ContextMenu>
+      <ContextMenu.Trigger as="div" class="contents" data-task-list-context-trigger>
     <>
       <Show when={loading() && sessions().length === 0}>
         <div class="flex items-center gap-1.5 px-2 py-1.5 text-ui-caption text-foreground-subtle">
@@ -330,6 +409,34 @@ export function ProjectTaskList(props: {
         </Show>
       </Show>
     </>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content class="novaway-remote-menu z-[200]">
+          <div class="novaway-remote-menu__label">{language.t("session.contextMenu.taskList")}</div>
+          <ContextMenu.Item class="novaway-remote-menu__key" onSelect={props.refreshTasks}>
+            <Icon name="refresh" size="small" />
+            {language.t("session.contextMenu.refreshTasks")}
+          </ContextMenu.Item>
+          <Show when={failed()}>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={retry}>
+              <Icon name="lu-rotate-cw" size="small" />
+              {language.t("sidebar.sessions.retry")}
+            </ContextMenu.Item>
+          </Show>
+          <Show when={hasChildren()}>
+            <ContextMenu.Separator class="novaway-remote-menu__separator" />
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => setAllChildrenCollapsed(true)}>
+              <Icon name="arrow-up" size="small" />
+              {language.t("session.contextMenu.collapseTaskTree")}
+            </ContextMenu.Item>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => setAllChildrenCollapsed(false)}>
+              <Icon name="chevron-down" size="small" />
+              {language.t("session.contextMenu.expandTaskTree")}
+            </ContextMenu.Item>
+          </Show>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu>
   )
 }
 
@@ -343,7 +450,11 @@ export function TaskBucketHeader(props: {
   expanded: () => boolean
   onToggle: () => void
 }) {
+  const language = useLanguage()
+
   return (
+    <ContextMenu>
+      <ContextMenu.Trigger as="div" class="contents">
     <button
       type="button"
       class="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
@@ -359,6 +470,17 @@ export function TaskBucketHeader(props: {
         </span>
       </Show>
     </button>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content class="novaway-remote-menu z-[200]">
+          <div class="novaway-remote-menu__label">{props.label}</div>
+          <ContextMenu.Item class="novaway-remote-menu__key" onSelect={props.onToggle}>
+            <Icon name={props.expanded() ? "chevron-right" : "chevron-down"} size="small" />
+            {language.t(props.expanded() ? "session.contextMenu.collapseGroup" : "session.contextMenu.expandGroup")}
+          </ContextMenu.Item>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu>
   )
 }
 

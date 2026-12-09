@@ -32,6 +32,7 @@ import {
 import type { DragEvent } from "@thisbeyond/solid-dnd"
 import type { SnapshotFileDiff, VcsFileDiff } from "@novaway/sdk/v2"
 import { getFilename } from "@novaway/core/util/path"
+import { writeClipboard } from "@novaway/ui/util/clipboard"
 import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { decodeFilePath, stripFileProtocol } from "@/context/file/path"
@@ -506,9 +507,11 @@ export function SessionSidePanel(props: {
   )
 
   const treeVisible = createMemo(() => tab() === "preview" && layout.sidePane.tree())
-  const [treeRequested, setTreeRequested] = createSignal(treeVisible())
+  const showingGit = () => fileTreeView() === "git"
+  const filesVisible = () => treeVisible() && !showingGit()
+  const [treeRequested, setTreeRequested] = createSignal(filesVisible())
   createEffect(() => {
-    if (treeVisible()) setTreeRequested(true)
+    if (filesVisible()) setTreeRequested(true)
   })
 
   /** 文件树独立于编辑区挂载；切换文件、显示空态或改变编辑器分屏都不替换它。 */
@@ -525,14 +528,8 @@ export function SessionSidePanel(props: {
       style={{ width: `${treeVisible() ? layout.sidePane.treeWidth() : 0}px` }}
     >
       <div class="relative flex h-full min-h-0 w-full min-w-0 flex-col">
-        <Show
-          when={fileTreeView() === "files"}
-          fallback={
-            <Suspense fallback={<div class="flex-1" />}>
-              <GitSourceControlPanel onOpenFile={props.focusReviewDiff} onBack={() => setFileTreeView("files")} />
-            </Suspense>
-          }
-        >
+        {/* Keep the tree measurable so switching views doesn't reset its virtual scroll window. */}
+        <div class="flex min-h-0 flex-1 flex-col" classList={{ invisible: showingGit() }} inert={showingGit()}>
           <Show when={treeRequested()} fallback={<div class="flex-1" />}>
             <Suspense
               fallback={
@@ -548,10 +545,17 @@ export function SessionSidePanel(props: {
                 directory={sdk.directory}
                 sessionKey={sessionKey}
                 onOpenGit={() => setFileTreeView("git")}
-                active={treeVisible}
+                active={filesVisible}
               />
             </Suspense>
           </Show>
+        </div>
+        <Show when={showingGit() && treeVisible()}>
+          <div class="absolute inset-0 flex flex-col">
+            <Suspense fallback={paneLoading()}>
+              <GitSourceControlPanel onOpenFile={props.focusReviewDiff} onBack={() => setFileTreeView("files")} />
+            </Suspense>
+          </div>
         </Show>
         <Show when={treeVisible()}>
           <ResizeHandle
@@ -583,14 +587,40 @@ export function SessionSidePanel(props: {
         />
       }
     >
-      <div class="flex h-full min-h-0 flex-1 items-center justify-center px-6 text-center">
-        <div class="flex max-w-sm flex-col gap-2">
-          <div class="text-ui-xl font-semibold text-foreground">{language.t("sidePane.preview.emptyTitle")}</div>
-          <div class="text-ui-sm leading-5 text-foreground-subtle">
-            {language.t("sidePane.preview.emptyDescription")}
+      <ContextMenu>
+        <ContextMenu.Trigger as="div" class="flex h-full min-h-0 flex-1 items-center justify-center px-6 text-center">
+          <div class="flex max-w-sm flex-col gap-2">
+            <div class="text-ui-xl font-semibold text-foreground">{language.t("sidePane.preview.emptyTitle")}</div>
+            <div class="text-ui-sm leading-5 text-foreground-subtle">
+              {language.t("sidePane.preview.emptyDescription")}
+            </div>
           </div>
-        </div>
-      </div>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content class="novaway-remote-menu z-[200]">
+            <div class="novaway-remote-menu__label">{language.t("session.contextMenu.panel")}</div>
+            <Show when={props.workspaceAvailable}>
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={openFilesFromPicker}>
+                <Icon name="folder" size="small" />
+                {language.t("sidePane.newFile")}
+              </ContextMenu.Item>
+            </Show>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => {
+              layout.sidePane.add("preview")
+              layout.sidePane.setTree(true)
+              layout.sidePane.open()
+            }}>
+              <Icon name="browser" size="small" />
+              {language.t("sidePane.tab.preview")}
+            </ContextMenu.Item>
+            <ContextMenu.Separator class="novaway-remote-menu__separator" />
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => layout.sidePane.close()}>
+              <Icon name="close-small" size="small" />
+              {language.t("sidePane.collapse")}
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu>
     </Show>
   )
 
@@ -845,11 +875,11 @@ export function SessionSidePanel(props: {
                       axis={pane().axis}
                       onRatio={(ratio) => layout.sidePane.setSecondaryRatio(ratio)}
                       onClose={() => layout.sidePane.closeSecondary()}
+                      onClosePanel={() => layout.sidePane.close()}
+                      onCloseOther={() => layout.sidePane.closeSecondary()}
+                      onAxisChange={(axis) => layout.sidePane.openSecondary(pane().tab, axis)}
                     />
-                    <div
-                      class="side-pane-content min-h-0 min-w-0 flex flex-col"
-                      style={{ flex: `${pane().ratio} 1 0%` }}
-                    >
+                    <div class="side-pane-content min-h-0 min-w-0 flex flex-col" style={{ flex: `${pane().ratio} 1 0%` }}>
                       <Show when={pane().tab} keyed>
                         {renderPane}
                       </Show>
@@ -869,7 +899,14 @@ export function SessionSidePanel(props: {
  * 分屏分割线：横向分屏时是竖线、上下分屏时是横线。
  * 拖动按容器矩形换算比例（右/下窗格占多少），双击收起分屏。
  */
-function SidePaneDivider(props: { axis: SidePaneSplitAxis; onRatio: (ratio: number) => void; onClose: () => void }) {
+function SidePaneDivider(props: {
+  axis: SidePaneSplitAxis
+  onRatio: (ratio: number) => void
+  onClose: () => void
+  onClosePanel: () => void
+  onCloseOther: () => void
+  onAxisChange: (axis: SidePaneSplitAxis) => void
+}) {
   const language = useLanguage()
   const [dragging, setDragging] = createSignal(false)
   let el: HTMLDivElement | undefined
@@ -907,29 +944,59 @@ function SidePaneDivider(props: { axis: SidePaneSplitAxis; onRatio: (ratio: numb
   }
 
   return (
-    <div
-      ref={el}
-      role="separator"
-      data-component="side-pane-split-divider"
-      aria-orientation={props.axis === "below" ? "horizontal" : "vertical"}
-      title={language.t("sidePane.split.resize")}
-      class="group relative z-10 shrink-0 touch-none select-none"
-      classList={{
-        "w-[5px] cursor-col-resize": props.axis === "right",
-        "h-[5px] cursor-row-resize": props.axis === "below",
-        "bg-surface-interactive-weak-hover": dragging(),
-      }}
-      onPointerDown={onPointerDown}
-      onDblClick={props.onClose}
-    >
-      <div
-        class="absolute bg-border transition-colors group-hover:bg-border-interactive-base"
+    <ContextMenu>
+      <ContextMenu.Trigger
+        as="div"
+        ref={el}
+        role="separator"
+        data-component="side-pane-split-divider"
+        aria-orientation={props.axis === "below" ? "horizontal" : "vertical"}
+        title={language.t("sidePane.split.resize")}
+        class="group relative z-10 shrink-0 touch-none select-none"
         classList={{
-          "left-1/2 top-0 h-full w-px -translate-x-1/2": props.axis === "right",
-          "left-0 top-1/2 h-px w-full -translate-y-1/2": props.axis === "below",
+          "w-[5px] cursor-col-resize": props.axis === "right",
+          "h-[5px] cursor-row-resize": props.axis === "below",
+          "bg-surface-interactive-weak-hover": dragging(),
         }}
-      />
-    </div>
+        onPointerDown={onPointerDown}
+        onDblClick={props.onClose}
+      >
+        <div
+          class="absolute bg-border transition-colors group-hover:bg-border-interactive-base"
+          classList={{
+            "left-1/2 top-0 h-full w-px -translate-x-1/2": props.axis === "right",
+            "left-0 top-1/2 h-px w-full -translate-y-1/2": props.axis === "below",
+          }}
+        />
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content class="novaway-remote-menu z-[200]">
+          <div class="novaway-remote-menu__label">{language.t("session.contextMenu.panel")}</div>
+          <ContextMenu.Item class="novaway-remote-menu__key" onSelect={props.onClose}>
+            <Icon name="close-small" size="small" />
+            {language.t("session.contextMenu.closeSplit")}
+          </ContextMenu.Item>
+          <ContextMenu.Item class="novaway-remote-menu__key" onSelect={props.onClosePanel}>
+            <Icon name="close-small" size="small" />
+            {language.t("session.contextMenu.closePanel")}
+          </ContextMenu.Item>
+          <ContextMenu.Item class="novaway-remote-menu__key" onSelect={props.onCloseOther}>
+            <Icon name="layout-right-partial" size="small" />
+            {language.t("session.contextMenu.closeOtherPane")}
+          </ContextMenu.Item>
+          <ContextMenu.Separator class="novaway-remote-menu__separator" />
+          <ContextMenu.Item
+            class="novaway-remote-menu__key"
+            onSelect={() => props.onAxisChange(props.axis === "right" ? "below" : "right")}
+          >
+            <Icon name={props.axis === "right" ? "layout-bottom-partial" : "layout-right-partial"} size="small" />
+            {props.axis === "right"
+              ? language.t("session.contextMenu.splitBelow")
+              : language.t("session.contextMenu.splitRight")}
+          </ContextMenu.Item>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu>
   )
 }
 
@@ -946,9 +1013,30 @@ function SidePaneFileTabTrigger(props: {
 }) {
   const language = useLanguage()
   const file = useFile()
+  const platform = usePlatform()
+  const sdk = useSDK()
   const path = () => file.pathFromTab(props.tab)
-  const itemClass =
-    "flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+  const absolutePath = () => {
+    const value = path()
+    if (!value) return
+    if (file.isExternal(value)) return value
+    const separator = sdk.directory.includes("\\") ? "\\" : "/"
+    return `${sdk.directory.replace(/[\/]+$/, "")}${separator}${value}`
+  }
+  const revealInExplorer = () => {
+    const absolute = absolutePath()
+    if (!absolute) return
+    if (platform.showItemInFolder) {
+      void platform.showItemInFolder(absolute).catch(() => {})
+      return
+    }
+    if (platform.openPath) {
+      void platform.openPath(absolute).catch(() => {})
+      return
+    }
+    void sdk.client.pty.create({ command: "explorer", args: [absolute], title: "reveal" }).catch(() => {})
+  }
+  const itemClass = "novaway-remote-menu__key"
 
   return (
     <ContextMenu>
@@ -983,7 +1071,7 @@ function SidePaneFileTabTrigger(props: {
         />
       </div>
       <ContextMenu.Portal>
-        <ContextMenu.Content class="min-w-[190px] p-1 bg-surface border border-border rounded-lg shadow-lg z-50">
+        <ContextMenu.Content class="novaway-remote-menu z-[200]">
           <ContextMenu.Item class={itemClass} onSelect={props.onOpenRight}>
             <Icon name="layout-right-partial" size="small" />
             {language.t("sidePane.tab.openRight")}
@@ -1001,6 +1089,36 @@ function SidePaneFileTabTrigger(props: {
             <Icon name="close-small" size="small" />
             {language.t("sidePane.tab.closeOthers")}
           </ContextMenu.Item>
+          <Show when={path()}>
+            <ContextMenu.Separator class="novaway-remote-menu__separator" />
+            <ContextMenu.Item class={itemClass} onSelect={revealInExplorer}>
+              <Icon name="folder" size="small" />
+              {language.t("session.filePreview.revealInExplorer")}
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              class={itemClass}
+              onSelect={() => {
+                const absolute = absolutePath()
+                if (absolute) void writeClipboard(absolute)
+              }}
+            >
+              <Icon name="copy" size="small" />
+              {language.t("session.filePreview.copyAbsolutePath")}
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              class={itemClass}
+              onSelect={() => {
+                const absolute = absolutePath()
+                if (!absolute) return
+                const separator = sdk.directory.includes("\\") ? "\\" : "/"
+                const directory = absolute.slice(0, absolute.lastIndexOf(separator)) || sdk.directory
+                void sdk.client.pty.create({ cwd: directory, title: "terminal" }).catch(() => {})
+              }}
+            >
+              <Icon name="terminal" size="small" />
+              {language.t("sidebar.tree.openTerminal")}
+            </ContextMenu.Item>
+          </Show>
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu>
@@ -1145,6 +1263,8 @@ function SidePaneEmptyState(props: {
   // 文件树并排时留给空态的宽度往往不到 200px，大标题会竖排；收起文案，只留可点的入口。
   const compact = () => layout.sidePane.tree()
   return (
+    <ContextMenu>
+      <ContextMenu.Trigger as="div" class="contents">
     <div
       data-component="side-pane-empty"
       class="side-pane-launcher flex-1 min-h-0 overflow-y-auto flex items-center justify-center bg-[radial-gradient(circle_at_50%_38%,color-mix(in_srgb,var(--surface-interactive-weak)_70%,transparent),transparent_58%)]"
@@ -1223,5 +1343,27 @@ function SidePaneEmptyState(props: {
         </div>
       </div>
     </div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content class="novaway-remote-menu z-[200]">
+          <div class="novaway-remote-menu__label">{language.t("session.contextMenu.panel")}</div>
+          <Show when={props.workspaceAvailable}>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={props.onOpenFiles}>
+              <Icon name="plus" size="small" />
+              {language.t("sidePane.newFile")}
+            </ContextMenu.Item>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={props.onToggleTree}>
+              <Icon name="tree-structure" size="small" />
+              {language.t("sidebar.tree.workspaceFiles")}
+            </ContextMenu.Item>
+          </Show>
+          <ContextMenu.Separator class="novaway-remote-menu__separator" />
+          <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => layout.sidePane.close()}>
+            <Icon name="close-small" size="small" />
+            {language.t("sidePane.collapse")}
+          </ContextMenu.Item>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu>
   )
 }

@@ -10,6 +10,7 @@ export class SessionListError extends Error {
 export async function loadRootSessionsWithFallback(input: RootLoadArgs) {
   try {
     const result = await input.list({ directory: input.directory, roots: true, limit: input.limit })
+    if (!Array.isArray(result.data)) throw new Error("Session list response is missing a list")
     return {
       data: result.data,
       limit: input.limit,
@@ -20,6 +21,7 @@ export async function loadRootSessionsWithFallback(input: RootLoadArgs) {
     // Never retry with an unbounded history query on timeout or a 5xx.
     if (!(error instanceof SessionListError) || (error.status !== 400 && error.status !== 422)) throw error
     const result = await input.list({ directory: input.directory, roots: true })
+    if (!Array.isArray(result.data)) throw new Error("Session list response is missing a list")
     return {
       data: result.data,
       limit: input.limit,

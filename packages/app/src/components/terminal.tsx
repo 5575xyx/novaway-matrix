@@ -4,6 +4,8 @@ import { resolveThemeVariant } from "@novaway/ui/theme/resolve"
 import type { HexColor } from "@novaway/ui/theme/types"
 import { showToast } from "@novaway/ui/toast"
 import { Button } from "@novaway/ui/button"
+import { ContextMenu } from "@novaway/ui/context-menu"
+import { writeClipboard } from "@novaway/ui/util/clipboard"
 import type { FitAddon, Ghostty, Terminal as Term } from "ghostty-web"
 import {
   type ComponentProps,
@@ -27,6 +29,7 @@ import type { LocalPTY } from "@/context/terminal"
 import { disposeIfDisposable, getHoveredLinkText, setOptionIfSupported } from "@/utils/runtime-adapters"
 import { terminalWriter } from "@/utils/terminal-writer"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
+import { Icon } from "@novaway/ui/icon"
 
 const TOGGLE_TERMINAL_ID = "terminal.toggle"
 const DEFAULT_TOGGLE_TERMINAL_KEYBIND = "ctrl+`"
@@ -199,6 +202,7 @@ export const Terminal = (props: TerminalProps) => {
   let ws: WebSocket | undefined
   let term: Term | undefined
   let _ghostty: Ghostty
+  const [contextSelection, setContextSelection] = createSignal("")
   let serializeAddon: SerializeAddon
   let fitAddon: FitAddon
   let handleResize: () => void
@@ -677,31 +681,69 @@ export const Terminal = (props: TerminalProps) => {
   })
 
   return (
-    <div
-      ref={container}
-      data-component="terminal"
-      data-prevent-autofocus
-      tabIndex={-1}
-      style={{ "background-color": terminalColors().background }}
-      classList={{
-        ...local.classList,
-        "select-text": true,
-        "size-full px-6 py-3 font-mono relative overflow-hidden": true,
-        [local.class ?? ""]: !!local.class,
+    <ContextMenu
+      onOpenChange={(open) => {
+        if (open) setContextSelection(term?.getSelection() ?? "")
       }}
-      {...others}
     >
-      <Show when={connectError()}>
-        {(message) => (
-          <div class="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-panel px-6 text-center">
-            <div class="text-ui-base text-foreground">{language.t("terminal.connectError.title")}</div>
-            <div class="text-ui-caption text-foreground-subtle break-words max-w-md">{message()}</div>
-            <Button variant="secondary" size="small" onClick={retryConnection}>
-              {language.t("terminal.connectError.retry")}
-            </Button>
-          </div>
-        )}
-      </Show>
-    </div>
+      <ContextMenu.Trigger as="div" class="contents">
+        <div
+          ref={container}
+          data-component="terminal"
+          data-prevent-autofocus
+          tabIndex={-1}
+          style={{ "background-color": terminalColors().background }}
+          classList={{
+            ...local.classList,
+            "select-text": true,
+            "size-full px-6 py-3 font-mono relative overflow-hidden": true,
+            [local.class ?? ""]: !!local.class,
+          }}
+          {...others}
+        >
+          <Show when={connectError()}>
+            {(message) => (
+              <div class="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-panel px-6 text-center">
+                <div class="text-ui-base text-foreground">{language.t("terminal.connectError.title")}</div>
+                <div class="text-ui-caption text-foreground-subtle break-words max-w-md">{message()}</div>
+                <Button variant="secondary" size="small" onClick={retryConnection}>
+                  {language.t("terminal.connectError.retry")}
+                </Button>
+              </div>
+            )}
+          </Show>
+        </div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content class="novaway-remote-menu z-[200]">
+          <div class="novaway-remote-menu__label">{language.t("terminal.title")}</div>
+          <ContextMenu.Item class="novaway-remote-menu__key" disabled={!contextSelection()} onSelect={() => void writeClipboard(contextSelection())}>
+            <Icon name="copy" size="small" />
+            {language.t("terminal.contextMenu.copy")}
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            class="novaway-remote-menu__key"
+            onSelect={() => {
+              term?.selectAll()
+              setContextSelection(term?.getSelection() ?? "")
+            }}
+          >
+            <Icon name="task" size="small" />
+            {language.t("common.selectAll")}
+          </ContextMenu.Item>
+          <ContextMenu.Separator class="novaway-remote-menu__separator" />
+          <ContextMenu.Item
+            class="novaway-remote-menu__key"
+            onSelect={() => {
+              term?.clear()
+              term?.focus()
+            }}
+          >
+            <Icon name="trash" size="small" />
+            {language.t("terminal.contextMenu.clear")}
+          </ContextMenu.Item>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu>
   )
 }

@@ -102,7 +102,7 @@ async function paneWidths(page: Page) {
 
 test.describe("右栏分屏", () => {
   test.describe.configure({ timeout: 180_000 })
-  test("首个文件打开、最后一个文件关闭时保留原来的文件树", async ({ page }, testInfo) => {
+  test("打开和关闭文件、往返源代码管理时保留原来的文件树", async ({ page }, testInfo) => {
     const workspace = testInfo.outputPath("workspace")
     await mkdir(workspace, { recursive: true })
     await Promise.all(
@@ -116,6 +116,13 @@ test.describe("右栏分屏", () => {
     const search = tree.getByPlaceholder(/Search workspace files|搜索工作区文件/)
     const list = tree.getByRole("tree")
     await expect(list.getByRole("treeitem").first()).toBeVisible({ timeout: 30_000 })
+    const first = list.getByRole("treeitem", { name: "file-00.txt", exact: true })
+    await first.focus()
+    await first.press("End")
+    const last = list.getByRole("treeitem", { name: "file-44.txt", exact: true })
+    await expect(last).toBeFocused()
+    await last.press("Home")
+    await expect(first).toBeFocused()
     await list.evaluate((element) => (element.scrollTop = 300))
     const fileRow = list.getByRole("treeitem", { name: "file-29.txt", exact: true })
     await expect(fileRow).toBeInViewport({ ratio: 1 })
@@ -148,6 +155,28 @@ test.describe("右栏分屏", () => {
     expect(await search.evaluate((current, original) => current === original, originalSearch)).toBe(true)
     expect(await tree.boundingBox()).toEqual(originalTreeBox)
     expect(await list.evaluate((element) => element.scrollTop)).toBe(originalScroll)
+
+    await tree.getByRole("button", { name: /^(Source Control|源代码管理)$/ }).click()
+    const gitPanel = tree.locator('[data-component="git-source-control"]')
+    await expect(gitPanel).toBeVisible()
+    await expect(search).toBeHidden()
+    await gitPanel.getByRole("button", { name: /^(Files|文件)$/ }).click()
+    await expect(search).toBeVisible()
+    expect(await search.evaluate((current, original) => current === original, originalSearch)).toBe(true)
+    await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(originalScroll)
+
+    await page.route(/\/api\/fs\/find\?/, (route) => {
+      const query = new URL(route.request().url()).searchParams.get("query")
+      if (query === "first-search") return route.fulfill({ json: { data: [{ path: "file-00.txt", type: "file" }] } })
+      if (query === "second-search") return route.fulfill({ json: { data: [] } })
+      return route.fallback()
+    })
+    await search.fill("first-search")
+    await expect(first).toBeVisible()
+    await search.fill("second-search")
+    await search.press("Enter")
+    await expect(first).toHaveCount(0)
+    await expect(fileTabs).toHaveCount(0)
   })
 
   test("标签右键「在右侧打开」拆出两栏，拖分割线改比例，双击收单栏", async ({ page }) => {

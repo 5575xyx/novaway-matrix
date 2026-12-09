@@ -8,46 +8,30 @@ import type { StatusPanelSection } from "./status-panel"
 
 export { todoSectionModel, isTodoDone, type TodoSectionModel } from "./todo-section-model"
 
-/**
- * 待办状态 → 圆圈样式。
- *
- * 待办行：每条前面是一个圆圈，用颜色区分状态 ——
- * - 未开始：空心灰圈；
- * - 进行中：交互语义色圆环 + 呼吸动画（一眼看出"现在在做这条"）；
- * - 已完成：成功语义色实心圆 + 配套前景勾；
- * - 已取消：空心圈 + 删除线文字。
- *
- * 这里不用 Kobalte 的 Checkbox：todo 是只读进度展示，点它并不会切换服务端状态，
- * 做成可点复选框反而误导。
- */
-const STATUS_STYLE: Record<
-  string,
-  { ring: string; dot?: string; check?: string; label: "pending" | "running" | "done" | "cancelled" }
-> = {
-  pending: { ring: "border-border-hover bg-transparent", label: "pending" },
-  in_progress: {
-    ring: "border-interactive-base bg-transparent",
-    dot: "bg-surface-interactive-base novaway-breathe-dot",
-    label: "running",
-  },
-  // 已完成使用成功语义色，与「运行中」的交互语义色区分开，
-  // 扫一眼就能看出"哪些已经做完了"（用户要求有颜色区别）。
-  completed: { ring: "border-success-base bg-surface-success-base", check: "text-on-success-base", label: "done" },
-  cancelled: { ring: "border-border-hover bg-transparent", label: "cancelled" },
+// Read-only status markers, not interactive checkboxes.
+const STATUS_STYLE = {
+  pending: { dot: "bg-foreground-subtle", label: "pending" },
+  in_progress: { dot: "bg-icon-interactive-base novaway-breathe-dot", label: "running" },
+  completed: { dot: "", label: "done" },
+  cancelled: { dot: "bg-foreground-subtle", label: "cancelled" },
 }
 
-function TodoStatusCircle(props: { status: string }) {
-  const style = () => STATUS_STYLE[props.status] ?? STATUS_STYLE.pending
+function TodoStatusMarker(props: { status: Todo["status"] }) {
+  const style = () => {
+    const status = props.status
+    if (status === "in_progress" || status === "completed" || status === "cancelled") return STATUS_STYLE[status]
+    return STATUS_STYLE.pending
+  }
   return (
     <span
       data-component="todo-status"
       data-status={style().label}
-      class={`grid size-4 shrink-0 place-items-center rounded-full border ${style().ring}`}
+      class="grid size-4 shrink-0 place-items-center"
     >
       <Show when={style().label === "done"}>
         <svg
           viewBox="0 0 12 12"
-          class={`size-2.5 ${style().check ?? "text-on-success-base"}`}
+          class="size-2.5 text-text-success-base"
           fill="none"
           aria-hidden="true"
         >
@@ -115,7 +99,7 @@ export function useTodoSection(): () => StatusPanelSection | null {
                   class="flex items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-hover"
                 >
                   <span class="mt-0.5">
-                    <TodoStatusCircle status={todo.status} />
+                    <TodoStatusMarker status={todo.status} />
                   </span>
                   <span
                     class="min-w-0 flex-1 text-ui-base leading-5"

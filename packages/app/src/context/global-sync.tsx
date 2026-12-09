@@ -414,7 +414,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
                 },
               }),
           })
-          const nonArchived = (result.data ?? [])
+          const nonArchived = result.data
             .filter((s) => s?.id && !s.time?.archived)
             .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
           const childSessions = store.session.filter((s) => !!s.parentID)

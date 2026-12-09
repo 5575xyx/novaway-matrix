@@ -4,6 +4,7 @@ import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { ContextMenu } from "@novaway/ui/context-menu"
+import { useDialog } from "@novaway/ui/context/dialog"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { showToast } from "@novaway/ui/toast"
 import { writeClipboard } from "@novaway/ui/util/clipboard"
@@ -17,9 +18,16 @@ import { requestPreviewOpenMode } from "@/pages/session/editor-memory"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
 import { usePlatform, type InstalledEditor, type OfficeApp } from "@/context/platform"
 import { useServer } from "@/context/server"
-import { changedSearchEntries, createWorkspaceFiles, type WorkspaceEntry } from "./workspace-files-store"
+import {
+  changedSearchEntries,
+  createWorkspaceFiles,
+  indexChangedSearchPaths,
+  type WorkspaceEntry,
+} from "./workspace-files-store"
 import {
   findRevealRowIndex,
+  indexStickyTreeRows,
+  stickyTreeRows,
   workspaceDirectoryAncestors,
   workspaceTreeName,
   workspaceTreeArrowAction,
@@ -31,6 +39,7 @@ import { useSideChat } from "@/pages/session/use-side-chat"
 
 /** 每层 12px 缩进对应的竖直引导线（hierarchy guides）。 */
 const HIERARCHY_GUIDE_BACKGROUND = "repeating-linear-gradient(to right, transparent 0 11px, var(--border) 11px 12px)"
+const DIRECTORY_STATUS_PRIORITY = ["modified", "renamed", "unmerged", "deleted", "added", "untracked"] as const
 
 /**
  * 右侧面板里的工作区文件树。
@@ -47,6 +56,7 @@ export function WorkspaceFileTree(props: {
   active?: () => boolean
 }) {
   const language = useLanguage()
+  const dialog = useDialog()
   const layout = useLayout()
   const globalSync = useGlobalSync()
   const platform = usePlatform()
@@ -57,15 +67,39 @@ export function WorkspaceFileTree(props: {
   const files = createWorkspaceFiles(() => props.directory, { active: props.active, prewarmRoot: true })
   const sessionTabs = layout.tabs(props.sessionKey)
   const [query, setQuery] = createSignal("")
-  const [searchResults, setSearchResults] = createSignal<WorkspaceEntry[]>([])
+  const [searchSnapshot, setSearchSnapshot] = createSignal<{
+    directory: string
+    query: string
+    entries: WorkspaceEntry[]
+  }>()
+  const emptySearchResults: WorkspaceEntry[] = []
+  const searchResults = () => {
+    const snapshot = searchSnapshot()
+    if (snapshot?.directory === props.directory && snapshot.query === query().trim()) return snapshot.entries
+    return emptySearchResults
+  }
   const [searching, setSearching] = createSignal(false)
   const [searchFailed, setSearchFailed] = createSignal(false)
   const [changedOnly, setChangedOnly] = createSignal(false)
   const [selectedPath, setSelectedPath] = createSignal<string>()
   const [pendingRevealPath, setPendingRevealPath] = createSignal<string>()
-  const [rowElements, setRowElements] = createSignal<Record<number, HTMLElement>>({})
+  const rowElements = new Map<number, HTMLElement>()
+  const normalizedPaths = new WeakMap<WorkspaceEntry, string>()
+  const displayNameCache = new WeakMap<WorkspaceEntry, { name: string; parts: string[] }>()
+  const normalizedPath = (entry: WorkspaceEntry) => {
+    let path = normalizedPaths.get(entry)
+    if (path === undefined) {
+      path = entry.path.replaceAll("\\", "/")
+      normalizedPaths.set(entry, path)
+    }
+    return path
+  }
   const [scrollOffset, setScrollOffset] = createSignal(0)
+  let scrollFrame = 0
+  let queuedScrollTop = 0
+  let scrollMetricsElement: HTMLDivElement | undefined
   const [refreshing, setRefreshing] = createSignal(false)
+  const [searchNonce, setSearchNonce] = createSignal(0)
   const [installedEditors, setInstalledEditors] = createSignal<InstalledEditor[]>([])
   const [officeApps, setOfficeApps] = createSignal<OfficeApp[]>([])
   const [systemAppIcons, setSystemAppIcons] = createSignal<Record<string, string>>({})
@@ -73,7 +107,6 @@ export function WorkspaceFileTree(props: {
   const [editorsAvailable, setEditorsAvailable] = createSignal(false)
   const editorConnection = () => server.current
   const canOpenInLocalEditor = () => platform.platform === "desktop" && server.isLocal()
-  const [searchNonce, setSearchNonce] = createSignal(0)
   const [hasOverflow, setHasOverflow] = createSignal(false)
   const [atBottom, setAtBottom] = createSignal(true)
   const sdk = () => globalSync.sdkForDirectory(props.directory)
@@ -85,70 +118,46 @@ export function WorkspaceFileTree(props: {
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
     if (refreshTimer) clearTimeout(refreshTimer)
+    if (scrollFrame) cancelAnimationFrame(scrollFrame)
   })
   let virtualizer: import("virtua/solid").VirtualizerHandle | undefined
 
   const workspaceName = () => workspaceTreeName(props.directory, language.t("sidebar.tree.title"))
 
-  createEffect(() => {
-    if (props.active && !props.active()) return
-    if (platform.platform !== "desktop" || !platform.resolveAppPath || !platform.getFileIcon) return
-    let active = true
-    const names = platform.os === "windows" ? ["explorer.exe", "wt.exe", "powershell.exe", "cmd.exe"] : []
-    void (async () => {
-      const icons: Record<string, string> = {}
-      for (const name of names) {
-        const resolved = await platform.resolveAppPath?.(name).catch(() => null)
-        if (!resolved) continue
-        const icon = await platform.getFileIcon?.(resolved).catch(() => null)
-        if (icon) icons[name] = icon
-      }
-      if (!active) return
-      setSystemAppIcons(icons)
-      if (icons["wt.exe"]) setTerminalApp("wt.exe")
-      else if (icons["powershell.exe"]) setTerminalApp("powershell.exe")
-      else if (icons["cmd.exe"]) setTerminalApp("cmd.exe")
-    })()
-    onCleanup(() => {
-      active = false
-    })
+  // Native app discovery belongs to the mounted tree, not to each visibility cycle.
+  // Switching to Source Control must not restart desktop IPC or discard an in-flight result.
+  let nativeDiscoveryStarted = false
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
   })
-
   createEffect(() => {
-    if (props.active && !props.active()) return
-    if (!platform.getInstalledEditors || platform.platform !== "desktop") return
-    let active = true
-    void platform
-      .getInstalledEditors()
-      .then((editors) => {
-        if (!active) return
-        setInstalledEditors(editors)
-        setEditorsAvailable(true)
+    if (platform.platform !== "desktop" || props.active?.() === false || nativeDiscoveryStarted) return
+    nativeDiscoveryStarted = true
+    if (platform.os === "windows" && platform.resolveAppPath && platform.getFileIcon) {
+      const names = ["explorer.exe", "wt.exe", "powershell.exe", "cmd.exe"]
+      void Promise.all(
+        names.map(async (name) => {
+          const resolved = await platform.resolveAppPath?.(name).catch(() => null)
+          if (!resolved) return []
+          const icon = await platform.getFileIcon?.(resolved).catch(() => null)
+          return icon ? [[name, icon] as const] : []
+        }),
+      ).then((entries) => {
+        if (disposed) return
+        const icons = Object.fromEntries(entries.flat())
+        setSystemAppIcons(icons)
+        const terminal = names.slice(1).find((name) => icons[name])
+        if (terminal) setTerminalApp(terminal)
       })
-      .catch(() => {
-        if (!active) return
-        setInstalledEditors([])
-        setEditorsAvailable(true)
-      })
-    onCleanup(() => {
-      active = false
+    }
+    void platform.getInstalledEditors?.().catch(() => []).then((editors) => {
+      if (disposed) return
+      setInstalledEditors(editors)
+      setEditorsAvailable(true)
     })
-  })
-
-  createEffect(() => {
-    if (props.active && !props.active()) return
-    if (!platform.getOfficeApps || platform.platform !== "desktop") return
-    let active = true
-    void platform
-      .getOfficeApps()
-      .then((apps) => {
-        if (active) setOfficeApps(apps)
-      })
-      .catch(() => {
-        if (active) setOfficeApps([])
-      })
-    onCleanup(() => {
-      active = false
+    void platform.getOfficeApps?.().catch(() => []).then((apps) => {
+      if (!disposed) setOfficeApps(apps)
     })
   })
 
@@ -168,9 +177,10 @@ export function WorkspaceFileTree(props: {
   createEffect(() => {
     if (activeDirectory === props.directory) return
     activeDirectory = props.directory
+    pendingFocusIndex = undefined
     searchVersion++
     setQuery("")
-    setSearchResults([])
+    setSearchSnapshot(undefined)
     setSearching(false)
     setSearchFailed(false)
     setChangedOnly(false)
@@ -200,8 +210,8 @@ export function WorkspaceFileTree(props: {
     setPendingRevealPath()
     queueMicrotask(() => {
       // 已经在视口内的行不调用虚拟列表定位；它的测量值可能还没追上实际滚动位置。
-      const row = rowElements()[index]
-      if (scrollElement?.contains(row)) {
+      const row = rowElements.get(index)
+      if (row && scrollElement?.contains(row)) {
         const viewport = scrollElement.getBoundingClientRect()
         const bounds = row.getBoundingClientRect()
         if (bounds.top >= viewport.top && bounds.bottom <= viewport.bottom) return
@@ -225,32 +235,64 @@ export function WorkspaceFileTree(props: {
 
   createEffect(() => {
     const value = query().trim()
-    const version = ++searchVersion
+    const directory = props.directory
     searchNonce()
+    const version = ++searchVersion
+    if (props.active?.() === false) {
+      setSearching(false)
+      return
+    }
     if (!value) {
-      setSearchResults([])
+      setSearchSnapshot(undefined)
       setSearching(false)
       setSearchFailed(false)
       return
     }
     setSearching(true)
     setSearchFailed(false)
+    const abort = new AbortController()
     const timer = setTimeout(() => {
-      void files.searchFiles(value).then((results) => {
-        if (version !== searchVersion) return
-        setSearchResults(results ?? [])
+      void files.searchFiles(value, abort.signal).then((results) => {
+        if (abort.signal.aborted || version !== searchVersion) return
+        if (results !== undefined) {
+          setSearchSnapshot((previous) => {
+            if (
+              previous?.directory === directory &&
+              previous.query === value &&
+              previous.entries.length === results.length &&
+              previous.entries.every((entry, index) => {
+                const next: WorkspaceEntry = results[index]
+                return (
+                  entry.path === next.path && entry.name === next.name &&
+                  entry.type === next.type && entry.ignored === next.ignored
+                )
+              })
+            ) {
+              return previous
+            }
+            return { directory, query: value, entries: results }
+          })
+        }
         setSearching(false)
         setSearchFailed(results === undefined)
       })
     }, 180)
-    onCleanup(() => clearTimeout(timer))
+    onCleanup(() => {
+      clearTimeout(timer)
+      abort.abort()
+    })
   })
 
   type TreeRow = WorkspaceEntry & { children?: TreeRow[] }
   type VisibleRow = { entry: WorkspaceEntry; depth: number; compactedPaths?: string[] }
-  const filteredSearchResults = createMemo(() =>
-    changedOnly() ? changedSearchEntries(searchResults(), files.changedFiles()) : searchResults(),
+  const changedSearchPaths = createMemo(() =>
+    changedOnly() ? indexChangedSearchPaths(files.changedFiles()) : undefined,
   )
+  const filteredSearchResults = createMemo(() => {
+    const results = searchResults()
+    const index = changedSearchPaths()
+    return index && results.length ? changedSearchEntries(results, index) : results
+  })
   const changedTree = createMemo<TreeRow[]>(() => {
     const rows = new Map<string, TreeRow>()
     for (const entry of files.changedEntries()) {
@@ -288,36 +330,41 @@ export function WorkspaceFileTree(props: {
   })
 
   const visibleRows = createMemo<VisibleRow[]>(() => {
+    const queryValue = query().trim()
+    const isChangedOnly = changedOnly()
+    const openDirectories = files.openDirs()
+    const entries = (dir: string) => files.entriesForDir(dir)
     const rows: VisibleRow[] = []
     const appendChanged = (entries: TreeRow[], depth: number) => {
       for (const entry of entries) {
         rows.push({ entry, depth })
-        if (entry.type === "dir" && entry.children && files.openDirs()[entry.path]) {
+        if (entry.type === "dir" && entry.children && openDirectories[entry.path]) {
           appendChanged(entry.children, depth + 1)
         }
       }
     }
-    if (query().trim()) {
+    if (queryValue) {
       for (const entry of filteredSearchResults()) rows.push({ entry: { ...entry, name: entry.path }, depth: 0 })
       return rows
     }
-    if (changedOnly()) {
+    if (isChangedOnly) {
       appendChanged(changedTree(), 0)
       return rows
     }
-    const appendDirectory = (entries: WorkspaceEntry[], depth: number) => {
-      for (const entry of entries) {
+    const appendDirectory = (directoryEntriesToAppend: WorkspaceEntry[], depth: number) => {
+      for (const entry of directoryEntriesToAppend) {
         if (entry.type !== "dir") {
           rows.push({ entry, depth })
           continue
         }
         const compacted = [entry]
         let current = entry
-        while (files.openDirs()[current.path]) {
-          const children = files.entriesForDir(current.path)
+        let children = openDirectories[current.path] ? entries(current.path) : undefined
+        while (children) {
           if (children.length !== 1 || children[0].type !== "dir" || children[0].ignored) break
           current = children[0]
           compacted.push(current)
+          children = openDirectories[current.path] ? entries(current.path) : undefined
         }
         const compactedPaths = compacted.length > 1 ? compacted.map((item) => item.path) : undefined
         const shown =
@@ -325,40 +372,45 @@ export function WorkspaceFileTree(props: {
             ? { ...current, path: entry.path, name: compacted.map((item) => item.name).join("/") }
             : entry
         rows.push({ entry: shown, depth, ...(compactedPaths ? { compactedPaths } : {}) })
-        if (files.openDirs()[current.path]) appendDirectory(files.entriesForDir(current.path), depth + 1)
+        if (children) appendDirectory(children, depth + 1)
       }
     }
     appendDirectory(files.rootEntries(), 0)
     return rows
   })
 
-  const stickyRows = createMemo(() => {
-    if (query().trim() || scrollOffset() <= 0.5 || visibleRows().length === 0) return [] as number[]
-    const rows = visibleRows()
-    let sticky: number[] = []
-    for (let iteration = 0; iteration <= rows.length; iteration++) {
-      const probe = Math.min(rows.length - 1, Math.floor((scrollOffset() + sticky.length * 28) / 28))
-      const row = rows[probe]
-      if (!row) return []
-      const isExpanded = (candidate: VisibleRow) =>
-        candidate.entry.type === "dir" &&
-        (candidate.compactedPaths ?? [candidate.entry.path]).some((path) => !!files.openDirs()[path])
-      const rowExpanded = isExpanded(row)
-      let depth = rowExpanded ? row.depth : row.depth - 1
-      const ancestors: number[] = []
-      for (let index = rowExpanded ? probe : probe - 1; index >= 0 && depth >= 0; index--) {
-        const candidate = rows[index]
-        if (candidate && isExpanded(candidate) && candidate.depth === depth) {
-          ancestors.unshift(index)
-          depth--
-        }
-      }
-      const next = ancestors.filter((index, stickyIndex) => index * 28 <= scrollOffset() + stickyIndex * 28 + 0.5)
-      if (next.length === sticky.length) return next
-      sticky = next
-    }
-    return sticky
+  const stickyIndex = createMemo(() => {
+    if (query().trim() || changedOnly()) return undefined
+    const open = files.openDirs()
+    return indexStickyTreeRows(
+      visibleRows(),
+      (row) => row.entry.type === "dir" && (row.compactedPaths ?? [row.entry.path]).some((path) => !!open[path]),
+    )
   })
+  const stickyRows = createMemo(
+    () => {
+      const index = stickyIndex()
+      return index ? stickyTreeRows(index, scrollOffset(), 28) : []
+    },
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((row, index) => row === b[index]) },
+  )
+
+  const createFileInDirectory = (directory: string) => {
+    void import("@/components/dialog-new-file").then((module) => {
+      void dialog.show(() => (
+        <module.DialogNewFile
+          directory={directory}
+          onCreate={(created) => {
+            const name = created.split(/[\\/]/).at(-1) ?? created
+            openFile({ path: created, name, type: "file" })
+            refreshAll()
+          }}
+          onOpenExternal={() => undefined}
+        />
+      ))
+    })
+  }
 
   const openFile = (entry: WorkspaceEntry) => {
     setSelectedPath(entry.path)
@@ -377,6 +429,7 @@ export function WorkspaceFileTree(props: {
       revealPath(entry.path, true)
       return
     }
+    if (!files.openDirs()[entry.path]) setPendingRevealPath()
     files.toggleDir(entry.path)
   }
 
@@ -524,6 +577,16 @@ export function WorkspaceFileTree(props: {
     })
   }
 
+  const focusTreeRow = (index: number, row: VisibleRow) => {
+    if (selectedPath() !== row.entry.path) setSelectedPath(row.entry.path)
+    pendingFocusIndex = index
+    virtualizer?.scrollToIndex(index, { align: "nearest" })
+    const element = rowElements.get(index)
+    if (!element?.isConnected) return
+    pendingFocusIndex = undefined
+    element.focus()
+  }
+
   const EntryRow = (p: {
     entry: WorkspaceEntry
     depth: number
@@ -531,32 +594,56 @@ export function WorkspaceFileTree(props: {
     compactedPaths?: string[]
     sticky?: boolean
   }) => {
-    const path = () => p.entry.path.replaceAll("\\", "/")
-    const status = () => files.statusByPath().get(path())
-    const directoryStatuses = () => files.directoryStatuses().get(path())
-    const directoryDisplayStatus = () =>
-      directoryStatuses()
-        ? (["modified", "renamed", "unmerged", "deleted", "added", "untracked"] as const).find(
-            (candidate) => (directoryStatuses()?.[candidate] ?? 0) > 0,
-          )
-        : undefined
-    const displayStatus = () => status() ?? directoryDisplayStatus()
-    const statusDescription = () =>
-      p.entry.type === "dir" && directoryStatuses()
-        ? files.directoryStatusLabel(directoryStatuses()!)
-        : displayStatus()
-          ? files.statusLabel(displayStatus()!)
-          : ""
-    const directoryStatusColor = () => {
+    const [rowElement, setRowElement] = createSignal<HTMLElement>()
+    if (!p.sticky) {
+      createEffect(() => {
+        const element = rowElement()
+        const index = p.index
+        if (!element) return
+        rowElements.set(index, element)
+        onCleanup(() => {
+          if (rowElements.get(index) === element) rowElements.delete(index)
+        })
+        if (pendingFocusIndex !== index) return
+        queueMicrotask(() => {
+          if (pendingFocusIndex !== index || rowElements.get(index) !== element || !element.isConnected) return
+          pendingFocusIndex = undefined
+          element.focus()
+        })
+      })
+    }
+    const path = () => normalizedPath(p.entry)
+    const status = createMemo(() => files.statusByPath().get(path()))
+    const directoryStatuses = createMemo(() => files.directoryStatuses().get(path()))
+    const directoryDisplayStatus = createMemo(() => {
+      const counts = directoryStatuses()
+      return counts ? DIRECTORY_STATUS_PRIORITY.find((candidate) => (counts[candidate] ?? 0) > 0) : undefined
+    })
+    const displayStatus = createMemo(() => status() ?? directoryDisplayStatus())
+    const statusDescription = createMemo(() => {
+      if (p.entry.type === "dir") {
+        const counts = directoryStatuses()
+        if (counts) return files.directoryStatusLabel(counts)
+      }
+      const current = displayStatus()
+      return current ? files.statusLabel(current) : ""
+    })
+    const directoryStatusColor = createMemo(() => {
       const display = directoryDisplayStatus()
       return display ? files.statusColor(display) : undefined
-    }
-    const isOpen = () => (p.compactedPaths ?? [p.entry.path]).some((path) => !!files.openDirs()[path])
-    const isDeleted = () => p.entry.type === "file" && status() === "deleted"
+    })
+    const isOpen = createMemo(() => (p.compactedPaths ?? [p.entry.path]).some((path) => !!files.openDirs()[path]))
+    const isDeleted = createMemo(() => p.entry.type === "file" && status() === "deleted")
     const expandedPath = () => p.compactedPaths?.at(-1) ?? p.entry.path
-    const rowState = () => (p.entry.type === "dir" ? files.dirState(expandedPath()) : undefined)
-    const displayName = () =>
-      p.compactedPaths ? p.compactedPaths.map((path) => path.split("/").pop()).join("/") : p.entry.name
+    const rowState = createMemo(() => (p.entry.type === "dir" ? files.dirState(expandedPath()) : undefined))
+    const displayName = () => {
+      let cached = displayNameCache.get(p.entry)
+      if (cached) return cached
+      cached = { name: p.entry.name, parts: p.entry.name.split("/") }
+      displayNameCache.set(p.entry, cached)
+      return cached
+    }
+    const displayParts = () => displayName().parts
     return (
       <ContextMenu>
         <ContextMenu.Trigger>
@@ -584,10 +671,10 @@ export function WorkspaceFileTree(props: {
               event.dataTransfer.setData("text/uri-list", `file://${encodeFilePath(absolutePath(p.entry))}`)
             }}
             onFocus={() => {
-              if (!p.sticky) setSelectedPath(p.entry.path)
+              if (!p.sticky && selectedPath() !== p.entry.path) setSelectedPath(p.entry.path)
             }}
             onContextMenu={() => {
-              if (!p.sticky) setSelectedPath(p.entry.path)
+              if (!p.sticky && selectedPath() !== p.entry.path) setSelectedPath(p.entry.path)
             }}
             disabled={isDeleted()}
             class="relative flex h-7 w-full items-center gap-1.5 rounded-md border border-transparent py-1 pr-2 text-left text-ui-caption text-foreground outline-none transition-colors hover:bg-hover focus-visible:border-border-hover"
@@ -596,15 +683,7 @@ export function WorkspaceFileTree(props: {
               "border-border-hover": selectedPath() === p.entry.path,
               "cursor-not-allowed opacity-50": isDeleted(),
             }}
-            ref={(element) => {
-              if (!p.sticky) {
-                setRowElements((current) => ({ ...current, [p.index]: element }))
-                if (pendingFocusIndex === p.index) {
-                  pendingFocusIndex = undefined
-                  queueMicrotask(() => element.focus())
-                }
-              }
-            }}
+            ref={(element) => setRowElement(element)}
             style={{ "padding-left": `${8 + p.depth * 12}px` }}
             role="treeitem"
             aria-selected={selectedPath() === p.entry.path}
@@ -624,15 +703,10 @@ export function WorkspaceFileTree(props: {
                       ? rows.length - 1
                       : Math.max(0, Math.min(rows.length - 1, p.index + (event.key === "ArrowDown" ? 1 : -1)))
                 const nextRow = rows[nextIndex]
-                if (nextRow) {
-                  setSelectedPath(nextRow.entry.path)
-                  pendingFocusIndex = nextIndex
-                  virtualizer?.scrollToIndex(nextIndex, { align: "nearest" })
-                  rowElements()[nextIndex]?.focus()
-                }
+                if (nextRow) focusTreeRow(nextIndex, nextRow)
                 return
               }
-              if (query().trim() && event.key === "Enter") {
+              if (searchResults().length > 0 && event.key === "Enter") {
                 event.preventDefault()
                 if (p.entry.type === "dir") openDirectory(p.entry)
                 else openFile(p.entry)
@@ -673,28 +747,25 @@ export function WorkspaceFileTree(props: {
                   const child = rows[p.index + 1]
                   if (child && child.depth > p.depth) targetIndex = p.index + 1
                 } else {
-                  for (let index = p.index - 1; index >= 0; index--) {
-                    const candidate = rows[index]
-                    if (!candidate || candidate.depth >= p.depth) continue
-                    if (candidate.depth === p.depth - 1 && candidate.entry.type === "dir") {
-                      targetIndex = index
-                      break
+                  const indexedParent = stickyIndex()?.parent[p.index]
+                  if (indexedParent !== undefined && indexedParent >= 0) targetIndex = indexedParent
+                  if (targetIndex < 0) {
+                    for (let index = p.index - 1; index >= 0; index--) {
+                      const candidate = rows[index]
+                      if (!candidate || candidate.depth >= p.depth) continue
+                      if (candidate.depth === p.depth - 1 && candidate.entry.type === "dir") {
+                        targetIndex = index
+                        break
+                      }
                     }
                   }
                 }
-                if (targetIndex >= 0 && targetIndex < visibleRows().length) {
-                  const target = visibleRows()[targetIndex]
-                  if (target) {
-                    setSelectedPath(target.entry.path)
-                    pendingFocusIndex = targetIndex
-                    virtualizer?.scrollToIndex(targetIndex, { align: "nearest" })
-                    rowElements()[targetIndex]?.focus()
-                  }
-                }
+                const target = rows[targetIndex]
+                if (target) focusTreeRow(targetIndex, target)
               }
             }}
             onClick={(event) => {
-              setSelectedPath(p.entry.path)
+              if (selectedPath() !== p.entry.path) setSelectedPath(p.entry.path)
               // 双击的第二次点击不再折叠/展开，否则双击目录会原地抖动一次。
               if (event.detail > 1) return
               if (p.entry.type === "dir") {
@@ -737,8 +808,8 @@ export function WorkspaceFileTree(props: {
                 "text-foreground-subtlest": p.entry.ignored,
               }}
             >
-              <Show when={displayName().includes("/")} fallback={displayName()}>
-                <For each={displayName().split("/")}>
+              <Show when={displayParts().length > 1} fallback={displayName().name}>
+                <For each={displayParts()}>
                   {(segment, index) => (
                     <>
                       <Show when={index() > 0}>
@@ -792,9 +863,16 @@ export function WorkspaceFileTree(props: {
           </button>
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
-          <ContextMenu.Content class="min-w-[190px] p-1 bg-surface border border-border rounded-lg shadow-lg z-50">
-            <ContextMenu.Item
-              class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+          <ContextMenu.Content class="novaway-remote-menu z-[200]">
+            <Show when={p.entry.type === "dir" && !isDeleted()}>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => createFileInDirectory(absolutePath(p.entry))}>
+              <Icon name="plus" size="small" />
+              {language.t("sidePane.newFile")}
+            </ContextMenu.Item>
+            <ContextMenu.Separator class="novaway-remote-menu__separator" />
+          </Show>
+          <ContextMenu.Item
+              class="novaway-remote-menu__key"
               disabled={isDeleted()}
               onSelect={() => {
                 if (p.entry.type === "dir") openDirectory(p.entry)
@@ -806,16 +884,16 @@ export function WorkspaceFileTree(props: {
             </ContextMenu.Item>
             <Show when={!isDeleted() && canOpenInLocalEditor() && editorsAvailable()}>
               <ContextMenu.Sub>
-                <ContextMenu.SubTrigger class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none">
+                <ContextMenu.SubTrigger class="novaway-remote-menu__key">
                   <Icon name="open-file" size="small" />
                   {language.t("session.filePreview.openWith")}
                 </ContextMenu.SubTrigger>
                 <ContextMenu.Portal>
-                  <ContextMenu.SubContent class="min-w-[210px] p-1 bg-surface border border-border rounded-lg shadow-lg z-50">
+                  <ContextMenu.SubContent class="novaway-remote-menu z-[200]">
                     <For each={openWithAppsFor(p.entry)}>
                       {(app) => (
                         <ContextMenu.Item
-                          class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+                          class="novaway-remote-menu__key"
                           onSelect={() => openWithApp(p.entry, app.id)}
                         >
                           <Show when={app.icon} fallback={<Icon name="open-file" size="small" />}>
@@ -827,7 +905,7 @@ export function WorkspaceFileTree(props: {
                     </For>
                     <Show when={p.entry.type === "file" && !!platform.openPath}>
                       <ContextMenu.Item
-                        class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+                        class="novaway-remote-menu__key"
                         onSelect={() => openDefaultApp(p.entry)}
                       >
                         <Icon name="lu-arrow-up-right" size="small" />
@@ -837,7 +915,7 @@ export function WorkspaceFileTree(props: {
                     <Show when={p.entry.type === "file"}>
                       <ContextMenu.Separator class="h-px bg-border my-1" />
                       <ContextMenu.Item
-                        class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+                        class="novaway-remote-menu__key"
                         onSelect={() => openParentInTerminal(p.entry)}
                       >
                         <Show when={systemAppIcons()[terminalApp()]} fallback={<Icon name="terminal" size="small" />}>
@@ -861,7 +939,7 @@ export function WorkspaceFileTree(props: {
             </Show>
             <Show when={p.entry.type === "file" && isHtmlPath(p.entry.path) && !isDeleted()}>
               <ContextMenu.Item
-                class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+                class="novaway-remote-menu__key"
                 onSelect={() => openInBrowser(p.entry)}
               >
                 <Icon name="open-file" size="small" />
@@ -870,7 +948,7 @@ export function WorkspaceFileTree(props: {
             </Show>
             <ContextMenu.Separator class="h-px bg-border my-1" />
             <ContextMenu.Item
-              class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+              class="novaway-remote-menu__key"
               onSelect={() => revealInExplorer(p.entry)}
             >
               <Show when={systemAppIcons()["explorer.exe"]} fallback={<Icon name="folder" size="small" />}>
@@ -885,7 +963,7 @@ export function WorkspaceFileTree(props: {
             </ContextMenu.Item>
             <Show when={p.entry.type === "dir"}>
               <ContextMenu.Item
-                class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+                class="novaway-remote-menu__key"
                 onSelect={() => openInTerminal(p.entry)}
               >
                 <Show when={systemAppIcons()[terminalApp()]} fallback={<Icon name="terminal" size="small" />}>
@@ -900,14 +978,14 @@ export function WorkspaceFileTree(props: {
               </ContextMenu.Item>
             </Show>
             <ContextMenu.Item
-              class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+              class="novaway-remote-menu__key"
               onSelect={() => copyText(absolutePath(p.entry))}
             >
               <Icon name="copy" size="small" />
               {language.t("session.filePreview.copyAbsolutePath")}
             </ContextMenu.Item>
             <ContextMenu.Item
-              class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+              class="novaway-remote-menu__key"
               onSelect={() => copyText(p.entry.path)}
             >
               <Icon name="copy" size="small" />
@@ -916,7 +994,7 @@ export function WorkspaceFileTree(props: {
             <Show when={!isDeleted()}>
               <ContextMenu.Separator class="h-px bg-border my-1" />
               <ContextMenu.Item
-                class="flex items-center gap-2 px-2 py-1.5 text-12-medium text-foreground rounded-md hover:bg-hover cursor-pointer outline-none"
+                class="novaway-remote-menu__key"
                 onSelect={() => addToSideChat(p.entry)}
               >
                 <Icon name="speech-bubble" size="small" />
@@ -998,9 +1076,29 @@ export function WorkspaceFileTree(props: {
   return (
     <div class="flex size-full min-h-0 flex-col">
       <div class="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
-        <span class="min-w-0 flex-1 truncate text-ui-caption font-medium text-foreground" title={props.directory}>
-          {workspaceName()}
-        </span>
+        <ContextMenu>
+          <ContextMenu.Trigger as="span" class="min-w-0 flex-1 truncate text-ui-caption font-medium text-foreground" title={props.directory}>
+            {workspaceName()}
+          </ContextMenu.Trigger>
+          <ContextMenu.Portal>
+            <ContextMenu.Content class="novaway-remote-menu z-[200]">
+              <div class="novaway-remote-menu__label">{workspaceName()}</div>
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={revealWorkspace}>
+                <Icon name="folder" size="small" />
+                {language.t("session.filePreview.revealInExplorer")}
+              </ContextMenu.Item>
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => copyText(props.directory)}>
+                <Icon name="copy" size="small" />
+                {language.t("session.filePreview.copyAbsolutePath")}
+              </ContextMenu.Item>
+              <ContextMenu.Separator class="novaway-remote-menu__separator" />
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={refreshAll}>
+                <Icon name="refresh" size="small" />
+                {language.t("git.refresh")}
+              </ContextMenu.Item>
+            </ContextMenu.Content>
+          </ContextMenu.Portal>
+        </ContextMenu>
         <DropdownMenu gutter={4} placement="bottom-end">
           <DropdownMenu.Trigger
             as={IconButton}
@@ -1096,67 +1194,110 @@ export function WorkspaceFileTree(props: {
           </Show>
         </div>
       </div>
-      <div
-        class="min-h-0 flex-1 overflow-y-auto no-scrollbar py-1"
-        role="tree"
-        aria-label={workspaceName()}
-        ref={scrollElement}
-        style={
-          hasOverflow() && !atBottom()
-            ? { "mask-image": "linear-gradient(to bottom, black calc(100% - 24px), transparent)" }
-            : undefined
-        }
-        onScroll={(event) => {
-          const element = event.currentTarget
-          setScrollOffset(element.scrollTop)
-          setHasOverflow(element.scrollHeight > element.clientHeight + 1)
-          setAtBottom(element.scrollTop + element.clientHeight >= element.scrollHeight - 1)
-        }}
-      >
-        <Show
-          when={visibleRows().length > 0}
-          fallback={
-            <div class="flex min-h-32 flex-col items-center justify-center gap-2 px-4 text-center text-ui-xs text-foreground-subtle">
-              <Icon
-                name={notice().icon}
-                size="small"
-                class="text-foreground-subtlest"
-                classList={{ "animate-spin": notice().spin }}
-              />
-              <div class="font-medium">{notice().title}</div>
-              <Show when={notice().description}>
-                <div class="max-w-full break-words text-foreground-subtlest">{notice().description}</div>
-              </Show>
-            </div>
+      <ContextMenu>
+        <ContextMenu.Trigger
+          as="div"
+          data-workspace-tree-context-trigger
+          class="min-h-0 flex-1 overflow-y-auto no-scrollbar py-1"
+          role="tree"
+          aria-label={workspaceName()}
+          style={
+            hasOverflow() && !atBottom()
+              ? { "mask-image": "linear-gradient(to bottom, black calc(100% - 24px), transparent)" }
+              : undefined
           }
+          onScroll={(event: UIEvent & { currentTarget: HTMLDivElement }) => {
+            queuedScrollTop = event.currentTarget.scrollTop
+            if (scrollFrame) return
+            scrollFrame = requestAnimationFrame(() => {
+              scrollFrame = 0
+              const element = scrollMetricsElement
+              if (!element) return
+              setScrollOffset((previous) => Math.abs(previous - queuedScrollTop) < 1 ? previous : queuedScrollTop)
+              const hasOverflow = element.scrollHeight > element.clientHeight + 1
+              setHasOverflow((previous) => previous === hasOverflow ? previous : hasOverflow)
+              const atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 1
+              setAtBottom((previous) => previous === atBottom ? previous : atBottom)
+            })
+          }}
+          ref={(element: HTMLDivElement) => {
+            scrollElement = element
+            scrollMetricsElement = element
+          }}
         >
-          <Virtualizer
-            data={visibleRows()}
-            bufferSize={420}
-            scrollRef={scrollElement!}
-            ref={(handle) => (virtualizer = handle)}
-            onScroll={(offset) => setScrollOffset(offset)}
+          <Show
+            when={visibleRows().length > 0}
+            fallback={
+              <div class="flex min-h-32 flex-col items-center justify-center gap-2 px-4 text-center text-ui-xs text-foreground-subtle">
+                <Icon
+                  name={notice().icon}
+                  size="small"
+                  class="text-foreground-subtlest"
+                  classList={{ "animate-spin": notice().spin }}
+                />
+                <div class="font-medium">{notice().title}</div>
+                <Show when={notice().description}>
+                  <div class="max-w-full break-words text-foreground-subtlest">{notice().description}</div>
+                </Show>
+              </div>
+            }
           >
-            {(row, index) => (
-              <EntryRow entry={row.entry} depth={row.depth} index={index()} compactedPaths={row.compactedPaths} />
-            )}
-          </Virtualizer>
-        </Show>
-        <Show when={stickyRows().length > 0}>
-          <div class="pointer-events-none sticky top-0 z-10 h-0 overflow-visible px-1">
-            <div class="pointer-events-auto overflow-hidden rounded-lg border border-border bg-background shadow-sm">
-              <For each={stickyRows()}>
-                {(index) => {
-                  const row = visibleRows()[index]
-                  return row ? (
-                    <EntryRow entry={row.entry} depth={row.depth} index={index} compactedPaths={row.compactedPaths} />
-                  ) : null
-                }}
-              </For>
+            <Virtualizer
+              data={visibleRows()}
+              bufferSize={420}
+              scrollRef={scrollElement!}
+              ref={(handle) => (virtualizer = handle)}
+              onScroll={(offset) => setScrollOffset(offset)}
+            >
+              {(row, index) => (
+                <EntryRow entry={row.entry} depth={row.depth} index={index()} compactedPaths={row.compactedPaths} />
+              )}
+            </Virtualizer>
+          </Show>
+          <Show when={stickyRows().length > 0}>
+            <div class="pointer-events-none sticky top-0 z-10 h-0 overflow-visible px-1">
+              <div class="pointer-events-auto overflow-hidden rounded-lg border border-border bg-background shadow-sm">
+                <For each={stickyRows()}>
+                  {(index) => {
+                    const row = visibleRows()[index]
+                    return row ? (
+                      <EntryRow
+                        entry={row.entry}
+                        depth={row.depth}
+                        index={index}
+                        compactedPaths={row.compactedPaths}
+                        sticky
+                      />
+                    ) : null
+                  }}
+                </For>
+              </div>
             </div>
-          </div>
-        </Show>
-      </div>
+          </Show>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content class="novaway-remote-menu z-[200]">
+            <div class="novaway-remote-menu__label">{workspaceName()}</div>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => createFileInDirectory(props.directory)}>
+              <Icon name="plus" size="small" />
+              {language.t("sidePane.newFile")}
+            </ContextMenu.Item>
+            <ContextMenu.Separator class="novaway-remote-menu__separator" />
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={refreshAll}>
+              <Icon name="refresh" size="small" />
+              {language.t("git.refresh")}
+            </ContextMenu.Item>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => {
+              for (const directory of Object.keys(files.openDirs()).sort((a, b) => a.length - b.length)) {
+                if (files.openDirs()[directory]) files.toggleDir(directory)
+              }
+            }}>
+              <Icon name="arrow-up" size="small" />
+              {language.t("session.contextMenu.collapseFolders")}
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu>
     </div>
   )
 }

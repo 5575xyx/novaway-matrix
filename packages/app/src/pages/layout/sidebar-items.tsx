@@ -216,7 +216,7 @@ export const SessionItem = (props: SessionItemProps): JSX.Element => {
                   </Match>
                   <Match when={unseenCount() > 0}>
                     <div
-                      class="size-[15px] rounded-full border-[1.5px] border-warning-selected"
+                      class="size-1.5 rounded-full bg-icon-interactive-base"
                       aria-label={language.t("notification.session.responseReady.title")}
                     />
                   </Match>

@@ -106,11 +106,12 @@ export const dateBucketOf = (session: Session, now: number): TaskDateBucket => {
   return "older"
 }
 
-const isRootVisibleSession = (session: Session, directory: string) =>
-  pathKey(session.directory) === pathKey(directory) && !session.parentID && !session.time?.archived
-
-export const roots = (store: SessionStore) =>
-  (store.session ?? []).filter((session) => isRootVisibleSession(session, store.path.directory))
+export const roots = (store: SessionStore) => {
+  const directory = pathKey(store.path.directory)
+  return (store.session ?? []).filter(
+    (session) => !session.parentID && !session.time?.archived && pathKey(session.directory) === directory,
+  )
+}
 
 export const sortedRootSessions = (store: SessionStore, now: number) => roots(store).sort(sortSessions(now))
 

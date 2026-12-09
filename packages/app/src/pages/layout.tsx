@@ -585,7 +585,6 @@ export default function Layout(props: ParentProps) {
   }
   const isBusy = (directory: string) => state.busyWorkspaces[pathKey(directory)]
   const sortNow = () => state.sortNow
-  let sizet: number | undefined
   let sortNowInterval: ReturnType<typeof setInterval> | undefined
   const sortNowTimeout = setTimeout(
     () => {
@@ -600,7 +599,6 @@ export default function Layout(props: ParentProps) {
     dialogRun += 1
     clearTimeout(sortNowTimeout)
     if (sortNowInterval) clearInterval(sortNowInterval)
-    if (sizet !== undefined) clearTimeout(sizet)
   })
 
   onMount(() => {
@@ -608,7 +606,8 @@ export default function Layout(props: ParentProps) {
     const dispose = platform.onAppAppearanceChange?.((appearance) => setAppAppearance("iconData", appearance.iconData))
     if (dispose) onCleanup(dispose)
     const stop = () => setState("sizing", false)
-    makeEventListener(window, "pointerup", stop)
+    // ResizeHandle flushes the final size on document mouseup before it bubbles here.
+    makeEventListener(window, "mouseup", stop)
     makeEventListener(window, "pointercancel", stop)
     makeEventListener(window, "blur", stop)
     // 点当前会话时路由不变，靠这个事件主动收起整帧页面。
@@ -2999,7 +2998,13 @@ export default function Layout(props: ParentProps) {
   )
   const closeMobileDrawer = () => {
     layout.mobileSidebar.hide()
-    if (!desktopSidebar() && mobileSidebarOpener?.isConnected) mobileSidebarOpener.focus({ preventScroll: true })
+    if (!desktopSidebar() && mobileSidebarOpener) {
+      // The loading-state opener may have been replaced by the session header.
+      const opener = mobileSidebarOpener.isConnected
+        ? mobileSidebarOpener
+        : document.querySelector<HTMLElement>('main [aria-controls="workspace-mobile-sidebar"]')
+      opener?.focus({ preventScroll: true })
+    }
     mobileSidebarOpener = undefined
   }
 
@@ -3015,6 +3020,13 @@ export default function Layout(props: ParentProps) {
     sidebarExpanded: () => layout.sidebar.expanded(),
     prefetchSession,
     archiveSession,
+    refreshTasks: () => {
+      for (const project of projectList()) {
+        for (const directory of [project.worktree, ...(project.sandboxes ?? [])]) {
+          void globalSync.project.loadSessions(directory)
+        }
+      }
+    },
     filter: taskFilter,
     childCollapsed: (id: string) => childCollapsed[id] === true,
     toggleChildren: (id: string) => setChildCollapsed(id, (value) => !value),
@@ -3038,7 +3050,11 @@ export default function Layout(props: ParentProps) {
     })
     const isGrouped = createMemo(() => layout.taskList.groupBy() === "workspace")
     // 不分组时不再逐项目渲染分组头（那一支走 mergedProject 的摊平列表）。
-    const groupedProjects = createMemo(() => (isGrouped() ? visibleProjects() : []))
+    const groupedProjects = createMemo(
+      () => new Map((isGrouped() ? visibleProjects() : []).map((project) => [project.worktree, project])),
+    )
+    // A metadata refresh should update the group, not remount its session rows.
+    const groupedDirectories = createMemo(() => [...groupedProjects().keys()])
     // 「不分组」把可见项目合成一个伪项目传给 ProjectTaskList —— 它只需要目录列表，
     // 而 sortedRootSessionsFrom 自己按会话 id 去重，跨项目合并不会出现重复行。
     const mergedProject = createMemo<LocalProject>(() => {
@@ -3710,18 +3726,21 @@ export default function Layout(props: ParentProps) {
                 <Show when={!isGrouped()}>
                   <MergedTaskLists />
                 </Show>
-                <For each={groupedProjects()}>
-                  {(proj) => {
+                <For each={groupedDirectories()}>
+                  {(directory) => {
+                    const project = () => groupedProjects().get(directory)!
                     // 展开态直接读持久化的 store，不要用本地 signal 快照：
                     // 桌面端 `persisted` 走异步 IPC，面板先渲染、store 后水合，
                     // 快照会把"还没水合"的 undefined 固化成 true 且再也不更新 ——
                     // 表现就是"每次重启都忘了分组是收起的"。
-                    const isExpanded = () => store.projectExpanded[proj.worktree] ?? true
+                    const isExpanded = () => store.projectExpanded[directory] ?? true
                     const projectArchived = () =>
-                      [proj.worktree, ...(proj.sandboxes ?? [])].flatMap((directory) => archived()[directory] ?? [])
-                    const projectName = () => proj.name || getFilename(proj.worktree)
+                      [directory, ...(project().sandboxes ?? [])].flatMap((directory) => archived()[directory] ?? [])
+                    const projectName = () => project().name || getFilename(directory)
                     const model = useProjectTaskList({
-                      project: proj,
+                      get project() {
+                        return project()
+                      },
                       filter: taskFilter,
                       archived: projectArchived,
                       sortNow,
@@ -3731,10 +3750,10 @@ export default function Layout(props: ParentProps) {
                     })
                     const workspaceLoading = () => model.listStates().includes("loading")
                     const projectTaskCount = () => model.sessions().length
-                    const loadProjectSessions = () => globalSync.project.loadSessions(proj.worktree)
+                    const loadProjectSessions = () => globalSync.project.loadSessions(directory)
                     const toggleExpand = () => {
                       if (!isExpanded()) void loadProjectSessions()
-                      setStore("projectExpanded", proj.worktree, !isExpanded())
+                      setStore("projectExpanded", directory, !isExpanded())
                     }
                     let warmPending = false
                     const warmProject = () => {
@@ -3749,7 +3768,7 @@ export default function Layout(props: ParentProps) {
                         <div
                           classList={{
                             "group flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors hover:bg-hover": true,
-                            "bg-selected": pathKey(proj.worktree) === treeKey(),
+                            "bg-selected": pathKey(directory) === treeKey(),
                           }}
                           onPointerEnter={warmProject}
                         >
@@ -3772,11 +3791,11 @@ export default function Layout(props: ParentProps) {
                             aria-label={projectName()}
                             onClick={() => {
                               if (!isExpanded()) toggleExpand()
-                              void openProject(proj.worktree)
+                              void openProject(directory)
                             }}
                           >
                             <Icon name="folder" size="small" class="shrink-0 text-foreground-subtle" />
-                            <Show when={workspaceLoading()}>
+                            <Show when={workspaceLoading() && projectTaskCount() === 0}>
                               <Icon
                                 name="lu-loader"
                                 size="small"
@@ -3784,7 +3803,7 @@ export default function Layout(props: ParentProps) {
                                 aria-hidden="true"
                               />
                             </Show>
-                            <Show when={layout.pinned.project(proj.worktree)}>
+                            <Show when={layout.pinned.project(directory)}>
                               <Icon name="pin" size="small" class="shrink-0 text-foreground-subtlest" />
                             </Show>
                             <span class="text-ui-caption text-foreground font-medium truncate min-w-0">
@@ -3802,9 +3821,9 @@ export default function Layout(props: ParentProps) {
                           {/* 还不是 Git 仓库的项目：名字旁边给一个 branch 图标（悬停出现），
                               点开是「初始化 Git 仓库」的小浮层。以前这个入口是会话右上角
                               一张常驻的空卡，既占位置又跟会话无关。 */}
-                          <Show when={proj.vcs !== "git"}>
+                          <Show when={project().vcs !== "git"}>
                             <Suspense fallback={null}>
-                              <ProjectGitInit project={proj} />
+                              <ProjectGitInit project={project()} />
                             </Suspense>
                           </Show>
                           <IconButton
@@ -3813,9 +3832,9 @@ export default function Layout(props: ParentProps) {
                             size="small"
                             aria-label={language.t("sidebar.newTask")}
                             class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                            onClick={() => navigateWithSidebarReset(`/${base64Encode(proj.worktree)}/session`)}
+                            onClick={() => navigateWithSidebarReset(`/${base64Encode(directory)}/session`)}
                           />
-                          <ProjectMenu project={proj} ctx={projectSidebarCtx} />
+                          <ProjectMenu project={project()} ctx={projectSidebarCtx} />
                         </div>
                         <Show when={isExpanded()}>
                           <div class="flex flex-col gap-0.5 sidebar-group-enter">
@@ -4162,7 +4181,7 @@ export default function Layout(props: ParentProps) {
                 data-component="sidebar-nav-desktop"
                 classList={{
                   "hidden xl:block": true,
-                  "transition-[width] will-change-[width] motion-reduce:transition-none": layoutReady(),
+                  "transition-[width] motion-reduce:transition-none": layoutReady() && !state.sizing,
                   // 侧栏是 flush 的：不设边框与圆角，直接铺在窗口根色上（侧栏
                   // 不作为一个「帧」，4px 外留白只给右侧主工作区）。
                   "absolute inset-y-0 left-0": true,
@@ -4232,7 +4251,10 @@ export default function Layout(props: ParentProps) {
                       键盘和读屏不会钻进不可见的面板里。 */}
                   <div
                     data-component="sidebar-panel-slot"
-                    class="@container relative h-full min-w-0 overflow-hidden transition-[width] will-change-[width] motion-reduce:transition-none"
+                    class="@container relative h-full min-w-0 overflow-hidden"
+                    classList={{
+                      "transition-[width] motion-reduce:transition-none": layoutReady() && !state.sizing,
+                    }}
                     style={{
                       width: layout.sidebar.expanded() ? `${panel()}px` : "0px",
                       "transition-duration": "var(--transition-panel-ms, 320ms)",
@@ -4251,19 +4273,14 @@ export default function Layout(props: ParentProps) {
               <div
                 class="hidden xl:block absolute inset-y-1 z-30 w-0 overflow-visible"
                 style={{ left: `${side() + 4}px` }}
-                onPointerDown={() => setState("sizing", true)}
+                onMouseDown={() => setState("sizing", true)}
               >
                 <ResizeHandle
                   direction="horizontal"
                   size={layout.sidebar.width()}
                   min={264}
                   max={typeof window === "undefined" ? 1000 : window.innerWidth * 0.5}
-                  onResize={(w) => {
-                    setState("sizing", true)
-                    if (sizet !== undefined) clearTimeout(sizet)
-                    sizet = window.setTimeout(() => setState("sizing", false), 120)
-                    layout.sidebar.resize(w)
-                  }}
+                  onResize={layout.sidebar.resize}
                 />
               </div>
             </Show>
@@ -4314,7 +4331,7 @@ export default function Layout(props: ParentProps) {
                 "xl:inset-y-1 xl:right-1 xl:left-[var(--main-left)]": true,
                 "z-20": true,
                 // 与侧栏宽度用同一个时长/缓动，两边才会同步（否则侧栏收完了主区还在滑）。
-                "transition-[left] will-change-[left] motion-reduce:transition-none": layoutReady() && !state.sizing,
+                "transition-[left] motion-reduce:transition-none": layoutReady() && !state.sizing,
               }}
               style={{
                 // 侧栏现在是 flush 的（左/上/下贴边，见上面 nav 的注释），4px 间隙由会话侧自己的
@@ -4337,16 +4354,27 @@ export default function Layout(props: ParentProps) {
                   fallback={
                     <div
                       data-component="route-loading"
-                      class="grid size-full place-items-center"
-                      role="status"
-                      aria-label={language.t("common.loading")}
+                      class="relative grid size-full place-items-center"
                     >
-                      <Icon
-                        name="lu-loader"
-                        size="small"
-                        class="animate-spin text-foreground-subtle"
-                        aria-hidden="true"
-                      />
+                      <Show when={showSidebar() && !desktopSidebar()}>
+                        <IconButton
+                          icon="menu"
+                          variant="ghost"
+                          class="absolute left-2 top-2"
+                          aria-label={language.t("sidebar.menu.toggle")}
+                          aria-controls="workspace-mobile-sidebar"
+                          aria-expanded={mobileSidebarOpen()}
+                          onClick={layout.mobileSidebar.toggle}
+                        />
+                      </Show>
+                      <div role="status" aria-label={language.t("common.loading")}>
+                        <Icon
+                          name="lu-loader"
+                          size="small"
+                          class="animate-spin text-foreground-subtle"
+                          aria-hidden="true"
+                        />
+                      </div>
                     </div>
                   }
                 >

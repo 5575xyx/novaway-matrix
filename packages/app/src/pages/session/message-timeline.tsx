@@ -8,7 +8,6 @@ import {
   Suspense,
   on,
   onCleanup,
-  onMount,
   Show,
   mapArray,
   untrack,
@@ -24,6 +23,7 @@ import { useNavigate } from "@solidjs/router"
 import { useMutation, useQueryClient } from "@tanstack/solid-query"
 import { Virtualizer, type VirtualizerHandle } from "virtua/solid"
 import { Button } from "@novaway/ui/button"
+import { ContextMenu } from "@novaway/ui/context-menu"
 import { Card } from "@novaway/ui/card"
 import { SessionErrorCard } from "@/components/session/session-error-card"
 import {
@@ -69,6 +69,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
+import { usePrompt } from "@/context/prompt"
 import { PluginViewHost } from "@/components/plugin-view-host"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
@@ -395,13 +396,12 @@ const markBoundaryGesture = (input: {
   }
 }
 
-/** 轮首工作指示:流式期间一直显示,头部同步走实时耗时("正在执行中 · X 秒")。
- * 计时用 1s 间隔的定时器,只在本行挂载期间运行;轮次结束后由 TurnFold
- * 折叠成"已执行 X",所以这里不做"到点停止"的截断。 */
+// Show live elapsed time only when the containing turn does not already show it.
 function TimelineThinkingRow(props: {
   reasoningHeading?: string
   showReasoningSummaries: boolean
   startedAt?: number
+  now?: Accessor<number>
   /** 本轮此刻正在做的事;缺省时退回"工作中…"。 */
   activity?: WorkingActivity
   /** 折叠容器头部已经在计时,容器底部这行只留 spinner + 当前思考标题,不再重复显示耗时。 */
@@ -409,21 +409,12 @@ function TimelineThinkingRow(props: {
 }) {
   const language = useLanguage()
   const mountedAt = Date.now()
-  const [now, setNow] = createSignal(mountedAt)
-  onMount(() => {
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    onCleanup(() => clearInterval(timer))
-  })
-
-  const elapsed = createMemo(() => {
-    const start = typeof props.startedAt === "number" ? props.startedAt : mountedAt
-    return Math.max(0, Math.floor((now() - start) / 1000))
-  })
   const activityPhrase = useWorkingPhrase(() => props.activity)
   const label = createMemo(() => {
     const phrase = activityPhrase() || language.t("session.turn.fold.working")
-    const seconds = elapsed()
+    if (props.hideElapsed) return phrase
+    const start = props.startedAt ?? mountedAt
+    const seconds = Math.max(0, Math.floor(((props.now?.() ?? mountedAt) - start) / 1000))
     const duration =
       seconds < 60
         ? language.t("session.turn.fold.durationSec", { seconds })
@@ -942,6 +933,9 @@ export function MessageTimeline(props: {
   const globalSync = useGlobalSync()
   const queryClient = useQueryClient()
   const settings = useSettings()
+  const prompt = usePrompt()
+  const preview = usePreview()
+  const [contextMessageID, setContextMessageID] = createSignal<string>()
   const dialog = useDialog()
   const language = useLanguage()
   const { params, sessionKey, tabs } = useSessionLayout()
@@ -1018,6 +1012,24 @@ export function MessageTimeline(props: {
       })
   })
   const working = createMemo(() => sessionStatus().type !== "idle")
+  // All elapsed labels share one clock; hidden windows catch up on visibility change.
+  const [now, setNow] = createSignal(Date.now())
+  createEffect(() => {
+    if (!working()) return
+    let timer: ReturnType<typeof setInterval> | undefined
+    const syncClock = () => {
+      clearInterval(timer)
+      if (document.hidden) return
+      setNow(Date.now())
+      timer = setInterval(() => setNow(Date.now()), 1000)
+    }
+    document.addEventListener("visibilitychange", syncClock)
+    syncClock()
+    onCleanup(() => {
+      document.removeEventListener("visibilitychange", syncClock)
+      clearInterval(timer)
+    })
+  })
   const tint = createMemo(() => messageAgentColor(sessionMessages(), sync.data.agent))
 
   createEffect(() => {
@@ -1081,6 +1093,59 @@ export function MessageTimeline(props: {
   const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? language.t("command.session.new"))
   const getMsgParts = (msgId: string) => sync.data.part[msgId] ?? emptyParts
   const getMsgPart = (messageID: string, partID: string) => getMsgParts(messageID).find((part) => part.id === partID)
+  const contextualTurn = (id?: string) => {
+    const message = id ? messageByID().get(id) : undefined
+    if (!message) return
+    const userMessage = message.role === "user" ? message : messageByID().get(message.parentID)
+    if (userMessage?.role !== "user") return
+    return {
+      userMessage,
+      assistants: assistantMessagesByParent().get(userMessage.id) ?? emptyAssistantMessages,
+    }
+  }
+  const contextualPreviewTargets = (id?: string) => {
+    const turn = contextualTurn(id)
+    if (!turn) return []
+    return previewCandidatesForTurn(turn.userMessage, turn.assistants, sdk.directory, getMsgParts)?.candidates ?? []
+  }
+  const openContextualPreview = (target: PreviewTarget, axis: "right" | "below") => {
+    if (target.kind === "file" && target.path) {
+      const normalized = file.normalize(target.path)
+      if (!normalized) return
+      void file.load(normalized).then(() => {
+        if (file.get(normalized)?.error) return
+        const tab = file.tab(normalized)
+        void tabs().open(tab)
+        tabs().setActive(tab)
+        const host = isOfficePreviewPath(normalized) ? "office" : "preview"
+        layout.sidePane.add(host)
+        layout.sidePane.openSecondary(tab, axis)
+      })
+      return
+    }
+    if (!preview.setUrl(target.url)) return
+    layout.sidePane.add("browser")
+    layout.sidePane.openSecondary("browser", axis)
+  }
+  const contextualTurnText = (id?: string) => {
+    const turn = contextualTurn(id)
+    const messages = turn ? [turn.userMessage, ...turn.assistants] : []
+    return messages
+      .flatMap((item) => getMsgParts(item.id))
+      .filter((part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic && !part.ignored)
+      .map((part) => part.text)
+      .filter(Boolean)
+      .join("\n\n")
+      .trim()
+  }
+  const contextualConversationText = () =>
+    sessionMessages()
+      .flatMap((message) => getMsgParts(message.id))
+      .filter((part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic && !part.ignored)
+      .map((part) => part.text)
+      .filter(Boolean)
+      .join("\n\n")
+      .trim()
 
   const latestUserPrompt = createMemo(() => {
     const messages = sessionMessages()
@@ -2342,6 +2407,7 @@ export function MessageTimeline(props: {
                 showReasoningSummaries={settings.general.showReasoningSummaries()}
                 startedAt={thinkingRow().startedAt}
                 activity={thinkingRow().activity}
+                now={now}
               />
             </div>
           </TimelineRowFrame>
@@ -2566,15 +2632,6 @@ export function MessageTimeline(props: {
       }
       return latest
     })
-    const [now, setNow] = createSignal(Date.now())
-    createEffect(
-      on(live, (running) => {
-        if (!running) return
-        setNow(Date.now())
-        const timer = setInterval(() => setNow(Date.now()), 1000)
-        onCleanup(() => clearInterval(timer))
-      }),
-    )
     /**
      * 展开某一项后把它顶到可视区上部。
      *
@@ -2718,6 +2775,29 @@ export function MessageTimeline(props: {
   // 轮次结束后自动收起 —— 但用户手动点过之后以用户的选择为准。
   const [turnFoldOpen, setTurnFoldOpen] = createStore<Record<string, boolean>>({})
   const [turnFoldTouched, setTurnFoldTouched] = createStore<Record<string, boolean>>({})
+  const collapsibleToolFoldKeys = createMemo(() => {
+    const keys = new Set<string>()
+    const visit = (rows: TimelineRow.TimelineRow[]) => {
+      for (const row of rows) {
+        if (row._tag === "TurnFold") {
+          if (!row.bare) keys.add(TimelineRow.key(row))
+          visit(row.rows)
+          continue
+        }
+        if (row._tag === "TodoOverview") {
+          for (const section of row.sections) visit(section.rows)
+        }
+      }
+    }
+    visit(timelineRows())
+    return [...keys]
+  })
+  const collapseAllToolFolds = () => {
+    for (const key of collapsibleToolFoldKeys()) {
+      setTurnFoldTouched(key, true)
+      setTurnFoldOpen(key, false)
+    }
+  }
 
   const formatTurnDuration = (ms: number | undefined) => {
     if (ms === undefined || ms < 0) return undefined
@@ -2797,16 +2877,8 @@ export function MessageTimeline(props: {
     const stillWorking = createMemo(
       () => props.row().active === true && working() && activeMessageID() === props.row().userMessageID,
     )
-    const [now, setNow] = createSignal(Date.now())
-    createEffect(
-      on(stillWorking, (running) => {
-        if (!running) return
-        setNow(Date.now())
-        const timer = setInterval(() => setNow(Date.now()), 1000)
-        onCleanup(() => clearInterval(timer))
-      }),
-    )
     const liveDuration = createMemo(() => {
+      if (!stillWorking()) return undefined
       const start = props.row().startedAt
       if (typeof start !== "number") return undefined
       return Math.max(0, now() - start)
@@ -3050,24 +3122,24 @@ export function MessageTimeline(props: {
           : undefined)
       return formatTodoDuration(span)
     })
-    const statusIcon = createMemo(() => {
-      if (props.status === "completed") return "lu-check" as const
-      if (props.status === "in_progress") return "lu-loader" as const
-      return "lu-circle" as const
-    })
     const body = (
       <>
-        <span
-          class="grid size-4 shrink-0 place-items-center"
-          classList={{
-            "text-success-base": props.status === "completed",
-            // 只有真的在跑才转圈；中断后保持静态，避免"看起来还在执行"。
-            "text-interactive-base": props.status === "in_progress",
-            "novaway-spinner": props.status === "in_progress" && !!props.live,
-            "text-border-hover": props.status === "pending" || props.status === "cancelled",
-          }}
-        >
-          <Icon name={statusIcon()} size="small" />
+        <span class="grid size-4 shrink-0 place-items-center" aria-hidden="true">
+          <Show
+            when={props.status === "completed"}
+            fallback={
+              <span
+                class="size-1.5 rounded-full"
+                classList={{
+                  "bg-icon-interactive-base": props.status === "in_progress",
+                  "novaway-breathe-dot": props.status === "in_progress" && !!props.live,
+                  "bg-foreground-subtle": props.status !== "in_progress",
+                }}
+              />
+            }
+          >
+            <Icon name="lu-check" size="small" class="text-text-success-base" />
+          </Show>
         </span>
         <span
           class="min-w-0 flex-1 truncate text-13-regular"
@@ -3175,7 +3247,17 @@ export function MessageTimeline(props: {
           </div>
         </button>
       </div>
-      <ScrollView
+      <ContextMenu>
+        <ContextMenu.Trigger
+          as="div"
+          class="contents"
+          onContextMenu={(event) => {
+            const target = event.target
+            const row = target instanceof Element ? target.closest<HTMLElement>("[data-message-id]") : undefined
+            setContextMessageID(row?.dataset.messageId)
+          }}
+        >
+          <ScrollView
         viewportRef={bindListRoot}
         hideScrollbar
         data-tool-density="compact"
@@ -3427,7 +3509,106 @@ export function MessageTimeline(props: {
             </div>
           </Show>
         </div>
-      </ScrollView>
+          </ScrollView>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content class="novaway-remote-menu z-[200]">
+            <div class="novaway-remote-menu__label">
+              {contextMessageID() ? language.t("session.contextMenu.message") : language.t("session.contextMenu.chat")}
+            </div>
+            <ContextMenu.Item
+              class="novaway-remote-menu__key"
+              disabled={!contextMessageID()}
+              onSelect={() => {
+                const text = contextualTurnText(contextMessageID())
+                if (text) void writeClipboard(text)
+              }}
+            >
+              <Icon name="copy" size="small" />
+              {language.t("session.contextMenu.copyMessage")}
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              class="novaway-remote-menu__key"
+              disabled={!contextMessageID()}
+              onSelect={() => {
+                const text = contextualTurnText(contextMessageID())
+                if (text) {
+                  prompt.context.add({ type: "quote", text, label: language.t("session.selection.quoteLabel") })
+                  document.querySelector<HTMLElement>("[data-component='prompt-input']")?.focus()
+                }
+              }}
+            >
+              <Icon name="quote" size="small" />
+              {language.t("session.contextMenu.quote")}
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              class="novaway-remote-menu__key"
+              disabled={!contextMessageID()}
+              onSelect={() => {
+                const text = contextualTurnText(contextMessageID())
+                if (text) void sideChat.open({ quote: { text, label: language.t("session.selection.quoteLabel") } })
+              }}
+            >
+              <Icon name="bubble-5" size="small" />
+              {language.t("session.contextMenu.askSideChat")}
+            </ContextMenu.Item>
+            <Show when={contextualPreviewTargets(contextMessageID()).length > 0}>
+              <ContextMenu.Separator class="novaway-remote-menu__separator" />
+              <For each={["right", "below"] as const}>
+                {(axis) => (
+                  <ContextMenu.Sub>
+                    <ContextMenu.SubTrigger class="novaway-remote-menu__key">
+                      <Icon name={axis === "right" ? "layout-right-partial" : "layout-bottom-partial"} size="small" />
+                      {axis === "right"
+                        ? language.t("session.contextMenu.openRight")
+                        : language.t("session.contextMenu.openBelow")}
+                      <Icon name="chevron-right" size="small" class="ml-auto" />
+                    </ContextMenu.SubTrigger>
+                    <ContextMenu.Portal>
+                      <ContextMenu.SubContent class="novaway-remote-menu novaway-remote-menu__sub z-[201]">
+                        <div class="novaway-remote-menu__label">{language.t("session.contextMenu.deliverables")}</div>
+                        <For each={contextualPreviewTargets(contextMessageID())}>
+                          {(target) => (
+                            <ContextMenu.Item
+                              class="novaway-remote-menu__key"
+                              onSelect={() => openContextualPreview(target, axis)}
+                            >
+                              <Icon name={target.kind === "server" ? "browser" : "folder"} size="small" />
+                              <span class="min-w-0 flex-1 truncate">{target.title}</span>
+                            </ContextMenu.Item>
+                          )}
+                        </For>
+                      </ContextMenu.SubContent>
+                    </ContextMenu.Portal>
+                  </ContextMenu.Sub>
+                )}
+              </For>
+            </Show>
+            <ContextMenu.Separator class="novaway-remote-menu__separator" />
+            <ContextMenu.Item
+              class="novaway-remote-menu__key"
+              onSelect={() => {
+                const text = contextualConversationText()
+                if (text) void writeClipboard(text)
+              }}
+            >
+              <Icon name="copy" size="small" />
+              {language.t("session.contextMenu.copyConversation")}
+            </ContextMenu.Item>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={resumeTimelineScroll}>
+              <Icon name="arrow-down-to-line" size="small" />
+              {language.t("session.contextMenu.returnToLatest")}
+            </ContextMenu.Item>
+            <Show when={collapsibleToolFoldKeys().length > 0}>
+              <ContextMenu.Separator class="novaway-remote-menu__separator" />
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={collapseAllToolFolds}>
+                <Icon name="arrow-up" size="small" />
+                {language.t("session.contextMenu.collapseTools")}
+              </ContextMenu.Item>
+            </Show>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu>
       {/* 选中聊天内容后的浮动动作菜单（SelectionActionMenu）：
           「添加到当前任务」接着主线问；「在辅助对话中提问」开一条不打断主线的小会话。 */}
       <SelectionActionMenu

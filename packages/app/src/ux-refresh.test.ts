@@ -231,3 +231,15 @@ describe("the desktop session pane owns its own top bar", () => {
     expect(messageTimelineSource).toContain('platform.platform !== "desktop" && !!(titleValue() || parentID())')
   })
 })
+
+
+describe("reduced motion preference", () => {
+  test("limits animation, transition, and smooth-scroll motion globally", () => {
+    const appCss = read("index.css")
+    const reducedMotion = appCss.split("@media (prefers-reduced-motion: reduce)").at(-1)
+    expect(reducedMotion).toContain("animation-duration: 0.01ms !important")
+    expect(reducedMotion).toContain("animation-iteration-count: 1 !important")
+    expect(reducedMotion).toContain("transition-duration: 0.01ms !important")
+    expect(reducedMotion).toContain("scroll-behavior: auto !important")
+  })
+})

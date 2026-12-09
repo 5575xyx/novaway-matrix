@@ -43,3 +43,26 @@ export function workspaceTreeArrowAction(input: {
 export function workspaceTreeName(directory: string, fallback: string): string {
   return directory.split(/[\\/]/).filter(Boolean).at(-1) || fallback
 }
+
+/** Link each visible row to its deepest expanded ancestor (itself for expanded folders). */
+export function indexStickyTreeRows<T extends { depth: number }>(rows: readonly T[], expanded: (row: T) => boolean) {
+  const atDepth: number[] = []
+  const parent: number[] = []
+  const nearest = rows.map((row, index) => {
+    const ancestor = atDepth[row.depth - 1] ?? -1
+    parent[index] = ancestor
+    if (!expanded(row)) return ancestor
+    atDepth[row.depth] = index
+    return index
+  })
+  return { nearest, parent }
+}
+
+export function stickyTreeRows(index: ReturnType<typeof indexStickyTreeRows>, offset: number, rowHeight: number) {
+  if (offset <= 0.5 || index.nearest.length === 0) return []
+  const probe = Math.min(index.nearest.length - 1, Math.floor(offset / rowHeight))
+  const ancestors: number[] = []
+  for (let row = index.nearest[probe]; row >= 0; row = index.parent[row]) ancestors.push(row)
+  ancestors.reverse()
+  return ancestors.filter((row, depth) => row * rowHeight <= offset + depth * rowHeight + 0.5)
+}

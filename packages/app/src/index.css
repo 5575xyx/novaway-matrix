@@ -1256,37 +1256,12 @@
   animation: dot-breathe 1.8s ease-in-out infinite;
 }
 
-/* 侧栏运行中任务：交互色需要在小尺寸圆点上仍然清晰可见，
- * 同时用外圈光晕表达"正在运行"，不能只靠低对比度透明度变化。 */
-@keyframes task-running-breathe {
-  0%,
-  100% {
-    opacity: 0.78;
-    transform: scale(0.92);
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--icon-interactive-base) 42%, transparent);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.18);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--icon-interactive-base) 18%, transparent);
-  }
-}
-
 /* TaskRow uses a loader icon for running sessions. Keep its wrapper neutral so
  * the old breathing-dot styling cannot paint a blue block behind the spinner. */
 [data-component="task-row"] [data-task-status="running"] {
   background: transparent !important;
   animation: none !important;
   box-shadow: none !important;
-}
-
-[data-component="todo-status"][data-status="running"] {
-  border-color: var(--icon-interactive-base) !important;
-}
-
-[data-component="todo-status"][data-status="running"] > span {
-  background-color: var(--icon-interactive-base) !important;
-  animation: task-running-breathe 1.35s ease-in-out infinite;
 }
 
 /* ── 输入框上方的「实时跟随」开关 ──────────────────────────────────
@@ -2118,6 +2093,7 @@
   [data-slot="reasoning-part-indicator"] [data-slot="icon-svg"][class*="animate-pulse"],
   [data-component="task-row"] [data-task-status="running"],
   [data-component="todo-status"][data-status="running"] > span,
+  .novaway-breathe-dot,
   [data-dock-surface="shell"][data-working="true"] {
     animation: none;
   }
@@ -3009,4 +2985,18 @@
   [data-slot="message-part-title-text"]
   * {
   color: var(--icon-critical-base) !important;
+}
+
+
+/* Respect the OS reduced-motion preference for every UI animation, including
+   components that do not yet have a component-specific override. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -11,7 +11,7 @@ function sessionTreeRequest<T>(
   if (direct) return direct
   // Most rows have no pending requests. Do not rebuild the session tree for
   // every visible task merely to discover that there is nothing to look up.
-  if (!Object.values(request).some((items) => items?.length)) return
+  if (!Object.keys(request).some((id) => id !== sessionID && request[id]?.length)) return
 
   const map = session.reduce((acc, item) => {
     if (!item.parentID) return acc
@@ -24,6 +24,10 @@ function sessionTreeRequest<T>(
   const seen = new Set([sessionID])
   const ids = [sessionID]
   for (const id of ids) {
+    if (id !== sessionID) {
+      const match = request[id]?.find(include)
+      if (match) return match
+    }
     const list = map.get(id)
     if (!list) continue
     for (const child of list) {
@@ -32,10 +36,6 @@ function sessionTreeRequest<T>(
       ids.push(child)
     }
   }
-
-  const id = ids.find((id) => id !== sessionID && request[id]?.some(include))
-  if (!id) return
-  return request[id]?.find(include)
 }
 
 export function sessionPermissionRequest(

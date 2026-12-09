@@ -48,6 +48,26 @@ describe("sessionPermissionRequest", () => {
     expect(sessionPermissionRequest(sessions, permissions, "root")?.id).toBe("perm-grand")
   })
 
+  test("checks each candidate once and prefers the nearest matching descendant", () => {
+    const sessions = [
+      session({ id: "first", parentID: "root" }),
+      session({ id: "deep", parentID: "first" }),
+      session({ id: "second", parentID: "root" }),
+    ]
+    const permissions = {
+      first: [permission("skip", "first")],
+      deep: [permission("far", "deep")],
+      second: [permission("near", "second")],
+    }
+    const checked: string[] = []
+    const result = sessionPermissionRequest(sessions, permissions, "root", (item) => {
+      checked.push(item.id)
+      return item.id !== "skip"
+    })
+    expect(result?.id).toBe("near")
+    expect(checked).toEqual(["skip", "near"])
+  })
+
   test("returns undefined without a matching tree permission", () => {
     const sessions = [session({ id: "root" }), session({ id: "child", parentID: "root" })]
     const permissions = {

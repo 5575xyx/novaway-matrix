@@ -152,7 +152,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
           <Match when={props.unread?.()}>
             <span
               data-task-status="unread"
-              class="size-3.5 rounded-full border-[1.5px] border-warning-selected"
+              class="size-1.5 rounded-full bg-icon-interactive-base"
               aria-label={t("notification.session.responseReady.title")}
             />
           </Match>

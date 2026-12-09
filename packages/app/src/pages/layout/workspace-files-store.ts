@@ -8,6 +8,19 @@ import { createAdaptivePoll } from "@/utils/adaptive-poll"
 export type WorkspaceEntry = { path: string; name: string; type: "file" | "dir"; ignored?: boolean }
 export type ChangeKind = "add" | "del" | "mix"
 
+/** Watchers can report either absolute paths or paths relative to the workspace. */
+export function workspaceWatchPath(root: string, file: string) {
+  const path = file.replaceAll("\\", "/").replace(/\/+$/, "")
+  const base = root.replaceAll("\\", "/").replace(/\/+$/, "")
+  if (!file || /(^|\/)\.\.(\/|$)/.test(path)) return undefined
+  if (!path.startsWith("/") && !/^[a-z]:/i.test(path)) return path.replace(/^\.\//, "")
+  const windows = /^[a-z]:/i.test(base) || base.startsWith("//")
+  const comparablePath = windows ? path.toLowerCase() : path
+  const comparableBase = windows ? base.toLowerCase() : base
+  if (comparablePath === comparableBase) return ""
+  if (comparablePath.startsWith(`${comparableBase}/`)) return path.slice(base.length + 1)
+}
+
 export function searchEntries(files: string[], directories: string[], ranked?: string[]): WorkspaceEntry[] {
   const entries = new Map<string, WorkspaceEntry>()
   for (const file of files) {
@@ -21,7 +34,7 @@ export function searchEntries(files: string[], directories: string[], ranked?: s
   if (!ranked) return [...entries.values()]
   const ordered: WorkspaceEntry[] = []
   for (const item of ranked) {
-    const path = item.replaceAll("\\", "/")
+    const path = item.includes("\\") ? item.replaceAll("\\", "/") : item
     const entry = entries.get(path)
     if (!entry) continue
     ordered.push(entry)
@@ -30,11 +43,27 @@ export function searchEntries(files: string[], directories: string[], ranked?: s
   return [...ordered, ...entries.values()]
 }
 
-export function changedSearchEntries(entries: WorkspaceEntry[], changedFiles: string[]): WorkspaceEntry[] {
-  const changed = changedFiles.map((path) => path.replaceAll("\\", "/"))
+export function indexChangedSearchPaths(changedFiles: readonly string[]) {
+  const files = new Set<string>()
+  const directories = new Set<string>()
+  for (const file of changedFiles) {
+    const path = file.replaceAll("\\", "/")
+    files.add(path)
+    let end = path.lastIndexOf("/")
+    while (end !== -1) {
+      const parent = path.slice(0, end)
+      if (directories.has(parent)) break
+      directories.add(parent)
+      end = parent.lastIndexOf("/")
+    }
+  }
+  return { files, directories }
+}
+
+export function changedSearchEntries(entries: WorkspaceEntry[], changed: ReturnType<typeof indexChangedSearchPaths>) {
   return entries.filter((entry) => {
     const path = entry.path.replaceAll("\\", "/")
-    return changed.some((file) => file === path || (entry.type === "dir" && file.startsWith(`${path}/`)))
+    return changed.files.has(path) || (entry.type === "dir" && changed.directories.has(path))
   })
 }
 
@@ -43,14 +72,81 @@ export type WorkspaceSnapshot = GitSnapshotResponses[200]
 type GitStatus = WorkspaceSnapshot["changes"][number]["status"]
 export type DirectoryStatusCounts = Partial<Record<GitStatus, number>>
 
+type WorkspaceChange = Pick<WorkspaceSnapshot["changes"][number], "file" | "status">
+
+export const sameWorkspaceChanges = (previous: readonly WorkspaceChange[], next: readonly WorkspaceChange[]) =>
+  previous === next ||
+  (previous.length === next.length &&
+    previous.every((change, index) => change.file === next[index].file && change.status === next[index].status))
+
+export function indexDeletedPaths(statuses: ReadonlyMap<string, GitStatus>) {
+  const byDirectory = new Map<string, string[]>()
+  for (const [path, status] of statuses) {
+    if (status !== "deleted") continue
+    const file = path.replaceAll("\\", "/")
+    const directory = file.slice(0, Math.max(0, file.lastIndexOf("/")))
+    const entries = byDirectory.get(directory)
+    if (entries) entries.push(file)
+    else byDirectory.set(directory, [file])
+  }
+  return byDirectory
+}
+
+const WORKSPACE_ENTRY_CACHE_LIMIT = 4096
+
+export function createWorkspaceEntryCache() {
+  const cache = new Map<string, WorkspaceEntry>()
+  return (type: WorkspaceEntry["type"], path: string, name: string, ignored = false) => {
+    const normalized = path.includes("\\") ? path.replaceAll("\\", "/") : path
+    const key = `${type}:${ignored ? 1 : 0}:${normalized}`
+    const previous = cache.get(key)
+    if (previous?.name === name) return previous
+    const entry: WorkspaceEntry = { path: normalized, name, type, ignored }
+    cache.delete(key)
+    cache.set(key, entry)
+    if (cache.size > WORKSPACE_ENTRY_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+    return entry
+  }
+}
+
+export function createDirectoryEntryMerger(deletedEntry: (path: string) => WorkspaceEntry) {
+  const cache = new WeakMap<WorkspaceEntry[], { paths: readonly string[]; rows: WorkspaceEntry[] }>()
+  const empty: readonly string[] = []
+  return (entries: WorkspaceEntry[], paths: readonly string[] = empty) => {
+    const previous = cache.get(entries)
+    if (
+      previous &&
+      (previous.paths === paths ||
+        (previous.paths.length === paths.length && previous.paths.every((path, index) => path === paths[index])))
+    ) {
+      return previous.rows
+    }
+
+    if (paths.length === 0) {
+      const rows = [...entries].sort((a, b) => (a.type === b.type ? 0 : a.type === "dir" ? -1 : 1) || a.name.localeCompare(b.name))
+      cache.set(entries, { paths, rows })
+      return rows
+    }
+
+    const current = new Set(entries.map((entry) => entry.path.toLowerCase()))
+    const deleted = paths.filter((path) => !current.has(path.toLowerCase())).map(deletedEntry)
+    const rows = [...entries, ...deleted].sort((a, b) =>
+      a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1,
+    )
+    cache.set(entries, { paths, rows })
+    return rows
+  }
+}
+
 export function aggregateDirectoryStatuses(changes: { file: string; status: GitStatus }[]) {
   const map = new Map<string, DirectoryStatusCounts>()
   for (const change of changes) {
-    const file = change.file.replaceAll("\\", "/").replace(/\/+$/, "")
-    const segments = file.split("/")
-    while (segments.length > 1) {
-      segments.pop()
-      const dir = segments.join("/")
+    const file = (change.file.includes("\\") ? change.file.replaceAll("\\", "/") : change.file).replace(/\/+$/, "")
+    for (let separator = file.indexOf("/"); separator >= 0; separator = file.indexOf("/", separator + 1)) {
+      const dir = file.slice(0, separator)
       const counts = map.get(dir) ?? {}
       counts[change.status] = (counts[change.status] ?? 0) + 1
       map.set(dir, counts)
@@ -80,6 +176,21 @@ const STATUS_LABEL: Record<GitStatus, string> = {
   unmerged: "!",
 }
 
+const DIRECTORY_STATUS_ORDER: GitStatus[] = ["modified", "renamed", "unmerged", "deleted", "added", "untracked"]
+const directoryStatusLabelCache = new WeakMap<DirectoryStatusCounts, string>()
+export function directoryStatusLabel(counts: DirectoryStatusCounts) {
+  const cached = directoryStatusLabelCache.get(counts)
+  if (cached !== undefined) return cached
+  const labels: string[] = []
+  for (const status of DIRECTORY_STATUS_ORDER) {
+    const count = counts[status]
+    if (count) labels.push(`${STATUS_LABEL[status]} ${count}`)
+  }
+  const label = labels.join(", ")
+  directoryStatusLabelCache.set(counts, label)
+  return label
+}
+
 const colorForStatus = (status: GitStatus) => ({
   color:
     status === "added" || status === "untracked"
@@ -95,21 +206,6 @@ const REFRESH_INTERVAL = 5000
 const WATCH_DEBOUNCE_MS = 120
 const SEARCH_REQUEST_TIMEOUT_MS = 30_000
 const fsFindInFlight = new Map<string, Promise<{ data?: Array<{ path: string; type: "file" | "directory" }> }>>()
-
-const withTimeout = <T>(promise: Promise<T>, timeoutMs: number): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("workspace search timed out")), timeoutMs)
-    promise.then(
-      (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      },
-      (error) => {
-        clearTimeout(timer)
-        reject(error)
-      },
-    )
-  })
 
 const norm = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase()
 
@@ -130,7 +226,7 @@ export function createWorkspaceFiles(
   const globalSync = useGlobalSync()
   const globalSDK = useGlobalSDK()
   const [openDirs, setOpenDirs] = createSignal<Record<string, WorkspaceEntry[]>>({})
-  const [snapshot, setSnapshot] = createSignal<WorkspaceSnapshot>()
+  const [changes, setChanges] = createSignal<WorkspaceSnapshot["changes"]>([], { equals: sameWorkspaceChanges })
   const [gitStatusAvailable, setGitStatusAvailable] = createSignal(false)
   const [rootLoaded, setRootLoaded] = createSignal(false)
   const [dirStates, setDirStates] = createSignal<Record<string, "loading" | "error">>({})
@@ -142,38 +238,34 @@ export function createWorkspaceFiles(
 
   type FsFindEntry = { path: string; type: "file" | "directory" }
   type FsFindResult = { data?: FsFindEntry[] }
-  const requestFsFind = async (input: {
-    path?: string
-    query: string
-    recursive?: "true" | "false"
-    limit: number
-  }): Promise<FsFindResult> => {
-    const key = [globalSDK.url, directory(), input.path ?? "", input.query, input.recursive ?? "", input.limit].join(
-      "\u0000",
-    )
-    const pending = fsFindInFlight.get(key)
-    if (pending) return pending
-
-    const request = (async () => {
+  const requestFsFind = async (
+    input: { path?: string; query: string; recursive?: "true" | "false"; limit: number },
+    signal?: AbortSignal,
+  ): Promise<FsFindResult> => {
+    const fetchResult = async (signal: AbortSignal) => {
       const url = new URL("/api/fs/find", globalSDK.url)
       url.searchParams.set("directory", directory())
       if (input.path !== undefined) url.searchParams.set("path", input.path)
       url.searchParams.set("query", input.query)
       if (input.recursive !== undefined) url.searchParams.set("recursive", input.recursive)
       url.searchParams.set("limit", String(input.limit))
-      const response = await globalSDK.request(url)
+      const response = await globalSDK.request(url, { signal })
       if (!response.ok) throw new Error(`filesystem search failed (${response.status})`)
       return (await response.json()) as FsFindResult
-    })()
-    fsFindInFlight.set(key, request)
-    request.then(
-      () => {
-        if (fsFindInFlight.get(key) === request) fsFindInFlight.delete(key)
-      },
-      () => {
-        if (fsFindInFlight.get(key) === request) fsFindInFlight.delete(key)
-      },
+    }
+    // Interactive searches can be aborted without touching shared directory listings.
+    if (signal) return fetchResult(signal)
+    const key = [globalSDK.url, directory(), input.path ?? "", input.query, input.recursive ?? "", input.limit].join(
+      "\u0000",
     )
+    const pending = fsFindInFlight.get(key)
+    if (pending) return pending
+
+    // Bound the shared request itself, so a stalled fetch cannot keep all future refreshes pinned to it.
+    const request = fetchResult(AbortSignal.timeout(SEARCH_REQUEST_TIMEOUT_MS)).finally(() => {
+      if (fsFindInFlight.get(key) === request) fsFindInFlight.delete(key)
+    })
+    fsFindInFlight.set(key, request)
     return request
   }
   let requestGen = 0
@@ -183,31 +275,47 @@ export function createWorkspaceFiles(
    * `fresh` 跳过共享缓存的 TTL：watcher 的 `.git/` 事件是「刚刚发生了 git 操作」的
    * 明确信号，这时候必须拿真数据，不能复用几秒前的快照。其余轮询路径走缓存。
    */
+  let gitRequest: { generation: number; promise: Promise<void> } | undefined
+  let freshGitRefreshPending = false
   const refresh = (fresh = false) => {
     if (!directory()) return
     const gen = requestGen
+    if (gitRequest?.generation === gen) {
+      if (fresh) freshGitRefreshPending = true
+      return gitRequest.promise
+    }
     try {
-      void readGitSnapshot({
+      const promise = readGitSnapshot({
         key: gitSnapshotKey(globalSDK.url, directory()),
         load: () => sdk().git.snapshot(),
         maxAgeMs: fresh ? 0 : undefined,
       })
         .then((r) => {
           if (gen !== requestGen) return
-          setSnapshot(r.data)
+          setChanges(r.data?.changes ?? [])
           setGitStatusAvailable(true)
         })
         .catch(() => {
           // 不是 git 仓库时快照必然失败：变更清单保持为空即可。
           if (gen !== requestGen) return
-          setSnapshot(undefined)
+          setChanges([])
           setGitStatusAvailable(false)
         })
+        .finally(() => {
+          if (gitRequest?.promise !== promise) return
+          gitRequest = undefined
+          if (freshGitRefreshPending && gen === requestGen) {
+            freshGitRefreshPending = false
+            refresh(true)
+          }
+        })
+      gitRequest = { generation: gen, promise }
+      return promise
     } catch {
       // A workspace tree must remain usable even if the optional Git client is
       // unavailable during server/client bootstrap.
       if (gen !== requestGen) return
-      setSnapshot(undefined)
+      setChanges([])
       setGitStatusAvailable(false)
     }
   }
@@ -215,16 +323,7 @@ export function createWorkspaceFiles(
   // 轮询每 5s 重拉一次，如果每次都生成新条目对象，`<For>` 会按引用把整列按钮
   // 拆掉重建（下拉刷新时整列闪一下）。这里按路径复用同一份条目，轮询只更新数据、
   // 不换节点。
-  const entryCache = new Map<string, WorkspaceEntry>()
-  const stableEntry = (type: WorkspaceEntry["type"], path: string, name: string, ignored?: boolean) => {
-    const normalized = path.replaceAll("\\", "/")
-    const key = `${type}:${ignored ? 1 : 0}:${normalized}`
-    const cached = entryCache.get(key)
-    if (cached) return cached
-    const entry: WorkspaceEntry = { path: normalized, name, type, ignored: ignored === true }
-    entryCache.set(key, entry)
-    return entry
-  }
+  const stableEntry = createWorkspaceEntryCache()
 
   const entriesOf = (data: { path: string; name: string; type: string; ignored?: boolean }[] | undefined) =>
     (data ?? []).map((x) => stableEntry(x.type === "directory" ? "dir" : "file", x.path, x.name, x.ignored === true))
@@ -248,17 +347,19 @@ export function createWorkspaceFiles(
     const dirGen = (dirRequestGen.get(dir) ?? 0) + 1
     dirRequestGen.set(dir, dirGen)
     if (dir && !openDirs()[dir] && dirStates()[dir] !== "error") setDirState(dir, "loading")
-    return withTimeout(
-      requestFsFind({ path: dir, query: "", recursive: "false", limit: 200 }),
-      SEARCH_REQUEST_TIMEOUT_MS,
-    )
+    return requestFsFind({ path: dir, query: "", recursive: "false", limit: 200 })
       .then((r) => {
         if (gen !== requestGen || dirGen !== dirRequestGen.get(dir)) return
         const entries = (r.data ?? []).map((entry) => {
           const path = entry.path.replaceAll("\\", "/")
           return stableEntry(entry.type === "directory" ? "dir" : "file", path, path.split("/").pop() ?? path)
         })
-        setOpenDirs((prev) => ({ ...prev, [dir]: entries }))
+        setOpenDirs((prev) => {
+          const existing = prev[dir]
+          if (existing?.length === entries.length && existing.every((entry, index) => entry === entries[index]))
+            return prev
+          return { ...prev, [dir]: entries }
+        })
         if (dir) setDirState(dir, undefined)
         if (dir === "") {
           setRootError(undefined)
@@ -275,22 +376,23 @@ export function createWorkspaceFiles(
       })
   }
 
-  let rootRequest: { directory: string; promise: Promise<void> } | undefined
+  let rootRequest: { generation: number; promise: Promise<void> } | undefined
   const ensureRoot = () => {
-    const value = directory()
-    if (rootRequest?.directory === value) return rootRequest.promise
+    const generation = requestGen
+    if (rootRequest?.generation === generation) return rootRequest.promise
     if (rootLoaded() && !rootError()) return
     const promise = syncDir("")?.finally(() => {
       if (rootRequest?.promise === promise) rootRequest = undefined
     })
     if (!promise) return
-    rootRequest = { directory: value, promise }
+    rootRequest = { generation, promise }
     return promise
   }
 
   const reloadDirs = () => {
     if (!directory()) return
-    for (const dir of ["", ...Object.keys(openDirs())]) syncDir(dir)
+    if (rootRequest?.generation !== requestGen) syncDir("")
+    for (const dir of Object.keys(openDirs())) if (dir) syncDir(dir)
   }
 
   const loadDir = (dir: string) => {
@@ -324,33 +426,41 @@ export function createWorkspaceFiles(
     const normalized = norm(root)
     let timer: ReturnType<typeof setTimeout> | undefined
 
-    const schedule = () => {
-      // 面板不可见时不跟着 watcher 拉目录：重新可见时统一补一次（见下面的自适应轮询）。
+    const dirty = new Set<string>()
+    let all = false
+    let git = false
+    const schedule = (file: string | undefined) => {
       if (!polling()) return
+      if (file === undefined || file === "") all = true
+      else if (file === ".git" || file.startsWith(".git/")) git = true
+      else {
+        dirty.add(file.slice(0, Math.max(0, file.lastIndexOf("/"))))
+        dirty.add(file)
+      }
       if (timer) return
       timer = setTimeout(() => {
         timer = undefined
-        reloadDirs()
+        if (polling()) {
+          if (git) refresh(true)
+          if (all) reloadDirs()
+          else {
+            const loaded = openDirs()
+            for (const dir of dirty) {
+              if (dir === "" || Object.hasOwn(loaded, dir)) syncDir(dir)
+            }
+          }
+        }
+        dirty.clear()
+        all = false
+        git = false
       }, WATCH_DEBOUNCE_MS)
     }
 
-    // 与主文件树共用同一条 watcher 事件（服务端 file.watcher.updated），
-    // 任何写入/新增/删除都会立刻反映到侧栏。
     const unsub = globalSDK.event.listen((event) => {
-      if (norm(event.name) !== normalized) return
-      if (event.details.type !== "file.watcher.updated") return
+      if (norm(event.name) !== normalized || event.details.type !== "file.watcher.updated") return
       lastWatchAt = Date.now()
-      const data =
-        typeof event.details.properties === "object" && event.details.properties
-          ? (event.details.properties as Record<string, unknown>)
-          : undefined
-      const file = typeof data?.file === "string" ? data.file.replaceAll("\\", "/") : ""
-      if (file.startsWith(".git/")) {
-        // .git 内部变化只影响变更标记（索引/引用），目录内容没变。
-        if (polling()) refresh(true)
-        return
-      }
-      schedule()
+      const file = event.details.properties?.file
+      schedule(typeof file === "string" ? workspaceWatchPath(root, file) : undefined)
     })
 
     onCleanup(() => {
@@ -362,47 +472,33 @@ export function createWorkspaceFiles(
   // 目录内容的新鲜度同样不必按固定节拍：有 watcher 事件（刚写过盘）时 5s 一回，
   // 静置 15s 后降到 15s 一拍。面板不可见 / 窗口不可见时完全不跑，
   // 由 createAdaptivePoll 在恢复可见时补一次。
-  const poll = createAdaptivePoll(
-    () => {
-      refresh()
-      reloadDirs()
-    },
-    {
-      fast: REFRESH_INTERVAL,
-      idle: 15_000,
-      active: () => Date.now() - lastWatchAt < 15_000,
-      visible: () => polling(),
-      immediate: false,
-    },
-  )
-  onCleanup(() => poll.stop())
-
-  // document.visibilityState 不是响应式的，窗口从后台切回来要单独补一次。
-  if (typeof document !== "undefined") {
-    const onVisibilityChange = () => {
-      if (document.visibilityState !== "visible") return
-      if (!polling()) return
-      const value = directory()
-      if (!value) return
-      if (loadedFor !== value) {
-        loadedFor = value
-        refresh()
-        loadDir("")
-        return
-      }
-      refresh()
-      reloadDirs()
-    }
-    document.addEventListener("visibilitychange", onVisibilityChange)
-    onCleanup(() => document.removeEventListener("visibilitychange", onVisibilityChange))
-  }
-
   let loadedFor: string | undefined
   let activeDirectory: string | undefined
+  const refreshVisible = () => {
+    const value = directory()
+    if (!value || value !== activeDirectory) return
+    refresh()
+    if (loadedFor === value) {
+      reloadDirs()
+      return
+    }
+    loadedFor = value
+    void ensureRoot()
+  }
+  const poll = createAdaptivePoll(refreshVisible, {
+    fast: REFRESH_INTERVAL,
+    idle: 15_000,
+    active: () => Date.now() - lastWatchAt < 15_000,
+    visible: () => polling(),
+    immediate: false,
+  })
+  onCleanup(() => poll.stop())
+
   let disposed = false
   onCleanup(() => {
     disposed = true
     requestGen++
+    freshGitRefreshPending = false
   })
   createEffect(() => {
     // 文件树和变更列表都是常驻 DOM，但绝大多数时间不可见。不要在会话页
@@ -417,12 +513,13 @@ export function createWorkspaceFiles(
       activeDirectory = value
       loadedFor = undefined
       requestGen++
+      freshGitRefreshPending = false
       dirRequestGen.clear()
       setOpenDirs({})
       setDirStates({})
       setRootError(undefined)
       setRootLoaded(false)
-      setSnapshot(undefined)
+      setChanges([])
       setGitStatusAvailable(false)
       if (options?.prewarmRoot && !visible) {
         const generation = requestGen
@@ -434,19 +531,17 @@ export function createWorkspaceFiles(
     }
 
     if (!visible || loadedFor === value) return
-    loadedFor = value
-    refresh()
-    void ensureRoot()
+    refreshVisible()
   })
 
   const changedFiles = createMemo(() => [
-    ...new Set(snapshot()?.changes.map((change) => change.file.replaceAll("\\", "/")) ?? []),
+    ...new Set(changes().map((change) => change.file.includes("\\") ? change.file.replaceAll("\\", "/") : change.file)),
   ])
 
   const statusByPath = createMemo(() => {
     const map = new Map<string, GitStatus>()
-    for (const change of snapshot()?.changes ?? []) {
-      const file = change.file.replaceAll("\\", "/").replace(/\/+$/, "")
+    for (const change of changes()) {
+      const file = (change.file.includes("\\") ? change.file.replaceAll("\\", "/") : change.file).replace(/\/+$/, "")
       map.set(file, resolveGitStatus(map.get(file), change.status))
     }
     return map
@@ -468,13 +563,7 @@ export function createWorkspaceFiles(
     return map
   })
 
-  const directoryStatuses = createMemo(() => aggregateDirectoryStatuses(snapshot()?.changes ?? []))
-  const directoryStatusLabel = (counts: DirectoryStatusCounts) =>
-    Object.entries(counts)
-      .filter((entry): entry is [GitStatus, number] => typeof entry[1] === "number" && entry[1] > 0)
-      .sort(([a], [b]) => STATUS_PRIORITY[a] - STATUS_PRIORITY[b])
-      .map(([status, count]) => `${STATUS_LABEL[status]} ${count}`)
-      .join(", ")
+  const directoryStatuses = createMemo(() => aggregateDirectoryStatuses(changes()))
 
   const statusColor = colorForStatus
   const statusLabel = (status: GitStatus) => STATUS_LABEL[status]
@@ -482,33 +571,43 @@ export function createWorkspaceFiles(
     color: kind === "add" ? "var(--diff-added)" : kind === "del" ? "var(--diff-removed)" : "var(--git-modified)",
   })
 
-  const searchFiles = async (query: string) => {
+  const searchFiles = async (query: string, signal: AbortSignal) => {
     const value = query.trim()
-    if (!value) return []
+    if (!value || signal.aborted) return []
 
     // The find index is optional in the web host and can be unavailable while a
     // workspace is still bootstrapping. Keep search useful by searching the
     // directories already loaded by the tree (plus Git changes) instead of
     // turning a transient index error into a blank/error state.
+    const needle = value.toLowerCase()
+    const localMatches = (entries: Iterable<WorkspaceEntry>) => {
+      const unique = new Map<string, WorkspaceEntry>()
+      for (const entry of entries) {
+        const key = entry.path.toLowerCase()
+        if (unique.has(key)) continue
+        if (entry.name.toLowerCase().includes(needle) || key.includes(needle)) unique.set(key, entry)
+      }
+      return [...unique.values()]
+    }
     const localFallback = async () => {
-      const needle = value.toLowerCase()
-      const entries = [...Object.values(openDirs()).flat(), ...changedEntries()]
-      const unique = new Map(entries.map((entry) => [entry.path.toLowerCase(), entry]))
-      const matches = () =>
-        [...unique.values()].filter(
-          (entry) => entry.name.toLowerCase().includes(needle) || entry.path.toLowerCase().includes(needle),
-        )
-      if (matches().length > 0) return matches()
+      function* cachedEntries() {
+        for (const entries of Object.values(openDirs())) yield* entries
+        yield* changedEntries()
+      }
+      const cached = localMatches(cachedEntries())
+      if (cached.length > 0) return cached
+      if (signal.aborted) return []
 
       // A failed initial directory request should not make search permanently
       // unusable. Retry the root listing once; this is cheap and covers the
       // common case where the index is unavailable but the filesystem API is up.
       try {
-        const root = await withTimeout(sdk().file.list({ path: "" }), SEARCH_REQUEST_TIMEOUT_MS)
-        const rootEntries = entriesOf(root.data)
-        return rootEntries.filter(
-          (entry) => entry.name.toLowerCase().includes(needle) || entry.path.toLowerCase().includes(needle),
+        const root = await sdk().file.list(
+          { path: "" },
+          { signal: AbortSignal.any([signal, AbortSignal.timeout(SEARCH_REQUEST_TIMEOUT_MS)]) },
         )
+        if (signal.aborted) return []
+        return localMatches(entriesOf(root.data))
       } catch {
         return []
       }
@@ -519,14 +618,17 @@ export function createWorkspaceFiles(
       // the global fuzzy index and can block while a large workspace is being
       // scanned; v2 returns one typed result set and carries the workspace
       // directory explicitly.
-      const result = await withTimeout(requestFsFind({ query: value, limit: 200 }), SEARCH_REQUEST_TIMEOUT_MS)
-      return (result.data ?? []).map((entry) => ({
-        path: entry.path.replaceAll("\\", "/"),
-        name: entry.path.replaceAll("\\", "/").split("/").pop() ?? entry.path,
-        type: entry.type === "directory" ? ("dir" as const) : ("file" as const),
-      }))
+      const result = await requestFsFind(
+        { query: value, limit: 200 },
+        AbortSignal.any([signal, AbortSignal.timeout(SEARCH_REQUEST_TIMEOUT_MS)]),
+      )
+      if (signal.aborted) return []
+      return (result.data ?? []).map((entry) => {
+        const path = entry.path.includes("\\") ? entry.path.replaceAll("\\", "/") : entry.path
+        return stableEntry(entry.type === "directory" ? "dir" : "file", path, path.split("/").pop() ?? path)
+      })
     } catch {
-      return localFallback()
+      return signal.aborted ? [] : localFallback()
     }
   }
 
@@ -536,21 +638,13 @@ export function createWorkspaceFiles(
       .sort((a, b) => a.path.localeCompare(b.path)),
   )
 
-  const mergeDeletedEntries = (dir: string, entries: WorkspaceEntry[]) => {
-    const current = new Set(entries.map((entry) => entry.path.replaceAll("\\", "/").toLowerCase()))
-    const deleted = [...statusByPath()]
-      .filter(([path, status]) => {
-        if (status !== "deleted") return false
-        const normalizedPath = path.replaceAll("\\", "/")
-        const separator = normalizedPath.lastIndexOf("/")
-        const parent = separator < 0 ? "" : normalizedPath.slice(0, separator)
-        return parent === dir && !current.has(normalizedPath.toLowerCase())
-      })
-      .map(([path]) => stableEntry("file", path, path.replaceAll("\\", "/").split("/").pop() ?? path))
-    return [...entries, ...deleted].sort((a, b) =>
-      a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1,
-    )
-  }
+  const deletedByDirectory = createMemo(() => indexDeletedPaths(statusByPath()))
+  const mergeDirectoryEntries = createDirectoryEntryMerger((path) =>
+    stableEntry("file", path, path.split("/").pop() ?? path),
+  )
+  const emptyEntries: WorkspaceEntry[] = []
+  const entriesForDir = (dir: string) =>
+    mergeDirectoryEntries(openDirs()[dir] ?? emptyEntries, deletedByDirectory().get(dir))
 
   return {
     openDirs,
@@ -568,13 +662,12 @@ export function createWorkspaceFiles(
     directoryStatusLabel,
     statusColor,
     statusLabel,
-    mergeDeletedEntries,
     loadDir,
     toggleDir,
     reloadDirs,
     refresh,
-    rootEntries: () => mergeDeletedEntries("", openDirs()[""] ?? []),
-    entriesForDir: (dir: string) => mergeDeletedEntries(dir, openDirs()[dir] ?? []),
+    rootEntries: () => entriesForDir(""),
+    entriesForDir,
     searchFiles,
   }
 }

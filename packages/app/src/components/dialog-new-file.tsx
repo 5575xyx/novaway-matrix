@@ -20,7 +20,7 @@ import { NEW_FILE_FORMATS, withExtension, type NewFileFormat } from "./new-file-
  * 创建完由调用方打开成右侧标签，用户看到的就是一个可以直接编辑的视图。
  */
 
-export function DialogNewFile(props: { onCreate: (path: string) => void; onOpenExternal: (paths: string[]) => void }) {
+export function DialogNewFile(props: { onCreate: (path: string) => void; onOpenExternal: (paths: string[]) => void; directory?: string }) {
   const dialog = useDialog()
   const sdk = useSDK()
   const file = useFile()
@@ -31,7 +31,7 @@ export function DialogNewFile(props: { onCreate: (path: string) => void; onOpenE
   const [format, setFormat] = createSignal<NewFileFormat>(
     NEW_FILE_FORMATS.find((item) => item.id === "markdown") ?? NEW_FILE_FORMATS[0]!,
   )
-  const [directory, setDirectory] = createSignal(sdk.directory)
+  const [directory, setDirectory] = createSignal(props.directory ?? sdk.directory)
   const [name, setName] = createSignal("")
   const [extension, setExtension] = createSignal(format().extension)
   const [browsing, setBrowsing] = createSignal(false)

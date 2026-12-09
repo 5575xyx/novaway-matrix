@@ -1,4 +1,7 @@
 import { Icon } from "@novaway/ui/icon"
+import { ContextMenu } from "@novaway/ui/context-menu"
+import { writeClipboard } from "@novaway/ui/util/clipboard"
+import { showToast } from "@novaway/ui/toast"
 import { IconButton } from "@novaway/ui/icon-button"
 import { Spinner } from "@novaway/ui/spinner"
 import { Tooltip } from "@novaway/ui/tooltip"
@@ -91,6 +94,18 @@ ${url()}
     }
     if (!url()) return
     setStore("reload", store.reload + 1)
+  }
+
+  const copyUrl = () => {
+    const value = url()
+    if (!value) return
+    void writeClipboard(value).then((copied) => {
+      showToast(
+        copied
+          ? { variant: "success", icon: "circle-check", title: language.t("common.copied") }
+          : { variant: "error", title: language.t("toast.copyFailed.title"), description: value },
+      )
+    })
   }
 
   const openExternal = () => {
@@ -255,7 +270,9 @@ ${url()}
         </Tooltip>
       </div>
 
-      <div class="relative min-h-0 flex-1">
+      <ContextMenu>
+      <ContextMenu.Trigger as="div" class="relative min-h-0 flex-1" data-preview-context-trigger>
+      <div class="relative h-full min-h-0">
         {/* keyed Show 的 children 在 untrack 中执行，故把刷新序号与 URL 一起作为 when 值：任一变化都生成新对象，从而重新挂载 iframe */}
         <Show
           when={useExternalWebview() && embedUrl() ? { target: embedUrl(), reload: store.reload } : undefined}
@@ -333,6 +350,21 @@ ${url()}
           )}
         </Show>
       </div>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content class="novaway-remote-menu z-[200]">
+          <div class="novaway-remote-menu__label">{language.t("session.contextMenu.panel")}</div>
+          <ContextMenu.Item class="novaway-remote-menu__key" disabled={!url()} onSelect={refresh}>
+            <Icon name="refresh" size="small" />
+            {language.t("preview.refresh")}
+          </ContextMenu.Item>
+          <ContextMenu.Item class="novaway-remote-menu__key" disabled={!url()} onSelect={copyUrl}>
+            <Icon name="copy" size="small" />
+            {language.t("session.contextMenu.copyPreviewUrl")}
+          </ContextMenu.Item>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+      </ContextMenu>
     </div>
   )
 }

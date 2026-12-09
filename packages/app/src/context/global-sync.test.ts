@@ -68,6 +68,12 @@ describe("loadRootSessionsWithFallback", () => {
     ])
   })
 
+  test("rejects a missing list instead of treating it as an empty workspace", async () => {
+    await expect(
+      loadRootSessionsWithFallback({ directory: "dir", limit: 10, list: async () => ({ data: undefined }) }),
+    ).rejects.toThrow("Session list response is missing a list")
+  })
+
   test("does not issue an unbounded query after a server failure", async () => {
     let requests = 0
     await expect(

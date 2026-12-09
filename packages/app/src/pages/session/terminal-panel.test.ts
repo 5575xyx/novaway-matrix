@@ -5,6 +5,7 @@ import { terminalTabLabel } from "./terminal-label"
 
 const contextSource = readFileSync(join(import.meta.dir, "../../context/terminal.tsx"), "utf8")
 const panelSource = readFileSync(join(import.meta.dir, "terminal-panel.tsx"), "utf8")
+const terminalSource = readFileSync(join(import.meta.dir, "../../components/terminal.tsx"), "utf8")
 
 const t = (key: string, vars?: Record<string, string | number | boolean>) => {
   if (key === "terminal.title.numbered") return `Terminal ${vars?.number}`
@@ -45,5 +46,15 @@ describe("terminal create failure", () => {
     expect(panelSource).toContain("all().length === 0 && terminal.createError()")
     expect(panelSource).toContain('language.t("terminal.connectError.retry")')
     expect(panelSource).toContain("onClick={() => terminal.new()}")
+  })
+})
+
+
+describe("terminal context menu", () => {
+  test("offers selection copy, select all, and output clearing", () => {
+    expect(terminalSource).toContain('language.t("terminal.contextMenu.copy")')
+    expect(terminalSource).toContain("term?.selectAll()")
+    expect(terminalSource).toContain("term?.clear()")
+    expect(terminalSource).toContain("writeClipboard(contextSelection())")
   })
 })
