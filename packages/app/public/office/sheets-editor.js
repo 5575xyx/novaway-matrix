@@ -133670,10 +133670,7 @@ function nsn(t) {
   let [O, L] = (0, Le.useState)(!1)
   ;((0, Le.useLayoutEffect)(() => {
     let V = d.darkMode$.subscribe((W) => {
-      ;(L(W),
-        W
-          ? document.documentElement.classList.add("univer-dark")
-          : document.documentElement.classList.remove("univer-dark"))
+      L(W)
     })
     return () => {
       V.unsubscribe()

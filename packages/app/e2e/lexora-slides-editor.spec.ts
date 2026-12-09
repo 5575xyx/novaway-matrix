@@ -19,6 +19,8 @@ test("PPTX 编辑器控件跟随 Host 浅／深色方案", async ({ page }) => {
   await page.goto("/e2e/fixtures/lexora-slides-editor.html")
   const status = page.locator('[data-slot="status"]')
   await expect(status).toHaveAttribute("data-mounted", "true", { timeout: 90_000 })
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "novaway")
+  expect(await page.locator("html").evaluate((root) => getComputedStyle(root).getPropertyValue("--surface"))).toBe("")
   const readEditorPaint = () =>
     page.locator("#editor").evaluate((root) =>
       Array.from(root.querySelectorAll<HTMLElement>("*"))
@@ -41,6 +43,13 @@ test("PPTX 编辑器控件跟随 Host 浅／深色方案", async ({ page }) => {
   })
   await expect(status).toHaveAttribute("data-color-scheme", "dark")
   await expect.poll(readEditorPaint).not.toEqual(light)
+  await expect(page.locator("#editor")).toHaveAttribute("data-theme", "dark")
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "novaway")
+
+  await page.evaluate(() => (window as unknown as { __lexoraSlides: Handle }).__lexoraSlides.dispose())
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "novaway")
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark")
+  await expect(page.locator("#editor")).not.toHaveAttribute("data-theme")
 })
 test("PPTM 无编辑保存后保留原始 VBA package part 字节", async ({ page }) => {
   const errors: string[] = []

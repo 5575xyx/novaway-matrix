@@ -38419,7 +38419,7 @@ function eie(n) {
 }
 var bC = 0
 function T7(n) {
-  ;((bC = Math.max(0, bC + n)), document.documentElement.classList.toggle("genoffice-popover-open", bC > 0))
+  ;((bC = Math.max(0, bC + n)), document.querySelector(".office-pdf-editor")?.classList.toggle("genoffice-popover-open", bC > 0))
 }
 function A7(n, e) {
   let t = e?.inside,
@@ -51562,7 +51562,7 @@ function H9({ initial: n, children: e }) {
     (0, yd.useEffect)(
       () =>
         window.pdfApi.onLanguageChanged((i) => {
-          ;((document.documentElement.lang = q7(i)), (document.documentElement.dir = X7(i)), r(i))
+          ;((document.querySelector(".office-pdf-editor")?.setAttribute("lang", q7(i))), (document.querySelector(".office-pdf-editor")?.setAttribute("dir", X7(i))), r(i))
         }),
       [],
     ),
@@ -98732,10 +98732,10 @@ async function Sqe(n) {
           : J
     },
   })
-  let me = document.documentElement.getAttribute("data-theme")
-  document.documentElement.setAttribute("data-theme", e.environment.colorScheme)
+  let me = t.getAttribute("data-theme") /* novaway-theme-scope:office-pdf-editor */
+  t.setAttribute("data-theme", e.environment.colorScheme)
   let ae = e.onEnvironmentChange(() => {
-    ;(document.documentElement.setAttribute("data-theme", e.environment.colorScheme),
+    ;(t.setAttribute("data-theme", e.environment.colorScheme),
       Z("onThemeChanged", e.environment.colorScheme))
   })
   Pv(R3)
@@ -98791,8 +98791,8 @@ async function Sqe(n) {
       t.classList.remove("office-pdf-editor"),
       (te.pdfApi = xe),
       me
-        ? document.documentElement.setAttribute("data-theme", me)
-        : document.documentElement.removeAttribute("data-theme"),
+        ? t.setAttribute("data-theme", me)
+        : t.removeAttribute("data-theme"),
       e.signal.removeEventListener("abort", ze))
   }
   e.signal.addEventListener("abort", ze, { once: !0 })

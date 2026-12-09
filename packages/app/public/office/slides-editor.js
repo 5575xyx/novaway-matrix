@@ -118011,7 +118011,7 @@ function KQ({ initial: t, children: e }) {
     (0, af.useEffect)(
       () =>
         window.slidesApi.onLanguageChanged((a) => {
-          ;(aB(a), (document.documentElement.lang = cq(a)), (document.documentElement.dir = pq(a)), i(a))
+          ;(aB(a), (document.querySelector(".office-slides-editor")?.setAttribute("lang", cq(a))), (document.querySelector(".office-slides-editor")?.setAttribute("dir", pq(a))), i(a))
         }),
       [],
     ),
@@ -122109,7 +122109,7 @@ function q3e(t) {
 }
 var zO = 0
 function tre(t) {
-  ;((zO = Math.max(0, zO + t)), document.documentElement.classList.toggle("genoffice-popover-open", zO > 0))
+  ;((zO = Math.max(0, zO + t)), document.querySelector(".office-slides-editor")?.classList.toggle("genoffice-popover-open", zO > 0))
 }
 function nre(t, e) {
   let n = e?.inside,
@@ -143204,10 +143204,10 @@ async function Hpe(t, e, n) {
   }
 }
 function NU() {
-  document.body.classList.add("show-curtain")
+  document.querySelector(".office-slides-editor")?.classList.add("show-curtain")
 }
 function lS() {
-  document.body.classList.remove("show-curtain")
+  document.querySelector(".office-slides-editor")?.classList.remove("show-curtain")
 }
 function uS(t, e) {
   if (t.slides.length === 0 || t.slideShow || t.presenter) return
@@ -159565,9 +159565,9 @@ async function yDt(t) {
     (_.href = new URL("./slides-editor.css", import.meta.url).href),
     document.head.append(_),
     n.classList.add("office-slides-editor"))
-  let I = document.documentElement.getAttribute("data-theme"),
+  let I = n.getAttribute("data-theme") /* novaway-theme-scope:office-slides-editor */,
     z = () => {
-      ;(document.documentElement.setAttribute("data-theme", e.environment.colorScheme),
+      ;(n.setAttribute("data-theme", e.environment.colorScheme),
         g("app:theme-changed", e.environment.colorScheme))
     }
   z()
@@ -159604,8 +159604,8 @@ async function yDt(t) {
           (window.slidesApi = R),
           n.classList.remove("office-slides-editor"),
           I
-            ? document.documentElement.setAttribute("data-theme", I)
-            : document.documentElement.removeAttribute("data-theme"),
+            ? n.setAttribute("data-theme", I)
+            : n.removeAttribute("data-theme"),
           e.signal.removeEventListener("abort", Se))
       }
     },

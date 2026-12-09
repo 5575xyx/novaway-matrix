@@ -16,23 +16,19 @@ import JSZip from "jszip"
 import type { OfficeEditor, OfficeEditorMount } from "../office-editor-host"
 import { buildLexoraContext, type LexoraViewContext } from "./lexora-view-context"
 
-let activeThemeConsumers = 0
-
 /** Univer's embedded Tailwind bundle scopes dark: utilities under .univer-dark. */
-function acquireUniverColorScheme(context: LexoraViewContext) {
+function acquireUniverColorScheme(context: LexoraViewContext, container: HTMLElement) {
   let released = false
   const apply = ({ colorScheme }: { colorScheme: string }) => {
-    document.documentElement.classList.toggle("univer-dark", colorScheme === "dark")
+    container.classList.toggle("univer-dark", colorScheme === "dark")
   }
-  activeThemeConsumers++
   apply(context.environment)
   const subscription = context.onEnvironmentChange(apply)
   return () => {
     if (released) return
     released = true
     subscription.dispose()
-    activeThemeConsumers = Math.max(0, activeThemeConsumers - 1)
-    if (activeThemeConsumers === 0) document.documentElement.classList.remove("univer-dark")
+    container.classList.remove("univer-dark")
   }
 }
 
@@ -117,7 +113,8 @@ async function restoreTemplateBytes(bytes: Uint8Array, name: string): Promise<Ui
 export const mountSheetsEditor: OfficeEditorMount = async (host) => {
   const bundle = await loadSheetsBundle()
   const context = buildLexoraContext(host)
-  const releaseTheme = acquireUniverColorScheme(context)
+  host.container.classList.add("office-sheets-editor")
+  const releaseTheme = acquireUniverColorScheme(context, host.container)
   let editor: Awaited<ReturnType<SheetsEditorBundle["mountSheets"]>>
   try {
     editor = await bundle.mountSheets({
@@ -136,6 +133,7 @@ export const mountSheetsEditor: OfficeEditorMount = async (host) => {
     })
   } catch (error) {
     releaseTheme()
+    host.container.classList.remove("office-sheets-editor")
     throw error
   }
   let lastEditorBytes: Uint8Array | undefined
@@ -152,6 +150,7 @@ export const mountSheetsEditor: OfficeEditorMount = async (host) => {
     dispose: () => {
       releaseTheme()
       editor.dispose()
+      host.container.classList.remove("office-sheets-editor")
     },
   }
 }

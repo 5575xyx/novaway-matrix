@@ -178629,7 +178629,7 @@ function $Ee({ initial: t, children: e }) {
     (0, cw.useEffect)(
       () =>
         window.desktop.onLanguageChanged((o) => {
-          ;(jQ(o), (document.documentElement.lang = kRe(o)), (document.documentElement.dir = TRe(o)), r(o))
+          ;(jQ(o), (document.querySelector(".office-docx-editor")?.setAttribute("lang", kRe(o))), (document.querySelector(".office-docx-editor")?.setAttribute("dir", TRe(o))), r(o))
         }),
       [],
     ),
@@ -202548,7 +202548,7 @@ function T4t(t) {
 }
 var Nte = 0
 function FNe(t) {
-  ;((Nte = Math.max(0, Nte + t)), document.documentElement.classList.toggle("genoffice-popover-open", Nte > 0))
+  ;((Nte = Math.max(0, Nte + t)), document.querySelector(".office-docx-editor")?.classList.toggle("genoffice-popover-open", Nte > 0))
 }
 function LNe(t, e) {
   let n = e?.inside,
@@ -267518,7 +267518,7 @@ function fst({ dataUrl: t, onApply: e, onCancel: n }) {
       d($Qt(x.naturalWidth, x.naturalHeight, v, k))
     }, [])
   ;((0, ua.useEffect)(
-    () => (document.body.classList.add("docs-crop-active"), () => document.body.classList.remove("docs-crop-active")),
+    () => (document.querySelector(".office-docx-editor")?.classList.add("docs-crop-active"), () => document.querySelector(".office-docx-editor")?.classList.remove("docs-crop-active")),
     [],
   ),
     (0, ua.useEffect)(() => (window.addEventListener("resize", m), () => window.removeEventListener("resize", m)), [m]),
@@ -273851,7 +273851,7 @@ D()
 L()
 var y5 = Ze(Cn())
 function Exe() {
-  let t = document.documentElement.getAttribute("data-theme")
+  let t = document.documentElement.getAttribute("data-color-scheme")
   return t === "dark" ? !0 : t === "light" ? !1 : (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? !1)
 }
 function ult() {
@@ -282002,8 +282002,8 @@ async function Obr(t) {
           : w
     },
   })
-  let x = document.documentElement.getAttribute("data-theme"),
-    v = () => document.documentElement.setAttribute("data-theme", e.environment.colorScheme)
+  let x = n.getAttribute("data-theme") /* novaway-theme-scope:office-docx-editor */,
+    v = () => n.setAttribute("data-theme", e.environment.colorScheme)
   v()
   let k = e.onEnvironmentChange(v)
   ;(jQ("zh"), G6(Gxe))
@@ -282102,8 +282102,8 @@ async function Obr(t) {
           n.classList.remove("office-docx-editor"),
           (window.desktop = S),
           x
-            ? document.documentElement.setAttribute("data-theme", x)
-            : document.documentElement.removeAttribute("data-theme"),
+            ? n.setAttribute("data-theme", x)
+            : n.removeAttribute("data-theme"),
           e.signal.removeEventListener("abort", q))
       }
     }
