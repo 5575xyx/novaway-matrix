@@ -34,9 +34,9 @@ NovaWay 已具备会话循环、工具调用、上下文溢出处理、自动压
 
 ### 安装版子代理故障当前结论
 
-用户已观察到：`bun dev:desktop` 子代理可成功，而已安装版本失败，且网关界面未见子代理请求日志；安装版错误呈现为 `Forbidden`。现有证据不足以断定请求是否到达了预期网关，也不足以断定是鉴权、策略、代理、endpoint 或打包问题。异常可读化只能改善诊断，不能代替根因修复。
+2026-12-07 安装版取证：截图的请求 ID `a6615ff2b87e7eb9-LAX` 与本地保存的 verification 子会话 403 一致。父、子会话都使用 `builtin/gpt-6.2-sol`，安装版实际调用的主机和 `/v1` 基础路径与当前仓库 `.env.local` 中的开发配置一致。403 是站点 Web Application Firewall 的 HTML 拒绝页，不是模型 API 的 JSON 错误。这个请求在模型服务前被拒，解释了网关应用日志里没有对应请求的现象。历史日志也记录过主会话收到此类 403，不能把站点拦截简单归因于子代理继承。
 
-已确认桌面 server 由 Electron utility sidecar 承载，且 sidecar 启动时本身已经调用 Node `setGlobalProxyFromEnv()`；所以“主进程代理设置未传到 sidecar”不是根因（之前尝试再加环境开关属重复配置，已撤回）。当前已有的直接差异尚未被证实：开发启动通过 `predev` 在本机用 `.env.local` 构建 Novaway node bundle，发布包则由 CI 构建并内联 gateway URL/key；两者若构建 secrets/配置不同，会导致开发成功而安装版走向不同 endpoint 或鉴权。发布 workflow 的 desktop job 确实在 job 级传这两个 secrets，但现有产物/用户请求未提供其值是否存在、实际 endpoint 和网关 request ID。子代理现在会把 APIError 回传主会话，带 provider/model、HTTP status、去 query 的 endpoint、白名单 request ID，以及是否设置代理环境变量（不记录任何凭证）。接下来需让用户在失败安装包上触发一次子代理，并从错误详情取 endpoint/status/request ID；再与开发版同配置记录对照。尚无证据能断定这次 Forbidden 的具体网关策略或鉴权原因，不能声称根因已修复。
+尚未拿到防火墙侧命中的具体规则，也未在已安装版本上验证放行成功。客户端应识别此类非重试错误、保留请求 ID 和去 query 的端点，不记录完整请求或拦截页，不静默换模型或路由。下一步由网关维护者按 Ray ID 和 UTC 时间查询防火墙事件；如果确认误报，在服务端复核规则或使用正式授权的 API 入口。然后在同一配置下对主会话与 verification 子会话做安装版 smoke。开发配置地址相同不等于已验证开发版此次请求成功，或已排除所有构建差异。
 
 ### Todo/turn 归属基线审计
 
@@ -407,4 +407,26 @@ Claude Code 官方资料描述了“收集上下文—采取行动—验证”�
 
 ---
 
-**当前下一步**：先在失败安装包上复现一次子代理请求，记录工具错误中的 provider/model、HTTP status、endpoint/path、request ID 与 proxy env 是否存在（绝不采集凭证值）；以该 request ID 向网关侧查拒绝日志，再用同 endpoint/模型/账户在 dev 和安装版做成对 smoke。若网关无请求，检查实际 endpoint/DNS/代理；若有 403，按网关策略/账户授权修复；若地址或认证来源不同，修正 node bundle 构建注入。任何分支都以网关 request ID/访问日志和 packaged 成功 smoke 为验收证据。
+**安装产物对照**：实际运行的 Windows 安装版 0.4.3（直接读取 `app.asar`）与本地开发后端构建产物内嵌的网关地址和凭证均一致，也与当前 `.env.local` 的内嵌配置一致。比较仅输出是否相同，不记录凭证。这排除了这两个产物的构建期网关地址或内嵌凭证不同，但未验证实际出站请求等价。
+
+**2026-12-07 隔离对照实测**：完整桌面实例未取得调试目标；用同一个 Electron utility-process 测试壳运行实际安装包 `app.asar` 内的后端，以及本次 `bun dev:desktop` 生成的开发后端。两边使用隔离档案、同一内置网关与模型、内容相同的合成文件，并派发只读 verification 子会话。未使用真实会话或输出凭证、正文。
+
+| 后端                 | verification 实际请求                                                             | 响应                                           |
+| -------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------- |
+| Windows 安装版 0.4.3 | SSE，`system`/`user` 两条消息，1 个工具，18,770 字节，未设置 HTTP(S) 代理环境变量 | HTML 403，`a6619d15aa161876-LAX`，06:53:30 UTC |
+| 本次开发构建         | SSE，`system`/`user` 两条消息，1 个工具，18,739 字节，未设置 HTTP(S) 代理环境变量 | HTML 403，`a6619ddf1ef33b32-LAX`，06:54:02 UTC |
+
+两边均真实派发子会话，并在相同协议与相同工具数量下复现 403；这不否定日常开发版有成功案例，也不证明两边发送了逐字节相同的正文。另一次安装版后端测试中子会话 403 后主会话还能自行读取文件并回答，不能把主会话回答或后台任务的派发完成当作 verifier 成功。受控对照的父会话另收到了 HTTP 400，不将其归为同一错误。
+
+**2026-12-07 指定模型复测**：按用户截图使用 `sensenova-6.8-flash-lite`，在相同隔离 utility-process 测试中分别对安装版与本次开发版派发只读 `verification`。两边子任务均记录继承模型为 `builtin/sensenova-6.8-flash-lite`，首个 verification 请求均是 SSE、1 个工具，分别约 18.8 KB，均收到 HTML 403：安装版 Ray `a661d01a99ea23d1-LAX`（07:28:20 UTC），开发版 Ray `a661d1895cc3885c-LAX`（07:29:18 UTC）。未设置 HTTP(S) 代理环境变量。模型继承正确；相同模型下两种桌面后端都能复现，仍不能据此单独归因于模型或 WAF 规则。
+
+安装版之后出现两次同模型、3 工具、约 43.6/45.4 KB 的请求并返回 200，说明 403 并非每个请求都拒绝；但子会话中可见的 verification 响应仍是 403，未取得 verifier 成功回传证据。开发版本次的 verification 响应也是 403。父会话回答或后续请求成功，不作为子代理通过。
+
+**根因调查补充（不等于修复）**：
+
+- `TaskTool` 按父消息模型继承或显式团队模型选择子代理模型；指定 SenseNova 的两端 smoke 都证明选择/传递正确。子任务和主任务共用 `session/llm.ts` 的 OpenAI-compatible 流式路径，不存在单独的生产子代理 endpoint。
+- 子请求额外携带 `x-parent-session-id`，所有会话携带 `x-session-affinity`。使用同模型、合成的普通请求分别测试不带、自带任一及同时带这两个 header，四次均为 HTTP 200。因此没有证据支持“某个自定义 header 单独导致 403”；这并不能排除 header 与真实 body/边缘规则组合触发。
+- `session/llm.ts` 默认给 AI SDK `maxRetries: 0`，外层重试策略会重试可重试的传输/服务错误，但明确识别的 HTML WAF 403 被判为不可重试。不要把所有 403 改成自动重试：若确为策略拒绝，这会重复发送被拒请求。只有 Render 确认是暂态误报后，才考虑有上限的、带退避重试并保留 request ID 的修复。
+- Render 官方说明其 Web Service 流量经过 Cloudflare 边缘，并提供无需用户配置的自动 DDoS 过滤；这解释“用户没配置防火墙却有 CF-Ray/边缘拦截”的可能性，但官方说明本身不足以认定具体 403 的 rule ID 或判定当前错误是 DDoS 规则。
+- OpenCode 官方文档描述的子代理同样是独立 child session、继承父模型（若 agent 未指定），后台执行并回传 report；NovaWay 当前的模型继承/child session/background 模型与此一致。其它产品成功不能证明它们发出的 endpoint、请求体、头、网络路径或重试策略相同。
+  **当前下一步**：优先用网关访问/边缘日志按上述 Ray ID 与 UTC 时间查拒绝和放行的请求，再对比请求结构或命中规则；可并行取得用户日常开发环境中一条真实 verification 成功记录作参照。继续以安装版 verification 子会话成功并向父会话回传为验收，不把普通主会话成功当作修复。

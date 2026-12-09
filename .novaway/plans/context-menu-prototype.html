@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NovaWay · 右键遥控器原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      --bg: #e8e7df;
+      --ink: #202820;
+      --muted: #515e52;
+      --plate: #f8f7ef;
+      --key: #e9eadf;
+      --line: #b9c1b2;
+      --focus: #336b43;
+      --danger: #a42d36;
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        15px/1.5 system-ui,
+        sans-serif;
+      color-scheme: light;
+    }
+    body.dark {
+      --bg: #171e1a;
+      --ink: #eaf2e8;
+      --muted: #a8baa9;
+      --plate: #29342d;
+      --key: #354239;
+      --line: #627665;
+      --focus: #b0eda8;
+      --danger: #ffadb2;
+      color-scheme: dark;
+    }
+    main {
+      max-width: 1000px;
+      margin: auto;
+      padding: clamp(24px, 6vw, 72px) 24px;
+    }
+    header {
+      border-top: 2px solid var(--ink);
+      padding-top: 16px;
+    }
+    small,
+    kbd {
+      color: var(--muted);
+      font: 12px system-ui;
+    }
+    h1 {
+      font-size: clamp(32px, 6vw, 64px);
+      letter-spacing: -0.06em;
+      margin: 12px 0;
+    }
+    p {
+      color: var(--muted);
+    }
+    button {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+    .theme {
+      float: right;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--plate);
+      padding: 5px 14px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 252px), 1fr));
+      gap: 18px;
+      margin: 32px 0;
+    }
+    .sample {
+      min-width: 0;
+    }
+    .trigger {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px dashed var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .remote {
+      width: 240px;
+      max-width: 100%;
+      padding: 8px;
+      background: var(--plate);
+      background: color-mix(in srgb, var(--plate) 95%, transparent);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      box-shadow:
+        0 3px 0 var(--line),
+        0 12px 25px #0002;
+    }
+    .label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 6px 9px;
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: 0.12em;
+    }
+    .label:before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--focus);
+    }
+    .keys {
+      display: grid;
+      gap: 5px;
+    }
+    .keys + .keys {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    .key {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      min-height: 32px;
+      padding: 4px 7px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--key);
+      box-shadow: 0 1px 0 var(--line);
+      text-align: left;
+      font-size: 13px;
+    }
+    .key:hover,
+    .key:focus-visible {
+      border-color: var(--focus);
+      background: color-mix(in srgb, var(--key), var(--focus) 14%);
+    }
+    .key:active {
+      transform: translateY(1px);
+      box-shadow: none;
+    }
+    .key span:first-child {
+      width: 20px;
+      text-align: center;
+    }
+    .key kbd {
+      margin-left: auto;
+      white-space: nowrap;
+    }
+    .danger {
+      color: var(--danger);
+    }
+    .floating {
+      position: fixed;
+      z-index: 2;
+      max-width: calc(100vw - 16px);
+      max-height: calc(100vh - 16px);
+      overflow: auto;
+      animation: appear 0.12s ease-out;
+    }
+    .sub {
+      z-index: 3;
+    }
+    @keyframes appear {
+      from {
+        opacity: 0;
+        transform: translateY(4px) scale(0.98);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .floating {
+        animation: none;
+      }
+    }
+    output {
+      display: block;
+      min-height: 3em;
+      border-top: 1px solid var(--line);
+      padding-top: 12px;
+      color: var(--muted);
+    }
+    dialog {
+      color: var(--ink);
+      background: var(--plate);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      max-width: calc(100% - 32px);
+    }
+    dialog::backdrop {
+      background: #0007;
+    }
+    dialog button {
+      background: var(--key);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 6px 12px;
+    }
+    /* 外壳与键帽分别用页面主题和硬件色板，换主题时仍保留遥控器轮廓。 */
+    .remote {
+      --shell: #242a31;
+      --rim: #454e59;
+      --well: #14191f;
+      --cap: #343e4a;
+      --leg: #dae4ef;
+      --signal: #a9dcff;
+      width: 240px;
+      padding: 12px;
+      border: 1px solid var(--rim);
+      border-radius: 28px;
+      background: linear-gradient(145deg, #343b44, var(--shell) 45%, #1b2026);
+      color: var(--leg);
+      box-shadow:
+        inset 0 1px #ffffff30,
+        0 4px #11171e,
+        0 12px 24px #141b2540;
+    }
+    .dark .remote {
+      --shell: #20252d;
+      --rim: #637184;
+      --well: #101419;
+      --cap: #2e3845;
+    }
+    .label {
+      justify-content: space-between;
+      padding: 5px 10px;
+      margin-bottom: 9px;
+      border: 1px solid #0007;
+      border-radius: 20px;
+      background: var(--well);
+      color: #d8e3ee;
+      box-shadow: inset 0 2px 3px #0006;
+    }
+    .label:before {
+      order: 1;
+      background: #92f7b6;
+      box-shadow: 0 0 7px #92f799;
+    }
+    .remote .keys {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      padding: 0 2px;
+    }
+    .remote .keys + .keys {
+      padding-top: 9px;
+      border-color: #ffffff20;
+    }
+    .remote .key {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      min-height: 54px;
+      padding: 5px 4px;
+      border: 1px solid #ffffff2d;
+      border-radius: 15px;
+      background: linear-gradient(155deg, #ffffff10, transparent 60%), var(--cap);
+      box-shadow:
+        inset 0 1px #ffffff16,
+        0 3px #11161c;
+      color: var(--leg);
+      text-align: center;
+      font-size: 11px;
+      line-height: 1.25;
+    }
+    .remote .key span:first-child {
+      font-size: 18px;
+      color: var(--signal);
+      line-height: 1;
+    }
+    .remote .key kbd {
+      margin: 0;
+      color: #bfccd9;
+      font-size: 9px;
+    }
+    .remote .key[aria-haspopup] kbd {
+      position: absolute;
+      top: 6px;
+      right: 7px;
+      font-size: 14px;
+      color: var(--signal);
+    }
+    .remote .key:hover,
+    .remote .key:focus-visible {
+      background-color: #4a5b70;
+      border-color: var(--signal);
+      outline-color: var(--signal);
+    }
+    .remote .key:active {
+      transform: translateY(2px);
+      box-shadow: inset 0 2px 3px #0006;
+    }
+    .remote:not(.sub) .label + .keys > .key:first-child {
+      grid-column: 1/-1;
+      justify-self: center;
+      width: 76px;
+      height: 76px;
+      border-radius: 50%;
+      margin: 4px 0 9px;
+      background-color: #3e5165;
+      box-shadow:
+        0 0 0 4px var(--well),
+        0 0 0 6px var(--rim),
+        0 4px 0 6px #10151a;
+    }
+    .remote .key.danger {
+      grid-column: 1/-1;
+      justify-self: center;
+      width: auto;
+      min-height: 36px;
+      padding: 4px 15px;
+      flex-direction: row;
+      gap: 5px;
+      border-radius: 24px;
+      background-color: #772c39;
+      color: #fff0f2;
+    }
+    .remote .key.danger span:first-child {
+      color: #ffc4cc;
+    }
+    .grid {
+      gap: 24px;
+      align-items: start;
+    }
+    #samples > section {
+      display: grid;
+      justify-items: center;
+      gap: 16px;
+      padding: 16px 12px 24px;
+      border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+      border-radius: 22px;
+      background: color-mix(in srgb, var(--plate) 55%, transparent);
+    }
+    .trigger {
+      width: auto;
+      max-width: 100%;
+      margin: 0;
+      padding: 5px 13px;
+      border-style: solid;
+      border-radius: 100px;
+      background: var(--plate);
+      font-size: 12px;
+      text-align: center;
+    }
+    .remote {
+      --shell: #252629;
+      --rim: #565454;
+      --well: #151619;
+      --cap: #353639;
+      --leg: #f2eee8;
+      --signal: #ffd2a3;
+      background: linear-gradient(150deg, #474443 0%, var(--shell) 43%, #1b1c20 100%);
+      box-shadow:
+        inset 0 1px #ffffff36,
+        inset 0 -2px #0008,
+        0 4px #111216,
+        0 14px 25px #12121a38;
+    }
+    .label {
+      letter-spacing: 0.16em;
+      color: #eee8e0;
+    }
+    .label:before {
+      background: #ffd2a3;
+      box-shadow: 0 0 7px #ffad6699;
+    }
+    .remote .key {
+      min-height: 56px;
+      padding: 5px 7px;
+      border-radius: 13px;
+      font-size: 12px;
+      text-wrap: balance;
+    }
+    .remote .key:hover,
+    .remote .key:focus-visible {
+      background-color: #52453d;
+    }
+    .remote:not(.sub) .label + .keys > .key:first-child {
+      width: 72px;
+      height: 72px;
+      background: radial-gradient(circle at 35% 23%, #624f41, #392e29 80%);
+      box-shadow:
+        0 0 0 4px var(--well),
+        0 0 0 5px #9c7b61,
+        0 4px 0 5px #111216;
+    }
+    .remote:not(.sub) .label + .keys > .key:first-child:hover,
+    .remote:not(.sub) .label + .keys > .key:first-child:focus-visible {
+      background: radial-gradient(circle at 35% 23%, #806650, #4e3b2e 80%);
+    }
+    .remote:not(.sub) .label + .keys > .key:last-child:nth-child(even):not(:first-child) {
+      grid-column: 1/-1;
+    }
+    .remote .key.danger {
+      min-height: 36px;
+    }
+    .dark .remote {
+      --shell: #222427;
+      --rim: #5c5754;
+      --well: #101114;
+      --cap: #333337;
+    }
+    body:not(.dark) .remote {
+      --rim: #a99b8c;
+      --well: #e4d8ca;
+      --cap: #f8f2e9;
+      --leg: #30261f;
+      --signal: #73451f;
+      background: linear-gradient(145deg, #fffaf1, #d5c7b7);
+      box-shadow:
+        inset 0 1px #fff,
+        0 4px #a99b8c,
+        0 14px 26px #39291c30;
+    }
+    body:not(.dark) .remote .label {
+      color: #453327;
+      border-color: #bba896;
+      box-shadow: inset 0 1px 3px #39291c24;
+    }
+    body:not(.dark) .remote .label:before {
+      background: #a55723;
+      box-shadow: 0 0 5px #dc8b50;
+    }
+    body:not(.dark) .remote .keys + .keys {
+      border-color: #a99b8c;
+    }
+    body:not(.dark) .remote .key {
+      border-color: #b6a694;
+      box-shadow:
+        inset 0 1px #fff,
+        0 2px #ac9b88;
+    }
+    body:not(.dark) .remote .key kbd {
+      color: #69503a;
+    }
+    body:not(.dark) .remote .key:hover,
+    body:not(.dark) .remote .key:focus-visible {
+      background-color: #ebd6bc;
+    }
+    body:not(.dark) .remote:not(.sub) .label + .keys > .key:first-child {
+      background: radial-gradient(circle at 35% 23%, #f7e5ce, #dcc19f);
+      box-shadow:
+        0 0 0 4px var(--well),
+        0 0 0 5px #9c7b61;
+    }
+    body:not(.dark) .remote .key.danger {
+      background-color: #f4d9da;
+      color: #861f31;
+      border-color: #b57b81;
+    }
+    body:not(.dark) .remote .key.danger span:first-child {
+      color: inherit;
+    }
+    .remote .key:focus-visible {
+      outline-offset: 1px;
+      z-index: 1;
+    }
+    .remote .key:active {
+      filter: brightness(0.94);
+    }
+  </style>
+  <main>
+    <header>
+      <button class="theme" aria-pressed="false">切换深色</button><small>NOVAWAY / 交互样稿 · 05</small>
+      <h1>右键遥控器</h1>
+      <p>方形机身，圆形主键。右键点击示例标签，或聚焦后按 Shift+F10；也可直接试按下方按键。</p>
+    </header>
+    <div class="grid" id="samples"></div>
+    <output id="status" aria-live="polite">演示模式：不会改动剪贴板、文件或任务。快捷键标注仅作视觉示意。</output>
+  </main>
+  <dialog aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title">删除任务？</h2>
+      <p>这只是示意，不会删除任何数据。</p>
+      <button value="cancel" autofocus>取消</button> <button value="delete" class="danger">确认删除</button>
+    </form>
+  </dialog>
+  <script>
+    const samples = [
+      [
+        "消息",
+        "助手回复 · 实现建议",
+        [
+          [
+            ["▤", "复制文本", "Ctrl+C"],
+            ["◇", "复制为 Markdown"],
+            ["❞", "引用到输入框"],
+            ["↗", "在辅助对话中提问"],
+          ],
+          [
+            ["⊞", "打开到面板", "›", "panel"],
+            ["⌖", "固定消息"],
+          ],
+        ],
+      ],
+      [
+        "文件",
+        "工作区 · notes.md",
+        [
+          [
+            ["↵", "打开", "Enter"],
+            ["◇", "打开方式", "›", "apps"],
+            ["⊞", "打开到面板", "›", "panel"],
+          ],
+          [
+            ["▤", "复制路径"],
+            ["⌖", "在资源管理器中显示"],
+          ],
+        ],
+      ],
+      [
+        "任务",
+        "当前任务 · 整理设计稿",
+        [
+          [
+            ["↵", "打开任务", "Enter"],
+            ["✎", "重命名", "F2"],
+            ["▣", "归档"],
+          ],
+          [["×", "删除任务", "", "delete"]],
+        ],
+      ],
+    ]
+    const submenus = {
+      panel: [
+        [
+          ["→", "打开到右侧"],
+          ["↓", "打开到下方"],
+        ],
+      ],
+      apps: [
+        [
+          ["▤", "文本编辑器"],
+          ["◇", "浏览器预览"],
+        ],
+      ],
+    }
+    const dialog = document.querySelector("dialog")
+    const status = document.querySelector("#status")
+    let popup, sub, source, pending
+    const closeSub = () => {
+      if (sub) {
+        sub.anchor.setAttribute("aria-expanded", "false")
+        sub.remove()
+        sub = null
+      }
+    }
+    function close(restore = false) {
+      closeSub()
+      popup?.remove()
+      popup = null
+      if (restore) source?.focus()
+    }
+    function place(node, x, y) {
+      const box = node.getBoundingClientRect()
+      node.style.left = Math.max(8, Math.min(x, innerWidth - box.width - 8)) + "px"
+      node.style.top = Math.max(8, Math.min(y, innerHeight - box.height - 8)) + "px"
+    }
+    function render(title, groups, floating = false) {
+      const node = document.createElement("div")
+      node.className = "remote" + (floating ? " floating" : "")
+      node.setAttribute("role", "menu")
+      node.setAttribute("aria-label", title)
+      const label = document.createElement("div")
+      label.className = "label"
+      label.textContent = title
+      label.setAttribute("aria-hidden", "true")
+      node.append(label)
+      for (const group of groups) {
+        const row = document.createElement("div")
+        row.className = "keys"
+        row.setAttribute("role", "group")
+        node.append(row)
+        for (const [icon, text, hint, action] of group) {
+          const key = document.createElement("button")
+          key.className = "key" + (action === "delete" ? " danger" : "")
+          key.setAttribute("role", "menuitem")
+          key.tabIndex = floating ? -1 : 0
+          key.innerHTML = `<span aria-hidden="true">${icon}</span><span>${text}</span>${hint ? `<kbd aria-hidden="true">${hint}</kbd>` : ""}`
+          row.append(key)
+          if (submenus[action]) {
+            key.setAttribute("aria-haspopup", "menu")
+            key.setAttribute("aria-expanded", "false")
+          }
+          key.onclick = () => {
+            if (submenus[action]) {
+              if (sub?.anchor === key) {
+                closeSub()
+                key.focus()
+                return
+              }
+              closeSub()
+              sub = render(text, submenus[action], true)
+              sub.anchor = key
+              sub.classList.add("sub")
+              document.body.append(sub)
+              key.setAttribute("aria-expanded", "true")
+              const r = key.getBoundingClientRect(),
+                w = sub.offsetWidth
+              place(sub, r.right + w + 12 <= innerWidth ? r.right + 6 : r.left - w - 6, r.top)
+              sub.querySelector("button").focus()
+              return
+            }
+            const back = source && popup ? source : (sub?.anchor ?? key)
+            close()
+            if (action === "delete") {
+              pending = back
+              dialog.returnValue = "cancel"
+              dialog.showModal()
+              return
+            }
+            status.textContent = "已演示：" + text
+            back.focus()
+          }
+        }
+      }
+      node.onkeydown = (event) => {
+        const keys = [...node.querySelectorAll("button")],
+          i = keys.indexOf(document.activeElement),
+          k = event.key
+        let next
+        if (k === "ArrowDown" || k === "ArrowUp")
+          next = keys[(i + (k === "ArrowDown" ? 1 : -1) + keys.length) % keys.length]
+        else if (k === "Home" || k === "End") next = keys[k === "Home" ? 0 : keys.length - 1]
+        else if (k === "ArrowRight" && keys[i]?.hasAttribute("aria-haspopup")) keys[i].click()
+        else if ((k === "ArrowLeft" || k === "Escape") && node === sub) {
+          const anchor = sub.anchor
+          closeSub()
+          anchor.focus()
+        } else if (k === "Escape" && popup) close(true)
+        else if (k === "Tab" && floating) {
+          close(true)
+          return
+        } else return
+        event.preventDefault()
+        next?.focus()
+      }
+      return node
+    }
+    for (const [title, target, groups] of samples) {
+      const card = document.createElement("section"),
+        trigger = document.createElement("button")
+      trigger.className = "trigger"
+      trigger.textContent = target
+      trigger.setAttribute("aria-haspopup", "menu")
+      card.append(trigger, render(title, groups))
+      document.querySelector("#samples").append(card)
+      function open(x, y) {
+        close()
+        source = trigger
+        popup = render(title, groups, true)
+        document.body.append(popup)
+        place(popup, x + 4, y + 4)
+        popup.querySelector("button").focus()
+      }
+      trigger.addEventListener("contextmenu", (e) => {
+        e.preventDefault()
+        const r = trigger.getBoundingClientRect()
+        open(e.clientX || r.left, e.clientY || r.bottom)
+      })
+      trigger.onclick = () => {
+        const r = trigger.getBoundingClientRect()
+        open(r.left, r.bottom)
+      }
+      trigger.onkeydown = (e) => {
+        if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault()
+          trigger.click()
+        }
+      }
+    }
+    document.addEventListener("pointerdown", (e) => {
+      if (popup?.contains(e.target) || sub?.contains(e.target) || e.target.closest('.trigger,[aria-expanded="true"]'))
+        return
+      close()
+    })
+    window.addEventListener("resize", () => close(Boolean(popup)))
+    dialog.addEventListener("close", () => {
+      status.textContent = dialog.returnValue === "delete" ? "已演示：确认删除任务，数据未变更" : "已取消删除"
+      pending?.focus()
+    })
+    const theme = document.querySelector(".theme"),
+      systemTheme = matchMedia("(prefers-color-scheme: dark)")
+    function setTheme(dark) {
+      document.body.classList.toggle("dark", dark)
+      theme.textContent = dark ? "切换浅色" : "切换深色"
+      theme.setAttribute("aria-pressed", String(dark))
+    }
+    setTheme(systemTheme.matches)
+    theme.onclick = () => setTheme(!document.body.classList.contains("dark"))
+  </script>
+</html>
