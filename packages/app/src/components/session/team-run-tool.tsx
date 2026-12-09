@@ -54,7 +54,6 @@ type TeamRunDetail = {
   }>
 }
 
-
 /**
  * 聊天里的协作工具行。
  *
@@ -262,6 +261,7 @@ export function TeamRunToolComponent(props: {
             <Icon
               name={teamRunIsActive(state()) ? "lu-loader" : state() === "awaiting_approval" ? "lu-clock" : "check"}
               size="small"
+              class={teamRunIsActive(state()) ? "animate-spin" : undefined}
             />
             {stateLabel()}
           </span>

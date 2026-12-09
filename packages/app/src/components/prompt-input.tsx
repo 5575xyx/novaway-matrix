@@ -1215,7 +1215,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    * 否则点浮层里的搜索框/文件时会先被 outside 判定关掉。
    */
   const [addSubmenu, setAddSubmenu] = createSignal<"workspace" | null>(null)
-  const flyouts: { workspace?: HTMLElement } = {}
+  const flyouts: { workspace?: HTMLElement; teamMode?: HTMLElement } = {}
   const openSubmenu = (name: "workspace") => {
     setAddSubmenu(name)
   }
@@ -4023,7 +4023,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   }}
                   gutter={6}
                   // 子级浮层被 portal 到 body，不在 popover-content 里，得显式让父级认作“内部”。
-                  outsideIgnore={() => [flyouts.workspace].filter(Boolean) as HTMLElement[]}
+                  outsideIgnore={() => [flyouts.workspace, flyouts.teamMode].filter(Boolean) as HTMLElement[]}
                   triggerAs="button"
                   placement="top-start"
                   triggerProps={
@@ -4185,12 +4185,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           openGoalMode()
                         }}
                       />
+                      <TeamModeSelect
+                        sessionID={sessionID()}
+                        inAddMenu
+                        contentRef={(element) => (flyouts.teamMode = element)}
+                      />
                     </AddMenuGroup>
                   </div>
                 </Popover>
-              </Show>
-              <Show when={!globalChat()}>
-                <TeamModeSelect sessionID={sessionID()} />
               </Show>
               <Show when={!globalChat()}>
                 <div data-component="prompt-auto-accept" class="flex items-center">

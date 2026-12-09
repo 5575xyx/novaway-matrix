@@ -32,7 +32,11 @@ const sameIDs = (a: readonly string[], b: readonly string[]) =>
  *   外部副作用时才要求用户批准。
  * 没有团队可选的目录不显示这个入口，footer 不该出现一个永远点不出东西的按钮。
  */
-export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
+export const TeamModeSelect: Component<{
+  sessionID?: string
+  inAddMenu?: boolean
+  contentRef?: (element: HTMLElement) => void
+}> = (props) => {
   const sdk = useSDK()
   const sync = useSync()
   const language = useLanguage()
@@ -44,9 +48,9 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
   // 总控开关（§13.1）：关闭时入口整个隐藏，而不是点进去才发现派发不了。
   const [switchedOn, setSwitchedOn] = createSignal(true)
   const [query, setQuery] = createSignal("")
-  const [optimistic, setOptimistic] = createSignal<
-    { sessionID?: string; value: TeamSelectionValue } | undefined
-  >(undefined)
+  const [optimistic, setOptimistic] = createSignal<{ sessionID?: string; value: TeamSelectionValue } | undefined>(
+    undefined,
+  )
   let selectionRevision = 0
   let selectionQueue = Promise.resolve(true)
 
@@ -219,10 +223,10 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
 
   return (
     <Show when={switchedOn() && (teams().length > 0 || employees().length > 0 || active() || catalogFailed())}>
-      <div data-component="team-mode-select" class="flex items-center gap-1.5">
+      <div data-component="team-mode-select" class={props.inAddMenu ? "w-full" : "flex items-center gap-1.5"}>
         <DropdownMenu
           gutter={4}
-          placement="top-end"
+          placement={props.inAddMenu ? "right-start" : "top-end"}
           onOpenChange={(open) => {
             if (!open) return
             setQuery("")
@@ -233,26 +237,51 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
             as="button"
             type="button"
             data-action="prompt-team-mode"
-            class="flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-12-medium transition-colors hover:bg-hover"
+            class={
+              props.inAddMenu
+                ? "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                : "flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-12-medium transition-colors hover:bg-hover"
+            }
             aria-label={`${language.t("team.mode.label")}: ${label()}`}
             title={label()}
           >
-            <Icon
-              name="lu-users"
-              size="small"
-              class={`shrink-0 ${active() ? "text-icon-interactive-base" : "text-foreground-subtle"}`}
-            />
-            <span
-              data-slot="team-mode-label"
-              class={`max-w-24 truncate ${active() ? "text-foreground" : "text-foreground-subtle"}`}
-              style={{ "font-weight": "var(--font-weight-semibold)" }}
+            <Show
+              when={props.inAddMenu}
+              fallback={
+                <>
+                  <Icon
+                    name="lu-users"
+                    size="small"
+                    class={`shrink-0 ${active() ? "text-icon-interactive-base" : "text-foreground-subtle"}`}
+                  />
+                  <span
+                    data-slot="team-mode-label"
+                    class={`max-w-24 truncate ${active() ? "text-foreground" : "text-foreground-subtle"}`}
+                    style={{ "font-weight": "var(--font-weight-semibold)" }}
+                  >
+                    {label()}
+                  </span>
+                  <Icon name="chevron-down" size="small" class="shrink-0 text-foreground-subtle" />
+                </>
+              }
             >
-              {label()}
-            </span>
-            <Icon name="chevron-down" size="small" class="shrink-0 text-foreground-subtle" />
+              <span class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-[6px] bg-surface text-interactive-base">
+                <Icon name="lu-users" size="small" />
+              </span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-13-medium text-foreground">{language.t("team.run.tool.title")}</span>
+                <span data-slot="team-mode-label" class="mt-0.5 block truncate text-11-regular text-foreground-subtle">
+                  {label()}
+                </span>
+              </span>
+              <Icon name="chevron-right" size="small" class="mt-1 shrink-0 text-foreground-subtlest" />
+            </Show>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content style={{ "min-width": "288px", "max-height": "min(480px, 70vh)", overflow: "auto" }}>
+            <DropdownMenu.Content
+              ref={props.contentRef}
+              style={{ "min-width": "288px", "max-height": "min(480px, 70vh)", overflow: "auto" }}
+            >
               <div class="px-2 pb-1.5">
                 <input
                   value={query()}
@@ -379,9 +408,7 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
                 )}
               </For>
               <Show
-                when={
-                  query().trim().length > 0 && filteredTeams().length === 0 && filteredEmployees().length === 0
-                }
+                when={query().trim().length > 0 && filteredTeams().length === 0 && filteredEmployees().length === 0}
               >
                 <div role="status" class="px-2 py-2 text-11-regular text-foreground-subtle">
                   {language.t("team.mode.noSearchResults")}
