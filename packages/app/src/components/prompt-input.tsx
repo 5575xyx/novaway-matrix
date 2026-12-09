@@ -4185,11 +4185,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           openGoalMode()
                         }}
                       />
-                      <TeamModeSelect
-                        sessionID={sessionID()}
-                        inAddMenu
-                        contentRef={(element) => (flyouts.teamMode = element)}
-                      />
+                      <Show when={!globalChat()}>
+                        <TeamModeSelect
+                          sessionID={sessionID()}
+                          inAddMenu
+                          contentRef={(element) => (flyouts.teamMode = element)}
+                        />
+                      </Show>
                     </AddMenuGroup>
                   </div>
                 </Popover>

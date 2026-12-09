@@ -56,6 +56,12 @@ export const TeamModeSelect: Component<{
 
   const info = createMemo(() => (props.sessionID ? sync.session.get(props.sessionID) : undefined))
 
+  const canConfigure = () => {
+    if (!props.sessionID) return true
+    const session = info()
+    return !!session && session.scope !== "global" && !session.parentID && !session.runID
+  }
+
   /**
    * 会话上真实的团队选择；新会话默认走 Auto，符合「先说目标，系统按需协作」模型。
    * 即使员工目录尚未加载，也先把默认选择写入待定槽位，避免首条消息抢在目录请求前创建会话。
@@ -222,7 +228,11 @@ export const TeamModeSelect: Component<{
   })
 
   return (
-    <Show when={switchedOn() && (teams().length > 0 || employees().length > 0 || active() || catalogFailed())}>
+    <Show
+      when={
+        canConfigure() && switchedOn() && (teams().length > 0 || employees().length > 0 || active() || catalogFailed())
+      }
+    >
       <div data-component="team-mode-select" class={props.inAddMenu ? "w-full" : "flex items-center gap-1.5"}>
         <DropdownMenu
           gutter={4}
