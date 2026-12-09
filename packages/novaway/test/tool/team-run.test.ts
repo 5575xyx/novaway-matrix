@@ -115,6 +115,8 @@ describe("team_run tool", () => {
         const runID = runIDOf(result.metadata)
         expect(runID).toBeTruthy()
         const run = yield* runs.get(runID)
+        // Omitting a per-run token cap means unlimited, not an undocumented low default.
+        expect(run?.budget?.tokens).toBeUndefined()
         // Approval alone does not start execution in a tool-only runtime.
         expect(run?.state).toBe("running")
         expect(run?.approval?.approvedBy).toBe("main")
@@ -153,6 +155,7 @@ describe("team_run tool", () => {
         const sessions = yield* Session.Service
         const teams = yield* TeamService
         const runs = yield* TeamRunService
+        const verification = yield* VerificationService
         const dir = yield* tmpdirScoped()
 
         const session = yield* sessions.create({ title: "lead", teamMode: "selected", directory: dir })
@@ -176,9 +179,15 @@ describe("team_run tool", () => {
         expect(result.metadata.state).toBe("queued")
         expect(result.output).toContain("launch was not confirmed")
         expect(result.output).not.toContain("private runner detail")
+        expect(result.output).toContain("automatic goal check")
 
         const runID = runIDOf(result.metadata)
         expect((yield* runs.list({ sessionID: session.id })).map((run) => run.id)).toEqual([runID])
+        const acceptance = yield* verification.list(runID)
+        expect(acceptance).toHaveLength(1)
+        expect(acceptance[0].text).toContain("看看代码")
+        expect(acceptance[0].kind).toBe("rubric")
+        expect(acceptance[0].expected).toContain("可复核证据位置")
         const rows = yield* runs.teams(runID)
         expect(rows[0].worktree).toBeUndefined()
         const events = yield* runs.events({ runID })

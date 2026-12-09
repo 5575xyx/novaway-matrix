@@ -3,8 +3,18 @@ import { officePptTemplates, type OfficePptTemplateID } from "./office-ppt-templ
 import type { OfficeArtifact, OfficeSlide } from "./office-artifact"
 import { ommlMathXml, ommlWordXml, splitFormulaSegments } from "./office-omml"
 
-export { officePptTemplateName, officePptTemplates } from "./office-ppt-template-catalog"
+export {
+  isRealPptxTemplate,
+  officePptTemplateDescription,
+  officePptTemplateFile,
+  officePptTemplateName,
+  officePptTemplatePreview,
+  officePptTemplateSlidePreview,
+  officePptTemplates,
+} from "./office-ppt-template-catalog"
 export type { OfficePptTemplateID } from "./office-ppt-template-catalog"
+export { officeArtifactKind } from "./office-artifact"
+export type { OfficeArtifactKind } from "./office-artifact"
 
 type ZipEntry = {
   path: string
@@ -28,16 +38,6 @@ export type OfficeExportFile = {
   label: string
 }
 
-export type OfficeArtifactKind =
-  | "document"
-  | "ppt"
-  | "data"
-  | "design"
-  | "web"
-  | "knowledge"
-  | "meeting"
-  | "task"
-  | "communication"
 export type OfficePptCustomTemplate = {
   id: "custom"
   name: string
@@ -67,31 +67,6 @@ export function createOfficeExportFile(
     bytes: zip(docxEntries(artifact)),
     label: "\u5bfc\u51fa DOCX",
   }
-}
-
-export function officeArtifactKind(artifact: OfficeArtifact, agent?: string): OfficeArtifactKind {
-  if (artifact.slides.length > 0 || agent === "office-ppt") return "ppt"
-  if (agent?.startsWith("office-")) {
-    const kind = agent.slice("office-".length)
-    if (isOfficeArtifactKind(kind)) return kind
-  }
-  return "document"
-}
-
-const officeArtifactKinds = [
-  "document",
-  "ppt",
-  "data",
-  "design",
-  "web",
-  "knowledge",
-  "meeting",
-  "task",
-  "communication",
-] as const
-
-function isOfficeArtifactKind(value: string): value is OfficeArtifactKind {
-  return (officeArtifactKinds as readonly string[]).includes(value)
 }
 
 export function bytesToBase64(bytes: Uint8Array) {
@@ -501,33 +476,6 @@ function wordTextRuns(text: string, baseRunProps?: string): string {
       return `<w:r>${baseRunProps ?? ""}<w:t xml:space="preserve">${xml(part)}</w:t></w:r>`
     })
     .join("")
-}
-
-export function officePptTemplateDescription(value: OfficePptTemplateChoice) {
-  if (typeof value === "object") return value.description
-  if (value === "auto") return "根据当前 PPT 主题自动匹配模板"
-  return officePptTemplates.find((item) => item.id === value)?.description ?? "根据当前 PPT 主题自动匹配模板"
-}
-
-export function officePptTemplatePreview(value: OfficePptTemplateChoice) {
-  if (typeof value === "object" || value === "auto") return undefined
-  return officePptTemplates.find((item) => item.id === value)?.preview
-}
-
-export function officePptTemplateSlidePreview(value: OfficePptTemplateChoice, role: string) {
-  const preview = officePptTemplatePreview(value)
-  if (!preview) return undefined
-  const base = preview.slice(0, preview.lastIndexOf("/") + 1)
-  return `${base}${role}.jpg`
-}
-
-export function officePptTemplateFile(value: OfficePptTemplateChoice) {
-  if (typeof value === "object" || value === "auto") return undefined
-  return officePptTemplates.find((item) => item.id === value)?.template
-}
-
-export function isRealPptxTemplate(value: OfficePptTemplateChoice): value is OfficePptTemplateID {
-  return typeof value === "string" && Boolean(officePptTemplateFile(value))
 }
 
 export function officePptTemplateVisual(value: OfficePptTemplateChoice) {

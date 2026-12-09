@@ -41,4 +41,17 @@ describe("session scope migration", () => {
 
     expect(sqlite.query("SELECT scope FROM session WHERE id = ?").get("session_1")).toEqual({ scope: "project" })
   })
+
+  test("uses the composite index for recent TeamRun lookups", () => {
+    const sqlite = new Database(":memory:")
+    migrate(drizzle({ client: sqlite }), migrations())
+    const plan = sqlite
+      .query<
+        { detail: string },
+        []
+      >("EXPLAIN QUERY PLAN SELECT * FROM team_run WHERE session_id = 'session_1' AND time_updated >= 0 AND state IN ('done') ORDER BY time_updated DESC LIMIT 5")
+      .all()
+
+    expect(plan.some((row) => row.detail.includes("team_run_session_updated_idx"))).toBe(true)
+  })
 })

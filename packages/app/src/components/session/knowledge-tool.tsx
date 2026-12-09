@@ -5,7 +5,7 @@ import { useDialog } from "@novaway/ui/context/dialog"
 import { Dialog } from "@novaway/ui/dialog"
 import { Icon } from "@novaway/ui/icon"
 import { Markdown } from "@novaway/ui/markdown"
-import { BasicTool, ToolRegistry } from "@novaway/ui/message-part"
+import { BasicTool } from "@novaway/ui/message-part"
 import { showToast } from "@novaway/ui/toast"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
@@ -204,5 +204,3 @@ export function KnowledgeToolComponent(props: {
     </BasicTool>
   )
 }
-
-ToolRegistry.register({ name: "knowledge_search", render: KnowledgeToolComponent })

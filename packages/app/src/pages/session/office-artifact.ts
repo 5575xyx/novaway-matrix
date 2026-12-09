@@ -438,3 +438,38 @@ function indentBullets(input: string) {
     })
     .join("\n")
 }
+export type OfficeArtifactKind =
+  | "document"
+  | "ppt"
+  | "data"
+  | "design"
+  | "web"
+  | "knowledge"
+  | "meeting"
+  | "task"
+  | "communication"
+
+export function officeArtifactKind(artifact: OfficeArtifact, agent?: string): OfficeArtifactKind {
+  if (artifact.slides.length > 0 || agent === "office-ppt") return "ppt"
+  if (agent?.startsWith("office-")) {
+    const kind = agent.slice("office-".length)
+    if (isOfficeArtifactKind(kind)) return kind
+  }
+  return "document"
+}
+
+const officeArtifactKinds = [
+  "document",
+  "ppt",
+  "data",
+  "design",
+  "web",
+  "knowledge",
+  "meeting",
+  "task",
+  "communication",
+] as const
+
+function isOfficeArtifactKind(value: string): value is OfficeArtifactKind {
+  return (officeArtifactKinds as readonly string[]).includes(value)
+}

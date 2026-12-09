@@ -258,7 +258,10 @@ type PromptSubmitInput = {
   onQueue?: (draft: FollowupDraft) => void
   onAbort?: () => void
   onSubmit?: () => void
-  transformPrompt?: (prompt: Prompt) => Prompt | { prompt: Prompt; syntheticText?: string }
+  transformPrompt?: (prompt: Prompt) =>
+    | Prompt
+    | { prompt: Prompt; syntheticText?: string }
+    | Promise<Prompt | { prompt: Prompt; syntheticText?: string }>
   /**
    * 固定角色（嵌入场景，如运营工作台）：给了它就跳过"按模式推断角色"的逻辑，
    * 也不用去动 local 里的角色选择 —— 那个选择属于整个工作区，不该被面板改掉。
@@ -417,11 +420,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (input.working()) void abort()
       return
     }
-    const transformed = input.transformPrompt?.(rawPrompt) ?? rawPrompt
-    const currentPrompt = Array.isArray(transformed) ? transformed : transformed.prompt
-    const syntheticText = Array.isArray(transformed) ? undefined : transformed.syntheticText
-    const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
-
     const currentModel = local.model.current()
     const overrideAgent = input.agentOverride?.()
     const currentAgent = overrideAgent ? { name: overrideAgent } : local.agent.current()
@@ -434,10 +432,18 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
 
+    const projectDirectory = sdk.directory
+    if (params.id && !(await TeamSelection.waitForSessionUpdate(projectDirectory, params.id))) return
+
+    const transformResult = input.transformPrompt?.(rawPrompt)
+    const transformed = transformResult instanceof Promise ? await transformResult : (transformResult ?? rawPrompt)
+    const currentPrompt = Array.isArray(transformed) ? transformed : transformed.prompt
+    const syntheticText = Array.isArray(transformed) ? undefined : transformed.syntheticText
+    const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
+
     input.addToHistory(rawPrompt, mode)
     input.resetHistoryNavigation()
 
-    const projectDirectory = sdk.directory
     const isNewSession = !params.id
     // A new message from the workspace-free entry uses the global-create API;
     // after creation it is an ordinary project-scoped session in its private cwd.

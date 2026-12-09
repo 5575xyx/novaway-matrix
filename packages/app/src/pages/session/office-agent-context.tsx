@@ -9,7 +9,8 @@ import {
   type OfficeLaunchConfig,
 } from "@/pages/home/office-home"
 import { zenActions, type HomeActionId } from "@/pages/home/zen-office"
-import { officePptTemplates, type OfficePptTemplateID } from "./office-ppt-template-catalog"
+import type { OfficePptTemplateID } from "./office-ppt-template-catalog"
+import { officePptTemplateIDs } from "./office-ppt-template-ids"
 import type { OfficePptCustomTemplate, OfficePptTemplateChoice } from "./office-export"
 
 const defaultOfficeActionID: HomeActionId = "document"
@@ -39,7 +40,7 @@ function initialOfficeLaunchConfig(): OfficeLaunchConfig | undefined {
 }
 
 function isOfficePptTemplateID(value: string): value is OfficePptTemplateID {
-  return officePptTemplates.some((template) => template.id === value)
+  return (officePptTemplateIDs as readonly string[]).includes(value)
 }
 
 export function officeActionByID(id: HomeActionId) {

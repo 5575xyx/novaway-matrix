@@ -1,4 +1,5 @@
-import { File } from "@novaway/ui/file"
+import { useFileComponent } from "@novaway/ui/context/file"
+import { Dynamic } from "solid-js/web"
 import type { SelectedLineRange } from "@/context/file"
 import type { SessionDiffStyle } from "@/context/session-diff"
 import type { FileSearchControl } from "@novaway/ui/file"
@@ -19,9 +20,11 @@ export type FilePreviewDiffContentProps = {
 }
 
 export function FilePreviewDiffContent(props: FilePreviewDiffContentProps) {
+  const fileComponent = useFileComponent()
   return (
     <div class="relative overflow-hidden pb-40" onContextMenu={props.onContextMenu}>
-      <File
+      <Dynamic
+        component={fileComponent}
         mode="diff"
         fileDiff={props.fileDiff().fileDiff}
         diffStyle={props.diffStyle}

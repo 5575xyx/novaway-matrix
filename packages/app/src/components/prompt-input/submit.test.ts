@@ -312,6 +312,7 @@ test("deduplicates pending stop requests, reports failures, and allows a manual 
 
 describe("prompt submit worktree selection", () => {
   test("reads the latest worktree accessor value per submit", async () => {
+    let transforms = 0
     const submit = createPromptSubmit({
       info: () => undefined,
       imageAttachments: () => [],
@@ -323,6 +324,11 @@ describe("prompt submit worktree selection", () => {
       editor: () => undefined,
       queueScroll: () => undefined,
       promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      transformPrompt: async (value) => {
+        await Promise.resolve()
+        transforms += 1
+        return value
+      },
       addToHistory: () => undefined,
       resetHistoryNavigation: () => undefined,
       setMode: () => undefined,
@@ -338,6 +344,7 @@ describe("prompt submit worktree selection", () => {
     selected = "/repo/worktree-b"
     await submit.handleSubmit(event)
 
+    expect(transforms).toBe(2)
     expect(createdClients.slice(1)).toEqual(["/repo/worktree-a", "/repo/worktree-b"])
     expect(createdSessions).toEqual(["/repo/worktree-a", "/repo/worktree-b"])
     expect(sentShell).toEqual(["/repo/worktree-a", "/repo/worktree-b"])
@@ -347,6 +354,36 @@ describe("prompt submit worktree selection", () => {
       { directory: "/repo/worktree-b", sessionID: "session-2" },
     ])
     expect(syncedDirectories).toEqual(["/repo/worktree-a", "/repo/worktree-a", "/repo/worktree-b", "/repo/worktree-b"])
+  })
+
+  test("persists on-demand team mode on a new conversation before sending its first prompt", async () => {
+    TeamSelection.setPending(directory, { mode: "auto", teamIDs: [] })
+    const submit = createPromptSubmit({
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      permissionMode: () => "default",
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => selected,
+    })
+    const sent = Promise.withResolvers<void>()
+    afterPrompt = sent.resolve
+    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    await sent.promise
+
+    expect(createInputs).toEqual([
+      { directory: "/repo/worktree-a", permissionMode: "default", teamMode: "auto" },
+    ])
+    expect(TeamSelection.pending(directory)).toBeUndefined()
   })
 
   test("creates the conversation with the selected expert before sending its first prompt", async () => {
@@ -405,6 +442,39 @@ describe("prompt submit worktree selection", () => {
     await submit.handleSubmit(event)
 
     expect(enabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/worktree-a" }])
+  })
+
+  test("waits for the selected team mode to persist before sending a follow-up", async () => {
+    params = { id: "session-team-mode" }
+    const update = Promise.withResolvers<boolean>()
+    TeamSelection.trackSessionUpdate(directory, "session-team-mode", update.promise)
+    const submit = createPromptSubmit({
+      info: () => ({ id: "session-team-mode" }),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      permissionMode: () => "default",
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+    })
+
+    const sent = Promise.withResolvers<void>()
+    afterPrompt = sent.resolve
+    const submission = submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    expect(prompted).toHaveLength(0)
+    update.resolve(true)
+    await submission
+    await sent.promise
+
+    expect(prompted).toHaveLength(1)
+    expect(prompted[0]?.sessionID).toBe("session-team-mode")
   })
 
   test("includes the selected variant on optimistic prompts", async () => {

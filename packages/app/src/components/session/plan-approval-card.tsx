@@ -2,7 +2,7 @@ import { Show, createEffect, createMemo, createSignal } from "solid-js"
 import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
 import { Markdown } from "@novaway/ui/markdown"
-import { ToolRegistry, type ToolProps } from "@novaway/ui/message-part"
+import type { ToolProps } from "@novaway/ui/message-part"
 import { showToast } from "@novaway/ui/toast"
 import { useLanguage } from "@/context/language"
 import { useFile } from "@/context/file"
@@ -247,8 +247,3 @@ export function PlanApprovalCard(props: ToolProps) {
     </div>
   )
 }
-
-ToolRegistry.register({
-  name: "plan_exit",
-  render: (props) => <PlanApprovalCard {...props} />,
-})

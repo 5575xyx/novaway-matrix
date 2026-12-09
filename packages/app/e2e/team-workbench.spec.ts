@@ -15,8 +15,8 @@ function parseRecord(value: string | null) {
   return Object.fromEntries(Object.entries(parsed))
 }
 
-test.describe("专家目录入口", () => {
-  test("团队导航直接打开专家目录，不再经过空的执行记录页", async ({ page }) => {
+test.describe("员工与团队目录入口", () => {
+  test("团队导航直接打开员工与团队目录，不再经过空的执行记录页", async ({ page }) => {
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url())
       const json = (value: unknown) =>
@@ -37,7 +37,7 @@ test.describe("专家目录入口", () => {
     await expect(page.locator('[data-action="workbench-open-executors"]')).toHaveCount(0)
   })
 
-  test("目录保持紧凑，并保留专家与团队管理能力", async ({ page }) => {
+  test("目录保持紧凑，并保留员工与团队管理能力", async ({ page }) => {
     test.setTimeout(120_000)
     const employees: Array<Record<string, unknown>> = []
     const teams: Array<Record<string, unknown>> = []

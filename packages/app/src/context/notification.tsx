@@ -13,7 +13,7 @@ import { decode64 } from "@/utils/base64"
 import { EventSessionError } from "@novaway/sdk/v2"
 import { Persist, persisted } from "@/utils/persist"
 import { playSoundById } from "@/utils/sound"
-import { shouldNotifyTeamRun } from "./notification.logic"
+import { shouldNotifyTeamRunTransition, TEAM_RUN_ATTENTION_STATES } from "./notification.logic"
 import { createAdaptivePoll } from "@/utils/adaptive-poll"
 
 type NotificationBase = {
@@ -41,7 +41,7 @@ type PlanApprovalNotification = NotificationBase & {
 type TeamRunNotification = NotificationBase & {
   type: "team-run"
   runID: string
-  state: "done" | "partial" | "failed" | "needs_review" | "blocked"
+  state: "done" | "partial" | "failed" | "awaiting_approval" | "needs_review" | "blocked"
   goal: string
 }
 
@@ -367,11 +367,61 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
 
     const teamRunStates = new Map<string, string>()
     const teamRunInitialized = new Set<string>()
+    const notifiedTeamRunStates = new Map<string, string>()
+
+    const handleTeamRunState = (input: {
+      directory: string
+      runID: string
+      from: string
+      state: string
+      goal: string
+      sessionID?: string
+    }) => {
+      const key = `${input.directory}:${input.runID}`
+      teamRunStates.set(key, input.state)
+      if (!TEAM_RUN_ATTENTION_STATES.has(input.state)) {
+        notifiedTeamRunStates.delete(key)
+        return
+      }
+      if (
+        !shouldNotifyTeamRunTransition({
+          from: input.from,
+          state: input.state,
+          lastNotifiedState: notifiedTeamRunStates.get(key),
+        })
+      )
+        return
+      notifiedTeamRunStates.set(key, input.state)
+
+      const kind = input.state as TeamRunNotification["state"]
+      const viewed = viewedInCurrentSession(input.directory, input.sessionID)
+      const href = input.sessionID
+        ? `/${base64Encode(input.directory)}/session/${input.sessionID}`
+        : `/${base64Encode(input.directory)}`
+      append({
+        directory: input.directory,
+        session: input.sessionID,
+        time: Date.now(),
+        viewed,
+        type: "team-run",
+        runID: input.runID,
+        state: kind,
+        goal: input.goal,
+        metadata: { kind: "team-run", runID: input.runID, state: input.state },
+      })
+      if (viewed || watching(input.directory, input.sessionID)) return
+      const title = language.t(`notification.teamRun.${input.state}.title` as never)
+      const description = language.t("notification.teamRun.description", { goal: input.goal } as never)
+      if (input.state === "failed") {
+        if (settings.notifications.errors()) void platform.notify(title, description, href)
+        return
+      }
+      if (settings.notifications.agent()) void platform.notify(title, description, href)
+    }
 
     /**
-     * Team runs do not share the session event stream. Poll their durable list
-     * at a low frequency and notify only on a state edge, so a long-running
-     * task does not produce one notification per refresh.
+     * The event stream gives immediate/background state edges; this visible-only
+     * durable poll recovers a missed event without waking a hidden window every few seconds.
      */
     const pollTeamRuns = async (directory: string) => {
       try {
@@ -383,38 +433,15 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
           const state = String(run.state)
           const previous = teamRunStates.get(key)
           teamRunStates.set(key, state)
-          if (
-            !shouldNotifyTeamRun({
-              initialized: !firstPoll,
-              previous,
-              state,
-            })
-          )
-            continue
-
-          const kind = state as TeamRunNotification["state"]
-          const goal = typeof run.goal === "string" ? run.goal : run.id
-          const viewed = viewedInCurrentSession(directory)
-          const href = `/${base64Encode(directory)}`
-          append({
+          if (firstPoll || previous === undefined || previous === state) continue
+          handleTeamRunState({
             directory,
-            time: Date.now(),
-            viewed,
-            type: "team-run",
             runID: run.id,
-            state: kind,
-            goal,
-            metadata: { kind: "team-run", runID: run.id, state },
+            from: previous,
+            state,
+            goal: typeof run.goal === "string" ? run.goal : run.id,
+            sessionID: run.sessionID,
           })
-          if (!viewed && !watching(directory)) {
-            const title = language.t(`notification.teamRun.${state}.title` as never)
-            const description = language.t("notification.teamRun.description", { goal } as never)
-            if (state === "failed") {
-              if (settings.notifications.errors()) void platform.notify(title, description, href)
-            } else if (settings.notifications.agent()) {
-              void platform.notify(title, description, href)
-            }
-          }
         }
         teamRunInitialized.add(directory)
       } catch {
@@ -426,9 +453,10 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
       const directory = currentDirectory()
       if (!directory) return
       const poll = createAdaptivePoll(() => void pollTeamRuns(directory), {
-        fast: 5000,
+        // The SSE event is the realtime path; this is only a recovery safety net.
+        fast: 30_000,
         active: () => true,
-        // 通知不需要在后台窗口持续唤醒；事件监听仍然保持实时。
+        // 隐藏窗口依赖实时事件推送，不再以高频 HTTP 轮询唤醒。
         visible: () => typeof document === "undefined" || document.visibilityState === "visible",
       })
       onCleanup(() => poll.stop())
@@ -438,6 +466,23 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
       const event = e.details
       const directory = e.name
       const time = Date.now()
+
+      if ((event as { type: string }).type === "team.run.state") {
+        const properties = (
+          event as unknown as {
+            properties: { runID: string; sessionID: string; from: string; to: string; goal: string }
+          }
+        ).properties
+        handleTeamRunState({
+          directory,
+          runID: properties.runID,
+          from: properties.from,
+          state: properties.to,
+          goal: properties.goal,
+          sessionID: properties.sessionID,
+        })
+        return
+      }
 
       // 跟踪每个会话"是否真的在跑"，供下面按边沿去重。
       if (event.type === "session.status") {

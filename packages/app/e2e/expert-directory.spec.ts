@@ -71,7 +71,7 @@ test("目录可在局部加载失败后恢复，并保留搜索和归档规则",
   )
   await page
     .getByRole("complementary")
-    .getByRole("button", { name: /Assign to team|交给团队/ })
+    .getByRole("button", { name: /Start conversation|开始对话/ })
     .click()
   expect((await createRequest).postDataJSON()).toEqual({
     title: expect.any(String),
@@ -83,7 +83,7 @@ test("目录可在局部加载失败后恢复，并保留搜索和归档规则",
   )
 })
 
-test("调用单个专家只发送一次创建请求，失败后可以重试", async ({ page }) => {
+test("调用单个员工只发送一次创建请求，失败后可以重试", async ({ page }) => {
   const expert = { id: "employee-review", name: "Review specialist", capabilities: [], available: true }
   const requests: { method: string; body: unknown }[] = []
   await page.route("**/expert-center/teams**", (route) => route.fulfill({ json: [] }))

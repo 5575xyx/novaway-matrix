@@ -16,16 +16,11 @@ import { xlsxEngine } from "./xlsx"
 import { richEngine } from "../rich/engine"
 import { markdownEngine, textEngine } from "../text/engine"
 import type { OfficeEngine } from "./contract"
-import {
-  deleteExtensionsOfFormat,
-  deleteFormatKind,
-  setExtensionFormat,
-  setFormatKind,
-  type DocumentKind,
-} from "./contract"
+import { deleteExtensionsOfFormat, deleteFormatKind, setExtensionFormat, setFormatKind } from "./formats"
+import type { DocumentKind } from "./contract"
 
 export type { DocumentKind }
-export { defaultExtension, extensionOf, kindOfPath, officeFormatOf } from "./contract"
+export { defaultExtension, extensionOf, kindOfPath, officeFormatOf } from "./formats"
 
 export type OfficeEngineRegistration = {
   format: string

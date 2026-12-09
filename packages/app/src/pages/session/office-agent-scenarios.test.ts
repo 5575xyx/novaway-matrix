@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { zenActions } from "@/pages/home/zen-office"
-import { installedOfficeAgent, officeAgentPromptDraft, officeAgentScenario } from "./office-agent-scenarios"
+import { officeAgentPromptDraft, officeAgentScenario } from "./office-agent-scenarios"
+import { installedOfficeAgent } from "./office-agent-installed"
 
 describe("office agent scenarios", () => {
   test("只路由到已激活且场景匹配的办公插件", () => {

@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { HttpApi } from "effect/unstable/httpapi"
 import { BusEvent } from "@/bus/bus-event"
+import "@/team/events"
 import { SyncEvent } from "@/sync"
 import { ChatApi } from "./groups/chat"
 import { CheckpointApi } from "./groups/checkpoint"

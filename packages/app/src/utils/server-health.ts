@@ -102,6 +102,46 @@ export async function checkServerHealth(
   return attempt(0).finally(() => timeout?.clear?.())
 }
 
+export function checkStartupServerHealth(input: {
+  check: () => Promise<ServerHealth>
+  shouldRetryOnce: () => boolean
+  onSettled: () => void
+  sleep?: (ms: number) => Promise<void>
+  timeoutMs?: number
+}) {
+  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  const timeoutMs = input.timeoutMs ?? 10_000
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const run = async () => {
+    while (!timedOut) {
+      const result = await input.check()
+      if (timedOut || result.healthy) return timedOut ? { healthy: false } : result
+      if (input.shouldRetryOnce()) {
+        await sleep(1_000)
+        if (timedOut) return { healthy: false }
+        const retry = await input.check()
+        return timedOut || !retry.healthy ? { healthy: false } : retry
+      }
+      await sleep(500)
+    }
+    return { healthy: false }
+  }
+
+  const deadline = new Promise<ServerHealth>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true
+      resolve({ healthy: false })
+    }, timeoutMs)
+  })
+
+  return Promise.race([run(), deadline]).finally(() => {
+    if (timer) clearTimeout(timer)
+    input.onSettled()
+  })
+}
+
 export function useCheckServerHealth() {
   const platform = usePlatform()
   const fetcher = platform.fetch ?? globalThis.fetch

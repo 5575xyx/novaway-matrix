@@ -6,6 +6,7 @@ import {
   createSignal,
   For,
   lazy,
+  Suspense,
   on,
   onCleanup,
   Show,
@@ -22,7 +23,7 @@ import { cloneSelectedLineRange, previewSelectedLines } from "@novaway/ui/pierre
 import { createLineCommentController } from "@novaway/ui/line-comment-annotations"
 import { sampledChecksum } from "@novaway/core/util/encode"
 import { shouldReloadOfficePreview } from "@/context/file/watcher"
-import { officeFormatOf } from "@novaway/core/office/engine/registry"
+import { officeFormatOf } from "@novaway/core/office/engine/formats"
 import type { OfficeOp } from "@novaway/core/office/engine/contract"
 import { decryptPdf, isEncryptedPdf } from "@novaway/core/office/pdf/decrypt"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
@@ -68,11 +69,7 @@ import { officeExportTargets } from "@/pages/session/office-export-targets"
 import { saveOfficeEditor, snapshotOfficeEditor } from "@/pages/session/office-editor-session"
 import { ConfirmDialog } from "@/components/dialog-confirm"
 import type { OfficeFilePreviewProps } from "@/pages/session/office-file-preview"
-import {
-  FilePreviewBinaryContent,
-  getFileMediaPreviewFormat,
-  preloadSessionFilePreview,
-} from "@/pages/session/file-preview-binary-content"
+import { getFileMediaPreviewFormat } from "@/pages/session/file-preview-media"
 import { FilePreviewDiffContent } from "@/pages/session/file-preview-diff-content"
 import { FilePreviewTextFindBar } from "@/pages/session/file-preview-text-find-bar"
 import { FilePreviewTextGotoBar } from "@/pages/session/file-preview-text-goto-bar"
@@ -113,7 +110,6 @@ import {
   updateFrontMatter,
 } from "@novaway/core/office/text/front-matter"
 import { type RichOp } from "@/pages/session/rich-file-preview"
-import { CsvGrid } from "@/pages/session/csv-grid"
 import {
   applyTextEdit,
   caret,
@@ -174,10 +170,6 @@ import { syntaxLanguageOf } from "@novaway/core/office/text/language"
 import { CodeHighlight } from "@/pages/session/code-highlight"
 import type { CodeEditorHandle } from "@/pages/session/code-editor"
 import { applyInlineReplacement } from "@/pages/session/code-inline-edit"
-import {
-  FilePreviewMarkdownLiveContent,
-  FilePreviewMarkdownReadContent,
-} from "@/pages/session/file-preview-markdown-content"
 import { FilePreviewHeader, type PreviewMenuItem, type PreviewMenuGroup } from "@/pages/session/file-preview-header"
 import { buildSelectionQuote } from "@/pages/session/side-chat-seed"
 import { liveFollowState } from "@/pages/session/live-follow"
@@ -196,14 +188,23 @@ import {
 
 // 换行符常量：源码里直接写字面换行会变成跨行字符串，读起来也容易出错。
 const NEWLINE = String.fromCharCode(10)
-const codeEditorModule = import("@/pages/session/code-editor")
-const CodeEditor = lazy(() => codeEditorModule.then((module) => ({ default: module.CodeEditor })))
-
-/** 预热右侧文件面板的编辑器代码；实际文件字节仍按用户打开的文件读取。 */
-export function preloadSessionFileModules() {
-  void codeEditorModule
-  preloadSessionFilePreview()
-}
+const CodeEditor = lazy(() => import("@/pages/session/code-editor").then((module) => ({ default: module.CodeEditor })))
+const CsvGrid = lazy(() => import("@/pages/session/csv-grid").then((module) => ({ default: module.CsvGrid })))
+const FilePreviewMarkdownLiveContent = lazy(() =>
+  import("@/pages/session/file-preview-markdown-content").then((module) => ({
+    default: module.FilePreviewMarkdownLiveContent,
+  })),
+)
+const FilePreviewMarkdownReadContent = lazy(() =>
+  import("@/pages/session/file-preview-markdown-content").then((module) => ({
+    default: module.FilePreviewMarkdownReadContent,
+  })),
+)
+const FilePreviewBinaryContent = lazy(() =>
+  import("@/pages/session/file-preview-binary-content").then((module) => ({
+    default: module.FilePreviewBinaryContent,
+  })),
+)
 
 /** 只有真正的 Office 文档才隐藏「改动 / 文件」视图入口。
  * 代码文件使用专用编辑器头部；Markdown、HTML、纯文本等非代码编辑器仍保留原来的预览与 diff 切换。 */
@@ -4687,54 +4688,87 @@ export function FileTabContent(props: { tab: string }) {
                           渲染 draft 而不是 typedContents —— 用户刚改的那一块要立刻可见，
                           打字机揭示只负责把 draft 往前推，不需要在这里再读一遍。 */}
                         <Show when={previewBranch() === "markdown-live"}>
-                          <FilePreviewMarkdownLiveContent
-                            text={draft}
-                            onFileOpen={openLinkedFile}
-                            onWikiLink={openWikiLink}
-                            onChange={applyDraftText}
-                            properties={{
-                              open: propertiesOpen,
-                              rows: () => propertyRows() ?? [],
-                              newKey: () => newPropertyKey() ?? "",
-                              newValue: () => newPropertyValue() ?? "",
-                              setOpen: setPropertiesOpen,
-                              setNewKey: setNewPropertyKey,
-                              setNewValue: setNewPropertyValue,
-                              setText: setPropertyText,
-                              remove: removeProperty,
-                              add: addProperty,
-                              formatValue: formatFrontMatterValue,
-                            }}
-                          />
+                          <Suspense
+                            fallback={
+                              <div
+                                class="flex min-h-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                                role="status"
+                              >
+                                {language.t("common.loading")}
+                              </div>
+                            }
+                          >
+                            <FilePreviewMarkdownLiveContent
+                              text={draft}
+                              onFileOpen={openLinkedFile}
+                              onWikiLink={openWikiLink}
+                              onChange={applyDraftText}
+                              properties={{
+                                open: propertiesOpen,
+                                rows: () => propertyRows() ?? [],
+                                newKey: () => newPropertyKey() ?? "",
+                                newValue: () => newPropertyValue() ?? "",
+                                setOpen: setPropertiesOpen,
+                                setNewKey: setNewPropertyKey,
+                                setNewValue: setNewPropertyValue,
+                                setText: setPropertyText,
+                                remove: removeProperty,
+                                add: addProperty,
+                                formatValue: formatFrontMatterValue,
+                              }}
+                            />
+                          </Suspense>
                         </Show>
                         <Show when={previewBranch() === "markdown-preview"}>
-                          <FilePreviewMarkdownReadContent
-                            text={typedContents()}
-                            cacheKey={cacheKey() ?? ""}
-                            onFileOpen={openLinkedFile}
-                            onWikiLink={openWikiLink}
-                            onTaskToggle={togglePreviewTask}
-                          />
+                          <Suspense
+                            fallback={
+                              <div
+                                class="flex min-h-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                                role="status"
+                              >
+                                {language.t("common.loading")}
+                              </div>
+                            }
+                          >
+                            <FilePreviewMarkdownReadContent
+                              text={typedContents()}
+                              cacheKey={cacheKey() ?? ""}
+                              onFileOpen={openLinkedFile}
+                              onWikiLink={openWikiLink}
+                              onTaskToggle={togglePreviewTask}
+                            />
+                          </Suspense>
                         </Show>
                         {/* 图片:文本通道返回的是 base64,直接交给真实图片预览。
                           必须排在文本编辑分支之前,否则 base64 会按乱码文本打开。 */}
                         <Show when={previewBranch() === "image"}>
-                          <FilePreviewBinaryContent
-                            path={path}
-                            loaded={() => true}
-                            loading={() => false}
-                            error={() => undefined}
-                            officeFailure={() => undefined}
-                            officeBase64={() => undefined}
-                            imageBase64={imageBase64}
-                            mediaUrl={mediaPreviewUrl}
-                            mediaFailure={mediaFailureForCurrent}
-                            onMediaError={refreshMediaTicket}
-                            editing={editing}
-                            loadingLabel={language.t("common.loading")}
-                            onSaveImage={saveImage}
-                            officePreviewProps={{}}
-                          />
+                          <Suspense
+                            fallback={
+                              <div
+                                class="flex min-h-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                                role="status"
+                              >
+                                {language.t("common.loading")}
+                              </div>
+                            }
+                          >
+                            <FilePreviewBinaryContent
+                              path={path}
+                              loaded={() => true}
+                              loading={() => false}
+                              error={() => undefined}
+                              officeFailure={() => undefined}
+                              officeBase64={() => undefined}
+                              imageBase64={imageBase64}
+                              mediaUrl={mediaPreviewUrl}
+                              mediaFailure={mediaFailureForCurrent}
+                              onMediaError={refreshMediaTicket}
+                              editing={editing}
+                              loadingLabel={language.t("common.loading")}
+                              onSaveImage={saveImage}
+                              officePreviewProps={{}}
+                            />
+                          </Suspense>
                         </Show>
                         <PluginFilePreviewerHost previewer={activeFilePreviewer()} active={previewBranch() === "text"}>
                           <Show when={previewBranch() === "text"}>
@@ -5092,12 +5126,23 @@ export function FileTabContent(props: { tab: string }) {
                               <Show
                                 when={!(isCsv() && csvMode() === "grid")}
                                 fallback={
-                                  <CsvGrid
-                                    path={path()}
-                                    text={draft()}
-                                    onChange={applyDraftText}
-                                    readOnly={!editing()}
-                                  />
+                                  <Suspense
+                                    fallback={
+                                      <div
+                                        class="flex min-h-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                                        role="status"
+                                      >
+                                        {language.t("common.loading")}
+                                      </div>
+                                    }
+                                  >
+                                    <CsvGrid
+                                      path={path()}
+                                      text={draft()}
+                                      onChange={applyDraftText}
+                                      readOnly={!editing()}
+                                    />
+                                  </Suspense>
                                 }
                               >
                                 <div
@@ -5106,29 +5151,40 @@ export function FileTabContent(props: { tab: string }) {
                                   style={{ zoom: String(fontZoom() / 100) }}
                                 >
                                   <Show when={codeEditor()}>
-                                    <CodeEditor
-                                      value={draft()}
-                                      path={path()}
-                                      readOnly={!editing()}
-                                      onReady={(handle) => {
-                                        editorRef = handle
-                                        gutterRef = undefined
-                                      }}
-                                      onChange={handleCodeEditorChange}
-                                      onSelectionChange={({ anchor, head }) => syncCaretPosition(anchor, head)}
-                                      onScroll={(position) => {
-                                        if (gutterRef) gutterRef.scrollTop = position.top
-                                        setEditorScroll(position)
-                                      }}
-                                      onMouseDown={handleEditorMouseDown}
-                                      onMouseUp={handleEditorMouseUp}
-                                      onContextMenu={handleEditorContextMenu}
-                                      onKeyDown={handleCodeEditorKeyDown}
-                                      onBlur={() => {
-                                        if (draft() !== contents()) void saveEditing()
-                                      }}
-                                      onRequestDiagnostics={requestLspDiagnostics}
-                                    />
+                                    <Suspense
+                                      fallback={
+                                        <div
+                                          class="flex min-h-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                                          role="status"
+                                        >
+                                          {language.t("common.loading")}
+                                        </div>
+                                      }
+                                    >
+                                      <CodeEditor
+                                        value={draft()}
+                                        path={path()}
+                                        readOnly={!editing()}
+                                        onReady={(handle) => {
+                                          editorRef = handle
+                                          gutterRef = undefined
+                                        }}
+                                        onChange={handleCodeEditorChange}
+                                        onSelectionChange={({ anchor, head }) => syncCaretPosition(anchor, head)}
+                                        onScroll={(position) => {
+                                          if (gutterRef) gutterRef.scrollTop = position.top
+                                          setEditorScroll(position)
+                                        }}
+                                        onMouseDown={handleEditorMouseDown}
+                                        onMouseUp={handleEditorMouseUp}
+                                        onContextMenu={handleEditorContextMenu}
+                                        onKeyDown={handleCodeEditorKeyDown}
+                                        onBlur={() => {
+                                          if (draft() !== contents()) void saveEditing()
+                                        }}
+                                        onRequestDiagnostics={requestLspDiagnostics}
+                                      />
+                                    </Suspense>
                                   </Show>
                                   <Show when={!codeEditor()}>
                                     {/* 自动换行后一行会占多个视觉行，行号列的 24px 网格对不上；
@@ -5371,48 +5427,60 @@ export function FileTabContent(props: { tab: string }) {
                         </PluginFilePreviewerHost>
                         <PluginFilePreviewerHost previewer={activeFilePreviewer()} active={!previewBranch()}>
                           <Show when={!previewBranch()}>
-                            <FilePreviewBinaryContent
-                              path={path}
-                              loaded={() => state()?.loaded === true}
-                              loading={() => state()?.loading === true}
-                              error={() => state()?.error}
-                              officeFailure={officeFailure}
-                              officeBase64={officeBase64}
-                              imageBase64={imageBase64}
-                              mediaUrl={mediaPreviewUrl}
-                              mediaFailure={mediaFailureForCurrent}
-                              onMediaError={refreshMediaTicket}
-                              editing={editing}
-                              loadingLabel={language.t("common.loading")}
-                              onSaveImage={saveImage}
-                              officePreviewProps={
-                                {
-                                  onEdited: () => file.load(path()!, { force: true }),
-                                  onSaveParagraph: saveDocxParagraph,
-                                  onSaveCell: saveCell,
-                                  onDirty: setOfficeDirty,
-                                  onQuoteSelection: addOfficeSelectionToTask,
-                                  beforeOfficeSave: (baseline, target = path()!) => confirmOfficeSave(target, baseline),
-                                  writeOfficeBytes: (bytes, expectedBaselineSha256, target = path()!) =>
-                                    writeOfficeEditorBytes(target, bytes, expectedBaselineSha256),
-                                  prepareLegacyEditor: prepareLegacyOfficeEditor,
-                                  onPdfPageOp: (op) => applyPdfPageOperation(path()!, op),
-                                  onTogglePdfTools: (open) => {
-                                    if (open && officeDirty()) {
-                                      showToast({
-                                        variant: "default",
-                                        title: "请先保存 PDF 编辑器中的更改",
-                                        description: "保存后再切换到其他页面工具，避免丢失编辑内容。",
-                                      })
-                                      return false
-                                    }
-                                    return true
-                                  },
-                                  onPdfPage: setPdfViewPage,
-                                  closeGuardPath: path(),
-                                } satisfies Omit<OfficeFilePreviewProps, "path" | "base64">
+                            <Suspense
+                              fallback={
+                                <div
+                                  class="flex min-h-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                                  role="status"
+                                >
+                                  {language.t("common.loading")}
+                                </div>
                               }
-                            />
+                            >
+                              <FilePreviewBinaryContent
+                                path={path}
+                                loaded={() => state()?.loaded === true}
+                                loading={() => state()?.loading === true}
+                                error={() => state()?.error}
+                                officeFailure={officeFailure}
+                                officeBase64={officeBase64}
+                                imageBase64={imageBase64}
+                                mediaUrl={mediaPreviewUrl}
+                                mediaFailure={mediaFailureForCurrent}
+                                onMediaError={refreshMediaTicket}
+                                editing={editing}
+                                loadingLabel={language.t("common.loading")}
+                                onSaveImage={saveImage}
+                                officePreviewProps={
+                                  {
+                                    onEdited: () => file.load(path()!, { force: true }),
+                                    onSaveParagraph: saveDocxParagraph,
+                                    onSaveCell: saveCell,
+                                    onDirty: setOfficeDirty,
+                                    onQuoteSelection: addOfficeSelectionToTask,
+                                    beforeOfficeSave: (baseline, target = path()!) =>
+                                      confirmOfficeSave(target, baseline),
+                                    writeOfficeBytes: (bytes, expectedBaselineSha256, target = path()!) =>
+                                      writeOfficeEditorBytes(target, bytes, expectedBaselineSha256),
+                                    prepareLegacyEditor: prepareLegacyOfficeEditor,
+                                    onPdfPageOp: (op) => applyPdfPageOperation(path()!, op),
+                                    onTogglePdfTools: (open) => {
+                                      if (open && officeDirty()) {
+                                        showToast({
+                                          variant: "default",
+                                          title: "请先保存 PDF 编辑器中的更改",
+                                          description: "保存后再切换到其他页面工具，避免丢失编辑内容。",
+                                        })
+                                        return false
+                                      }
+                                      return true
+                                    },
+                                    onPdfPage: setPdfViewPage,
+                                    closeGuardPath: path(),
+                                  } satisfies Omit<OfficeFilePreviewProps, "path" | "base64">
+                                }
+                              />
+                            </Suspense>
                           </Show>
                         </PluginFilePreviewerHost>
                       </>

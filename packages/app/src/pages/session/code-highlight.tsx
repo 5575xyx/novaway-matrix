@@ -12,22 +12,11 @@
  */
 
 import { createEffect, createSignal, on, onCleanup, type Component } from "solid-js"
-import { getSharedHighlighter } from "@pierre/diffs"
-import { bundledLanguages, type BundledLanguage } from "shiki"
 import { syntaxLanguageOf } from "@novaway/core/office/text/language"
 
 /** 超过这个体积就不着色：全量高亮的代价会盖过观感收益。 */
 const MAX_HIGHLIGHT_CHARS = 120_000
 const IDLE_MS = 180
-
-type Highlighter = Awaited<ReturnType<typeof getSharedHighlighter>>
-
-let shared: Promise<Highlighter> | undefined
-function highlighter() {
-  // 和 Markdown 渲染共用同一个实例：主题（NovaWay）和已加载语言都复用。
-  shared ??= getSharedHighlighter({ themes: ["NovaWay"], langs: [], preferredHighlighter: "shiki-wasm" })
-  return shared
-}
 
 type Props = {
   text: string
@@ -69,14 +58,9 @@ export const CodeHighlight: Component<Props> = (props) => {
           const current = ++sequence
           void (async () => {
             try {
-              const h = await highlighter()
+              const highlighter = await import("@novaway/ui/context/marked-highlighter")
               if (disposed || current !== sequence) return
-              if (!h.getLoadedLanguages().includes(language)) {
-                await h.loadLanguage(language as BundledLanguage)
-              }
-              if (disposed || current !== sequence) return
-              const next = h
-                .codeToHtml(text, { lang: language as BundledLanguage, theme: "NovaWay" })
+              const next = (await highlighter.highlightCode(text, language))
                 // pre 的 tabindex 会多一个 Tab 停靠点；外层已经 pointer-events: none。
                 .replace(' tabindex="0"', "")
               if (disposed || current !== sequence) return

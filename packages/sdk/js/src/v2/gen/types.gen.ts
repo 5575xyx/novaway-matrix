@@ -9,6 +9,7 @@ export type Event =
   | EventTuiCommandExecute
   | EventTuiToastShow1
   | EventTuiSessionSelect
+  | EventTeamRunState
   | EventWorkflowRunStarted1
   | EventWorkflowPhaseEntered
   | EventWorkflowReport
@@ -942,6 +943,7 @@ export type GlobalEvent = {
     | EventTuiCommandExecute
     | EventTuiToastShow
     | EventTuiSessionSelect
+    | EventTeamRunState
     | EventWorkflowRunStarted
     | EventWorkflowPhaseEntered
     | EventWorkflowReport
@@ -5319,6 +5321,18 @@ export type SyncEventSessionNextCompactionEnded = {
     sessionID: string
     text: string
     include?: string
+  }
+}
+
+export type EventTeamRunState = {
+  id: string
+  type: "team.run.state"
+  properties: {
+    runID: string
+    sessionID: string
+    from: string
+    to: string
+    goal: string
   }
 }
 

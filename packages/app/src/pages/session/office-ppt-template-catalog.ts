@@ -1,71 +1,9 @@
+import type { OfficePptTemplateChoice } from "./office-export"
+import type { officePptTemplateIDs } from "./office-ppt-template-ids"
+import { officePptTemplateName } from "./office-ppt-template-names"
+
 // Lightweight metadata shared by home/session surfaces; keep export implementation out of the startup bundle.
-export type OfficePptTemplateID =
-  | "tech"
-  | "business"
-  | "teaching"
-  | "minimal"
-  | "strategy"
-  | "product"
-  | "finance"
-  | "academic"
-  | "creative"
-  | "government"
-  | "data"
-  | "warm"
-  | "telecom"
-  | "powerchina-classic"
-  | "powerchina-modern"
-  | "catarc-business"
-  | "catarc-classic"
-  | "catarc-modern"
-  | "cmb"
-  | "cqu"
-  | "ai-ops"
-  | "government-blue"
-  | "government-red"
-  | "medical"
-  | "pixel"
-  | "psychology"
-  | "presenton-dynamic"
-  | "presenton-editorial"
-  | "presenton-executive"
-  | "presenton-general"
-  | "presenton-modern"
-  | "presenton-momentum"
-  | "presenton-standard"
-  | "presenton-swift"
-  | "pptx-swiss-grid"
-  | "pptx-brutalist"
-  | "pptx-glassmorphism"
-  | "pptx-data-dashboard"
-  | "pptx-editorial-magazine"
-  | "pptx-memphis-pop"
-  | "pptx-risograph-zine"
-  | "pptx-architecture"
-  | "pptx-botanical"
-  | "pptx-finance"
-  | "pptx-tech-blueprint"
-  | "pptx-ai-ops"
-  | "pptx-minimal-luxury"
-  | "pptx-academic"
-  | "pptx-government"
-  | "pptx-startup-pitch"
-  | "pptx-medical"
-  | "pptx-engineering"
-  | "pptx-education"
-  | "pptx-retro-terminal"
-  | "reveal-black"
-  | "reveal-white"
-  | "reveal-league"
-  | "reveal-beige"
-  | "reveal-sky"
-  | "reveal-simple"
-  | "reveal-serif"
-  | "reveal-blood"
-  | "reveal-night"
-  | "reveal-moon"
-  | "reveal-solarized"
-  | "reveal-dracula"
+export type OfficePptTemplateID = (typeof officePptTemplateIDs)[number]
 
 export const officePptTemplates: Array<{
   id: OfficePptTemplateID
@@ -470,8 +408,31 @@ export const officePptTemplates: Array<{
   { id: "psychology", name: "心理咨询专业风格", description: "适合心理培训、咨询案例、课程讲义和专业科普" },
 ]
 
-export function officePptTemplateName(value: OfficePptTemplateID | "auto" | { name: string }) {
-  if (typeof value === "object") return value.name
-  if (value === "auto") return "自动匹配"
-  return officePptTemplates.find((item) => item.id === value)?.name ?? "自动匹配"
+export { officePptTemplateName }
+
+export function officePptTemplateDescription(value: OfficePptTemplateChoice) {
+  if (typeof value === "object") return value.description
+  if (value === "auto") return "根据当前 PPT 主题自动匹配模板"
+  return officePptTemplates.find((item) => item.id === value)?.description ?? "根据当前 PPT 主题自动匹配模板"
+}
+
+export function officePptTemplatePreview(value: OfficePptTemplateChoice) {
+  if (typeof value === "object" || value === "auto") return undefined
+  return officePptTemplates.find((item) => item.id === value)?.preview
+}
+
+export function officePptTemplateSlidePreview(value: OfficePptTemplateChoice, role: string) {
+  const preview = officePptTemplatePreview(value)
+  if (!preview) return undefined
+  const base = preview.slice(0, preview.lastIndexOf("/") + 1)
+  return `${base}${role}.jpg`
+}
+
+export function officePptTemplateFile(value: OfficePptTemplateChoice) {
+  if (typeof value === "object" || value === "auto") return undefined
+  return officePptTemplates.find((item) => item.id === value)?.template
+}
+
+export function isRealPptxTemplate(value: OfficePptTemplateChoice): value is OfficePptTemplateID {
+  return typeof value === "string" && Boolean(officePptTemplateFile(value))
 }

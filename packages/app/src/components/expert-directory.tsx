@@ -342,7 +342,7 @@ export const ExpertDirectory: Component<{
                       onClick={(trigger) => openDetails({ kind: "teams", id: team.id, name: team.name, team }, trigger)}
                       onStart={() => void startConversation("teams", team.id, team.name)}
                       starting={starting() === team.id}
-                      startLabel={t("expertCenter.directory.invoke")}
+                      startLabel={t("expertCenter.directory.start")}
                       loadingLabel={t("workbench.loading")}
                     />
                   )}
@@ -433,7 +433,7 @@ export const ExpertDirectory: Component<{
                         onClick={() => void startConversation("teams", team().id, team().name)}
                       >
                         <Icon name="arrow-right" size="small" />
-                        {starting() === team().id ? t("workbench.loading") : t("expertCenter.directory.invoke")}
+                        {starting() === team().id ? t("workbench.loading") : t("expertCenter.directory.start")}
                       </Button>
                       <Show when={props.onEditTeam}>
                         <Button

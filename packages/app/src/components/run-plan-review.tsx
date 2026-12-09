@@ -3,6 +3,7 @@ import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
 import { Tag } from "@novaway/ui/tag"
 import { useLanguage } from "@/context/language"
+import { runBudgetIsLimited } from "./run-plan-review.logic"
 
 /**
  * 批准前的计划预览（§4.3）。
@@ -135,7 +136,10 @@ export function RunPlanReview(props: {
 
       <div class="flex flex-wrap items-center gap-1.5 text-ui-xs">
         <Tag title={t("run.policy.hint")}>{props.readOnly ? t("run.plan.readOnly") : t("run.plan.write")}</Tag>
-        <Show when={props.budgetTokens !== undefined}>
+        <Show
+          when={runBudgetIsLimited(props.budgetTokens)}
+          fallback={<Tag title={t("run.usage.capHint")}>{t("run.plan.budgetUnlimited")}</Tag>}
+        >
           {(tokens) => (
             <Tag title={t("run.usage.capHint")}>
               {t("run.plan.budget", { tokens: Math.round(Number(tokens())).toLocaleString() })}

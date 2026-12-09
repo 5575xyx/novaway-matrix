@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { NOVAWAY_MARKETPLACE_ENTRIES } from "./novaway-marketplace"
+import { BUILTIN_EXTENSIONS } from "@novaway/core/builtin-extensions"
 import { dict as en } from "@/i18n/en"
 import { dict as zh } from "@/i18n/zh"
 
@@ -28,10 +29,15 @@ describe("constants.novaway-marketplace", () => {
     }
   })
 
-  test("ppt-master installs the skills subdirectory of the pinned ref", () => {
-    const entry = NOVAWAY_MARKETPLACE_ENTRIES.find((item) => item.name === "ppt-master")
-    expect(entry?.url).toBe("https://github.com/hugohe3/ppt-master")
-    expect(entry?.subdir).toBe("skills")
-    expect(entry?.kind).toBe("git")
+  test("entries stay aligned with the core's automatic-install manifest", () => {
+    expect(NOVAWAY_MARKETPLACE_ENTRIES).toHaveLength(BUILTIN_EXTENSIONS.length)
+    for (const [index, source] of BUILTIN_EXTENSIONS.entries()) {
+      expect(NOVAWAY_MARKETPLACE_ENTRIES[index]).toMatchObject({
+        name: source.name,
+        url: source.url,
+        kind: source.kind,
+        autoInstall: source.autoInstall,
+      })
+    }
   })
 })

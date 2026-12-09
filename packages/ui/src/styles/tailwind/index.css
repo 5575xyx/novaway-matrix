@@ -1,9 +1,8 @@
 @layer theme, base, components, utilities;
 
 @import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities) source("../../../../");
-/* The shared stylesheet's source root is packages/, but App TSX is sometimes outside
-   Tailwind's inferred scan set in the workspace Vite build. Keep App utilities explicit. */
+@import "tailwindcss/utilities.css" layer(utilities) source("../../");
+/* Keep scanning scoped to UI source plus App source; a workspace-root scan also crawls app/node_modules. */
 @source "../../../../app/src";
 @import "./utilities.css";
 

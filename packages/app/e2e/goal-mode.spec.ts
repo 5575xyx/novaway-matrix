@@ -134,7 +134,7 @@ test("目标模式：可以从加号菜单开启并显示配置入口", async ({
   await expect(page.locator('[data-action="prompt-goal-config"]')).toBeHidden()
 })
 
-test("专家选择器：从加号菜单悬停打开并选择专家", async ({ page }) => {
+test("员工/团队选择器：从输入框工具栏打开并选择员工", async ({ page }) => {
   await page.route("**/expert-center/teams*", async (route) => {
     await route.fulfill({
       status: 200,
@@ -157,7 +157,7 @@ test("专家选择器：从加号菜单悬停打开并选择专家", async ({ pa
       status: 200,
       contentType: "application/json",
       body: JSON.stringify([
-        { id: "employee-research", name: "研究专家", role: "风险研究员", available: true, autoEligible: true },
+        { id: "employee-research", name: "研究员工", role: "风险研究员", available: true, autoEligible: true },
       ]),
     })
   })
@@ -165,21 +165,22 @@ test("专家选择器：从加号菜单悬停打开并选择专家", async ({ pa
   await registerWorkspace(page)
   await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 60_000 })
   await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 60_000 })
-  const add = page.locator('[data-action="prompt-add"]')
-  await expect(add).toBeVisible({ timeout: 30_000 })
-  await add.click()
-  const expert = page.locator('[data-action="prompt-expert"]')
-  await expect(expert).toBeVisible()
-  await expert.hover()
-  const panel = page.locator('[data-component="hover-card-content"]')
-  await expect(panel).toBeVisible()
-  await expect(panel.getByRole("button", { name: /研究专家/ })).toBeVisible()
-  await expect(panel.getByRole("button", { name: /研究团队/ })).toBeVisible()
-  await panel.getByRole("button", { name: /研究专家/ }).click()
-  await expect(panel.getByRole("button", { name: /研究专家/ })).toBeVisible()
+  const selector = page.locator('[data-action="prompt-team-mode"]')
+  await expect(selector).toBeVisible({ timeout: 30_000 })
+  await selector.click()
+
+  const menu = page.locator('[data-component="dropdown-menu-content"]')
+  const search = menu.getByRole("textbox", { name: /搜索员工或团队|Search employees or teams/ })
+  await search.fill("不存在的执行者")
+  await expect(menu.getByRole("status")).toContainText(/没有匹配的员工或团队|No employees or teams match/)
+  await search.fill("研究员工")
+  await expect(menu.getByRole("menuitem", { name: /研究员工/ })).toBeVisible()
+  await expect(menu.getByRole("menuitem", { name: /研究团队/ })).toBeVisible()
+  await menu.getByRole("menuitem", { name: /研究员工/ }).click()
+  await expect(selector.locator('[data-slot="team-mode-label"]')).toHaveText("研究员工")
 })
 
-test("专家选择器：没有可用执行者时仍可关闭协作", async ({ page }) => {
+test("员工/团队选择器：没有可用执行者时仍可切回仅主助手", async ({ page }) => {
   await page.route("**/expert-center/teams*", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) })
   })
@@ -196,75 +197,18 @@ test("专家选择器：没有可用执行者时仍可关闭协作", async ({ pa
 
   await registerWorkspace(page)
   await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 60_000 })
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 60_000 })
-  await page.locator('[data-action="prompt-add"]').click()
-  await page.locator('[data-action="prompt-expert"]').hover()
-  const panel = page.locator('[data-component="hover-card-content"]')
-  await expect(panel).toBeVisible()
-  const off = panel.locator('[data-action="team-mode-off"]')
-  await off.click()
-  await expect(off).toHaveAttribute("data-selected", "true")
-})
-test("执行者选择器：可以显式切回仅主助手并隐藏协作授权", async ({ page }) => {
-  await page.route("**/expert-center/teams*", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify([
-        {
-          id: "team-review",
-          name: "审查团队",
-          capabilities: [],
-          scenarios: [],
-          memberPreview: [],
-          autoEligible: true,
-          memberCount: 1,
-        },
-      ]),
-    })
-  })
-  await page.route("**/expert-center/experts*", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify([
-        { id: "employee-review", name: "审查专家", role: "review", available: true, autoEligible: true },
-      ]),
-    })
-  })
-  await page.route("**/expert-center/teams*", async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) })
-  })
-  await page.route("**/kernel*", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ features: [{ id: "team_orchestration", enabled: true }] }),
-    })
-  })
-
-  await registerWorkspace(page)
-  await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 60_000 })
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 60_000 })
-  const add = page.locator('[data-action="prompt-add"]')
-  await expect(add).toBeVisible({ timeout: 30_000 })
-  await add.click()
-  const expert = page.locator('[data-action="prompt-expert"]')
-  await expect(expert).toBeVisible()
-  await expert.hover()
-
-  const panel = page.locator('[data-component="hover-card-content"]')
-  await expect(panel).toBeVisible()
-  const off = panel.locator('[data-action="team-mode-off"]')
+  const selector = page.locator('[data-action="prompt-team-mode"]')
+  await expect(selector).toBeVisible({ timeout: 60_000 })
+  await selector.click()
+  const initialLabel = await selector.getAttribute("aria-label")
+  const menu = page.locator('[data-component="dropdown-menu-content"]')
+  await expect(menu.getByRole("status")).toContainText(/暂时没有可用员工或团队|No employees or teams are available/)
+  const off = menu.getByRole("menuitem").first()
   await expect(off).toBeVisible()
   await off.click()
-  await expect(off).toHaveAttribute("data-selected", "true")
-
-  // Explicit off is a real authorization change, not merely a visual label.
-  await expect(panel.getByText(/不启用专家协作|without expert collaboration/)).toBeVisible()
+  await expect(selector).not.toHaveAttribute("aria-label", initialLabel ?? "")
 })
-
-test("总控关闭时：主助手输入区不显示协作入口", async ({ page }) => {
+test("员工/团队总控关闭时：输入区不显示协作入口", async ({ page }) => {
   await page.route("**/expert-center/teams*", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) })
   })
@@ -282,9 +226,9 @@ test("总控关闭时：主助手输入区不显示协作入口", async ({ page 
   await registerWorkspace(page)
   await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 60_000 })
   await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 60_000 })
-  await page.locator('[data-action="prompt-add"]').click()
-  await expect(page.locator('[data-action="prompt-expert"]')).toHaveCount(0)
+  await expect(page.locator('[data-action="prompt-team-mode"]')).toHaveCount(0)
 })
+
 test("目标模式：长期任务配置可以打开验收标准和工具预算", async ({ page }) => {
   const goal = await openGoalMenu(page)
   await goal.click()

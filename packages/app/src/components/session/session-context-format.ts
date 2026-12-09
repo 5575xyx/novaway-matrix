@@ -1,5 +1,3 @@
-import { DateTime } from "luxon"
-
 export function createSessionContextFormatter(locale: string) {
   return {
     number(value: number | null | undefined) {
@@ -14,7 +12,7 @@ export function createSessionContextFormatter(locale: string) {
     },
     time(value: number | undefined) {
       if (!value) return "—"
-      return DateTime.fromMillis(value).setLocale(locale).toLocaleString(DateTime.DATETIME_MED)
+      return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(value)
     },
   }
 }

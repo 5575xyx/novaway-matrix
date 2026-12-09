@@ -45,7 +45,6 @@ import {
   installUpdate,
   updateState,
 } from "@/context/update"
-import { DialogUpdateNotes } from "@/components/dialog-update-notes"
 import { branchChannel as branchChannelOf } from "@/utils/session-library"
 import { useSettings } from "@/context/settings"
 import { createStore, produce, reconcile } from "solid-js/store"
@@ -78,8 +77,6 @@ import { setSessionHandoff } from "@/pages/session/handoff"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { useTheme, type ColorScheme } from "@novaway/ui/theme/context"
 import { useCommand, type CommandOption } from "@/context/command"
-import { DialogCreateProject } from "@/components/dialog-create-project"
-import { DialogAddWorkspace } from "@/components/dialog-add-workspace"
 import { isSettingsTab, type SettingsTab } from "@/components/settings-tab"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { applyPath, backPath, forwardPath, type TitlebarHistory } from "@/components/titlebar-history"
@@ -105,14 +102,11 @@ import {
 } from "./layout/deep-links"
 import { drainPendingOpenFiles, openFilesEvent, queueOpenFiles } from "./layout/open-files"
 import { resolveWorkspaceTreeDirectory } from "./layout/workspace-file-tree-helpers"
-import { SidebarFiles } from "./layout/sidebar-files"
-import { DialogTaskGroups } from "./layout/dialog-task-groups"
 import { ProjectMenu, type ProjectSidebarContext } from "./layout/sidebar-project"
-import { ProjectGitInit } from "./layout/sidebar-project-git"
 import { ModeSwitchButton } from "@/components/mode-switch"
 import { ThemeSchemeToggle } from "@/components/theme-scheme-toggle"
 import { SettingsRailMenu } from "@/components/settings-rail-menu"
-import { ResourceMonitorButton } from "@/components/resource-monitor-button"
+
 import {
   ProjectTaskList,
   TaskFilterBar,
@@ -125,6 +119,9 @@ import { SidebarContent } from "./layout/sidebar-shell"
 import { SidebarRail, SidebarRailButton, type SidebarRailItem } from "./layout/sidebar-rail"
 import { GlobalChatTasks } from "./layout/global-chat-tasks"
 
+const ResourceMonitorButton = lazy(() =>
+  import("@/components/resource-monitor-button").then((module) => ({ default: module.ResourceMonitorButton })),
+)
 const DialogSettings = lazy(() =>
   import("@/components/dialog-settings").then((module) => ({ default: module.DialogSettings })),
 )
@@ -134,16 +131,40 @@ const TeamPage = lazy(() => import("./team").then((module) => ({ default: module
 const ArenaPage = lazy(() => import("./arena").then((module) => ({ default: module.ArenaPage })))
 const AutomationPage = lazy(() => import("./automation").then((module) => ({ default: module.AutomationPage })))
 const KnowledgePage = lazy(() => import("./knowledge").then((module) => ({ default: module.KnowledgePage })))
+const SidebarFiles = lazy(() => import("./layout/sidebar-files").then((module) => ({ default: module.SidebarFiles })))
+const ProjectGitInit = lazy(() =>
+  import("./layout/sidebar-project-git").then((module) => ({ default: module.ProjectGitInit })),
+)
+const DialogTaskGroups = lazy(() =>
+  import("./layout/dialog-task-groups").then((module) => ({ default: module.DialogTaskGroups })),
+)
+const DialogUpdateNotes = lazy(() =>
+  import("@/components/dialog-update-notes").then((module) => ({ default: module.DialogUpdateNotes })),
+)
+const DialogCreateProject = lazy(() =>
+  import("@/components/dialog-create-project").then((module) => ({ default: module.DialogCreateProject })),
+)
+const DialogAddWorkspace = lazy(() =>
+  import("@/components/dialog-add-workspace").then((module) => ({ default: module.DialogAddWorkspace })),
+)
 
-const frameWarmups = [
-  ["settings", "设置", DialogSettings.preload],
-  ["database", "数据库", DatabasePage.preload],
-  ["extensions", "插件市场", ExtensionsPage.preload],
-  ["team", "团队", TeamPage.preload],
-  ["knowledge", "知识库", KnowledgePage.preload],
-  ["arena", "模型竞技场", ArenaPage.preload],
-  ["automation", "自动化", AutomationPage.preload],
-] as const
+function DialogLoadingFallback(props: { title: string }) {
+  const language = useLanguage()
+  return (
+    <Dialog title={props.title}>
+      <div class="p-5 text-ui-caption text-foreground-subtle">{language.t("common.loading")}</div>
+    </Dialog>
+  )
+}
+
+function TaskGroupsDialog() {
+  const language = useLanguage()
+  return (
+    <Suspense fallback={<DialogLoadingFallback title={language.t("sidebar.task.group.manage")} />}>
+      <DialogTaskGroups />
+    </Suspense>
+  )
+}
 
 const SettingsFrameFallback = () => (
   <div class="flex size-full min-h-0 flex-col bg-background">
@@ -745,17 +766,22 @@ export default function Layout(props: ParentProps) {
     const stage = updateState.stage
     if (stage !== "available" && stage !== "downloaded") return
     const action = stage === "available" ? "download" : "install"
+    const title = updateState.version
+      ? language.t("update.notes.title", { version: updateState.version })
+      : language.t("update.notes.titleFallback")
     dialog.show(() => (
-      <DialogUpdateNotes
-        version={updateState.version}
-        notes={updateState.notes}
-        action={action}
-        busy={updateButtonBusy()}
-        onAction={() => {
-          dialog.close()
-          void (action === "download" ? downloadUpdate() : installUpdate())
-        }}
-      />
+      <Suspense fallback={<DialogLoadingFallback title={title} />}>
+        <DialogUpdateNotes
+          version={updateState.version}
+          notes={updateState.notes}
+          action={action}
+          busy={updateButtonBusy()}
+          onAction={() => {
+            dialog.close()
+            void (action === "download" ? downloadUpdate() : installUpdate())
+          }}
+        />
+      </Suspense>
     ))
   }
 
@@ -2255,7 +2281,12 @@ export default function Layout(props: ParentProps) {
    */
   function showAddWorkspaceDialog() {
     void dialog.show(() => (
-      <DialogAddWorkspace onOpenFolder={() => void chooseProject()} onCreateProject={() => showCreateProjectDialog()} />
+      <Suspense fallback={<DialogLoadingFallback title={language.t("workspace.add.title")} />}>
+        <DialogAddWorkspace
+          onOpenFolder={() => void chooseProject()}
+          onCreateProject={() => showCreateProjectDialog()}
+        />
+      </Suspense>
     ))
   }
 
@@ -2265,11 +2296,13 @@ export default function Layout(props: ParentProps) {
    */
   function showCreateProjectDialog() {
     void dialog.show(() => (
-      <DialogCreateProject
-        onCreate={(path) => {
-          void openProject(path)
-        }}
-      />
+      <Suspense fallback={<DialogLoadingFallback title={language.t("command.project.create.dialog.title")} />}>
+        <DialogCreateProject
+          onCreate={(path) => {
+            void openProject(path)
+          }}
+        />
+      </Suspense>
     ))
   }
 
@@ -2496,10 +2529,12 @@ export default function Layout(props: ParentProps) {
           </>
         }
       >
-      <div class="flex flex-col gap-1 px-6 pb-4">
-          <span class="text-14-regular text-foreground">{language.t("workspace.delete.confirm", { name: name() })}</span>
+        <div class="flex flex-col gap-1 px-6 pb-4">
+          <span class="text-14-regular text-foreground">
+            {language.t("workspace.delete.confirm", { name: name() })}
+          </span>
           <span class="text-12-regular text-foreground-subtle">{description()}</span>
-      </div>
+        </div>
       </Dialog>
     )
   }
@@ -2572,12 +2607,12 @@ export default function Layout(props: ParentProps) {
           </>
         }
       >
-      <div class="flex flex-col gap-1 px-6 pb-4">
+        <div class="flex flex-col gap-1 px-6 pb-4">
           <span class="text-14-regular text-foreground">{language.t("workspace.reset.confirm", { name: name() })}</span>
           <span class="text-12-regular text-foreground-subtle">
             {description()} {archivedLabel()} {language.t("workspace.reset.note")}
           </span>
-      </div>
+        </div>
       </Dialog>
     )
   }
@@ -2844,7 +2879,6 @@ export default function Layout(props: ParentProps) {
   })
 
   onMount(() => {
-    for (const [key, label, load] of frameWarmups) void globalSync.warmResource(`page:${key}`, label, load, 3)
     const timer = setInterval(() => void globalSync.background.run(refreshExtensionUpdates, 3), 10 * 60 * 1000)
     onCleanup(() => clearInterval(timer))
   })
@@ -3129,6 +3163,10 @@ export default function Layout(props: ParentProps) {
     const treeDirectory = createMemo(() => resolveWorkspaceTreeDirectory(currentDir(), currentProject()?.worktree))
     const treeKey = createMemo(() => pathKey(treeDirectory()))
     const treeOpen = createMemo(() => layout.sidebarView.current() === "tree")
+    const [treeLoaded, setTreeLoaded] = createSignal(treeOpen())
+    createEffect(() => {
+      if (treeOpen()) setTreeLoaded(true)
+    })
     // 桌面端 macOS 的红绿灯压在这一带左上角，需要让出安全区。
     const isMacDesktop = createMemo(() => platform.platform === "desktop" && platform.os === "macos")
     const resourceLoadingTooltip = createMemo(() => {
@@ -3438,7 +3476,7 @@ export default function Layout(props: ParentProps) {
                               </For>
                             </DropdownMenu.RadioGroup>
                             <DropdownMenu.Separator />
-                            <DropdownMenu.Item onSelect={() => dialog.show(() => <DialogTaskGroups />)}>
+                            <DropdownMenu.Item onSelect={() => dialog.show(() => <TaskGroupsDialog />)}>
                               <DropdownMenu.ItemLabel>{language.t("sidebar.task.group.manage")}</DropdownMenu.ItemLabel>
                             </DropdownMenu.Item>
                           </DropdownMenu.SubContent>
@@ -3764,7 +3802,11 @@ export default function Layout(props: ParentProps) {
                           {/* 还不是 Git 仓库的项目：名字旁边给一个 branch 图标（悬停出现），
                               点开是「初始化 Git 仓库」的小浮层。以前这个入口是会话右上角
                               一张常驻的空卡，既占位置又跟会话无关。 */}
-                          <ProjectGitInit project={proj} />
+                          <Show when={proj.vcs !== "git"}>
+                            <Suspense fallback={null}>
+                              <ProjectGitInit project={proj} />
+                            </Suspense>
+                          </Show>
                           <IconButton
                             icon="plus-small"
                             variant="ghost"
@@ -3876,11 +3918,21 @@ export default function Layout(props: ParentProps) {
               </button>
             </div>
             <div class="min-h-0 flex-1">
-              <SidebarFiles
-                directory={treeDirectory()}
-                sessionKey={() => `${params.dir}${params.id ? "/" + params.id : ""}`}
-                active={() => treeOpen()}
-              />
+              <Show when={treeLoaded()}>
+                <Suspense
+                  fallback={
+                    <div class="flex size-full items-center justify-center text-ui-caption text-foreground-subtle">
+                      {language.t("common.loading")}
+                    </div>
+                  }
+                >
+                  <SidebarFiles
+                    directory={treeDirectory()}
+                    sessionKey={() => `${params.dir}${params.id ? "/" + params.id : ""}`}
+                    active={() => treeOpen()}
+                  />
+                </Suspense>
+              </Show>
             </div>
           </div>
         </div>
@@ -4155,7 +4207,20 @@ export default function Layout(props: ParentProps) {
                     footer={railFooter()}
                     footerEnd={
                       <div class="flex flex-col items-center gap-1">
-                        <ResourceMonitorButton />
+                        <Suspense
+                          fallback={
+                            <button
+                              type="button"
+                              disabled
+                              aria-label={language.t("settings.monitor.open" as never)}
+                              class="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-foreground-subtle"
+                            >
+                              <Icon name="chart" size="normal" />
+                            </button>
+                          }
+                        >
+                          <ResourceMonitorButton />
+                        </Suspense>
                         <SettingsRailMenu
                           settingsOpen={state.settings.open}
                           onOpenSettings={() => command.trigger("settings.open")}

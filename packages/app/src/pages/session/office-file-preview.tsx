@@ -8,7 +8,7 @@ import {
   type PdfPageImage,
 } from "@novaway/core/office/pdf/engine"
 import { usePlatform } from "@/context/platform"
-import { officeFormatOf } from "@novaway/core/office/engine/registry"
+import { officeFormatOf } from "@novaway/core/office/engine/formats"
 import { showToast } from "@novaway/ui/toast"
 import { detectLegacyExtension, readLegacyDocument, type LegacyDocument } from "@novaway/core/office/legacy/read"
 import { ImageFilePreview, type ImageSave } from "@/pages/session/image-file-preview"

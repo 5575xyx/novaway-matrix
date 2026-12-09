@@ -4,8 +4,8 @@ import {
   createSignal,
   For,
   Index,
-  Match,
-  Switch,
+  lazy,
+  Suspense,
   on,
   onCleanup,
   onMount,
@@ -19,10 +19,7 @@ import {
 import { createStore, produce } from "solid-js/store"
 import { SelectionActionMenu } from "@/pages/session/selection-action-menu"
 import { useSideChat } from "@/pages/session/use-side-chat"
-import "@/components/session/knowledge-tool"
-import "@/components/session/team-run-tool"
-import "@/components/session/review-document-card"
-import "@/components/session/plan-approval-card"
+import "@/components/session/register-lazy-tool-renderers"
 import { useNavigate } from "@solidjs/router"
 import { useMutation, useQueryClient } from "@tanstack/solid-query"
 import { Virtualizer, type VirtualizerHandle } from "virtua/solid"
@@ -46,7 +43,6 @@ import { IconButton } from "@novaway/ui/icon-button"
 import { ImagePreview } from "@novaway/ui/image-preview"
 import { Tooltip } from "@novaway/ui/tooltip"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
-import { Dialog } from "@novaway/ui/dialog"
 import { InlineInput } from "@novaway/ui/inline-input"
 import { SessionRetry } from "@novaway/ui/session-retry"
 import { ScrollView, scrollKey } from "@novaway/ui/scroll-view"
@@ -101,44 +97,26 @@ import {
   TimelineRow,
   TimelineRowMap,
 } from "./message-timeline.data"
-import { resolveTimelineViewportAnchor, timelineRecoveryWindow, type TimelineViewportAnchor } from "./message-timeline.viewport"
+import {
+  resolveTimelineViewportAnchor,
+  timelineRecoveryWindow,
+  type TimelineViewportAnchor,
+} from "./message-timeline.viewport"
 import { reuseKeyedRows } from "./message-timeline.reuse"
 import { collectEvidenceImages, isVerificationTool } from "./message-timeline.evidence"
 import type { WorkingActivity } from "./working-status"
 import { useWorkingPhrase } from "./use-working-phrase"
 import type { EvidenceImage, PreviewTarget } from "./message-timeline.data"
-import { useOfficeAgent } from "./office-agent-context"
 import { ProviderAvatar } from "@/components/provider-avatar"
 import { MessageCommentCard } from "./message-comment-card"
-import { isTodoDone } from "./status-panel/todo-section"
-import { extractOfficeArtifact, visibleOfficeMessage, type OfficeArtifact, type OfficeSlide } from "./office-artifact"
 import {
-  bytesToBase64,
-  createOfficeExportFile,
-  createOfficeHtmlExportFile,
-  isRealPptxTemplate,
-  officeArtifactKind,
-  officePptTemplateDescription,
-  officePptTemplateName,
-  type OfficePptTemplateChoice,
-} from "./office-export"
-import { createOfficeExportFileFromPptxTemplate } from "./office-ppt-template-fill"
-import { evaluateOfficeArtifactQuality } from "./office-quality"
-import {
-  fillOfficePptxTemplate,
-  officePptxFillPlanFromArtifact,
-  officePptxFillPlanSummary,
-  officePptxTemplateFillFilename,
-} from "./office-template-fill"
-import { PptxFilePreview } from "./pptx-file-preview"
-import { OfficeSlideEditor } from "./office-slide-editor"
-import { OfficePptTemplateGallery } from "@/components/office-ppt-template-gallery"
-import { openCustomPptTemplateDialog } from "./office-custom-template"
-import { createOfficeSlideRevisionPrompt } from "./office-slide-revise"
-import { OfficeDataEditor } from "./office-data-editor"
-import { OfficeDesignEditor } from "./office-design-editor"
-import { OfficeWebEditor } from "./office-web-editor"
+  extractOfficeArtifact,
+  visibleOfficeMessage,
+} from "./office-artifact"
 
+const OfficeArtifactActions = lazy(() =>
+  import("./office-artifact-actions").then((module) => ({ default: module.OfficeArtifactActions })),
+)
 const emptyMessages: MessageType[] = []
 const emptyParts: PartType[] = []
 const emptyTools: ToolPart[] = []
@@ -348,8 +326,11 @@ function sameStableTimelineRow(a: TimelineRow.TimelineRow, b: TimelineRow.Timeli
 }
 
 function reuseTimelineRows(previous: TimelineRow.TimelineRow[] | undefined, rows: TimelineRow.TimelineRow[]) {
-  return reuseKeyedRows(previous, rows, TimelineRow.key, (existing, row) =>
-    sameStableTimelineRow(existing, row) || TimelineRow.equals(existing, row),
+  return reuseKeyedRows(
+    previous,
+    rows,
+    TimelineRow.key,
+    (existing, row) => sameStableTimelineRow(existing, row) || TimelineRow.equals(existing, row),
   )
 }
 
@@ -1504,7 +1485,8 @@ export function MessageTimeline(props: {
       if (!row) return
       const rect = row.getBoundingClientRect()
       const viewport = listRoot.getBoundingClientRect()
-      listRoot.scrollTop += rect.top - viewport.top + (center ? -(listRoot.clientHeight - rect.height) / 2 : anchor.offset)
+      listRoot.scrollTop +=
+        rect.top - viewport.top + (center ? -(listRoot.clientHeight - rect.height) / 2 : anchor.offset)
       props.onScheduleScrollState(listRoot)
     })
   }
@@ -1536,7 +1518,8 @@ export function MessageTimeline(props: {
   // Follow actual layout changes, not the working flag. Virtua measures rows asynchronously;
   // its container grows when those measurements land, including after images or tools expand.
   function scheduleMeasuredBottomAnchor() {
-    if (!listRoot || !props.shouldAnchorBottom() || fallbackKey() !== undefined || bottomAnchorFrame !== undefined) return
+    if (!listRoot || !props.shouldAnchorBottom() || fallbackKey() !== undefined || bottomAnchorFrame !== undefined)
+      return
     bottomAnchorFrame = requestAnimationFrame(() => {
       bottomAnchorFrame = undefined
       const root = listRoot
@@ -1630,7 +1613,7 @@ export function MessageTimeline(props: {
         }
         recoverAttempts += 1
         if (recoverAttempts >= 3) {
-          const anchor = props.shouldAnchorBottom() ? undefined : widthAnchor ?? previewAnchor ?? readingAnchor
+          const anchor = props.shouldAnchorBottom() ? undefined : (widthAnchor ?? previewAnchor ?? readingAnchor)
           setFallbackKey(anchor?.key)
           setVirtualFallback(true)
           if (anchor) showFallbackRow(anchor)
@@ -1997,115 +1980,10 @@ export function MessageTimeline(props: {
     titleMutation.mutate({ id, title: next })
   }
 
-  const navigateAfterSessionRemoval = (sessionID: string, parentID?: string, nextSessionID?: string) => {
-    if (params.id !== sessionID) return
-    if (parentID) {
-      navigate(`/${params.dir}/session/${parentID}`)
-      return
-    }
-    if (nextSessionID) {
-      navigate(`/${params.dir}/session/${nextSessionID}`)
-      return
-    }
-    navigate(`/${params.dir}/session`)
-  }
-
-  const deleteSession = async (sessionID: string) => {
-    const session = sync.session.get(sessionID)
-    if (!session) return false
-
-    const sessions = (sync.data.session ?? []).filter((s) => !s.parentID && !s.time?.archived)
-    const index = sessions.findIndex((s) => s.id === sessionID)
-    const nextSession = index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
-
-    const result = await sdk.client.session
-      .delete({ sessionID })
-      .then((x) => x.data)
-      .catch((err) => {
-        showToast({
-          title: language.t("session.delete.failed.title"),
-          description: errorMessage(err),
-        })
-        return false
-      })
-
-    if (!result) return false
-
-    sync.set(
-      produce((draft) => {
-        const removed = new Set<string>([sessionID])
-
-        const byParent = new Map<string, string[]>()
-        for (const item of draft.session) {
-          const parentID = item.parentID
-          if (!parentID) continue
-          const existing = byParent.get(parentID)
-          if (existing) {
-            existing.push(item.id)
-            continue
-          }
-          byParent.set(parentID, [item.id])
-        }
-
-        const stack = [sessionID]
-        while (stack.length) {
-          const parentID = stack.pop()
-          if (!parentID) continue
-
-          const children = byParent.get(parentID)
-          if (!children) continue
-
-          for (const child of children) {
-            if (removed.has(child)) continue
-            removed.add(child)
-            stack.push(child)
-          }
-        }
-
-        draft.session = draft.session.filter((s) => !removed.has(s.id))
-      }),
-    )
-
-    navigateAfterSessionRemoval(sessionID, session.parentID, nextSession?.id)
-    return true
-  }
-
   const navigateParent = () => {
     const id = parentID()
     if (!id) return
     navigate(`/${params.dir}/session/${id}`)
-  }
-
-  function DialogDeleteSession(props: { sessionID: string }) {
-    const name = createMemo(
-      () => sessionTitle(sync.session.get(props.sessionID)?.title) ?? language.t("command.session.new"),
-    )
-    const handleDelete = async () => {
-      await deleteSession(props.sessionID)
-      dialog.close()
-    }
-
-    return (
-    <Dialog
-        title={language.t("session.delete.title")}
-        fit
-        variant="danger"
-        footer={
-          <>
-            <Button variant="ghost" size="large" onClick={() => dialog.close()}>
-              {language.t("common.cancel")}
-            </Button>
-            <Button variant="destructive" size="large" onClick={handleDelete}>
-              {language.t("session.delete.button")}
-            </Button>
-          </>
-        }
-      >
-      <p class="break-words px-6 pb-4 text-14-regular text-foreground">
-          {language.t("session.delete.confirm", { name: name() })}
-      </p>
-    </Dialog>
-    )
   }
 
   const workingTurn = (userMessageID: string) => sessionStatus().type !== "idle" && activeMessageID() === userMessageID
@@ -2276,7 +2154,11 @@ export function MessageTimeline(props: {
                   pluginRenderer={pluginPartRenderer(part(), sync.data.plugin_contributions)}
                 />
                 <Show when={officeArtifact(part())}>
-                  {(artifact) => <OfficeArtifactActions artifact={artifact()} agent={message().agent} />}
+                  {(artifact) => (
+                    <Suspense fallback={null}>
+                      <OfficeArtifactActions artifact={artifact()} agent={message().agent} sessionID={sessionID} />
+                    </Suspense>
+                  )}
                 </Show>
               </>
             )}
@@ -2284,604 +2166,6 @@ export function MessageTimeline(props: {
         )}
       </Show>
     )
-  }
-
-  function OfficeArtifactActions(input: { artifact: OfficeArtifact; agent?: string }) {
-    const office = useOfficeAgent()
-    const kind = () => officeArtifactKind(input.artifact, input.agent)
-    const quality = () => evaluateOfficeArtifactQuality(input.artifact, kind())
-    /** 卡片左侧的类型图标 —— 让「这是份 PPT 还是 Word」在一眼之间可辨。 */
-    const deliverableIcon = () => {
-      if (input.artifact.slides.length > 0) return "lu-presentation"
-      if (kind() === "data") return "lu-table"
-      if (kind() === "web") return "lu-globe"
-      if (kind() === "design") return "lu-square-pen"
-      return "lu-file-text"
-    }
-    /** 副标题只说「交付物是什么」：以前那句「已识别 N 页 PPT 大纲，可预览、复制或导出 PPTX」
-        把三个按钮的名字又念了一遍，信息量为零。 */
-    const deliverableSummary = () => {
-      if (input.artifact.slides.length > 0) return `PPTX · ${input.artifact.slides.length} 页`
-      if (kind() === "data") return "XLSX 表格"
-      if (kind() === "web") return "HTML 网页"
-      if (kind() === "design") return "视觉设计稿"
-      return "DOCX 文档"
-    }
-    const pptTemplate = () => office.pptTemplate()
-    const setPptTemplate = (template: OfficePptTemplateChoice) => office.selectPptTemplate(template)
-    const fillPlan = createMemo(() => officePptxFillPlanFromArtifact(input.artifact))
-    const fillSummary = createMemo(() => officePptxFillPlanSummary(fillPlan()))
-    const [savedPath, setSavedPath] = createSignal("")
-    const actionButton =
-      "group inline-flex items-center gap-1.5 rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-12-medium text-foreground-subtle shadow-none outline-none transition-all duration-150 hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:text-interactive-base hover:shadow-[0_8px_22px_color-mix(in_srgb,var(--surface-interactive-base)_12%,transparent)] active:translate-y-0 active:scale-[0.98] active:border-interactive-active/60 active:bg-surface-interactive-base/15 focus-visible:border-interactive-focus/60 focus-visible:ring-2 focus-visible:ring-border-interactive-focus/20"
-    const primaryActionButton =
-      "group inline-flex items-center gap-1.5 rounded-[8px] border border-interactive-base/40 bg-surface-interactive-weak px-2.5 py-1.5 text-12-medium text-interactive-base shadow-none outline-none transition-all duration-150 hover:-translate-y-px hover:border-interactive-hover/60 hover:bg-surface-interactive-weak-hover hover:shadow-[0_8px_24px_color-mix(in_srgb,var(--surface-interactive-base)_16%,transparent)] active:translate-y-0 active:scale-[0.98] active:bg-surface-interactive-base/25 focus-visible:border-interactive-focus/70 focus-visible:ring-2 focus-visible:ring-border-interactive-focus/25 disabled:cursor-not-allowed disabled:translate-y-0 disabled:scale-100 disabled:opacity-60 disabled:shadow-none"
-    const save = useMutation(() => ({
-      mutationFn: async () => {
-        const file =
-          pptTemplate() && isRealPptxTemplate(pptTemplate())
-            ? await createOfficeExportFileFromPptxTemplate(input.artifact, pptTemplate(), {
-                includeAnimations: office.pptAnimationEnabled(),
-                includeNarration: office.pptNarrationEnabled(),
-                readAsset: readOfficeAssetForExport,
-              })
-            : createOfficeExportFile(input.artifact, { pptTemplate: pptTemplate() })
-        const result = await globalSDK.client.office.artifact.save({
-          directory: sdk.directory,
-          kind: kind() === "design" ? "ppt" : kind(),
-          filename: file.filename,
-          mime: file.mime,
-          contentBase64: bytesToBase64(file.bytes),
-        })
-        return result.data
-      },
-      onSuccess: (result) => {
-        setSavedPath(result?.path ?? "")
-        void queryClient.invalidateQueries({ queryKey: ["office-artifacts", sdk.directory] })
-        showToast({ title: "办公文件已保存", description: result?.path ?? ".novaway/office" })
-      },
-      onError: () => showToast({ title: "保存失败", description: "当前办公产物无法写入项目文件夹。" }),
-    }))
-
-    const saveWorkflow = useMutation(() => ({
-      mutationFn: async () => {
-        const scene =
-          kind() === "ppt"
-            ? "office-ppt"
-            : kind() === "data"
-              ? "office-data"
-              : kind() === "design"
-                ? "office-design"
-                : kind() === "web"
-                  ? "office-web"
-                  : "office-document"
-        const result = await globalSDK.client.office.platform.workflow.create({
-          title: input.artifact.title,
-          scene,
-          prompt: `继续处理并完善以下办公产物，按需生成最终交付文件：\n\n${input.artifact.body}`,
-          connectors: [],
-          browser: { enabled: false },
-          sourceSessionId: sessionID(),
-        })
-        return result.data
-      },
-      onSuccess: (result) => {
-        showToast({ title: "已存为工作流", description: result?.title ?? "可在办公平台中再次运行" })
-      },
-      onError: () => showToast({ title: "保存工作流失败", description: "当前会话无法沉淀为工作流。" }),
-    }))
-
-    const fillTemplate = useMutation(() => ({
-      mutationFn: async (file: File) => {
-        const slides = fillPlan()
-        const result = await fillOfficePptxTemplate({
-          client: globalSDK.client,
-          directory: sdk.directory,
-          filename: officePptxTemplateFillFilename(input.artifact),
-          templateBytes: new Uint8Array(await file.arrayBuffer()),
-          slides,
-        })
-        return { data: result.data, slides }
-      },
-      onSuccess: (result) => {
-        void queryClient.invalidateQueries({ queryKey: ["office-artifacts", sdk.directory] })
-        openSavedOfficeArtifact(result.data?.path)
-        showToast({
-          title: "PPTX 模板已套用",
-          description: `${officePptxFillPlanSummary(result.slides)} · ${result.data?.path ?? ".novaway/office/ppt"}`,
-        })
-      },
-      onError: () => showToast({ title: "套用模板失败", description: "请选择有效的 PPTX 模板文件后重试。" }),
-    }))
-
-    function openSavedOfficeArtifact(relativePath: string | undefined) {
-      if (!relativePath || !platform.openPath) return
-      void platform.openPath(`${sdk.directory.replace(/[\\/]+$/, "")}/${relativePath}`).catch(() => undefined)
-    }
-
-    function selectPptxTemplateFile() {
-      if (typeof document === "undefined") return
-      const inputElement = document.createElement("input")
-      inputElement.type = "file"
-      inputElement.accept = ".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-      inputElement.addEventListener("change", () => {
-        const file = inputElement.files?.[0]
-        if (file) fillTemplate.mutate(file)
-      })
-      inputElement.click()
-    }
-
-    /**
-     * 模板画廊：封面图直接铺出来挑，而不是在 60 行纯文字里猜「Swiss Grid」长什么样。
-     * 「AI 自定义」和「上传自己的 .pptx」也收在同一个入口里。
-     */
-    function openTemplateGallery() {
-      dialog.show(() => (
-        <OfficePptTemplateGallery
-          current={pptTemplate()}
-          busy={fillTemplate.isPending}
-          onSelect={(template) => {
-            setPptTemplate(template)
-            dialog.close()
-          }}
-          onCustom={() => {
-            dialog.close()
-            openCustomTemplateDialog()
-          }}
-          onUpload={() => {
-            dialog.close()
-            selectPptxTemplateFile()
-          }}
-        />
-      ))
-    }
-
-    function openCustomTemplateDialog() {
-      openCustomPptTemplateDialog({
-        office,
-        dialog,
-        title: input.artifact.title,
-      })
-    }
-
-    function openArtifactEditor() {
-      const kindValue = kind()
-      if (kindValue === "data") {
-        dialog.show(
-          () => (
-            <Dialog title="表格编辑" class="w-full max-w-4xl mx-auto">
-              <OfficeDataEditor artifact={input.artifact} onClose={() => dialog.close()} />
-            </Dialog>
-          ),
-          () => dialog.close(),
-        )
-        return
-      }
-      if (kindValue === "design") {
-        dialog.show(
-          () => (
-            <Dialog title="视觉设计画布" class="w-full max-w-4xl mx-auto">
-              <OfficeDesignEditor artifact={input.artifact} onClose={() => dialog.close()} />
-            </Dialog>
-          ),
-          () => dialog.close(),
-        )
-        return
-      }
-      if (kindValue === "web") {
-        dialog.show(
-          () => (
-            <Dialog title="网页看板预览" class="w-full max-w-5xl mx-auto">
-              <OfficeWebEditor artifact={input.artifact} onClose={() => dialog.close()} />
-            </Dialog>
-          ),
-          () => dialog.close(),
-        )
-      }
-    }
-
-    function openArtifactHistory() {
-      if (!savedPath()) {
-        showToast({ title: "暂无可查看版本", description: "请先保存到项目后再查看历史版本。" })
-        return
-      }
-      void globalSDK.client.office.platform.artifact.list().then((result) => {
-        const versions = (result.data ?? [])
-          .filter((artifact) => artifact.path === savedPath())
-          .sort((a, b) => Number(a.version) - Number(b.version))
-        dialog.show(
-          () => (
-            <Dialog title={`产物版本：${input.artifact.title}`} class="w-full max-w-[620px] mx-auto">
-              <div class="flex flex-col gap-2 px-6 pb-5">
-                <Show
-                  when={versions.length > 0}
-                  fallback={<div class="text-12-regular text-foreground-subtle">当前文件还没有可恢复的历史版本。</div>}
-                >
-                  <For each={versions}>
-                    {(artifact) => (
-                      <div class="flex items-center justify-between gap-3 rounded-[8px] border border-border bg-background p-3">
-                        <div class="min-w-0">
-                          <div class="text-12-medium text-foreground">v{artifact.version}</div>
-                          <div class="mt-0.5 truncate text-11-regular text-foreground-subtle">{artifact.path}</div>
-                        </div>
-                        <button
-                          type="button"
-                          class="h-8 shrink-0 rounded-[7px] border border-border px-2.5 text-11-medium text-foreground-subtle hover:text-interactive-base"
-                          onClick={() => void restoreArtifactVersion(artifact.id)}
-                        >
-                          恢复
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                </Show>
-              </div>
-            </Dialog>
-          ),
-          () => dialog.close(),
-        )
-      })
-    }
-
-    async function restoreArtifactVersion(id: string) {
-      await globalSDK.client.office.platform.artifact.restore({ id })
-      dialog.close()
-      showToast({ title: "已恢复版本", description: "历史版本已复制回工作区。" })
-    }
-
-    return (
-      // 交付卡片只回答一个问题：「这份东西叫什么、下一步做什么」。
-      // 以前这里还挂着「质量：可交付 · 结构完整，可以导出或保存」——那句永远为真的话
-      // 不提供任何决策信息，只占掉标题的位置。质量检查本身没删：只有真的查出问题时
-      // 才以一行琥珀色提醒出现（见下面的 review 分支）。
-      <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-border bg-surface/60 px-3 py-2">
-        <div class="flex min-w-0 items-center gap-2">
-          <div class="grid size-7 shrink-0 place-items-center rounded-[8px] border border-border bg-background text-foreground-subtle">
-            <Icon name={deliverableIcon()} size="small" />
-          </div>
-          <div class="min-w-0">
-            <div class="truncate text-12-medium text-foreground">{input.artifact.title}</div>
-            <div class="truncate text-11-regular text-foreground-subtle">{deliverableSummary()}</div>
-            <Show when={quality().status === "review"}>
-              <div class="mt-0.5 truncate text-10-regular text-warning-base" title={quality().summary}>
-                质量提醒：{quality().summary}
-              </div>
-            </Show>
-          </div>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <Show when={input.artifact.slides.length > 0}>
-            <button
-              type="button"
-              class="group inline-flex min-w-[168px] items-center justify-between gap-2 rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-12-medium text-foreground outline-none transition-colors hover:border-interactive-hover/45 hover:bg-surface-interactive-weak focus-visible:border-interactive-focus/60 focus-visible:ring-2 focus-visible:ring-border-interactive-focus/20"
-              title={officePptTemplateDescription(pptTemplate())}
-              onClick={openTemplateGallery}
-            >
-              <span class="text-11-regular text-foreground-subtle">模板</span>
-              <span class="min-w-0 flex-1 truncate text-left">{officePptTemplateName(pptTemplate())}</span>
-              <Icon name="chevron-down" size="small" class="shrink-0 text-foreground-subtlest" />
-            </button>
-          </Show>
-          <Show when={input.artifact.slides.length > 0}>
-            <button type="button" class={actionButton} onClick={() => void previewOfficeSlides(input.artifact)}>
-              <Icon name="layout-bottom" size="small" class="transition-transform duration-150 group-hover:scale-110" />
-              <span>预览页</span>
-            </button>
-          </Show>
-          <button type="button" class={primaryActionButton} disabled={save.isPending} onClick={() => save.mutate()}>
-            <Icon
-              name={save.isPending ? "status" : "check"}
-              size="small"
-              class="transition-transform duration-150 group-hover:scale-110"
-            />
-            <span>{save.isPending ? "保存中" : "保存到项目"}</span>
-          </button>
-          {/* 次级操作收进「⋯」：以前这里并排十二个按钮，谁都突出不了，常用的
-              「预览 / 保存」反而要在一排里找。现在主行只留这两三个，其余按用途分组收起来。 */}
-          <DropdownMenu placement="bottom-end" gutter={6}>
-            <DropdownMenu.Trigger as={IconButton} icon="dot-grid" variant="ghost" aria-label="更多操作" />
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content style={{ "min-width": "224px" }}>
-                <DropdownMenu.Item onSelect={() => downloadOfficeArtifact(input.artifact, pptTemplate())}>
-                  <Icon name="download" size="small" />
-                  <DropdownMenu.ItemLabel>
-                    {input.artifact.slides.length > 0 ? "导出 PPTX" : "导出 DOCX"}
-                  </DropdownMenu.ItemLabel>
-                </DropdownMenu.Item>
-                <Show when={input.artifact.slides.length === 0}>
-                  <DropdownMenu.Item onSelect={() => downloadOfficeHtmlArtifact(input.artifact)}>
-                    <Icon name="code-lines" size="small" />
-                    <DropdownMenu.ItemLabel>导出 HTML</DropdownMenu.ItemLabel>
-                  </DropdownMenu.Item>
-                </Show>
-                <Show when={input.artifact.slides.length > 0}>
-                  <DropdownMenu.Separator />
-                  <DropdownMenu.Item onSelect={() => editOfficeSlides(input.artifact)}>
-                    <Icon name="pencil-line" size="small" />
-                    <DropdownMenu.ItemLabel>逐页编辑</DropdownMenu.ItemLabel>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item disabled={fillTemplate.isPending} onSelect={selectPptxTemplateFile}>
-                    <Icon name="layout-bottom" size="small" />
-                    <DropdownMenu.ItemLabel>
-                      {fillTemplate.isPending ? "套版中" : "套用 PPTX 模板"}
-                    </DropdownMenu.ItemLabel>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item onSelect={() => office.setPptAnimationEnabled(!office.pptAnimationEnabled())}>
-                    <Icon name="sliders" size="small" />
-                    <DropdownMenu.ItemLabel>动画：{office.pptAnimationEnabled() ? "开" : "关"}</DropdownMenu.ItemLabel>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item onSelect={() => office.setPptNarrationEnabled(!office.pptNarrationEnabled())}>
-                    <Icon name="bubble-5" size="small" />
-                    <DropdownMenu.ItemLabel>旁白：{office.pptNarrationEnabled() ? "开" : "关"}</DropdownMenu.ItemLabel>
-                  </DropdownMenu.Item>
-                </Show>
-                <Show when={kind() === "data" || kind() === "design" || kind() === "web"}>
-                  <DropdownMenu.Item onSelect={openArtifactEditor}>
-                    <Icon name="edit-small-2" size="small" />
-                    <DropdownMenu.ItemLabel>
-                      {kind() === "data" ? "编辑表格" : kind() === "design" ? "编辑设计" : "预览网页"}
-                    </DropdownMenu.ItemLabel>
-                  </DropdownMenu.Item>
-                </Show>
-                <DropdownMenu.Separator />
-                <DropdownMenu.Item onSelect={() => copyOfficeArtifact(input.artifact)}>
-                  <Icon name="copy" size="small" />
-                  <DropdownMenu.ItemLabel>复制产物</DropdownMenu.ItemLabel>
-                </DropdownMenu.Item>
-                <DropdownMenu.Item disabled={!savedPath()} onSelect={openArtifactHistory}>
-                  <Icon name="archive" size="small" />
-                  <DropdownMenu.ItemLabel>{savedPath() ? "历史版本" : "历史版本（先保存）"}</DropdownMenu.ItemLabel>
-                </DropdownMenu.Item>
-                <DropdownMenu.Item disabled={saveWorkflow.isPending} onSelect={() => saveWorkflow.mutate()}>
-                  <Icon name="branch" size="small" />
-                  <DropdownMenu.ItemLabel>{saveWorkflow.isPending ? "保存中" : "存为工作流"}</DropdownMenu.ItemLabel>
-                </DropdownMenu.Item>
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu>
-        </div>
-      </div>
-    )
-  }
-
-  function copyOfficeArtifact(artifact: OfficeArtifact) {
-    const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard
-    if (!clipboard?.writeText) {
-      showToast({ title: "复制失败", description: "当前环境无法写入剪贴板。" })
-      return
-    }
-
-    void clipboard.writeText(artifact.body).then(
-      () => showToast({ title: "办公产物已复制", description: "已复制不含记忆与进化建议的 Markdown 正文。" }),
-      () => showToast({ title: "复制失败", description: "当前环境无法写入剪贴板。" }),
-    )
-  }
-
-  async function downloadOfficeArtifact(artifact: OfficeArtifact, pptTemplate?: OfficePptTemplateChoice) {
-    const office = useOfficeAgent()
-    if (typeof document === "undefined" || typeof URL === "undefined" || typeof Blob === "undefined") {
-      showToast({ title: "导出失败", description: "当前环境无法创建办公文件。" })
-      return
-    }
-
-    let file
-    try {
-      file =
-        pptTemplate && isRealPptxTemplate(pptTemplate)
-          ? await createOfficeExportFileFromPptxTemplate(artifact, pptTemplate, {
-              includeAnimations: office.pptAnimationEnabled(),
-              includeNarration: office.pptNarrationEnabled(),
-              readAsset: readOfficeAssetForExport,
-            })
-          : createOfficeExportFile(artifact, { pptTemplate })
-    } catch (error) {
-      showToast({ title: "导出失败", description: error instanceof Error ? error.message : "模板填充失败。" })
-      return
-    }
-    const body = file.bytes.buffer.slice(
-      file.bytes.byteOffset,
-      file.bytes.byteOffset + file.bytes.byteLength,
-    ) as ArrayBuffer
-    const url = URL.createObjectURL(new Blob([body], { type: file.mime }))
-    const anchor = document.createElement("a")
-    anchor.href = url
-    anchor.download = file.filename
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 0)
-    showToast({ title: "办公文件已导出", description: file.filename })
-  }
-
-  async function downloadOfficeHtmlArtifact(artifact: OfficeArtifact) {
-    if (typeof document === "undefined" || typeof URL === "undefined" || typeof Blob === "undefined") {
-      showToast({ title: "导出失败", description: "当前环境无法创建办公文件。" })
-      return
-    }
-
-    const file = await createOfficeHtmlExportFile(artifact)
-    const body = file.bytes.buffer.slice(
-      file.bytes.byteOffset,
-      file.bytes.byteOffset + file.bytes.byteLength,
-    ) as ArrayBuffer
-    const url = URL.createObjectURL(new Blob([body], { type: file.mime }))
-    const anchor = document.createElement("a")
-    anchor.href = url
-    anchor.download = file.filename
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 0)
-    showToast({ title: "办公文件已导出", description: file.filename })
-  }
-
-  /**
-   * 「预览页」= 真的把要交付的那份 PPTX 渲染出来看。
-   *
-   * 以前这里是把 slide.content 逐行铺成文字：标题一行、要点几行，14 页的稿子
-   * 看起来像 14 张便利贴 —— 用户没法从中判断「这页排出来是什么样」。现在直接把
-   * 导出用的 OOXML 交给 pptx 渲染引擎（与文件预览同一个引擎、同一份版面），
-   * 看到的就是打开 .pptx 会看到的东西，左侧还能翻缩略图。
-   *
-   * 渲染失败（模板填充异常 / 引擎不支持某种形状）时退回文本网格，不把用户卡死。
-   */
-  async function previewOfficeSlides(artifact: OfficeArtifact) {
-    const office = useOfficeAgent()
-    const template = office.pptTemplate()
-    let base64 = ""
-    try {
-      const file =
-        template && isRealPptxTemplate(template)
-          ? await createOfficeExportFileFromPptxTemplate(artifact, template, {
-              includeAnimations: office.pptAnimationEnabled(),
-              includeNarration: office.pptNarrationEnabled(),
-              readAsset: readOfficeAssetForExport,
-            })
-          : createOfficeExportFile(artifact, { pptTemplate: template })
-      base64 = bytesToBase64(file.bytes)
-    } catch {
-      base64 = ""
-    }
-
-    if (!base64) {
-      previewOfficeSlidesAsText(artifact)
-      return
-    }
-
-    void dialog.show(() => (
-      <Dialog title={`PPT 预览：${artifact.title}`} class="w-full max-w-[1180px] mx-auto">
-        <div class="flex min-h-0 flex-col gap-3 px-4 pb-4">
-          <div class="h-[74vh] min-h-0">
-            <PptxFilePreview base64={base64} />
-          </div>
-          <div class="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              class="rounded-[8px] border border-border bg-background px-3 py-2 text-12-medium text-foreground-subtle transition-colors hover:bg-surface hover:text-foreground"
-              onClick={() => {
-                dialog.close()
-                editOfficeSlides(artifact)
-              }}
-            >
-              逐页编辑
-            </button>
-          </div>
-        </div>
-      </Dialog>
-    ))
-  }
-
-  function previewOfficeSlidesAsText(artifact: OfficeArtifact) {
-    void dialog.show(() => (
-      <Dialog title={`PPT 页级预览：${artifact.title}`} class="w-full max-w-[860px] mx-auto">
-        <div class="max-h-[72vh] overflow-auto p-6 pt-0">
-          <div class="grid gap-3 md:grid-cols-2">
-            <For each={artifact.slides}>
-              {(slide) => (
-                <div class="rounded-[8px] border border-border bg-surface/70 p-4">
-                  <div class="flex items-start justify-between gap-3 border-b border-border pb-3">
-                    <div class="min-w-0">
-                      <div class="text-11-medium text-interactive-base">第 {slide.index} 页</div>
-                      <div class="mt-1 truncate text-15-medium text-foreground">{slide.title}</div>
-                    </div>
-                    <Icon name="layout-bottom" size="small" class="shrink-0 text-foreground-subtlest" />
-                  </div>
-                  <div class="mt-3 flex flex-col gap-1.5">
-                    <For each={slidePreviewLines(slide)}>
-                      {(line) => <div class="text-12-regular leading-relaxed text-foreground-subtle">{line}</div>}
-                    </For>
-                    <Show when={slidePreviewLines(slide).length === 0}>
-                      <div class="text-12-regular text-foreground-subtle">
-                        暂无页面正文，建议继续让 AI 补充页面文案。
-                      </div>
-                    </Show>
-                  </div>
-                </div>
-              )}
-            </For>
-          </div>
-        </div>
-      </Dialog>
-    ))
-  }
-
-  function editOfficeSlides(artifact: OfficeArtifact) {
-    const office = useOfficeAgent()
-    const template = office.pptTemplate()
-    void dialog.show(() => (
-      <OfficeSlideEditor
-        artifact={artifact}
-        template={template}
-        assets={office.launchConfig()?.assets ?? []}
-        readAsset={readOfficeAssetForExport}
-        onCopy={(next) => copyOfficeArtifact(next)}
-        onExport={(next) => void downloadOfficeArtifact(next, template)}
-        onSave={(next) => void saveEditedOfficeArtifact(next)}
-        onRevise={(slide, mode) => requestOfficeSlideRevision(slide, mode)}
-      />
-    ))
-  }
-
-  async function readOfficeAssetForExport(file: string) {
-    const isXlsx = /\.xlsx?$/i.test(file)
-    const isImage = /\.(png|jpe?g|webp|gif)$/i.test(file)
-    const isAudio = /\.(mp3|wav|m4a|aac)$/i.test(file)
-    const needsBase64 = isXlsx || isImage || isAudio
-    const result = await sdk.client.file.read({
-      path: file,
-      ...(needsBase64 ? { encoding: "base64" as const } : {}),
-    })
-    const data = result.data
-    if (needsBase64 && data && typeof (data as { content?: unknown }).content === "string") {
-      return { content: (data as { content: string }).content, encoding: "base64" as const }
-    }
-    if (typeof data === "string") return data
-    if (data && typeof (data as { content?: unknown }).content === "string")
-      return (data as { content: string }).content
-    throw new Error(`无法读取素材：${file}`)
-  }
-
-  function requestOfficeSlideRevision(slide: OfficeSlide, mode: "polish" | "regenerate") {
-    const prompt = createOfficeSlideRevisionPrompt(slide, mode)
-    dialog.close()
-    navigate(`/${params.dir}/session/${sessionID() ?? ""}?prompt=${encodeURIComponent(prompt)}&submit=1`)
-  }
-
-  async function saveEditedOfficeArtifact(artifact: OfficeArtifact) {
-    const office = useOfficeAgent()
-    const template = office.pptTemplate()
-    try {
-      const file =
-        template && isRealPptxTemplate(template)
-          ? await createOfficeExportFileFromPptxTemplate(artifact, template, {
-              includeAnimations: office.pptAnimationEnabled(),
-              includeNarration: office.pptNarrationEnabled(),
-              readAsset: readOfficeAssetForExport,
-            })
-          : createOfficeExportFile(artifact, { pptTemplate: template })
-      const result = await globalSDK.client.office.artifact.save({
-        directory: sdk.directory,
-        kind: officeArtifactKind(artifact, undefined) === "design" ? "ppt" : officeArtifactKind(artifact, undefined),
-        filename: file.filename,
-        mime: file.mime,
-        contentBase64: bytesToBase64(file.bytes),
-      })
-      void queryClient.invalidateQueries({ queryKey: ["office-artifacts", sdk.directory] })
-      showToast({ title: "修改已保存", description: result.data?.path ?? ".novaway/office" })
-    } catch (error) {
-      showToast({
-        title: "保存修改失败",
-        description: error instanceof Error ? error.message : "当前修改无法写入项目文件夹。",
-      })
-    }
-  }
-
-  function slidePreviewLines(slide: OfficeSlide) {
-    return slide.content
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(0, 8)
   }
 
   function TimelineRowFrame(input: { row: Accessor<FramedTimelineRow>; children: JSX.Element }) {
@@ -3397,9 +2681,7 @@ export function MessageTimeline(props: {
           <Show when={expanded()}>
             <div class="ml-3 border-l border-border py-1 pl-3">
               <div class="mb-1 flex items-center justify-between gap-2 px-1.5">
-                <span class="text-12-medium text-foreground-subtle">
-                  {language.t("session.todo.grouped.overview")}
-                </span>
+                <span class="text-12-medium text-foreground-subtle">{language.t("session.todo.grouped.overview")}</span>
                 <Show when={anyDetail()}>
                   <button
                     type="button"
@@ -4034,22 +3316,33 @@ export function MessageTimeline(props: {
             fallback={
               <div class="flex flex-col" ref={fallbackRows} data-slot="timeline-recovery-window">
                 <Show when={fallbackWindow().start > 0}>
-                  <Button variant="ghost" class="self-center" onClick={() => {
-                    const key = timelineRowKeys()[fallbackWindow().start - 1]
-                    if (key) showFallbackRow({ key, offset: 0 }, true)
-                  }}>
+                  <Button
+                    variant="ghost"
+                    class="self-center"
+                    onClick={() => {
+                      const key = timelineRowKeys()[fallbackWindow().start - 1]
+                      if (key) showFallbackRow({ key, offset: 0 }, true)
+                    }}
+                  >
                     {language.t("session.messages.renderEarlier")}
                   </Button>
                 </Show>
                 <For each={fallbackWindow().keys}>
-                  {(key) => <div data-fallback-row={key}><TimelineRowView rowKey={key} /></div>}
+                  {(key) => (
+                    <div data-fallback-row={key}>
+                      <TimelineRowView rowKey={key} />
+                    </div>
+                  )}
                 </For>
                 <Show when={fallbackWindow().end < timelineRowKeys().length}>
                   <div class="flex justify-center gap-2">
-                    <Button variant="ghost" onClick={() => {
-                      const key = timelineRowKeys()[fallbackWindow().end]
-                      if (key) showFallbackRow({ key, offset: 0 }, true)
-                    }}>
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        const key = timelineRowKeys()[fallbackWindow().end]
+                        if (key) showFallbackRow({ key, offset: 0 }, true)
+                      }}
+                    >
                       {language.t("session.messages.renderLater")}
                     </Button>
                     <Button variant="ghost" onClick={resumeTimelineScroll}>

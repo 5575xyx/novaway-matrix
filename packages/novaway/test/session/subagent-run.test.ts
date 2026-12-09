@@ -40,6 +40,31 @@ describe("session.subagent-run", () => {
     expect(failure.message).not.toContain("private prompt")
   })
 
+  test("classifies an HTML 403 as an upstream edge denial without exposing its body", () => {
+    const error = MessageV2.fromError(
+      new APICallError({
+        message: "Forbidden",
+        url: "https://gateway.example/v1/chat/completions",
+        requestBodyValues: { messages: ["private prompt"] },
+        statusCode: 403,
+        responseHeaders: { "cf-ray": "ray-edge-LAX", "content-type": "text/html" },
+        responseBody: "<!doctype html><html><title>private edge diagnostic</title></html>",
+        isRetryable: false,
+      }),
+      { providerID: ProviderID.make("gateway") },
+    )
+    const failure = SubagentRun.requestFailure({
+      error,
+      model: { providerID: "gateway", modelID: "model-x" },
+      httpProxyEnvConfigured: false,
+    })
+
+    expect(failure.message).toContain("HTML 403 denial")
+    expect(failure.message).toContain("not automatically retried")
+    expect(failure.message).toContain("ray-edge-LAX")
+    expect(failure.message).not.toContain("private edge diagnostic")
+  })
+
   test("extracts the last assistant text part as the dispatch result", () => {
     expect(
       SubagentRun.extractText([

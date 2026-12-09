@@ -45,7 +45,15 @@ let known: Set<string> | undefined
 
 function getFiles() {
   if (files) return files
-  files = import.meta.glob<{ default: DesktopTheme }>("./themes/*.json")
+  files = {
+    ...import.meta.glob<{ default: DesktopTheme }>([
+      "./themes/*.json",
+      "!./themes/novaway-classic.json",
+      "!./themes/novaway.json",
+    ]),
+    "./themes/novaway-classic.json": () => Promise.resolve({ default: novawayClassicTheme }),
+    "./themes/novaway.json": () => Promise.resolve({ default: novawayTheme }),
+  }
   return files
 }
 
@@ -372,6 +380,7 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
       customInteractive: () => store.customInteractive,
       ids,
       name: (id: string) => store.themes[id]?.name ?? names[id] ?? id,
+      loadTheme: load,
       loadThemes,
       themes: () => store.themes,
       setTheme,

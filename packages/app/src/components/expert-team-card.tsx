@@ -1,5 +1,6 @@
 import { For, Show, type Component } from "solid-js"
 import { Button } from "@novaway/ui/button"
+import { Icon } from "@novaway/ui/icon"
 import { Tag } from "@novaway/ui/tag"
 import { useLanguage } from "@/context/language"
 import { ExecutorAvatar } from "@/components/executor-avatar"
@@ -57,6 +58,11 @@ export const ExpertTeamCard: Component<{
       <div class="mt-3 flex min-h-6 flex-wrap items-center gap-1.5">
         <For each={props.team.capabilities.slice(0, 3)}>{(capability) => <Tag>{capability}</Tag>}</For>
       </div>
+      <Show when={props.onStart}>
+        <div class="mt-2 text-[11px] leading-4 text-foreground-subtle">
+          {language.t("expertCenter.team.startHint" as never)}
+        </div>
+      </Show>
       <div class="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2.5">
         <div class="flex min-w-0 items-center">
           <For each={props.team.memberPreview.slice(0, 3)}>
@@ -71,8 +77,9 @@ export const ExpertTeamCard: Component<{
               />
             )}
           </For>
-          <span class="ml-2 truncate text-[11px] text-foreground-subtlest">
+          <span class="ml-2 inline-flex min-w-0 items-center gap-0.5 truncate text-[11px] text-foreground-subtle transition-colors group-hover:text-foreground">
             {language.t("expertCenter.team.viewTeam" as never)}
+            <Icon name="chevron-right" size="small" class="shrink-0" />
           </span>
         </div>
         <Show

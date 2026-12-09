@@ -1,8 +1,11 @@
 import { Context, Effect, Layer } from "effect"
-import { desc, eq } from "drizzle-orm"
+import { Bus } from "@/bus"
+import { InstanceRef } from "@/effect/instance-ref"
+import { and, desc, eq, gte, inArray } from "drizzle-orm"
 import { Database } from "@/storage/db"
 import type { SessionID } from "@/session/schema"
 import { TeamRunEventTable, TeamRunTable, TeamRunTeamTable } from "./run.sql"
+import { StateChanged } from "./events"
 
 /**
  * 一次团队编排的持久化与状态机。
@@ -25,6 +28,18 @@ export type RunState =
   | "exceeded"
   | "cancelled"
   | "needs_review"
+
+export const RUN_ATTENTION_STATES: readonly RunState[] = [
+  "awaiting_approval",
+  "blocked",
+  "paused",
+  "done",
+  "partial",
+  "failed",
+  "exceeded",
+  "cancelled",
+  "needs_review",
+]
 
 export const TERMINAL_STATES: readonly RunState[] = ["done", "partial", "failed", "exceeded", "cancelled"]
 
@@ -211,6 +226,12 @@ export interface Interface {
   }) => Effect.Effect<TeamRun>
   readonly get: (runID: string) => Effect.Effect<TeamRun | undefined>
   readonly list: (input?: { sessionID?: SessionID; missionID?: string }) => Effect.Effect<TeamRun[]>
+  readonly listChanged: (input: {
+    sessionID: SessionID
+    updatedSince: number
+    states: readonly RunState[]
+    limit: number
+  }) => Effect.Effect<TeamRun[]>
   readonly update: (input: {
     runID: string
     state?: RunState
@@ -391,6 +412,24 @@ export const layer = Layer.effect(
       return row[0] ? toRun(row[0]) : undefined
     })
 
+    const publishStateChanged = Effect.fn("TeamRun.publishStateChanged")(function* (input: {
+      run: TeamRun
+      from: RunState
+      to: RunState
+    }) {
+      const ctx = yield* InstanceRef
+      if (!ctx) return
+      yield* Effect.promise(() =>
+        Bus.publish(ctx, StateChanged, {
+          runID: input.run.id,
+          sessionID: input.run.sessionID,
+          from: input.from,
+          to: input.to,
+          goal: input.run.goal,
+        }),
+      ).pipe(Effect.catchCause(() => Effect.void))
+    })
+
     const create: Interface["create"] = Effect.fn("TeamRun.create")(function* (input) {
       const now = Date.now()
       const run: TeamRun = {
@@ -462,6 +501,28 @@ export const layer = Layer.effect(
       return rows.map(toRun)
     })
 
+    const listChanged: Interface["listChanged"] = Effect.fn("TeamRun.listChanged")(function* (input) {
+      if (input.states.length === 0 || input.limit <= 0) return []
+      const rows = yield* Effect.sync(() =>
+        Database.use((db) =>
+          db
+            .select()
+            .from(TeamRunTable)
+            .where(
+              and(
+                eq(TeamRunTable.session_id, input.sessionID),
+                gte(TeamRunTable.time_updated, input.updatedSince),
+                inArray(TeamRunTable.state, [...input.states]),
+              ),
+            )
+            .orderBy(desc(TeamRunTable.time_updated))
+            .limit(input.limit)
+            .all(),
+        ),
+      )
+      return rows.map(toRun)
+    })
+
     const appendEvent: Interface["appendEvent"] = Effect.fn("TeamRun.appendEvent")(function* (input) {
       return yield* Effect.sync(() => Database.transaction((tx) => appendEventTx(tx, input), { behavior: "immediate" }))
     })
@@ -475,7 +536,7 @@ export const layer = Layer.effect(
        * `failed`，并且事件会记录错误的 `from`。状态机的校验和状态写入必须
        * 针对同一份数据库快照完成。
        */
-      return yield* Effect.sync(() =>
+      const result = yield* Effect.sync(() =>
         Database.transaction(
           (tx) => {
             const row = tx.select().from(TeamRunTable).where(eq(TeamRunTable.id, input.runID)).get()
@@ -523,11 +584,20 @@ export const layer = Layer.effect(
             // 调用方自己的事件也放进同一个事务：顺序是「状态 → 事件」，与旧行为一致。
             if (input.event) appendEventTx(tx, { runID: input.runID, ...input.event })
             const updated = tx.select().from(TeamRunTable).where(eq(TeamRunTable.id, input.runID)).get()
-            return updated ? toRun(updated) : undefined
+            return updated
+              ? {
+                  run: toRun(updated),
+                  transition: existing.state === nextState ? undefined : { from: existing.state, to: nextState },
+                }
+              : undefined
           },
           { behavior: "immediate" },
         ),
       )
+      if (!result) return undefined
+      if (result.transition)
+        yield* publishStateChanged({ run: result.run, from: result.transition.from, to: result.transition.to })
+      return result.run
     })
 
     const approve: Interface["approve"] = Effect.fn("TeamRun.approve")(function* (input) {
@@ -535,7 +605,7 @@ export const layer = Layer.effect(
        * 计划版本检查也必须和批准写入处于同一个事务。否则「检查第 N 版」与
        * 「写入批准」之间如果有人提交了第 N+1 版，旧批准仍可能被写回数据库。
        */
-      return yield* Effect.sync(() =>
+      const result = yield* Effect.sync(() =>
         Database.transaction(
           (tx) => {
             const row = tx.select().from(TeamRunTable).where(eq(TeamRunTable.id, input.runID)).get()
@@ -570,11 +640,21 @@ export const layer = Layer.effect(
                 payload: { from: existing.state, to: "running" },
               })
             const updated = tx.select().from(TeamRunTable).where(eq(TeamRunTable.id, input.runID)).get()
-            return updated ? toRun(updated) : undefined
+            return updated
+              ? {
+                  run: toRun(updated),
+                  transition:
+                    existing.state === "running" ? undefined : { from: existing.state, to: "running" as const },
+                }
+              : undefined
           },
           { behavior: "immediate" },
         ),
       )
+      if (!result || result === "stale-plan") return result
+      if (result.transition)
+        yield* publishStateChanged({ run: result.run, from: result.transition.from, to: result.transition.to })
+      return result.run
     })
 
     const events: Interface["events"] = Effect.fn("TeamRun.events")(function* (input) {
@@ -683,7 +763,19 @@ export const layer = Layer.effect(
       )
     })
 
-    return Service.of({ create, get, list, update, approve, appendEvent, events, addTeam, teams, updateTeam })
+    return Service.of({
+      create,
+      get,
+      list,
+      listChanged,
+      update,
+      approve,
+      appendEvent,
+      events,
+      addTeam,
+      teams,
+      updateTeam,
+    })
   }),
 )
 

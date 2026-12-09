@@ -80,7 +80,8 @@ import {
 } from "@/team/op-log"
 import * as TeamDenials from "@/team/denials"
 import { Service as TeamWriterService, defaultLayer as TeamWriterLayer } from "@/team/writer"
-import { Service as TeamRunService } from "@/team/run"
+import { RUN_ATTENTION_STATES, Service as TeamRunService } from "@/team/run"
+import { isTeamRunReminder, teamRunReminder, teamRunReminderUnavailable } from "./team-run-reminder"
 import { TeamPolicy } from "@/team/policy"
 import { Service as TeamService } from "@/team/team"
 import { TeamCatalog } from "@/team/catalog"
@@ -352,7 +353,9 @@ export function approvedByPlanExit(
     // Internal reminders do not start a new user turn. Real input does.
     if (message.info.role === "user" && !isSyntheticUser(message)) return false
     if (message.info.role !== "assistant") continue
-    const boundary = message.parts.findLast((part) => part.type === "tool" && (part.tool === "plan_exit" || part.tool === "plan_enter"))
+    const boundary = message.parts.findLast(
+      (part) => part.type === "tool" && (part.tool === "plan_exit" || part.tool === "plan_enter"),
+    )
     if (boundary) return isApprovedPlanExit(boundary)
   }
   return false
@@ -880,6 +883,7 @@ export const layer = Layer.effect(
     const teamProfiles = Option.getOrUndefined(yield* Effect.serviceOption(TeamCatalog.TeamProfileService))
     // 运行内的任务板（§5.5）：只有登记过编排坐标的会话才注入，普通会话完全不受影响。
     const teamTasks = Option.getOrUndefined(yield* Effect.serviceOption(AgentTaskListService))
+    const teamRunReminderChecks = new Map<SessionID, MessageID>()
     const taskBoardSignatures = new Map<string, string>()
     /**
      * 权限询问带上团队口径（§11.2）。
@@ -1343,6 +1347,52 @@ export const layer = Layer.effect(
           })
           userMessage.parts.push(part)
         }
+      }
+
+      // A detached team run may finish after its captain's last response. On the next
+      // request, attach a durable, bounded status hint to the user message instead of
+      // fabricating an assistant reply or asking the model to poll continuously.
+      const lastCompletedAssistant = input.messages.findLast(
+        (message) => message.info.role === "assistant" && message.info.time.completed !== undefined,
+      )
+      if (
+        teamRuns &&
+        SessionTurn.isUserTurn(userMessage) &&
+        lastCompletedAssistant?.info.role === "assistant" &&
+        teamRunReminderChecks.get(input.session.id) !== userMessage.info.id &&
+        !userMessage.parts.some(
+          (part) => part.type === "text" && part.synthetic === true && isTeamRunReminder(part.text),
+        )
+      ) {
+        const lookup = yield* teamRuns
+          .listChanged({
+            sessionID: input.session.id,
+            updatedSince: lastCompletedAssistant.info.time.completed ?? lastCompletedAssistant.info.time.created,
+            states: RUN_ATTENTION_STATES,
+            limit: 5,
+          })
+          .pipe(
+            Effect.map((runs) => ({ runs, failed: false as const })),
+            Effect.catchCause((cause) => {
+              if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
+              return Effect.logError(Cause.squash(cause)).pipe(Effect.as({ runs: [], failed: true as const }))
+            }),
+          )
+        const reminder = lookup.failed ? teamRunReminderUnavailable() : teamRunReminder(lookup.runs)
+        if (reminder) {
+          const part = yield* sessions.updatePart({
+            id: PartID.ascending(),
+            messageID: userMessage.info.id,
+            sessionID: userMessage.info.sessionID,
+            type: "text",
+            synthetic: true,
+            text: reminder,
+          })
+          userMessage.parts.push(part)
+        }
+        // Mark the turn only after any reminder is durably attached. If persistence
+        // fails or is interrupted, a retry must be allowed to finish the handoff.
+        teamRunReminderChecks.set(input.session.id, userMessage.info.id)
       }
 
       // Plan mode forbids the todo tools, so the nudge would only be noise.
@@ -1859,11 +1909,16 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                           (yield* sessions.permissionModeOf(ctx.sessionID)) ?? (yield* config.get()).permission_mode
                         const policy = yield* workflowPolicy.get(ctx.sessionID)
                         if (!policy || policy.turnID !== input.turnID || mode === "plan") return
-                        if (!WorkflowPolicy.needsApprovedExecutionHandoff(policy.phase) && policy.phase !== "implementation")
+                        if (
+                          !WorkflowPolicy.needsApprovedExecutionHandoff(policy.phase) &&
+                          policy.phase !== "implementation"
+                        )
                           return
                         const phase = verificationTask ? "verification" : "implementation"
                         if (policy.phase !== phase) yield* workflowPolicy.setPhase({ sessionID: ctx.sessionID, phase })
-                      }).pipe(Effect.catchCause((cause) => Effect.logWarning("Unable to update workflow progress", cause)))
+                      }).pipe(
+                        Effect.catchCause((cause) => Effect.logWarning("Unable to update workflow progress", cause)),
+                      )
                     }
                   }
                   // Keep the model's execution phase aligned with the visible
@@ -4219,9 +4274,9 @@ ${text}
           text: workflowText,
         })
         const workflowState = beginWorkflow
-          ? yield* (approvedExecution
+          ? yield* approvedExecution
               ? beginWorkflow
-              : beginWorkflow.pipe(Effect.catchCause(() => Effect.succeed(undefined))))
+              : beginWorkflow.pipe(Effect.catchCause(() => Effect.succeed(undefined)))
           : undefined
         // Reflect the team's actual execution scope in workflow progress. The
         // tool boundary enforces that scope independently of the display phase.

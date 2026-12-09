@@ -1,11 +1,11 @@
 import { createMemo } from "solid-js"
 import { createStore } from "solid-js/store"
-import { DateTime } from "luxon"
 import { filter, firstBy, flat, groupBy, mapValues, pipe, uniqueBy, values } from "remeda"
 import { createSimpleContext } from "@novaway/ui/context"
 import { useProviders } from "@/hooks/use-providers"
 import { isAutoModel } from "@/utils/model"
 import { Persist, persisted } from "@/utils/persist"
+import { isRecentlyReleased, modelReleaseTimestamp } from "./model-release"
 
 export type ModelKey = { providerID: string; modelID: string }
 
@@ -51,24 +51,20 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
     const release = createMemo(
       () =>
         new Map(
-          available().map((model) => {
-            const parsed = DateTime.fromISO(model.release_date)
-            return [modelKey({ providerID: model.provider.id, modelID: model.id }), parsed] as const
-          }),
+          available().map((model) => [
+            modelKey({ providerID: model.provider.id, modelID: model.id }),
+            modelReleaseTimestamp(model.release_date),
+          ]),
         ),
     )
 
     const latest = createMemo(() =>
       pipe(
         available(),
-        filter(
-          (x) =>
-            Math.abs(
-              (release().get(modelKey({ providerID: x.provider.id, modelID: x.id })) ?? DateTime.invalid("invalid"))
-                .diffNow()
-                .as("months"),
-            ) < 6,
-        ),
+        filter((x) => {
+          const timestamp = release().get(modelKey({ providerID: x.provider.id, modelID: x.id }))
+          return timestamp !== undefined && isRecentlyReleased(timestamp)
+        }),
         groupBy((x) => x.provider.id),
         mapValues((models) =>
           pipe(
@@ -121,7 +117,7 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
       if (state === "show") return true
       if (latestSet().has(key)) return true
       const date = release().get(key)
-      if (!date?.isValid) return true
+      if (date === undefined) return true
       return false
     }
 

@@ -1,4 +1,5 @@
 import { captureSessionStatusSnapshot } from "@/context/global-sync/session-status-snapshot"
+import { OfficeAgentProvider } from "./session/office-agent-context"
 import { createFrameCoalescer } from "@novaway/ui/util/frame-coalesce"
 import { measureSessionScroll } from "./session/session-scroll-state"
 import type { Project, UserMessage } from "@novaway/sdk/v2"
@@ -17,6 +18,7 @@ import {
   createResource,
   createSignal,
   For,
+  lazy,
   Suspense,
 } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
@@ -83,7 +85,6 @@ import { useDocumentReviewSection } from "@/pages/session/status-panel/document-
 import { usePlanApprovalSection } from "@/pages/session/status-panel/plan-approval-section"
 import { useHooksSection } from "@/pages/session/status-panel/hooks-section"
 import { useTempFilesSection } from "@/pages/session/status-panel/temp-files-section"
-import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useSessionCommands } from "@/pages/session/use-session-commands"
 import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { Identifier } from "@/utils/id"
@@ -208,6 +209,10 @@ function PluginSurfaceSlots(props: { directory: string; slot: PluginSlot; class?
     </Show>
   )
 }
+
+const TerminalPanel = lazy(() =>
+  import("@/pages/session/terminal-panel").then((module) => ({ default: module.TerminalPanel })),
+)
 
 const emptyUserMessages: UserMessage[] = []
 
@@ -493,6 +498,10 @@ export default function Page() {
   const paneShowsTerminal = createMemo(
     () => isDesktop() && layout.sidePane.opened() && layout.sidePane.activeTab() === "terminal",
   )
+  const [terminalRequested, setTerminalRequested] = createSignal(view().terminal.opened() || paneShowsTerminal())
+  createEffect(() => {
+    if (view().terminal.opened() || paneShowsTerminal()) setTerminalRequested(true)
+  })
   const sidePaneShowsPreview = createMemo(
     () => isDesktop() && layout.sidePane.opened() && layout.sidePane.activeTab() === "preview",
   )
@@ -1098,7 +1107,10 @@ export default function Page() {
     attempt: number
     success: boolean
   }>()
-  const [outputRecovery, setOutputRecovery] = createSignal<{ request: NonNullable<ReturnType<typeof recoveryResult>>; success: boolean }>()
+  const [outputRecovery, setOutputRecovery] = createSignal<{
+    request: NonNullable<ReturnType<typeof recoveryResult>>
+    success: boolean
+  }>()
   const recoveryState = createMemo(() => {
     if (!params.id) return
     const connection = globalSDK.event.connection()
@@ -1111,7 +1123,8 @@ export default function Page() {
       result.directory !== sdk.directory ||
       result.version !== version ||
       result.attempt !== recoveryAttempt()
-    ) return "reconciling"
+    )
+      return "reconciling"
     if (!result.success) return "failed"
     if (sync.data.session_working(result.id)) return
     const output = outputRecovery()
@@ -1121,14 +1134,24 @@ export default function Page() {
 
   createEffect(
     on(
-      () => [sdk.directory, params.id, globalSDK.event.connection(), globalSDK.event.reconnectVersion(), recoveryAttempt()] as const,
+      () =>
+        [
+          sdk.directory,
+          params.id,
+          globalSDK.event.connection(),
+          globalSDK.event.reconnectVersion(),
+          recoveryAttempt(),
+        ] as const,
       ([directory, id, connection, version, attempt]) => {
         if (!id || connection !== "online" || version === 0) return
         const controller = new AbortController()
         onCleanup(() => controller.abort())
         const current = () =>
-          !controller.signal.aborted && sdk.directory === directory && params.id === id &&
-          globalSDK.event.connection() === "online" && globalSDK.event.reconnectVersion() === version
+          !controller.signal.aborted &&
+          sdk.directory === directory &&
+          params.id === id &&
+          globalSDK.event.connection() === "online" &&
+          globalSDK.event.reconnectVersion() === version
         const [, setChild] = globalSync.child(directory, { bootstrap: false })
         const guard = captureSessionStatusSnapshot(setChild)
         void sdk.client.session
@@ -1148,16 +1171,36 @@ export default function Page() {
 
   createEffect(
     on(
-      () => [recoveryResult(), recoveryAttempt(), sdk.directory, params.id, globalSDK.event.connection(),
-        globalSDK.event.reconnectVersion(), sync.data.session_working(params.id ?? "")] as const,
+      () =>
+        [
+          recoveryResult(),
+          recoveryAttempt(),
+          sdk.directory,
+          params.id,
+          globalSDK.event.connection(),
+          globalSDK.event.reconnectVersion(),
+          sync.data.session_working(params.id ?? ""),
+        ] as const,
       ([request, attempt, directory, id, connection, version, working]) => {
-        if (!request?.success || request.attempt !== attempt || request.directory !== directory || request.id !== id ||
-          request.version !== version || connection !== "online" || working || outputRecovery()?.request === request) return
+        if (
+          !request?.success ||
+          request.attempt !== attempt ||
+          request.directory !== directory ||
+          request.id !== id ||
+          request.version !== version ||
+          connection !== "online" ||
+          working ||
+          outputRecovery()?.request === request
+        )
+          return
         const controller = new AbortController()
         onCleanup(() => controller.abort())
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
-        void sync.session.recoverOutput(request.id, signal)
-          .then(async (success) => success || (!signal.aborted && await sync.session.recoverOutput(request.id, signal)))
+        void sync.session
+          .recoverOutput(request.id, signal)
+          .then(
+            async (success) => success || (!signal.aborted && (await sync.session.recoverOutput(request.id, signal))),
+          )
           .catch(() => false)
           .then((success) => {
             if (!controller.signal.aborted) setOutputRecovery({ request, success })
@@ -2484,280 +2527,305 @@ export default function Page() {
   )
 
   return (
-    // 文件预览要按"这个文件改了什么"来渲染，把当前会话的改动索引挂到上下文里。
-    <SessionDiffProvider
-      value={{
-        diffFor: fileDiffFor,
-        style: fileDiffStyle,
-        setStyle: setFileDiffStyle,
-      }}
-    >
-      <div class="relative size-full overflow-hidden flex flex-col p-1 gap-1">
-        <div class="flex-1 min-h-0 flex flex-col md:flex-row gap-1">
-          <Show when={!isDesktop() && !!params.id}>
-            <Tabs value={store.mobileTab} class="h-auto">
-              <Tabs.List>
-                <Tabs.Trigger
-                  value="session"
-                  class="!w-1/2 !max-w-none"
-                  classes={{ button: "w-full" }}
-                  onClick={() => setStore("mobileTab", "session")}
-                >
-                  {language.t("session.tab.session")}
-                </Tabs.Trigger>
-                <Tabs.Trigger
-                  value="changes"
-                  class="!w-1/2 !max-w-none !border-r-0"
-                  classes={{ button: "w-full" }}
-                  onClick={() => setStore("mobileTab", "changes")}
-                >
-                  {hasReview()
-                    ? language.t("session.review.filesChanged", { count: reviewCount() })
-                    : language.t("session.review.change.other")}
-                </Tabs.Trigger>
-              </Tabs.List>
-            </Tabs>
-          </Show>
+    <OfficeAgentProvider>
+      {/* 文件预览要按"这个文件改了什么"来渲染，把当前会话的改动索引挂到上下文里。 */}
+      <SessionDiffProvider
+        value={{
+          diffFor: fileDiffFor,
+          style: fileDiffStyle,
+          setStyle: setFileDiffStyle,
+        }}
+      >
+        <div class="relative size-full overflow-hidden flex flex-col p-1 gap-1">
+          <div class="flex-1 min-h-0 flex flex-col md:flex-row gap-1">
+            <Show when={!isDesktop() && !!params.id}>
+              <Tabs value={store.mobileTab} class="h-auto">
+                <Tabs.List>
+                  <Tabs.Trigger
+                    value="session"
+                    class="!w-1/2 !max-w-none"
+                    classes={{ button: "w-full" }}
+                    onClick={() => setStore("mobileTab", "session")}
+                  >
+                    {language.t("session.tab.session")}
+                  </Tabs.Trigger>
+                  <Tabs.Trigger
+                    value="changes"
+                    class="!w-1/2 !max-w-none !border-r-0"
+                    classes={{ button: "w-full" }}
+                    onClick={() => setStore("mobileTab", "changes")}
+                  >
+                    {hasReview()
+                      ? language.t("session.review.filesChanged", { count: reviewCount() })
+                      : language.t("session.review.change.other")}
+                  </Tabs.Trigger>
+                </Tabs.List>
+              </Tabs>
+            </Show>
 
-          {/* Session panel */}
-          <div
-            class="@container relative flex-1 min-h-0 flex flex-col rounded-[var(--workspace-panel-radius)] border border-border bg-panel overflow-hidden"
-            data-component="conv-frame"
-          >
-            <WorkspaceHeader />
-            <div class="relative flex-1 min-h-0 overflow-hidden flex flex-col md:flex-row">
-              {/* 消息列不再为状态面板留白:面板是纯悬浮浮层,
+            {/* Session panel */}
+            <div
+              class="@container relative flex-1 min-h-0 flex flex-col rounded-[var(--workspace-panel-radius)] border border-border bg-panel overflow-hidden"
+              data-component="conv-frame"
+            >
+              <WorkspaceHeader />
+              <div class="relative flex-1 min-h-0 overflow-hidden flex flex-col md:flex-row">
+                {/* 消息列不再为状态面板留白:面板是纯悬浮浮层,
                       聊天区保持全宽 —— 主要内容是聊天,不能被右侧卡片挤压。 */}
-              <div class="flex-1 min-w-0 min-h-0 flex flex-col">
-                <PluginSurfaceSlots
-                  directory={sdk.directory}
-                  slot="session.panel"
-                  class="flex shrink-0 flex-wrap gap-2 border-b border-border p-2"
-                />
-                <PluginSurfaceSlots
-                  directory={sdk.directory}
-                  slot="notification.item"
-                  class="flex shrink-0 flex-wrap gap-2 px-2 pt-2"
-                />
-                <div
-                  ref={(el) => {
-                    contentStageRef = el
-                  }}
-                  class="flex-1 min-h-0 overflow-hidden"
-                >
-                  <div class="h-full">
-                    {/* Mobile changes view */}
-                    <Show when={params.id && mobileChanges()}>
-                      <div class="relative h-full overflow-hidden">
-                        {reviewContent({
-                          diffStyle: "unified",
-                          classes: {
-                            root: "pb-8",
-                            header: "px-4",
-                            container: "px-4",
-                          },
-                          loadingClass: "px-4 py-4 text-foreground-subtle",
-                          emptyClass: "h-full pb-64 -mt-4 flex flex-col items-center justify-center text-center gap-6",
-                        })}
-                      </div>
-                    </Show>
-
-                    {/* Session view (message timeline) */}
-                    <Show when={params.id && !mobileChanges()}>
-                      <div class="relative h-full">
-                        <Show when={recoveryState()}>
-                          {(state) => (
-                            <div
-                              role="status"
-                              data-slot="session-connection-status"
-                              class="absolute top-3 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-border bg-surface-base px-3 py-1.5 text-12-medium text-foreground shadow-sm"
-                            >
-                              {language.t(`session.connection.${state()}`)}
-                              <Show when={state() === "failed" || state() === "outputFailed"}>
-                                <Button size="small" variant="ghost" onClick={() => setRecoveryAttempt((value) => value + 1)}>
-                                  {language.t("session.connection.retry")}
-                                </Button>
-                              </Show>
-                            </div>
-                          )}
-                        </Show>
-                        <Show
-                          when={timelineReady()}
-                          fallback={
-                            <Show
-                              when={
-                                params.id && globalSync.messageLoadFailed(sdk.directory, params.id)
-                                  ? params.id
-                                  : undefined
-                              }
-                              fallback={<MessageTimelineSkeleton />}
-                            >
-                              {(id) => (
-                                <div class="grid size-full place-items-center" role="alert">
-                                  <Button
-                                    variant="ghost"
-                                    onClick={() => void sync.session.sync(id(), { force: true }).catch(() => undefined)}
-                                  >
-                                    {language.t("session.history.retry")}
-                                  </Button>
-                                </div>
-                              )}
-                            </Show>
-                          }
-                        >
-                          <MessageTimeline
-                            actions={actions}
-                            onReviewTurn={(messageID, files) => {
-                              setStore({ changes: "turn", reviewMessageID: messageID, reviewSessionID: params.id })
-                              view().review.setOpen(files)
-                              if (isDesktop()) openReviewPanel()
-                              else setStore("mobileTab", "changes")
-                            }}
-                            scroll={ui.scroll}
-                            onResumeScroll={resumeScroll}
-                            setScrollRef={setScrollRef}
-                            onScheduleScrollState={scheduleScrollState}
-                            onAutoScrollHandleScroll={autoScroll.handleScroll}
-                            onMarkScrollGesture={markScrollGesture}
-                            hasScrollGesture={hasScrollGesture}
-                            onUserScroll={markUserScroll}
-                            onHistoryScroll={historyLoader.onScrollerScroll}
-                            onAutoScrollInteraction={autoScroll.handleInteraction}
-                            shouldAnchorBottom={() =>
-                              !location.hash && !store.messageId && !ui.pendingMessage && !autoScroll.userScrolled()
-                            }
-                            centered={centered()}
-                            setContentRef={(el) => {
-                              content = el
-                              autoScroll.contentRef(el)
-
-                              const root = scroller
-                              if (root) scheduleScrollState(root)
-                            }}
-                            historyShift={historyLoader.shift()}
-                            userMessages={historyLoader.userMessages()}
-                            anchor={anchor}
-                            onSuggestionSelect={submitSuggestion}
-                            setRevealMessage={(fn) => {
-                              revealMessage = fn
-                            }}
-                          />
-                        </Show>
-                      </div>
-                    </Show>
-
-                    {/* New session view (centered) */}
-                    <Show when={!params.id}>
-                      <div class="h-full">
-                        <PluginSurfaceSlots
-                          directory={sdk.directory}
-                          slot="home.card"
-                          class="flex flex-wrap gap-2 p-3"
-                        />
-                        <NewSessionView
-                          worktree={newSessionWorktree()}
-                          centered={centered()}
-                          inputRef={(el) => {
-                            inputRef = el
-                          }}
-                          autoSubmitKey={autoSubmitKey()}
-                          onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
-                          onNewSessionWorktreeSelect={(directory) => setStore("newSessionWorktree", directory)}
-                          onSubmit={() => {
-                            comments.clear()
-                            resumeScroll()
-                          }}
-                        />
-                      </div>
-                    </Show>
-                  </div>
-                </div>
-
-                <Show when={params.id}>
+                <div class="flex-1 min-w-0 min-h-0 flex flex-col">
+                  <PluginSurfaceSlots
+                    directory={sdk.directory}
+                    slot="session.panel"
+                    class="flex shrink-0 flex-wrap gap-2 border-b border-border p-2"
+                  />
+                  <PluginSurfaceSlots
+                    directory={sdk.directory}
+                    slot="notification.item"
+                    class="flex shrink-0 flex-wrap gap-2 px-2 pt-2"
+                  />
                   <div
                     ref={(el) => {
-                      composerHostRef = el
-                      // 元素一进 DOM 就尝试落位（此时才有真实高度）。
-                      // `playComposerDrop` 自带"每个会话只播一次"的闸门，重复调用无副作用。
-                      playComposerDrop()
+                      contentStageRef = el
                     }}
-                    data-composer-drop={composerDropFrom() !== null ? "run" : undefined}
-                    data-composer-drop-from={composerDropFrom() !== null ? Math.round(composerDropFrom()!) : undefined}
+                    class="flex-1 min-h-0 overflow-hidden"
                   >
-                    {/* 办公模式不再给会话套第二套版式：办公模式就是普通会话，
-                            只改问候语和输入框占位。传 "embed" 那一层外壳已经移除。 */}
-                    {composerRegion({
-                      centered: centered(),
-                      setPromptDockRef: (el) => {
-                        promptDock = el
-                      },
-                    })}
-                    <PluginSurfaceSlots
-                      directory={sdk.directory}
-                      slot="composer.action"
-                      class="flex shrink-0 gap-2 px-3 pb-2"
-                    />
-                  </div>
-                </Show>
-              </div>
+                    <div class="h-full">
+                      {/* Mobile changes view */}
+                      <Show when={params.id && mobileChanges()}>
+                        <div class="relative h-full overflow-hidden">
+                          {reviewContent({
+                            diffStyle: "unified",
+                            classes: {
+                              root: "pb-8",
+                              header: "px-4",
+                              container: "px-4",
+                            },
+                            loadingClass: "px-4 py-4 text-foreground-subtle",
+                            emptyClass:
+                              "h-full pb-64 -mt-4 flex flex-col items-center justify-center text-center gap-6",
+                          })}
+                        </div>
+                      </Show>
 
-              {/* Status Panel — conv-frame 已是 @container，形态由容器宽度裁决。
+                      {/* Session view (message timeline) */}
+                      <Show when={params.id && !mobileChanges()}>
+                        <div class="relative h-full">
+                          <Show when={recoveryState()}>
+                            {(state) => (
+                              <div
+                                role="status"
+                                data-slot="session-connection-status"
+                                class="absolute top-3 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-border bg-surface-base px-3 py-1.5 text-12-medium text-foreground shadow-sm"
+                              >
+                                {language.t(`session.connection.${state()}`)}
+                                <Show when={state() === "failed" || state() === "outputFailed"}>
+                                  <Button
+                                    size="small"
+                                    variant="ghost"
+                                    onClick={() => setRecoveryAttempt((value) => value + 1)}
+                                  >
+                                    {language.t("session.connection.retry")}
+                                  </Button>
+                                </Show>
+                              </div>
+                            )}
+                          </Show>
+                          <Show
+                            when={timelineReady()}
+                            fallback={
+                              <Show
+                                when={
+                                  params.id && globalSync.messageLoadFailed(sdk.directory, params.id)
+                                    ? params.id
+                                    : undefined
+                                }
+                                fallback={<MessageTimelineSkeleton />}
+                              >
+                                {(id) => (
+                                  <div class="grid size-full place-items-center" role="alert">
+                                    <Button
+                                      variant="ghost"
+                                      onClick={() =>
+                                        void sync.session.sync(id(), { force: true }).catch(() => undefined)
+                                      }
+                                    >
+                                      {language.t("session.history.retry")}
+                                    </Button>
+                                  </div>
+                                )}
+                              </Show>
+                            }
+                          >
+                            <MessageTimeline
+                              actions={actions}
+                              onReviewTurn={(messageID, files) => {
+                                setStore({ changes: "turn", reviewMessageID: messageID, reviewSessionID: params.id })
+                                view().review.setOpen(files)
+                                if (isDesktop()) openReviewPanel()
+                                else setStore("mobileTab", "changes")
+                              }}
+                              scroll={ui.scroll}
+                              onResumeScroll={resumeScroll}
+                              setScrollRef={setScrollRef}
+                              onScheduleScrollState={scheduleScrollState}
+                              onAutoScrollHandleScroll={autoScroll.handleScroll}
+                              onMarkScrollGesture={markScrollGesture}
+                              hasScrollGesture={hasScrollGesture}
+                              onUserScroll={markUserScroll}
+                              onHistoryScroll={historyLoader.onScrollerScroll}
+                              onAutoScrollInteraction={autoScroll.handleInteraction}
+                              shouldAnchorBottom={() =>
+                                !location.hash && !store.messageId && !ui.pendingMessage && !autoScroll.userScrolled()
+                              }
+                              centered={centered()}
+                              setContentRef={(el) => {
+                                content = el
+                                autoScroll.contentRef(el)
+
+                                const root = scroller
+                                if (root) scheduleScrollState(root)
+                              }}
+                              historyShift={historyLoader.shift()}
+                              userMessages={historyLoader.userMessages()}
+                              anchor={anchor}
+                              onSuggestionSelect={submitSuggestion}
+                              setRevealMessage={(fn) => {
+                                revealMessage = fn
+                              }}
+                            />
+                          </Show>
+                        </div>
+                      </Show>
+
+                      {/* New session view (centered) */}
+                      <Show when={!params.id}>
+                        <div class="h-full">
+                          <PluginSurfaceSlots
+                            directory={sdk.directory}
+                            slot="home.card"
+                            class="flex flex-wrap gap-2 p-3"
+                          />
+                          <NewSessionView
+                            worktree={newSessionWorktree()}
+                            centered={centered()}
+                            inputRef={(el) => {
+                              inputRef = el
+                            }}
+                            autoSubmitKey={autoSubmitKey()}
+                            onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
+                            onNewSessionWorktreeSelect={(directory) => setStore("newSessionWorktree", directory)}
+                            onSubmit={() => {
+                              comments.clear()
+                              resumeScroll()
+                            }}
+                          />
+                        </div>
+                      </Show>
+                    </div>
+                  </div>
+
+                  <Show when={params.id}>
+                    <div
+                      ref={(el) => {
+                        composerHostRef = el
+                        // 元素一进 DOM 就尝试落位（此时才有真实高度）。
+                        // `playComposerDrop` 自带"每个会话只播一次"的闸门，重复调用无副作用。
+                        playComposerDrop()
+                      }}
+                      data-composer-drop={composerDropFrom() !== null ? "run" : undefined}
+                      data-composer-drop-from={
+                        composerDropFrom() !== null ? Math.round(composerDropFrom()!) : undefined
+                      }
+                    >
+                      {/* 办公模式不再给会话套第二套版式：办公模式就是普通会话，
+                            只改问候语和输入框占位。传 "embed" 那一层外壳已经移除。 */}
+                      {composerRegion({
+                        centered: centered(),
+                        setPromptDockRef: (el) => {
+                          promptDock = el
+                        },
+                      })}
+                      <PluginSurfaceSlots
+                        directory={sdk.directory}
+                        slot="composer.action"
+                        class="flex shrink-0 gap-2 px-3 pb-2"
+                      />
+                    </div>
+                  </Show>
+                </div>
+
+                {/* Status Panel — conv-frame 已是 @container，形态由容器宽度裁决。
                     面板里挂着 TanStack 查询，区块一旦重建就会新建查询资源并挂起；
                     没有这层边界时，挂起会被会话页外层的 Suspense 接住，整页闪成空白。
                     这里就地兜住：面板自己的异步只影响面板，不影响消息区。 */}
-              <Show when={!globalChatOnly()}>
-                <Suspense fallback={null}>
-                  <SessionStatusPanel sections={statusSections()} />
-                  <PluginSurfaceSlots
-                    directory={sdk.directory}
-                    slot="statusbar.item"
-                    class="flex flex-wrap gap-2 p-2"
-                  />
-                </Suspense>
-              </Show>
+                <Show when={!globalChatOnly()}>
+                  <Suspense fallback={null}>
+                    <SessionStatusPanel sections={statusSections()} />
+                    <PluginSurfaceSlots
+                      directory={sdk.directory}
+                      slot="statusbar.item"
+                      class="flex flex-wrap gap-2 p-2"
+                    />
+                  </Suspense>
+                </Show>
 
-              {/* 对话问题导航(Turn Navigator):必须挂在这一层 ——
+                {/* 对话问题导航(Turn Navigator):必须挂在这一层 ——
                       这层的边界包含状态面板预留区,条区才能落进聊天列与状态卡片的空隙;
                       放进时间线里会被 overflow-hidden 祖先裁掉。 */}
-              <TurnNavigator
-                sessionID={() => params.id}
-                userMessages={historyLoader.userMessages()}
-                scrollRoot={scrollerEl}
-                hasScrollGesture={hasScrollGesture}
-                onJumpToMessage={(message, behavior) => {
-                  autoScroll.pause()
-                  scrollToMessage(message, behavior)
-                }}
-                onRevert={(message) => revertToTurn(message.id)}
-              />
+                <TurnNavigator
+                  sessionID={() => params.id}
+                  userMessages={historyLoader.userMessages()}
+                  scrollRoot={scrollerEl}
+                  hasScrollGesture={hasScrollGesture}
+                  onJumpToMessage={(message, behavior) => {
+                    autoScroll.pause()
+                    scrollToMessage(message, behavior)
+                  }}
+                  onRevert={(message) => revertToTurn(message.id)}
+                />
+              </div>
             </div>
+
+            {/* 面板常驻、关闭时宽度归 0（见 SessionSidePanel 的说明）：只有常驻才能在
+                  展开/收起时过渡宽度，只是条件从 opened() 换成 desktop。 */}
+            <Show when={isDesktop()}>
+              <SessionSidePanel
+                workspaceAvailable={sdk.directory !== "global-chat"}
+                canReview={canReview}
+                diffs={reviewDiffs}
+                diffsReady={reviewReady}
+                empty={reviewEmptyText}
+                hasReview={hasReview}
+                reviewCount={reviewCount}
+                reviewPanel={reviewPanel}
+                activeDiff={tree.activeDiff}
+                focusReviewDiff={focusReviewDiff}
+                reviewSnap={ui.reviewSnap}
+                size={size}
+                reservedWidth={officeReservedWidth}
+              />
+            </Show>
           </div>
 
-          {/* 面板常驻、关闭时宽度归 0（见 SessionSidePanel 的说明）：只有常驻才能在
-                  展开/收起时过渡宽度，只是条件从 opened() 换成 desktop。 */}
-          <Show when={isDesktop()}>
-            <SessionSidePanel
-              workspaceAvailable={sdk.directory !== "global-chat"}
-              canReview={canReview}
-              diffs={reviewDiffs}
-              diffsReady={reviewReady}
-              empty={reviewEmptyText}
-              hasReview={hasReview}
-              reviewCount={reviewCount}
-              reviewPanel={reviewPanel}
-              activeDiff={tree.activeDiff}
-              focusReviewDiff={focusReviewDiff}
-              reviewSnap={ui.reviewSnap}
-              size={size}
-              reservedWidth={officeReservedWidth}
-            />
+          <Show when={!globalChatOnly() && !paneShowsTerminal() && terminalRequested()}>
+            <Suspense
+              fallback={
+                <Show when={view().terminal.opened()}>
+                  <div
+                    class="flex w-full shrink-0 items-center justify-center overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background text-12-regular text-foreground-subtle"
+                    style={{ height: `${layout.terminal.height()}px` }}
+                    role="status"
+                  >
+                    {language.t("common.loading")}
+                  </div>
+                </Show>
+              }
+            >
+              <TerminalPanel />
+            </Suspense>
           </Show>
         </div>
-
-        <Show when={!globalChatOnly() && !paneShowsTerminal()}>
-          <TerminalPanel />
-        </Show>
-      </div>
-    </SessionDiffProvider>
+      </SessionDiffProvider>
+    </OfficeAgentProvider>
   )
 }

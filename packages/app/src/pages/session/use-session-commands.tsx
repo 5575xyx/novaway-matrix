@@ -15,7 +15,7 @@ import { useTerminal } from "@/context/terminal"
 import { showToast } from "@novaway/ui/toast"
 import { findLast } from "@novaway/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
-import { confirmOfficeEditorClose } from "@/pages/session/office-editor-session"
+import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
 import { forgetTextHistory } from "@/pages/session/text-history"
 import { extractPromptFromParts } from "@/utils/prompt"
 import { UserMessage } from "@novaway/sdk/v2"
@@ -229,7 +229,9 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (!tab) return
     void (async () => {
       const closed = file.pathFromTab(tab)
-      if (!(await confirmOfficeEditorClose(closed))) return
+      if (closed && isOfficePreviewPath(closed)) {
+        if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed))) return
+      }
       if (closed) forgetTextHistory(closed)
       tabs().close(tab)
     })()

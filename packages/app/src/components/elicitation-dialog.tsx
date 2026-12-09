@@ -1,10 +1,10 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { Show, Suspense, createEffect, createMemo, createSignal, lazy, onCleanup, onMount } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { Dialog as Kobalte } from "@kobalte/core/dialog"
 import { Button } from "@novaway/ui/button"
 import { Dialog } from "@novaway/ui/dialog"
-import { Icon } from "@novaway/ui/icon"
 import type { ElicitationRequest } from "@novaway/sdk/v2/client"
+import { fieldsOf, type ElicitationField } from "./elicitation-schema"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useLanguage } from "@/context/language"
 
@@ -15,69 +15,9 @@ import { useLanguage } from "@/context/language"
  * 所以挂在应用级 layout 上，靠 elicitation.* 事件驱动，而不是从会话 store 里读。
  */
 
-type Field = {
-  name: string
-  label: string
-  description?: string
-  type: "string" | "number" | "integer" | "boolean"
-  options?: string[]
-  value: unknown
-  required: boolean
-}
-
-function fieldsOf(request: ElicitationRequest): Field[] {
-  const schema = request.requestedSchema as { properties?: Record<string, unknown>; required?: unknown } | undefined
-  if (!schema?.properties || typeof schema.properties !== "object") return []
-  const required = new Set(Array.isArray(schema.required) ? schema.required.map(String) : [])
-  const fields: Field[] = []
-  for (const [name, raw] of Object.entries(schema.properties)) {
-    if (!raw || typeof raw !== "object") continue
-    const prop = raw as { type?: string; title?: string; description?: string; enum?: unknown[]; default?: unknown }
-    const type = prop.type === "boolean" || prop.type === "number" || prop.type === "integer" ? prop.type : "string"
-    fields.push({
-      name,
-      label: prop.title || name,
-      ...(prop.description ? { description: prop.description } : {}),
-      type,
-      ...(Array.isArray(prop.enum) ? { options: prop.enum.map((item) => String(item)) } : {}),
-      value: prop.default ?? (type === "boolean" ? false : ""),
-      required: required.has(name),
-    })
-  }
-  return fields
-}
-
-function FieldInput(props: {
-  field: Field
-  values: Record<string, unknown>
-  setValues: (fn: (prev: Record<string, unknown>) => Record<string, unknown>) => void
-}) {
-  const value = () => {
-    const raw = props.values[props.field.name]
-    return typeof raw === "string" || typeof raw === "number" ? String(raw) : ""
-  }
-  const change = (next: string) => props.setValues((prev) => ({ ...prev, [props.field.name]: next }))
-  const style = "h-9 rounded-md border border-border bg-background px-2 text-13-regular text-foreground"
-  return (
-    <Show
-      when={props.field.options}
-      fallback={
-        <input
-          class={style}
-          type={props.field.type === "number" || props.field.type === "integer" ? "number" : "text"}
-          value={value()}
-          onInput={(event) => change(event.currentTarget.value)}
-        />
-      }
-    >
-      {(options) => (
-        <select class={style} value={value()} onChange={(event) => change(event.currentTarget.value)}>
-          <For each={options()}>{(option) => <option value={option}>{option}</option>}</For>
-        </select>
-      )}
-    </Show>
-  )
-}
+const ElicitationDialogContent = lazy(() =>
+  import("./elicitation-dialog-content").then((module) => ({ default: module.ElicitationDialogContent })),
+)
 
 export function ElicitationDialog(props: { directory: string }) {
   const globalSDK = useGlobalSDK()
@@ -94,10 +34,10 @@ export function ElicitationDialog(props: { directory: string }) {
     if (!request) return undefined
     return language.t("elicitation.title", { server: request.serverName })
   })
-  const fields = createMemo(() => {
+  const fields = createMemo<ElicitationField[]>(() => {
     const request = current()
     if (!request || request.mode !== "form") return []
-    return fieldsOf(request)
+    return fieldsOf(request.requestedSchema)
   })
 
   const reset = (request: ElicitationRequest | undefined) => {
@@ -106,7 +46,7 @@ export function ElicitationDialog(props: { directory: string }) {
       return
     }
     const next: Record<string, unknown> = {}
-    for (const field of fieldsOf(request)) next[field.name] = field.value
+    for (const field of fieldsOf(request.requestedSchema)) next[field.name] = field.value
     setValues(next)
   }
 
@@ -221,80 +161,41 @@ export function ElicitationDialog(props: { directory: string }) {
     <Kobalte modal preventScroll={false} open={!!current()} onOpenChange={(open: boolean) => !open && dismiss()}>
       <Kobalte.Portal>
         <Kobalte.Overlay data-component="dialog-overlay" />
-        <Dialog title={title()} fit>
-          <Show when={current()}>
-            {(request) => (
-              <>
-                <div data-slot="dialog-body" class="flex flex-col gap-3 p-4">
-                  <div class="text-14-regular text-foreground">{request().message}</div>
-                  <Show when={request().mode === "url"}>
-                    <div class="flex flex-col gap-2">
-                      <div class="text-12-regular text-foreground-subtle">{language.t("elicitation.url.hint")}</div>
-                      <Show when={request().url}>
-                        {(url) => (
-                          <a
-                            href={url()}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="text-12-regular text-interactive-base underline break-all"
-                          >
-                            {url()}
-                          </a>
-                        )}
-                      </Show>
-                      <Show when={request().completed}>
-                        <div class="text-12-regular text-foreground-subtle">{language.t("elicitation.completed")}</div>
-                      </Show>
+        <Show when={current()}>
+          {(request) => (
+            <Suspense
+              fallback={
+                <Dialog
+                  title={title()}
+                  fit
+                  footer={
+                    <div class="flex justify-end">
+                      <Button variant="ghost" size="large" onClick={dismiss} disabled={busy()}>
+                        {language.t("common.cancel")}
+                      </Button>
                     </div>
-                  </Show>
-                  <Show when={request().mode === "form" && fields().length > 0}>
-                    <div class="flex flex-col gap-3">
-                      <For each={fields()}>
-                        {(field) => (
-                          <label class="flex flex-col gap-1">
-                            <span class="text-12-regular text-foreground-subtle">
-                              {field.label}
-                              <Show when={field.required}>
-                                <span class="text-critical-base"> *</span>
-                              </Show>
-                            </span>
-                            <Show
-                              when={field.type === "boolean"}
-                              fallback={<FieldInput field={field} values={values()} setValues={setValues} />}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={!!values()[field.name]}
-                                onChange={(event) =>
-                                  setValues((prev) => ({ ...prev, [field.name]: event.currentTarget.checked }))
-                                }
-                              />
-                            </Show>
-                            <Show when={field.description}>
-                              <span class="text-11-regular text-foreground-subtle">{field.description}</span>
-                            </Show>
-                          </label>
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-                </div>
-                <div class="flex justify-end gap-2 p-4 pt-0">
-                  <Button variant="ghost" size="large" onClick={dismiss} disabled={busy()}>
-                    {language.t("common.cancel")}
-                  </Button>
-                  <Button variant="ghost" size="large" onClick={() => reply("decline")} disabled={busy()}>
-                    {language.t("elicitation.decline")}
-                  </Button>
-                  <Button variant="primary" size="large" onClick={() => reply("accept")} disabled={busy()}>
-                    <Icon name="check-small" size="small" />
-                    {request().mode === "url" ? language.t("elicitation.done") : language.t("elicitation.accept")}
-                  </Button>
-                </div>
-              </>
-            )}
-          </Show>
-        </Dialog>
+                  }
+                >
+                  <div data-slot="dialog-body" class="flex flex-col gap-3 p-4">
+                    <div class="text-14-regular text-foreground">{request().message}</div>
+                    <div class="text-12-regular text-foreground-subtle">{language.t("common.loading")}</div>
+                  </div>
+                </Dialog>
+              }
+            >
+              <ElicitationDialogContent
+                request={request()}
+                title={title()}
+                fields={fields()}
+                values={values()}
+                setValues={setValues}
+                busy={busy}
+                dismiss={dismiss}
+                reply={reply}
+              />
+            </Suspense>
+          )}
+        </Show>
       </Kobalte.Portal>
     </Kobalte>
   )

@@ -1,4 +1,5 @@
 import { sampledChecksum } from "@novaway/core/util/encode"
+import "../context/marked-highlighter"
 import {
   DEFAULT_VIRTUAL_FILE_METRICS,
   type DiffLineAnnotation,

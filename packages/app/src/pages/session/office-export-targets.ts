@@ -1,4 +1,4 @@
-import { officeFormatOf } from "@novaway/core/office/engine/registry"
+import { officeFormatOf } from "@novaway/core/office/engine/formats"
 
 export function officeExportTargets(path: string | undefined) {
   if (!path) return [] as string[]

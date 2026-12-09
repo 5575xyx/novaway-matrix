@@ -108,6 +108,11 @@ export function requestFailure(input: { error: unknown; model: ModelRef; httpPro
       )?.[1]
     : undefined
   const endpoint = safeEndpoint(apiError?.metadata?.url)
+  const edgeDenial =
+    apiError?.statusCode === 403 && /<(?:!doctype\s+html|html)\b/i.test(apiError.responseBody?.slice(0, 2048) ?? "")
+  const reason = edgeDenial
+    ? "The gateway returned an HTML 403 denial; it was not automatically retried. Ask the gateway operator to inspect the request ID."
+    : errorMessage(input.error)
   const diagnostic = [
     input.model.providerID + "/" + input.model.modelID,
     "httpProxyEnv=" + (input.httpProxyEnvConfigured ? "configured" : "not-configured"),
@@ -117,9 +122,7 @@ export function requestFailure(input: { error: unknown; model: ModelRef; httpPro
   ]
     .filter(Boolean)
     .join(", ")
-  return new Error(
-    "Subagent request failed" + (diagnostic ? " (" + diagnostic + ")" : "") + ": " + errorMessage(input.error),
-  )
+  return new Error("Subagent request failed" + (diagnostic ? " (" + diagnostic + ")" : "") + ": " + reason)
 }
 
 export * as SubagentRun from "./subagent-run"

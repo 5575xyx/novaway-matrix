@@ -9,7 +9,7 @@ import {
   type SlideNode,
   type SlideRendererOptions,
   type TextBody,
-} from "@aiden0z/pptx-renderer/browser"
+} from "@aiden0z/pptx-renderer"
 import {
   createEffect,
   createMemo,

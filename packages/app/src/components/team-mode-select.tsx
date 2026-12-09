@@ -1,13 +1,18 @@
 import type { ExpertCardView, ExpertTeamCardView } from "@novaway/sdk/v2"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
-import { HoverCard } from "@novaway/ui/hover-card"
 import { Icon } from "@novaway/ui/icon"
-import { createEffect, createMemo, createSignal, For, onMount, Show, type Component, type JSX } from "solid-js"
+import { showToast } from "@novaway/ui/toast"
+import { createEffect, createMemo, createSignal, For, onMount, Show, type Component } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { TeamSelection, TEAM_MODE_OFF, type TeamMode, type TeamSelectionValue } from "@/context/team-selection"
 import { ExecutorAvatar } from "@/components/executor-avatar"
+import {
+  assertSessionUpdateSucceeded,
+  teamModeCurrentSelection,
+  teamModeDefault,
+} from "@/components/team-mode-select.logic"
 
 type SelectableExpertView = ExpertCardView & { autoEligible?: boolean }
 
@@ -34,25 +39,28 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
 
   const [teams, setTeams] = createSignal<ExpertTeamCardView[]>([])
   const [employees, setEmployees] = createSignal<SelectableExpertView[]>([])
+  const [catalogFailed, setCatalogFailed] = createSignal(false)
+  const [catalogLoading, setCatalogLoading] = createSignal(false)
   // 总控开关（§13.1）：关闭时入口整个隐藏，而不是点进去才发现派发不了。
   const [switchedOn, setSwitchedOn] = createSignal(true)
   const [query, setQuery] = createSignal("")
-  const [optimistic, setOptimistic] = createSignal<TeamSelectionValue | undefined>(undefined)
+  const [optimistic, setOptimistic] = createSignal<
+    { sessionID?: string; value: TeamSelectionValue } | undefined
+  >(undefined)
+  let selectionRevision = 0
+  let selectionQueue = Promise.resolve(true)
 
   const info = createMemo(() => (props.sessionID ? sync.session.get(props.sessionID) : undefined))
-  const autoTeams = () => teams().filter((team) => team.autoEligible)
-  const autoExperts = () => employees().filter((employee) => employee.autoEligible)
-  const autoCandidateCount = () => autoTeams().length + autoExperts().length
 
   /**
-   * 会话上真实的团队选择；新会话默认走 Auto，符合 Claude Code 的「先说目标，
-   * 系统决定是否需要委派」模型。用户如果主动选了「仅主助手」，待定槽位会覆盖这个默认值。
+   * 会话上真实的团队选择；新会话默认走 Auto，符合「先说目标，系统按需协作」模型。
+   * 即使员工目录尚未加载，也先把默认选择写入待定槽位，避免首条消息抢在目录请求前创建会话。
    */
   const stored = createMemo<TeamSelectionValue>(() => {
     if (!props.sessionID) {
       const pending = TeamSelection.pending(sdk.directory)
       if (pending) return pending
-      return autoCandidateCount() > 0 ? { mode: "auto", teamIDs: [] } : TEAM_MODE_OFF
+      return { mode: "auto", teamIDs: [] }
     }
     const mode = (info()?.teamMode ?? "off") as TeamMode
     return {
@@ -65,12 +73,22 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
   // 内核值追上刚点的那一档后就把乐观值撤掉，避免它一直盖住真实值。
   createEffect(() => {
     const next = optimistic()
+    if (!next) return
+    if (next.sessionID !== props.sessionID) {
+      setOptimistic(undefined)
+      return
+    }
     const live = stored()
-    if (next && next.mode === live.mode && next.employeeID === live.employeeID && sameIDs(next.teamIDs, live.teamIDs))
+    if (
+      next.value.mode === live.mode &&
+      next.value.employeeID === live.employeeID &&
+      sameIDs(next.value.teamIDs, live.teamIDs)
+    )
       setOptimistic(undefined)
   })
 
-  const current = () => optimistic() ?? stored()
+  const current = () =>
+    teamModeCurrentSelection({ sessionID: props.sessionID, optimistic: optimistic(), stored: stored() })
   const selectedTeams = () => teams().filter((team) => current().teamIDs.includes(team.id))
   const selectedEmployee = () => employees().find((employee) => employee.id === current().employeeID)
   const filteredTeams = createMemo(() => {
@@ -91,11 +109,13 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
     )
   })
 
-  // 显示为 Auto 还不够：首条消息创建会话时也必须把这个默认授权写进去。
-  // 这样用户无需先点一次下拉框，直接输入目标就能使用 Claude Code 风格的自动编排。
+  // 首条消息创建会话时也必须写入 Auto；不要等员工目录异步加载完，否则快速发送会落成 off。
   createEffect(() => {
-    if (!props.sessionID && !TeamSelection.pending(sdk.directory) && autoCandidateCount() > 0) {
-      TeamSelection.setPending(sdk.directory, { mode: "auto", teamIDs: [] })
+    if (props.sessionID) return
+    const enabled = switchedOn()
+    const pending = TeamSelection.pending(sdk.directory)
+    if (!pending || (!enabled && pending.mode !== "off")) {
+      TeamSelection.setPending(sdk.directory, { mode: teamModeDefault(enabled), teamIDs: [] })
     }
   })
 
@@ -120,16 +140,30 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
       setOptimistic(undefined)
       return
     }
-    setOptimistic(next)
-    void sdk.client.session
-      .update({
-        directory: sdk.directory,
-        sessionID: props.sessionID,
-        teamMode: next.mode,
-        ...(next.mode === "selected" ? { teamIDs: next.teamIDs } : {}),
-        ...(next.employeeID ? { employeeID: next.employeeID } : { employeeID: undefined }),
-      })
-      .catch(() => setOptimistic(undefined))
+    const revision = ++selectionRevision
+    const sessionID = props.sessionID
+    const directory = sdk.directory
+    setOptimistic({ sessionID, value: next })
+    const update = selectionQueue.then(async () => {
+      if (revision !== selectionRevision) return true
+      try {
+        const result = await sdk.client.session.update({
+          directory,
+          sessionID,
+          teamMode: next.mode,
+          ...(next.mode === "selected" ? { teamIDs: next.teamIDs } : {}),
+          ...(next.employeeID ? { employeeID: next.employeeID } : { employeeID: undefined }),
+        })
+        assertSessionUpdateSucceeded(result)
+        return true
+      } catch {
+        if (revision !== selectionRevision) return true
+        setOptimistic(undefined)
+        showToast({ title: language.t("team.mode.saveFailed"), variant: "error" })
+        return false
+      }
+    })
+    selectionQueue = TeamSelection.trackSessionUpdate(directory, sessionID, update)
   }
 
   const toggleTeam = (team: ExpertTeamCardView) => {
@@ -143,17 +177,32 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
   }
 
   let catalogRevision = 0
-  const loadExecutors = async () => {
+  let catalogRequest: Promise<void> | undefined
+  const loadExecutors = () => {
+    if (catalogRequest) return catalogRequest
     const revision = ++catalogRevision
-    const [teamResult, expertResult] = await Promise.allSettled([
+    setCatalogLoading(true)
+    const request = Promise.allSettled([
       sdk.client.expertCenter.teams({ directory: sdk.directory }),
       sdk.client.expertCenter.experts({ directory: sdk.directory }),
     ])
-    if (revision !== catalogRevision) return
-    if (teamResult.status === "fulfilled" && teamResult.value.data) setTeams(teamResult.value.data)
-    if (expertResult.status === "fulfilled" && expertResult.value.data) {
-      setEmployees(expertResult.value.data.filter((employee) => employee.available))
-    }
+      .then(([teamResult, expertResult]) => {
+        if (revision !== catalogRevision) return
+        const teamsLoaded = teamResult.status === "fulfilled" && teamResult.value.data !== undefined
+        const employeesLoaded = expertResult.status === "fulfilled" && expertResult.value.data !== undefined
+        setCatalogFailed(!teamsLoaded || !employeesLoaded)
+        if (teamResult.status === "fulfilled" && teamResult.value.data) setTeams(teamResult.value.data)
+        if (expertResult.status === "fulfilled" && expertResult.value.data) {
+          setEmployees(expertResult.value.data.filter((employee) => employee.available))
+        }
+      })
+      .finally(() => {
+        if (revision !== catalogRevision) return
+        setCatalogLoading(false)
+        catalogRequest = undefined
+      })
+    catalogRequest = request
+    return request
   }
 
   onMount(() => {
@@ -169,13 +218,15 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
   })
 
   return (
-    <Show when={switchedOn() && (teams().length > 0 || employees().length > 0 || active())}>
+    <Show when={switchedOn() && (teams().length > 0 || employees().length > 0 || active() || catalogFailed())}>
       <div data-component="team-mode-select" class="flex items-center gap-1.5">
         <DropdownMenu
           gutter={4}
           placement="top-end"
           onOpenChange={(open) => {
-            if (open) loadExecutors()
+            if (!open) return
+            setQuery("")
+            void loadExecutors()
           }}
         >
           <DropdownMenu.Trigger
@@ -183,7 +234,8 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
             type="button"
             data-action="prompt-team-mode"
             class="flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-12-medium transition-colors hover:bg-hover"
-            aria-label={language.t("team.mode.label")}
+            aria-label={`${language.t("team.mode.label")}: ${label()}`}
+            title={label()}
           >
             <Icon
               name="lu-users"
@@ -192,7 +244,7 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
             />
             <span
               data-slot="team-mode-label"
-              class={`max-w-40 truncate ${active() ? "text-foreground" : "text-foreground-subtle"}`}
+              class={`max-w-24 truncate ${active() ? "text-foreground" : "text-foreground-subtle"}`}
               style={{ "font-weight": "var(--font-weight-semibold)" }}
             >
               {label()}
@@ -204,13 +256,40 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
               <div class="px-2 pb-1.5">
                 <input
                   value={query()}
-                  placeholder={language.t("team.mode.search")}
-                  aria-label={language.t("team.mode.search")}
+                  placeholder={language.t("team.mode.searchExpert")}
+                  aria-label={language.t("team.mode.searchExpert")}
                   class="h-8 w-full rounded-md border border-border bg-background px-2 text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest focus:border-border-focus"
                   onInput={(event) => setQuery(event.currentTarget.value)}
                   onKeyDown={(event) => event.stopPropagation()}
                 />
               </div>
+              <Show when={!catalogLoading() && !catalogFailed() && teams().length === 0 && employees().length === 0}>
+                <div
+                  role="status"
+                  class="mx-2 mb-1 rounded-md bg-surface px-2 py-1.5 text-11-regular leading-4 text-foreground-subtle"
+                >
+                  {language.t("team.mode.emptyCatalog")}
+                </div>
+              </Show>
+              <Show when={catalogFailed()}>
+                <div
+                  role="alert"
+                  class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-md bg-critical/5 px-2 py-1.5"
+                >
+                  <span class="text-11-regular text-critical-base">{language.t("team.mode.catalogLoadFailed")}</span>
+                  <button
+                    type="button"
+                    class="shrink-0 text-11-medium text-foreground underline underline-offset-2"
+                    disabled={catalogLoading()}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void loadExecutors()
+                    }}
+                  >
+                    {language.t(catalogLoading() ? "workbench.loading" : "team.mode.catalogRetry")}
+                  </button>
+                </div>
+              </Show>
               <DropdownMenu.Item onSelect={() => apply(TEAM_MODE_OFF)}>
                 <div class="flex w-full items-start gap-2.5">
                   <Icon name="lu-users" size="small" class="mt-0.5 shrink-0 text-foreground-subtle" />
@@ -225,22 +304,20 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
                   </Show>
                 </div>
               </DropdownMenu.Item>
-              <Show when={autoCandidateCount() > 0}>
-                <DropdownMenu.Item onSelect={() => apply({ mode: "auto", teamIDs: [] })}>
-                  <div class="flex w-full items-start gap-2.5">
-                    <Icon name="lu-zap" size="small" class="mt-0.5 shrink-0 text-icon-interactive-base" />
-                    <div class="flex min-w-0 flex-1 flex-col">
-                      <span class="text-13-medium text-foreground">{language.t("team.mode.auto")}</span>
-                      <span class="text-11-regular leading-4 text-foreground-subtle">
-                        {language.t("team.mode.autoDescription", { count: autoCandidateCount() })}
-                      </span>
-                    </div>
-                    <Show when={current().mode === "auto"}>
-                      <Icon name="check" size="small" class="mt-0.5 shrink-0 text-foreground" />
-                    </Show>
+              <DropdownMenu.Item onSelect={() => apply({ mode: "auto", teamIDs: [] })}>
+                <div class="flex w-full items-start gap-2.5">
+                  <Icon name="lu-zap" size="small" class="mt-0.5 shrink-0 text-icon-interactive-base" />
+                  <div class="flex min-w-0 flex-1 flex-col">
+                    <span class="text-13-medium text-foreground">{language.t("team.mode.auto")}</span>
+                    <span class="text-11-regular leading-4 text-foreground-subtle">
+                      {language.t("team.mode.autoDescription")}
+                    </span>
                   </div>
-                </DropdownMenu.Item>
-              </Show>
+                  <Show when={current().mode === "auto"}>
+                    <Icon name="check" size="small" class="mt-0.5 shrink-0 text-foreground" />
+                  </Show>
+                </div>
+              </DropdownMenu.Item>
               <Show when={filteredEmployees().length > 0}>
                 <div class="px-2 pt-1.5 pb-1 text-11-regular leading-4 text-foreground-subtlest">
                   {language.t("team.mode.experts")}
@@ -271,9 +348,11 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
                   )}
                 </For>
               </Show>
-              <div class="px-2 pt-1.5 pb-1 text-11-regular leading-4 text-foreground-subtlest">
-                {language.t("team.mode.selectedHint")}
-              </div>
+              <Show when={filteredTeams().length > 0}>
+                <div class="px-2 pt-1.5 pb-1 text-11-regular leading-4 text-foreground-subtlest">
+                  {language.t("team.mode.selectedHint")}
+                </div>
+              </Show>
               <For each={filteredTeams()}>
                 {(team) => (
                   <DropdownMenu.Item onSelect={() => toggleTeam(team)}>
@@ -299,246 +378,19 @@ export const TeamModeSelect: Component<{ sessionID?: string }> = (props) => {
                   </DropdownMenu.Item>
                 )}
               </For>
+              <Show
+                when={
+                  query().trim().length > 0 && filteredTeams().length === 0 && filteredEmployees().length === 0
+                }
+              >
+                <div role="status" class="px-2 py-2 text-11-regular text-foreground-subtle">
+                  {language.t("team.mode.noSearchResults")}
+                </div>
+              </Show>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu>
       </div>
-    </Show>
-  )
-}
-
-/** Compact hover picker used from the prompt add menu. */
-export const TeamModeHoverSelect: Component<{
-  sessionID?: string
-  trigger: JSX.Element
-  contentRef?: (el: HTMLElement) => void
-}> = (props) => {
-  const sdk = useSDK()
-  const sync = useSync()
-  const language = useLanguage()
-  const [teams, setTeams] = createSignal<ExpertTeamCardView[]>([])
-  const [employees, setEmployees] = createSignal<SelectableExpertView[]>([])
-  const [query, setQuery] = createSignal("")
-  const [optimistic, setOptimistic] = createSignal<TeamSelectionValue>()
-  const [switchedOn, setSwitchedOn] = createSignal(true)
-  const info = createMemo(() => (props.sessionID ? sync.session.get(props.sessionID) : undefined))
-  const autoTeams = () => teams().filter((team) => team.autoEligible)
-  const autoExperts = () => employees().filter((employee) => employee.autoEligible)
-  const autoCandidateCount = () => autoTeams().length + autoExperts().length
-  const stored = createMemo<TeamSelectionValue>(() => {
-    if (!props.sessionID) {
-      const pending = TeamSelection.pending(sdk.directory)
-      if (pending) return pending
-      return autoCandidateCount() > 0 ? { mode: "auto", teamIDs: [] } : TEAM_MODE_OFF
-    }
-    const mode = (info()?.teamMode ?? "off") as TeamMode
-    return {
-      mode,
-      teamIDs: [...(info()?.teamIDs ?? [])],
-      ...(info()?.employeeID ? { employeeID: info()!.employeeID } : {}),
-    }
-  })
-  const current = () => optimistic() ?? stored()
-  const needle = () => query().trim().toLocaleLowerCase()
-  const filteredEmployees = createMemo(() => {
-    const value = needle()
-    return value
-      ? employees().filter((employee) =>
-          [employee.name, employee.role ?? "", employee.category ?? "", employee.description ?? ""]
-            .join(" ")
-            .toLocaleLowerCase()
-            .includes(value),
-        )
-      : employees()
-  })
-  const filteredTeams = createMemo(() => {
-    const value = needle()
-    return value
-      ? teams().filter((team) =>
-          [team.name, team.description ?? "", ...team.capabilities].join(" ").toLocaleLowerCase().includes(value),
-        )
-      : teams()
-  })
-
-  // Keep the visible Auto default in sync with new-session submission. Without a
-  // session id there is no row to update yet, so submit.ts reads this pending value.
-  createEffect(() => {
-    if (!props.sessionID && !TeamSelection.pending(sdk.directory) && autoCandidateCount() > 0) {
-      TeamSelection.setPending(sdk.directory, { mode: "auto", teamIDs: [] })
-    }
-  })
-
-  createEffect(() => {
-    const next = optimistic()
-    const live = stored()
-    if (next && next.mode === live.mode && next.employeeID === live.employeeID && sameIDs(next.teamIDs, live.teamIDs)) {
-      setOptimistic(undefined)
-    }
-  })
-
-  const apply = (next: TeamSelectionValue) => {
-    if (!props.sessionID) {
-      TeamSelection.setPending(sdk.directory, next)
-      setOptimistic(undefined)
-      return
-    }
-    setOptimistic(next)
-    void sdk.client.session
-      .update({
-        directory: sdk.directory,
-        sessionID: props.sessionID,
-        teamMode: next.mode,
-        teamIDs: next.mode === "selected" ? next.teamIDs : [],
-        ...(next.employeeID ? { employeeID: next.employeeID } : { employeeID: undefined }),
-      })
-      .catch(() => setOptimistic(undefined))
-  }
-
-  let catalogRevision = 0
-  const loadExecutors = async () => {
-    const revision = ++catalogRevision
-    const [teamResult, expertResult] = await Promise.allSettled([
-      sdk.client.expertCenter.teams({ directory: sdk.directory }),
-      sdk.client.expertCenter.experts({ directory: sdk.directory }),
-    ])
-    if (revision !== catalogRevision) return
-    if (teamResult.status === "fulfilled" && teamResult.value.data) setTeams(teamResult.value.data)
-    if (expertResult.status === "fulfilled" && expertResult.value.data) {
-      setEmployees(expertResult.value.data.filter((employee) => employee.available))
-    }
-  }
-
-  onMount(() => {
-    loadExecutors()
-    void sdk.client.kernel
-      .capabilities({ directory: sdk.directory })
-      .then((result) => {
-        const feature = (result.data?.features ?? []).find((item) => item.id === "team_orchestration")
-        setSwitchedOn(feature ? feature.enabled : true)
-      })
-      .catch(() => setSwitchedOn(true))
-  })
-
-  const toggleTeam = (team: ExpertTeamCardView) => {
-    const ids = current().teamIDs
-    const next = ids.includes(team.id) ? ids.filter((id) => id !== team.id) : [...ids, team.id]
-    apply(next.length > 0 ? { mode: "selected", teamIDs: next } : TEAM_MODE_OFF)
-  }
-  const itemClass = "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover"
-
-  return (
-    <Show when={switchedOn()}>
-      <HoverCard
-        trigger={props.trigger}
-        placement="right-start"
-        gutter={8}
-        openDelay={120}
-        closeDelay={180}
-        onOpenChange={(open) => {
-          if (open) loadExecutors()
-        }}
-        contentRef={props.contentRef}
-        class="w-72"
-      >
-        <div class="flex max-h-[min(480px,70vh)] flex-col overflow-hidden rounded-lg bg-background p-1.5 shadow-lg">
-          <div class="px-1 pb-1.5 text-11-regular text-foreground-subtle">{language.t("team.mode.experts")}</div>
-          <input
-            value={query()}
-            placeholder={language.t("team.mode.searchExpert")}
-            aria-label={language.t("team.mode.searchExpert")}
-            class="h-8 w-full rounded-md border border-border bg-surface px-2 text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest focus:border-border-focus"
-            onInput={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => event.stopPropagation()}
-          />
-          <div class="mt-1 max-h-[360px] overflow-y-auto">
-            <button
-              type="button"
-              class={itemClass}
-              data-action="team-mode-off"
-              data-selected={current().mode === "off" ? "true" : undefined}
-              onClick={() => apply(TEAM_MODE_OFF)}
-            >
-              <Icon name="lu-users" size="small" class="mt-0.5 shrink-0 text-foreground-subtle" />
-              <span class="min-w-0 flex-1">
-                <span class="block text-13-medium text-foreground">{language.t("team.mode.off")}</span>
-                <span class="block text-11-regular text-foreground-subtle">
-                  {language.t("team.mode.offDescription")}
-                </span>
-              </span>
-              <Show when={current().mode === "off"}>
-                <Icon name="check" size="small" />
-              </Show>
-            </button>
-            <Show when={autoCandidateCount() > 0}>
-              <button type="button" class={itemClass} onClick={() => apply({ mode: "auto", teamIDs: [] })}>
-                <Icon name="lu-zap" size="small" class="mt-0.5 shrink-0 text-icon-interactive-base" />
-                <span class="min-w-0 flex-1">
-                  <span class="block text-13-medium text-foreground">{language.t("team.mode.auto")}</span>
-                  <span class="block text-11-regular text-foreground-subtle">
-                    {language.t("team.mode.autoDescription", { count: autoCandidateCount() })}
-                  </span>
-                </span>
-                <Show when={current().mode === "auto"}>
-                  <Icon name="check" size="small" />
-                </Show>
-              </button>
-            </Show>
-            <Show when={filteredEmployees().length > 0}>
-              <div class="px-2 pt-2 pb-1 text-11-regular text-foreground-subtlest">
-                {language.t("team.mode.experts")}
-              </div>
-              <For each={filteredEmployees()}>
-                {(employee) => (
-                  <button
-                    type="button"
-                    class={itemClass}
-                    onClick={() => apply({ mode: "selected", teamIDs: [], employeeID: employee.id })}
-                  >
-                    <ExecutorAvatar kind="expert" name={employee.name} class="mt-0.5 size-6 shrink-0 rounded-md" />
-                    <span class="min-w-0 flex-1">
-                      <span class="flex min-w-0 items-center gap-1.5">
-                        <span class="block truncate text-13-medium text-foreground">{employee.name}</span>
-                        <Show when={employee.autoEligible}>
-                          <span class="shrink-0 rounded bg-surface px-1 py-px text-10-medium text-foreground-subtlest">
-                            {language.t("team.mode.autoTag")}
-                          </span>
-                        </Show>
-                      </span>
-                      <span class="block truncate text-11-regular text-foreground-subtle">
-                        {employee.role ?? language.t("team.mode.expert")}
-                      </span>
-                    </span>
-                    <Show when={current().employeeID === employee.id}>
-                      <Icon name="check" size="small" class="mt-0.5 shrink-0" />
-                    </Show>
-                  </button>
-                )}
-              </For>
-            </Show>
-            <Show when={filteredTeams().length > 0}>
-              <div class="px-2 pt-2 pb-1 text-11-regular text-foreground-subtlest">
-                {language.t("team.mode.selectedHint")}
-              </div>
-              <For each={filteredTeams()}>
-                {(team) => (
-                  <button type="button" class={itemClass} onClick={() => toggleTeam(team)}>
-                    <ExecutorAvatar kind="team" name={team.name} class="mt-0.5 size-6 shrink-0 rounded-md" />
-                    <span class="min-w-0 flex-1">
-                      <span class="block truncate text-13-medium text-foreground">{team.name}</span>
-                      <span class="block truncate text-11-regular text-foreground-subtle">
-                        {language.t("team.memberCount", { count: team.memberCount })}
-                      </span>
-                    </span>
-                    <Show when={current().teamIDs.includes(team.id)}>
-                      <Icon name="check" size="small" class="mt-0.5 shrink-0" />
-                    </Show>
-                  </button>
-                )}
-              </For>
-            </Show>
-          </div>
-        </div>
-      </HoverCard>
     </Show>
   )
 }

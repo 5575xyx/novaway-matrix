@@ -6,8 +6,8 @@ import {
   officePptTemplateDescription,
   officePptTemplateFile,
   officePptTemplateName,
-  type OfficePptTemplateChoice,
-} from "@/pages/session/office-export"
+} from "@/pages/session/office-ppt-template-catalog"
+import type { OfficePptTemplateChoice } from "@/pages/session/office-export"
 
 export function officeAgentSyntheticText(input: {
   actionID: HomeActionId

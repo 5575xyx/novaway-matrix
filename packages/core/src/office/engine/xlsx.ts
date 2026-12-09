@@ -33,7 +33,6 @@ import { ensureCellStyle, type XlsxStylePatch } from "./xlsx-styles"
 import { addSheet, deleteSheet, renameSheet } from "./xlsx-workbook"
 import { evaluateFormulas } from "./xlsx-formula"
 import { sheetToDelimited, sheetToHtmlTable, workbookToDelimited } from "./export"
-import { printToPdf } from "../pdf/print"
 
 export type XlsxState = { sheets: XlsxSheetGrid[] }
 
@@ -433,7 +432,11 @@ export const xlsxEngine: OfficeEngine<XlsxState> = {
     if (kind === "html" || kind === "htm") {
       return ok(encoder.encode(state.sheets.map((sheet) => sheetToHtmlTable(sheet)).join("\n")))
     }
-    if (kind === "pdf") return ok(await printToPdf("xlsx", state))
+    if (kind === "pdf") {
+      // Defer pdf-lib and CJK font data until PDF export is explicitly requested.
+      const { printToPdf } = await import("../pdf/print")
+      return ok(await printToPdf("xlsx", state))
+    }
     return fail("unsupported_format", "XLSX 不能导出成 " + target, "支持 pdf / csv / tsv / html / txt")
   },
 }

@@ -1,7 +1,8 @@
 import JSZip from "jszip"
 import type { OfficeArtifact, OfficeSlide, OfficeSlideShapeOverride } from "./office-artifact"
 import { officePptxFillPlanFromArtifact, type OfficePptxTemplateFillChart } from "./office-template-fill"
-import { officePptTemplateFile, type OfficeExportFile, type OfficePptTemplateChoice } from "./office-export"
+import { officePptTemplateFile } from "./office-ppt-template-catalog"
+import type { OfficeExportFile, OfficePptTemplateChoice } from "./office-export"
 import { ommlMathXml, splitFormulaSegments } from "./office-omml"
 
 type Relationship = {

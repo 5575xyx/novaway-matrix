@@ -9,7 +9,7 @@ import { attribute, decodeXmlText, encodeXmlText, findAll, findElement, setAttri
 import { inflateEntry, readZip, rebuildZip, type ZipArchive } from "./zip"
 import { editDocxTable, type DocxTableOp } from "./docx-table"
 import { paragraphsToHtml, paragraphsToMarkdown, paragraphsToText } from "./export"
-import { printToPdf, type PrintImage } from "../pdf/print"
+import type { PrintImage } from "../pdf/print"
 
 export type DocxAlign = "left" | "center" | "right" | "both"
 
@@ -1063,6 +1063,8 @@ export const docxEngine: OfficeEngine<DocxState> = {
     if (kind === "txt" || kind === "text") return ok(encoder.encode(paragraphsToText(plain)))
     if (kind === "html" || kind === "htm") return ok(encoder.encode(paragraphsToHtml(state.paragraphs)))
     if (kind === "pdf") {
+      // Defer pdf-lib and CJK font data until PDF export is explicitly requested.
+      const { printToPdf } = await import("../pdf/print")
       // 图片要跟着正文一起排版：rel 里指向 word/media 的字节读出来交给排版器。
       const images = bytes ? await docxPrintImages(bytes) : []
       return ok(await printToPdf("docx", state, images.length > 0 ? { images } : {}))

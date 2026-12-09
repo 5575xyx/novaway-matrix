@@ -1,5 +1,4 @@
 import { Show, createMemo } from "solid-js"
-import { DateTime } from "luxon"
 import { useSync } from "@/context/sync"
 import { useLayout, appModeIsGroup } from "@/context/layout"
 import { useLanguage } from "@/context/language"
@@ -10,6 +9,7 @@ import { DraftEmptyState } from "@/components/session/draft-empty-state"
 import { OfficeSuggestedPrompts } from "@/components/office-suggested-prompts"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
 import { useSettings } from "@/context/settings"
+import { formatRelativeTime } from "./relative-time"
 
 const ROOT_CLASS = "size-full flex flex-col"
 
@@ -63,9 +63,7 @@ export function NewSessionView(props: NewSessionViewProps) {
                 <div class="text-ui-sm text-foreground-subtle leading-5 min-w-0 max-w-120 break-words text-center">
                   {language.t("session.new.lastModified")}&nbsp;
                   <span class="text-foreground-subtle">
-                    {DateTime.fromMillis(project().time.updated ?? project().time.created)
-                      .setLocale(language.intl())
-                      .toRelative()}
+                    {formatRelativeTime(project().time.updated ?? project().time.created, language.intl())}
                   </span>
                 </div>
               </div>

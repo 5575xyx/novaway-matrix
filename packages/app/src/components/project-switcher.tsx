@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from "solid-js"
+import { createEffect, createMemo, createSignal, For, lazy, onCleanup, Show, Suspense, type Component } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { getFilename } from "@novaway/core/util/path"
 import { base64Encode } from "@novaway/core/util/encode"
@@ -9,8 +9,12 @@ import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLayout, type LocalProject } from "@/context/layout"
 import { useDialog } from "@novaway/ui/context/dialog"
-import { DialogCreateProject } from "@/components/dialog-create-project"
 import { decode64 } from "@/utils/base64"
+import { Dialog } from "@novaway/ui/dialog"
+
+const DialogCreateProject = lazy(() =>
+  import("@/components/dialog-create-project").then((module) => ({ default: module.DialogCreateProject })),
+)
 
 const SWITCH_KEYBIND = "mod+shift+alt+o"
 
@@ -73,12 +77,20 @@ export const ProjectSwitcherChip: Component = () => {
   function openCreateDialog() {
     layout.projectPicker.hide()
     void dialog.show(() => (
-      <DialogCreateProject
-        onCreate={(path) => {
-          layout.sidePane.close()
-          navigate(`/${base64Encode(path)}`)
-        }}
-      />
+      <Suspense
+        fallback={
+          <Dialog title={language.t("command.project.create.dialog.title" as never)}>
+            <div class="p-5 text-ui-caption text-foreground-subtle">{language.t("common.loading")}</div>
+          </Dialog>
+        }
+      >
+        <DialogCreateProject
+          onCreate={(path) => {
+            layout.sidePane.close()
+            navigate(`/${base64Encode(path)}`)
+          }}
+        />
+      </Suspense>
     ))
   }
 

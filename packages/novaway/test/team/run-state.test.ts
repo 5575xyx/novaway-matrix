@@ -1,6 +1,15 @@
 import { describe, expect, it as check } from "bun:test"
-import { Effect, Layer } from "effect"
-import { Service as RunService, defaultLayer as RunLayer, canStart, canTransition, isTerminal } from "@/team/run"
+import { Deferred, Effect, Layer } from "effect"
+import { GlobalBus } from "@/bus/global"
+import { StateChanged } from "@/team/events"
+import {
+  Service as RunService,
+  defaultLayer as RunLayer,
+  RUN_ATTENTION_STATES,
+  canStart,
+  canTransition,
+  isTerminal,
+} from "@/team/run"
 import { SessionID } from "@/session/schema"
 import { testEffect } from "../lib/effect"
 
@@ -38,6 +47,55 @@ describe("team run state machine", () => {
     expect(canStart("paused", undefined)).toBe(true)
     expect(canStart("needs_review", undefined)).toBe(true)
   })
+
+  it.effect("lists only recent attention runs for one session and applies the result limit in storage", () =>
+    Effect.gen(function* () {
+      const runs = yield* RunService
+      const sessionID = SessionID.make("ses_recent")
+      const otherSessionID = SessionID.make("ses_other")
+      const since = Date.now() - 1
+      const done = yield* runs.create({ sessionID, directory: "/tmp/run", mode: "team", goal: "done" })
+      yield* runs.update({ runID: done.id, state: "running" })
+      yield* runs.update({ runID: done.id, state: "done" })
+      const blocked = yield* runs.create({ sessionID, directory: "/tmp/run", mode: "team", goal: "blocked" })
+      yield* runs.update({ runID: blocked.id, state: "running" })
+      yield* runs.update({ runID: blocked.id, state: "blocked" })
+      const active = yield* runs.create({ sessionID, directory: "/tmp/run", mode: "team", goal: "active" })
+      yield* runs.update({ runID: active.id, state: "running" })
+      const other = yield* runs.create({
+        sessionID: otherSessionID,
+        directory: "/tmp/run",
+        mode: "team",
+        goal: "other session",
+      })
+      yield* runs.update({ runID: other.id, state: "running" })
+      yield* runs.update({ runID: other.id, state: "done" })
+
+      const matching = yield* runs.listChanged({
+        sessionID,
+        updatedSince: since,
+        states: RUN_ATTENTION_STATES,
+        limit: 10,
+      })
+      expect(new Set(matching.map((run) => run.id))).toEqual(new Set([done.id, blocked.id]))
+
+      const limited = yield* runs.listChanged({
+        sessionID,
+        updatedSince: since,
+        states: RUN_ATTENTION_STATES,
+        limit: 1,
+      })
+      expect(limited).toHaveLength(1)
+      expect(
+        yield* runs.listChanged({
+          sessionID,
+          updatedSince: Date.now() + 60_000,
+          states: RUN_ATTENTION_STATES,
+          limit: 10,
+        }),
+      ).toEqual([])
+    }),
+  )
 
   it.effect("invalidates an approval when the plan version moves on", () =>
     Effect.gen(function* () {
@@ -152,6 +210,48 @@ describe("team run state machine", () => {
       const after = yield* runs.get(run.id)
       expect(after?.budget?.tokens).toBe(100)
       expect(after?.phase).toBe("executing")
+    }),
+  )
+
+  it.instance("publishes a run state edge after the durable transaction commits", () =>
+    Effect.gen(function* () {
+      const runs = yield* RunService
+      const received = yield* Deferred.make<{
+        runID: string
+        sessionID: string
+        from: string
+        to: string
+        goal: string
+      }>()
+      const listener = (event: { payload: { type: string; properties: unknown } }) => {
+        if (event.payload.type !== StateChanged.type) return
+        Deferred.doneUnsafe(
+          received,
+          Effect.succeed(
+            event.payload.properties as { runID: string; sessionID: string; from: string; to: string; goal: string },
+          ),
+        )
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => GlobalBus.on("event", listener)),
+        () => Effect.sync(() => GlobalBus.off("event", listener)),
+      )
+      const run = yield* runs.create({
+        sessionID: SessionID.make("ses_state_event"),
+        directory: "/tmp/run",
+        mode: "team",
+        goal: "后台提醒",
+      })
+
+      yield* runs.update({ runID: run.id, state: "awaiting_approval" })
+      const event = yield* Deferred.await(received).pipe(Effect.timeout("2 seconds"))
+      expect(event).toEqual({
+        runID: run.id,
+        sessionID: run.sessionID,
+        from: "planning",
+        to: "awaiting_approval",
+        goal: "后台提醒",
+      })
     }),
   )
 

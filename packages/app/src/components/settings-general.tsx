@@ -138,7 +138,7 @@ const COLOR_THEME_IDS = ["novaway", "osaka-jade", "gruvbox", "lucent-orng"] as c
 export const SettingsGeneral: Component = () => {
   const language = useLanguage()
   const theme = useTheme()
-  const [themePresets] = createResource(() => theme.loadThemes())
+  const [themePresets] = createResource(() => Promise.all(COLOR_THEME_IDS.map((id) => theme.loadTheme(id))))
   const platform = usePlatform()
   const navigate = useNavigate()
   const layout = useLayout()
@@ -251,7 +251,7 @@ export const SettingsGeneral: Component = () => {
 
   const colorThemeOptions = createMemo(() =>
     COLOR_THEME_IDS.map((value) => {
-      const variant = themePresets()?.[value]?.light
+      const variant = themePresets()?.find((preset) => preset?.id === value)?.light
       const swatch = variant?.palette?.primary ?? variant?.seeds?.primary ?? "var(--interactive-base)"
       return {
         value,

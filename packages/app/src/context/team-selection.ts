@@ -28,6 +28,8 @@ export const TEAM_MODE_OFF: TeamSelectionValue = { mode: "off", teamIDs: [] }
  * 必须 `take` 掉，否则下一次新会话会带着上一次的选择。
  */
 const [store, setStore] = createStore<{ pending: Record<string, TeamSelectionValue> }>({ pending: {} })
+const sessionUpdates = new Map<string, Promise<boolean>>()
+const sessionKey = (directory: string, sessionID: string) => `${directory}\0${sessionID}`
 
 export const TeamSelection = {
   pending(directory: string): TeamSelectionValue | undefined {
@@ -39,6 +41,25 @@ export const TeamSelection = {
       teamIDs: [...value.teamIDs],
       ...(value.employeeID ? { employeeID: value.employeeID } : {}),
     })
+  },
+  trackSessionUpdate(directory: string, sessionID: string, update: Promise<boolean>) {
+    const key = sessionKey(directory, sessionID)
+    const tracked = update.catch(() => false)
+    sessionUpdates.set(key, tracked)
+    void tracked.then((succeeded) => {
+      if (succeeded && sessionUpdates.get(key) === tracked) sessionUpdates.delete(key)
+    })
+    return tracked
+  },
+  async waitForSessionUpdate(directory: string, sessionID: string) {
+    const key = sessionKey(directory, sessionID)
+    while (sessionUpdates.has(key)) {
+      const update = sessionUpdates.get(key)!
+      const succeeded = await update
+      if (sessionUpdates.get(key) !== update) continue
+      return succeeded
+    }
+    return true
   },
   /** 写进会话后清掉；不清的话下一次新会话会带着上一次的选择。 */
   clearPending(directory: string) {

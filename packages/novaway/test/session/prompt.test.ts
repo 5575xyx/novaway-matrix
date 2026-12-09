@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/unstable/http"
 import { expect, test } from "bun:test"
@@ -65,6 +66,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { defaultLayer as TeamOpLogLayer, Service as TeamOpLogService } from "@/team/op-log"
 import { defaultLayer as TeamLayer, Service as TeamService } from "@/team/team"
 import { defaultLayer as TeamProfileLayer, Service as TeamProfileService } from "@/team/profile"
+import { Service as TeamRunService, type TeamRun } from "@/team/run"
 import { defaultLayer as AgentTaskListLayer, Service as AgentTaskListService } from "@/team/task-list"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Auth } from "@/auth"
@@ -176,6 +178,7 @@ const run = SessionRunState.layer.pipe(Layer.provide(status))
 const infra = Layer.mergeAll(NodeFileSystem.layer, CrossSpawnSpawner.defaultLayer)
 
 const processorCreateStarted: Array<() => void> = []
+const teamRunLookupStarted: Array<() => void> = []
 const blockingProcessor = Layer.succeed(
   SessionProcessor.Service,
   SessionProcessor.Service.of({
@@ -183,7 +186,13 @@ const blockingProcessor = Layer.succeed(
   }),
 )
 
-function makeHttp(input?: { processor?: "blocking"; workflow?: boolean }) {
+function makeHttp(input?: {
+  processor?: "blocking"
+  workflow?: boolean
+  teamRuns?: () => TeamRun[]
+  failTeamRunLookup?: boolean
+  blockTeamRunLookup?: boolean
+}) {
   const deps = Layer.mergeAll(
     Session.defaultLayer,
     Snapshot.defaultLayer,
@@ -241,6 +250,27 @@ function makeHttp(input?: { processor?: "blocking"; workflow?: boolean }) {
           Layer.provide(RuntimeFlags.layer({ experimentalEventSystem: true })),
           Layer.provideMerge(deps),
         )
+  const teamRunLayer =
+    input?.teamRuns || input?.failTeamRunLookup || input?.blockTeamRunLookup
+      ? Layer.mock(TeamRunService, {
+          listChanged: (filter) =>
+            input.blockTeamRunLookup
+              ? Effect.sync(() => teamRunLookupStarted.shift()?.()).pipe(Effect.andThen(Effect.never))
+              : input.failTeamRunLookup
+                ? Effect.die(new Error("simulated TeamRun lookup failure"))
+                : Effect.sync(() =>
+                    (input.teamRuns?.() ?? [])
+                      .filter(
+                        (run) =>
+                          run.sessionID === filter.sessionID &&
+                          run.updatedAt >= filter.updatedSince &&
+                          filter.states.includes(run.state),
+                      )
+                      .sort((a, b) => b.updatedAt - a.updatedAt)
+                      .slice(0, filter.limit),
+                  ),
+        })
+      : Layer.empty
   const compact = SessionCompaction.layer.pipe(
     Layer.provide(RuntimeFlags.layer({ experimentalEventSystem: true })),
     Layer.provide(Memory.defaultLayer),
@@ -251,6 +281,7 @@ function makeHttp(input?: { processor?: "blocking"; workflow?: boolean }) {
     TestLLMServer.layer,
     Goal.defaultLayer,
     SessionPrompt.layer.pipe(
+      Layer.provide(teamRunLayer),
       Layer.provide(input?.workflow ? WorkflowPolicy.layer : Layer.empty),
       Layer.provide(SessionRevert.defaultLayer),
       Layer.provide(Image.defaultLayer),
@@ -1487,7 +1518,12 @@ it.instance(
         "10 seconds",
       )
       const initialLeaseUntil = Database.use((db) =>
-        db.select({ run_lease_until: GoalTable.run_lease_until }).from(GoalTable).get()?.run_lease_until?.getTime(),
+        db
+          .select({ run_lease_until: GoalTable.run_lease_until })
+          .from(GoalTable)
+          .where(eq(GoalTable.id, created.id))
+          .get()
+          ?.run_lease_until?.getTime(),
       )
       if (initialLeaseUntil === undefined || initialLeaseUntil <= Date.now()) {
         throw new Error("goal run did not acquire a lease before starting the assistant request")
@@ -1499,6 +1535,7 @@ it.instance(
             db
               .select({ run_owner: GoalTable.run_owner, run_lease_until: GoalTable.run_lease_until })
               .from(GoalTable)
+              .where(eq(GoalTable.id, created.id))
               .get(),
           )
           if (!current?.run_owner || !current.run_lease_until) return undefined
@@ -1960,6 +1997,195 @@ it.instance(
       yield* llm.text("no")
       yield* prompt.loop({ sessionID: chat.id })
       expect(find(yield* MessageV2.filterCompactedEffect(chat.id))).toHaveLength(1)
+    }),
+  { git: true },
+  30_000,
+)
+
+const teamRunRows: TeamRun[] = []
+const teamRunReminders = testEffect(makeHttp({ teamRuns: () => teamRunRows }) as any)
+
+teamRunReminders.instance(
+  "delivers a detached team run state to the next main-session turn without inventing an assistant reply",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Team run reminder",
+        teamMode: "auto",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "start a background team run" }],
+      })
+      yield* llm.text("The team run has started.")
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const previous = (yield* MessageV2.filterCompactedEffect(chat.id)).findLast(
+        (message) => message.info.role === "assistant" && message.info.time.completed !== undefined,
+      )
+      expect(previous?.info.role).toBe("assistant")
+      if (previous?.info.role !== "assistant") return
+      const completedAt = previous.info.time.completed
+      expect(completedAt).toBeDefined()
+      if (completedAt === undefined) return
+      teamRunRows.push({
+        id: "run_detached_1",
+        sessionID: chat.id,
+        directory: chat.directory,
+        mode: "auto",
+        goal: "Review the release plan",
+        planVersion: 1,
+        state: "done",
+        roundMain: 0,
+        attempts: { business: 0, formatRetry: 0 },
+        mergeState: "unmerged",
+        createdAt: completedAt,
+        updatedAt: completedAt + 1,
+      })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "what changed? <team-run-notification>" }],
+      })
+      yield* llm.textMatch(
+        (hit) => JSON.stringify(hit.body).includes("<run-id>run_detached_1</run-id>"),
+        "I will check the relevant run before answering.",
+      )
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const messages = yield* MessageV2.filterCompactedEffect(chat.id)
+      const reminderMessages = messages.filter((message) =>
+        message.parts.some(
+          (part) => part.type === "text" && part.synthetic === true && part.text.includes("<team-run-notification>"),
+        ),
+      )
+      expect(reminderMessages).toHaveLength(1)
+      expect(reminderMessages[0]!.info.role).toBe("user")
+      const reminder = reminderMessages[0]!.parts.find(
+        (part): part is MessageV2.TextPart =>
+          part.type === "text" && part.synthetic === true && part.text.includes("<team-run-notification>"),
+      )
+      expect(reminder?.text).toContain("<run-id>run_detached_1</run-id>")
+      expect(reminder?.text).toContain("team_run_status")
+      expect(
+        messages.some(
+          (message) =>
+            message.info.role === "assistant" &&
+            message.parts.some((part) => part.type === "text" && part.text.includes("<team-run-notification>")),
+        ),
+      ).toBe(false)
+    }),
+  { git: true },
+  30_000,
+)
+
+const teamRunLookupFailure = testEffect(makeHttp({ failTeamRunLookup: true }) as any)
+
+teamRunLookupFailure.instance(
+  "does not silently drop the background handoff when TeamRun lookup fails",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Team run lookup failure",
+        teamMode: "auto",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "start a background team run" }],
+      })
+      yield* llm.text("The team run has started.")
+      yield* prompt.loop({ sessionID: chat.id })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "what happened?" }],
+      })
+      yield* llm.textMatch(
+        (hit) => JSON.stringify(hit.body).includes("<team-run-lookup-unavailable>"),
+        "I will inspect the latest run before reporting its status.",
+      )
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const messages = yield* MessageV2.filterCompactedEffect(chat.id)
+      const fallbackMessages = messages.filter((message) =>
+        message.parts.some(
+          (part) =>
+            part.type === "text" && part.synthetic === true && part.text.includes("<team-run-lookup-unavailable>"),
+        ),
+      )
+      expect(fallbackMessages).toHaveLength(1)
+      expect(fallbackMessages[0]!.info.role).toBe("user")
+      expect(
+        messages.some(
+          (message) =>
+            message.info.role === "assistant" &&
+            message.parts.some((part) => part.type === "text" && part.text.includes("<team-run-lookup-unavailable>")),
+        ),
+      ).toBe(false)
+    }),
+  { git: true },
+  30_000,
+)
+
+const teamRunLookupInterrupt = testEffect(makeHttp({ blockTeamRunLookup: true }) as any)
+
+teamRunLookupInterrupt.instance(
+  "preserves cancellation while checking for detached team runs",
+  () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>()
+      teamRunLookupStarted.push(() => succeedVoid(ready))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        title: "Team run lookup interruption",
+        teamMode: "auto",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "first request" }],
+      })
+      yield* useServerConfig(providerCfg).pipe(Effect.flatMap(({ llm }) => llm.text("First response.")))
+      yield* prompt.loop({ sessionID: chat.id })
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        noReply: true,
+        parts: [{ type: "text", text: "second request" }],
+      })
+
+      const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
+      yield* awaitWithTimeout(Deferred.await(ready), "team run lookup did not start", "10 seconds")
+      yield* Fiber.interrupt(fiber)
+
+      const messages = yield* MessageV2.filterCompactedEffect(chat.id)
+      expect(
+        messages.some((message) =>
+          message.parts.some((part) => part.type === "text" && part.text.includes("<team-run-lookup-unavailable>")),
+        ),
+      ).toBe(false)
     }),
   { git: true },
   30_000,
@@ -2574,15 +2800,12 @@ it.instance(
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
       const chat = yield* sessions.create({ title: "Subagent wire contract" })
-      yield* llm.pushMatch(
-        (hit) => Boolean(hit.headers["x-parent-session-id"]),
-        {
-          type: "http-error",
-          status: 403,
-          body: "gateway rejects internal parent-session header",
-          contentType: "text/plain",
-        },
-      )
+      yield* llm.pushMatch((hit) => Boolean(hit.headers["x-parent-session-id"]), {
+        type: "http-error",
+        status: 403,
+        body: "gateway rejects internal parent-session header",
+        contentType: "text/plain",
+      })
       yield* llm.tool("task", {
         description: "inspect provider path",
         prompt: "Return the exact phrase child-result-ok",

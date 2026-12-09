@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js"
 import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
-import { ToolRegistry, type ToolProps } from "@novaway/ui/message-part"
+import type { ToolProps } from "@novaway/ui/message-part"
 import { showToast } from "@novaway/ui/toast"
 import { useFile } from "@/context/file"
 import { useLanguage } from "@/context/language"
@@ -348,8 +348,3 @@ export function ReviewDocumentCard(props: ToolProps) {
     </div>
   )
 }
-
-ToolRegistry.register({
-  name: "review_document",
-  render: (props) => <ReviewDocumentCard {...props} />,
-})

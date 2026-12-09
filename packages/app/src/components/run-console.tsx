@@ -126,7 +126,7 @@ export const RunConsole: Component<{
   // 范围与约束（§5.3 brief）：每行一条，写进队长提示词；不填就是不限定。
   const [scope, setScope] = createSignal("")
   const [constraints, setConstraints] = createSignal("")
-  const [budget, setBudget] = createSignal(100_000)
+  const [budget, setBudget] = createSignal(0)
   // 墙钟上限（分钟）：0 表示不限。超过即停的是新的派发（§7.3）。
   const [wallMinutes, setWallMinutes] = createSignal(0)
   // 成本上限（模型目录的计价单位）：0 表示不限。成本事后才有权威值，所以停的也是新派发。
@@ -173,6 +173,7 @@ export const RunConsole: Component<{
   const [replay, setReplay] = createSignal<RunReplayView | undefined>(undefined)
   const [replayRunID, setReplayRunID] = createSignal<string | undefined>(undefined)
   const [loadingReplay, setLoadingReplay] = createSignal(false)
+  const loadingReplayRuns = new Set<string>()
   const NEW_MISSION = "__new"
 
   /** 新建表单的开关：嵌入时听外层的（团队页左栏的按钮），单页时自己管。 */
@@ -214,6 +215,7 @@ export const RunConsole: Component<{
    * 展开时才拉，且用 15 秒的慢轮询：指标要扫最近若干次运行的事件，不该跟着 3 秒的看板刷新走。
    */
   const loadMetrics = async () => {
+    if (loadingMetrics()) return
     setLoadingMetrics(true)
     try {
       const result = await sdk.client.run.metrics({ directory: props.directory })
@@ -232,6 +234,8 @@ export const RunConsole: Component<{
    * 读失败只影响这个面板，不盖掉运行本身的错误提示 —— 回放是补充证据，不是判据。
    */
   const loadReplay = async (runID: string) => {
+    if (loadingReplayRuns.has(runID)) return
+    loadingReplayRuns.add(runID)
     setLoadingReplay(true)
     try {
       const result = await sdk.client.run.replay({ runID, directory: props.directory })
@@ -239,10 +243,12 @@ export const RunConsole: Component<{
       setReplay(result.data ?? undefined)
       setReplayRunID(runID)
     } catch {
+      if (selected() !== runID) return
       setReplay(undefined)
       setReplayRunID(runID)
     } finally {
-      setLoadingReplay(false)
+      loadingReplayRuns.delete(runID)
+      setLoadingReplay(loadingReplayRuns.size > 0)
     }
   }
 
@@ -661,7 +667,7 @@ export const RunConsole: Component<{
           directory: props.directory,
           expertCenterApprovePayload: {
             planVersion: run.planVersion,
-            budget: run.budget ?? { tokens: 200_000 },
+            budget: run.budget ?? {},
           },
         })
         return
@@ -670,7 +676,7 @@ export const RunConsole: Component<{
         runID: run.id,
         directory: props.directory,
         planVersion: run.planVersion,
-        budget: run.budget ?? { tokens: 200_000 },
+        budget: run.budget ?? {},
         by: "user",
       })
     })
@@ -713,18 +719,44 @@ export const RunConsole: Component<{
         setSwitchedOn(feature ? feature.enabled : true)
       })
       .catch(() => setSwitchedOn(true))
-    // 运行是后台推进的；没有推送时用轮询保证看板不会停在旧状态。
-    const timer = setInterval(() => {
-      void reload()
-    }, 3000)
+    // 运行是后台推进的；没有推送时用串行轮询保证看板不会停在旧状态。
+    // 用完成后再排下一次，而不是 setInterval，避免详情/差异请求变慢时堆叠并发请求。
+    let disposed = false
+    let inFlight = false
+    let timer: number | undefined
+    const schedule = (delay: number) => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      timer = window.setTimeout(() => void poll(), delay)
+    }
+    const poll = async () => {
+      if (disposed || inFlight) return
+      inFlight = true
+      try {
+        await reload()
+      } finally {
+        inFlight = false
+        if (!disposed) schedule(document.visibilityState === "visible" ? 3000 : 30_000)
+      }
+    }
+    const onVisibilityChange = () => {
+      if (inFlight) return
+      schedule(document.visibilityState === "visible" ? 0 : 30_000)
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    schedule(document.visibilityState === "visible" ? 3000 : 30_000)
     // 指标是慢变量：只在这个面板展开时刷新，且频率比看板低。
     const metricsTimer = setInterval(() => {
+      if (document.visibilityState !== "visible") return
       if (showMetrics()) void loadMetrics()
       // 回放会随轮次增长：展开时跟着慢轮询刷新，收起时完全不发请求。
       const runID = selected()
       if (showReplay() && runID) void loadReplay(runID)
     }, 15000)
-    onCleanup(() => clearInterval(timer))
+    onCleanup(() => {
+      disposed = true
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+      if (timer !== undefined) window.clearTimeout(timer)
+    })
     onCleanup(() => clearInterval(metricsTimer))
   })
 
@@ -1587,12 +1619,13 @@ export const RunConsole: Component<{
                   <span class="text-ui-xs text-foreground-subtle">{t("run.new.budget")}</span>
                   <input
                     type="number"
-                    min="1000"
+                    min="0"
                     step="1000"
                     class="h-8 w-32 rounded-md border border-border bg-surface px-2 text-ui-base text-foreground outline-none focus:border-border-focus"
                     value={budget()}
                     onInput={(event) => setBudget(Number(event.currentTarget.value) || 0)}
                   />
+                  <span class="text-ui-xs text-foreground-subtlest">{t("run.new.budgetHint")}</span>
                 </label>
                 {/* 墙钟上限（§7.3）：0 表示不限；超过即停的是新的派发，不是正在跑的。 */}
                 <label class="flex items-center gap-2">

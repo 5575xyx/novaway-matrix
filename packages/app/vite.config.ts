@@ -23,8 +23,10 @@ const sentry =
 export default defineConfig({
   plugins: [desktopPlugin, sentry] as any,
   resolve: {
-    dedupe: ["solid-js", "solid-js/web"],
+    dedupe: ["solid-js", "solid-js/web", "shiki"],
     alias: {
+      // Always resolve workspace Core source; nested app node_modules can contain a stale physical copy.
+      "@novaway/core": fileURLToPath(new URL("../core/src", import.meta.url)),
       // Workspace installs can leave stale nested node_modules copies beneath packages/app.
       // Always bundle the versioned source SDK used by this monorepo's API schema.
       "@novaway/sdk/v2/client": fileURLToPath(new URL("../sdk/js/src/v2/client.ts", import.meta.url)),

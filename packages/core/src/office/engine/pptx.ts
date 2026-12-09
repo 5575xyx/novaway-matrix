@@ -21,7 +21,7 @@ import type { ApplyOutcome, OfficeEngine, OfficeOp, OfficeResult } from "./contr
 import { fail, ok } from "./contract"
 import { slidesToHtml, slidesToMarkdown, slidesToText, type PlainSlide } from "./export"
 import { boxEmuToPt, boxPtToEmu, emuToPt, type BoxPt } from "./units"
-import { printToPdf, type PrintSlideImage } from "../pdf/print"
+import type { PrintSlideImage } from "../pdf/print"
 import { inflateEntry, readZip } from "./zip"
 
 /** UI / Agent 看到的节点：几何是 pt。 */
@@ -393,6 +393,8 @@ export const pptxEngine: OfficeEngine<PptxState> = {
     if (kind === "txt" || kind === "text") return ok(encoder.encode(slidesToText(slides)))
     if (kind === "html" || kind === "htm") return ok(encoder.encode(slidesToHtml(slides)))
     if (kind === "pdf") {
+      // PDF generation pulls pdf-lib and CJK font data; keep them off the PPTX editor's first-open path.
+      const { printToPdf } = await import("../pdf/print")
       // 幻灯片上的图片也要画出来：节点里已经记了媒体关系，按页补齐字节和框。
       const images = bytes ? await pptxPrintImages(bytes, state) : []
       return ok(await printToPdf("pptx", state, images.length > 0 ? { slideImages: images } : {}))

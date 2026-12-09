@@ -46298,6 +46298,9 @@
             "$ref": "#/components/schemas/Event.tui.session.select"
           },
           {
+            "$ref": "#/components/schemas/EventTeamRunState"
+          },
+          {
             "$ref": "#/components/schemas/EventWorkflowRunStarted1"
           },
           {
@@ -49254,6 +49257,9 @@
               },
               {
                 "$ref": "#/components/schemas/Event.tui.session.select"
+              },
+              {
+                "$ref": "#/components/schemas/EventTeamRunState"
               },
               {
                 "$ref": "#/components/schemas/EventWorkflowRunStarted"
@@ -71313,6 +71319,42 @@
           }
         },
         "required": ["type", "name", "id", "seq", "aggregateID", "data"],
+        "additionalProperties": false
+      },
+      "EventTeamRunState": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["team.run.state"]
+          },
+          "properties": {
+            "type": "object",
+            "properties": {
+              "runID": {
+                "type": "string"
+              },
+              "sessionID": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "goal": {
+                "type": "string"
+              }
+            },
+            "required": ["runID", "sessionID", "from", "to", "goal"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "type", "properties"],
         "additionalProperties": false
       },
       "EventWorkflowRunStarted": {

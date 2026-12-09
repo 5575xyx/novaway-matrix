@@ -60,9 +60,9 @@ export const TeamRunParameters = Schema.Struct({
   }),
   acceptance: Schema.optional(Schema.Array(AcceptanceInput)).annotate({
     description:
-      "只填写用户要求的、可独立核实的交付标准。简单只读核对通常只需一条 rubric；不要把回复当产物文件，也不要把只读约束当交付标准。",
+      "只填写用户明确要求的、可独立核实的交付标准。未提供时系统会根据 goal 自动生成一条基础 rubric。简单只读核对通常一条即可；不要把回复当产物文件，也不要把只读约束当交付标准。",
   }),
-  tokens: Schema.optional(Schema.Number).annotate({ description: "预算上限（tokens）；不填用默认值" }),
+  tokens: Schema.optional(Schema.Number).annotate({ description: "预算上限（tokens）；不填则不限制 token 预算" }),
   missionID: Schema.optional(Schema.String).annotate({
     description: "归入一个持久目标（M-xxx 的 id）；之后每次运行复用同一份工作区与起点",
   }),
@@ -70,8 +70,6 @@ export const TeamRunParameters = Schema.Struct({
     description: "只有用户明确要求改代码时才设为 true。放宽授权等于改计划：这次运行会停下来等用户批准，不会自己开工。",
   }),
 })
-
-export const DEFAULT_TEAM_BUDGET = 200_000
 
 // Approval moves a run to persisted `running`; the runner records a phase when it actually begins.
 const dispatchState = (run: Pick<TeamRun, "state" | "phase">) =>
@@ -240,8 +238,19 @@ export const TeamRunTool = Tool.define<typeof TeamRunParameters, { runID?: strin
           missionWorktree = attached.worktree
         }
 
-        const budget = { tokens: params.tokens ?? DEFAULT_TEAM_BUDGET }
-        const acceptance = params.acceptance ?? []
+        const budget = params.tokens === undefined ? {} : { tokens: params.tokens }
+        const acceptance =
+          params.acceptance && params.acceptance.length > 0
+            ? params.acceptance
+            : [
+                {
+                  text: `交付结果满足本次目标：${params.goal}`,
+                  kind: "rubric" as const,
+                  expected:
+                    "基于实际交付结果与工作区证据核验目标；必须提供可复核证据位置。目标未完成、证据不足或只有成员自述时，不得判定通过。",
+                },
+              ]
+        const acceptanceGenerated = !params.acceptance || params.acceptance.length === 0
         const readOnly = !params.allowWrites
         const run = yield* runs.create({
           sessionID: ctx.sessionID,
@@ -320,6 +329,7 @@ export const TeamRunTool = Tool.define<typeof TeamRunParameters, { runID?: strin
             planVersion: 1,
             team: target.name,
             acceptance: registered.length,
+            acceptanceGenerated,
             roster: live ? live.roster.length : 0,
             missionID: params.missionID,
             mode,
@@ -356,9 +366,7 @@ export const TeamRunTool = Tool.define<typeof TeamRunParameters, { runID?: strin
             worktree.kind === "created"
               ? `worktree: ${worktree.worktree.directory} (isolated; your own checkout is untouched)`
               : `worktree: not created (${worktree.reason}) — members will work in ${directory}`,
-            acceptance.length
-              ? `acceptance: ${acceptance.length} item(s), passing requires verification records (unverified never counts as pass)`
-              : "acceptance: none declared — the run can only end as partial",
+            `acceptance: ${acceptance.length} item(s)${acceptanceGenerated ? " (automatic goal check)" : ""}, passing requires independently verifiable evidence (unverified never counts as pass)`,
             readOnly
               ? "policy: read-only — this run cannot modify the workspace"
               : "policy: writable — the user must approve it before it can touch the workspace",

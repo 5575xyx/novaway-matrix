@@ -128,6 +128,7 @@ export const TeamRunTable = sqliteTable(
   },
   (table) => [
     index("team_run_session_idx").on(table.session_id),
+    index("team_run_session_updated_idx").on(table.session_id, table.time_updated),
     index("team_run_state_idx").on(table.state),
     index("team_run_mission_idx").on(table.mission_id),
   ],

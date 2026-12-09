@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { officeFormatOf as lightweightOfficeFormatOf } from "../../src/office/engine/formats"
 import {
   defaultExtension,
   engineFor,
@@ -28,6 +29,7 @@ describe("格式识别", () => {
     const engine = {} as never
     const registration = registerOfficeEngine({ format: "foo", kind: "document", extensions: [".foo"], engine })
     expect(officeFormatOf("note.foo")).toBe("foo")
+    expect(lightweightOfficeFormatOf("note.foo")).toBe("foo")
     expect(kindOfPath("note.foo")).toBe("document")
     expect(engineFor("foo")).toBe(engine)
     registration.dispose()

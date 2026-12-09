@@ -195,12 +195,31 @@ test("聊天内 team_run：依次显示待启动、执行中、已完成", async
   })
 
   await openTeamRun(page, fixture)
+  const tool = page.locator('[data-component="team-run-tool"]')
+  await expect(tool).toBeVisible()
   const label = page.locator('[data-slot="basic-tool-tool-status"]')
   await expect(label).toContainText(/已批准，待启动|approved, not started/)
   phase = "running"
   await expect(label).toContainText(/执行中|running/)
   phase = "done"
   await expect(label).toContainText(/已完成|completed/)
+})
+
+test("聊天内 team_run：进度同步失败时自动展开并显示恢复提示", async ({ page }) => {
+  const fixture: ToolFixture = {
+    runID: `run-sync-unavailable-${Date.now()}`,
+    state: "done",
+    readOnly: true,
+  }
+  await page.route(`**/run/${fixture.runID}*`, async (route) => {
+    await route.fulfill({ status: 503, contentType: "text/plain", body: "temporary fixture outage" })
+  })
+
+  await openTeamRun(page, fixture)
+  const tool = page.locator('[data-component="team-run-tool"]')
+  await expect(tool).toBeVisible()
+  await expect(tool.locator('[data-slot="team-run-sync-status"]')).toHaveAttribute("data-sync-state", "unavailable")
+  await expect(tool.locator('[data-slot="team-run-sync-status"]')).toBeVisible()
 })
 
 test("聊天内 team_run：失败与部分完成状态不会降级成成功", async ({ page }) => {

@@ -2,19 +2,16 @@
 import "@fontsource-variable/inter"
 import "@fontsource-variable/noto-sans-sc"
 import "@/index.css"
-import * as Sentry from "@sentry/solid"
 import { I18nProvider } from "@novaway/ui/context"
 import { DialogProvider } from "@novaway/ui/context/dialog"
 import { FileComponentProvider } from "@novaway/ui/context/file"
 import { MarkedProvider } from "@novaway/ui/context/marked"
-import { File } from "@novaway/ui/file"
 import { Font } from "@novaway/ui/font"
 import { Splash } from "@novaway/ui/logo"
 import { ThemeProvider } from "@novaway/ui/theme/context"
 import { MetaProvider } from "@solidjs/meta"
 import { type BaseRouterProps, Navigate, Route, Router, useNavigate, useParams } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
-import { Effect } from "effect"
 import {
   type Accessor,
   type Component,
@@ -58,16 +55,17 @@ import { usePlatform } from "@/context/platform"
 import { SettingsProvider } from "@/context/settings"
 import { TerminalProvider } from "@/context/terminal"
 import DirectoryLayout from "@/pages/directory-layout"
-import { OfficeAgentProvider } from "@/pages/session/office-agent-context"
 import Layout from "@/pages/layout"
 import { decode64 } from "@/utils/base64"
 import { ErrorPage } from "./pages/error"
-import { type ServerHealth, useCheckServerHealth } from "./utils/server-health"
+import { checkStartupServerHealth, type ServerHealth, useCheckServerHealth } from "./utils/server-health"
 import { PluginViewHost, type PluginViewRender } from "@/components/plugin-view-host"
 import { installPointerTracking } from "@novaway/ui/util/pointer-origin"
+import { telemetry } from "@/utils/telemetry"
 // 「思考过程」图标的思考强度版本：注册一次，所有渲染 message-part 的地方都生效。
 import "@/components/session/reasoning-effort-indicator"
 
+const File = lazy(() => import("@novaway/ui/file").then((module) => ({ default: module.File })))
 const HomeRoute = lazy(() => import("@/pages/home"))
 const loadSession = () => import("@/pages/session")
 const Session = lazy(loadSession)
@@ -273,9 +271,7 @@ declare global {
         avds: string[]
         error: string | null
       }>
-      androidEmulatorSetEnabled?: (
-        enabled: boolean,
-      ) => Promise<{
+      androidEmulatorSetEnabled?: (enabled: boolean) => Promise<{
         enabled: boolean
         openingMode: "last-used" | "ask" | "specific"
         defaultDevice: string
@@ -307,9 +303,7 @@ declare global {
         error: string | null
       }>
       androidEmulatorSetLastUsedDevice?: (serial: string) => Promise<void>
-      androidEmulatorSetSdkPath?: (
-        root: string | null,
-      ) => Promise<{
+      androidEmulatorSetSdkPath?: (root: string | null) => Promise<{
         enabled: boolean
         openingMode: "last-used" | "ask" | "specific"
         defaultDevice: string
@@ -323,9 +317,7 @@ declare global {
         avds: string[]
         error: string | null
       }>
-      androidEmulatorSdkPackageStatus?: (
-        root?: string | null,
-      ) => Promise<{
+      androidEmulatorSdkPackageStatus?: (root?: string | null) => Promise<{
         sdkRoot: string | null
         sdkManagerAvailable: boolean
         installedPackages: string[]
@@ -462,7 +454,12 @@ declare global {
       toPreviewUrl?: (url: string) => string
       setPreviewInspectorOrigin?: (origin: string) => Promise<void>
       canMigrateStorage?: () => Promise<boolean>
-      prepareStorageMigration?: () => Promise<{ token: string; target: string; required: number; available: number } | null>
+      prepareStorageMigration?: () => Promise<{
+        token: string
+        target: string
+        required: number
+        available: number
+      } | null>
       migrateStorage?: (token: string) => Promise<boolean>
       getResourceReport?: (force?: boolean) => Promise<{
         generatedAt: number
@@ -554,9 +551,7 @@ function SessionProviders(props: ParentProps<{ directory: Accessor<string> }>) {
       <FileProvider>
         <PromptProvider>
           <PreviewInspectionProvider directory={props.directory}>
-            <OfficeAgentProvider>
-              <CommentsProvider>{props.children}</CommentsProvider>
-            </OfficeAgentProvider>
+            <CommentsProvider>{props.children}</CommentsProvider>
           </PreviewInspectionProvider>
         </PromptProvider>
       </FileProvider>
@@ -590,7 +585,7 @@ export function AppBaseProviders(props: ParentProps<{ locale?: Locale }>) {
           <UiI18nBridge>
             <ErrorBoundary
               fallback={(error) => {
-                Sentry.captureException(error)
+                telemetry.capture(error)
                 return <ErrorPage error={error} restart={() => window.location.reload()} />
               }}
             >
@@ -631,38 +626,18 @@ function ConnectionGate(props: { disableHealthCheck?: boolean; children: (health
 
   // performs repeated health check with a grace period for
   // non-http connections, otherwise fails instantly
-  const [startupHealthCheck, healthCheckActions] = createResource(() =>
-    props.disableHealthCheck
-      ? ({ healthy: true } satisfies ServerHealth)
-      : Effect.gen(function* () {
-          if (!server.current) return { healthy: true } satisfies ServerHealth
-          const { http, type } = server.current
-
-          // 每次探测之间留一点间隔：失败时 Chromium 会把每条请求都打成
-          // net::ERR_CONNECTION_REFUSED，紧循环会在两秒内刷出几十条日志。
-          // 这里的等待同时也是给 sidecar 重启留出的时间。
-          while (true) {
-            const res = yield* Effect.promise(() => checkServerHealth(http))
-            if (res.healthy) return res
-            if (checkMode() === "background" || type === "http") {
-              // 后台模式下再给一次机会：sidecar 崩溃后会被自动重启，
-              // 多等一轮能让界面自己恢复，而不是停在「连不上」。
-              yield* Effect.sleep("1 second")
-              const retry = yield* Effect.promise(() => checkServerHealth(http))
-              if (retry.healthy) return retry
-              return { healthy: false } satisfies ServerHealth
-            }
-            yield* Effect.sleep("500 millis")
-          }
-        }).pipe(
-          Effect.timeoutOrElse({
-            duration: "10 seconds",
-            orElse: () => Effect.succeed({ healthy: false } satisfies ServerHealth),
-          }),
-          Effect.ensuring(Effect.sync(() => setCheckMode("background"))),
-          Effect.runPromise,
-        ),
-  )
+  const [startupHealthCheck, healthCheckActions] = createResource(() => {
+    if (props.disableHealthCheck) return { healthy: true } satisfies ServerHealth
+    if (!server.current) {
+      return Promise.resolve({ healthy: true } satisfies ServerHealth).finally(() => setCheckMode("background"))
+    }
+    const { http, type } = server.current
+    return checkStartupServerHealth({
+      check: () => checkServerHealth(http),
+      shouldRetryOnce: () => checkMode() === "background" || type === "http",
+      onSettled: () => setCheckMode("background"),
+    })
+  })
 
   return (
     <Suspense

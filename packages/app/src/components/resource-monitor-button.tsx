@@ -1,29 +1,32 @@
 import { Icon } from "@novaway/ui/icon"
 import { Popover } from "@novaway/ui/popover"
-import { For, Show, type Component } from "solid-js"
+import { Show, Suspense, createSignal, lazy, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { formatResourceSize } from "./settings-data"
-import { PortMonitorPanel } from "./port-monitor-button"
-
-type Location = { id: string; label: string; path: string; size: number; fileCount: number }
-type Report = { generatedAt: number; totalSize: number; locations: Location[] }
-type Cleanup = { olderThanDays: number; lastRunAt: number | null }
+import type { ResourceCleanup, ResourceReport } from "./resource-monitor-overview"
+const PortMonitorPanel = lazy(() =>
+  import("./port-monitor-button").then((module) => ({ default: module.PortMonitorPanel })),
+)
+const ResourceMonitorOverview = lazy(() =>
+  import("./resource-monitor-overview").then((module) => ({ default: module.ResourceMonitorOverview })),
+)
 
 /** Compact desktop-only activity-rail popover for runtime files. */
 export const ResourceMonitorButton: Component = () => {
   const language = useLanguage()
   const [state, setState] = createStore({
-    report: undefined as Report | undefined,
-    cleanup: { olderThanDays: 3, lastRunAt: null } as Cleanup,
+    report: undefined as ResourceReport | undefined,
+    cleanup: { olderThanDays: 3, lastRunAt: null } as ResourceCleanup,
     cleaning: false,
     loading: false,
     failed: false,
     message: "",
     tab: "resources" as "resources" | "ports",
+    open: false,
   })
   const available = () => window.api?.getResourceReport !== undefined
-  const locationLabel = (id: string) => language.t(`settings.data.location.${id}` as never)
+  const [resourcesRequested, setResourcesRequested] = createSignal(false)
 
   const refresh = async (force = false) => {
     const api = window.api
@@ -31,8 +34,8 @@ export const ResourceMonitorButton: Component = () => {
     setState({ loading: true, failed: false })
     try {
       const [report, cleanup] = await Promise.all([api.getResourceReport(force), api.getResourceCleanupConfig?.()])
-      if (report) setState("report", report as Report)
-      if (cleanup) setState("cleanup", cleanup as Cleanup)
+      if (report) setState("report", report as ResourceReport)
+      if (cleanup) setState("cleanup", cleanup as ResourceCleanup)
     } catch {
       setState("failed", true)
     } finally {
@@ -67,7 +70,10 @@ export const ResourceMonitorButton: Component = () => {
       gutter={8}
       style={{ width: "360px", padding: 0 }}
       onOpenChange={(open) => {
-        if (open && state.tab === "resources") void refresh()
+        setState("open", open)
+        if (!open || state.tab !== "resources") return
+        setResourcesRequested(true)
+        void refresh()
       }}
       onOpenAutoFocus={(event) => event.preventDefault()}
       triggerAs="button"
@@ -109,6 +115,7 @@ export const ResourceMonitorButton: Component = () => {
             class={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-12-medium transition-colors ${state.tab === "resources" ? "bg-background text-foreground shadow-sm" : "text-foreground-subtle hover:text-foreground"}`}
             onClick={() => {
               setState("tab", "resources")
+              setResourcesRequested(true)
               void refresh()
             }}
           >
@@ -127,84 +134,28 @@ export const ResourceMonitorButton: Component = () => {
           </button>
         </div>
         <div class="max-h-[55vh] overflow-y-auto overscroll-contain pr-1">
-          <Show when={state.tab === "resources"}>
-            <Show
-              when={available()}
-              fallback={
-                <div class="py-3 text-12-regular text-foreground-subtle">
-                  {language.t("settings.data.noDesktop" as never)}
-                </div>
-              }
+          <Show when={state.tab === "resources" && resourcesRequested()}>
+            <Suspense
+              fallback={<div class="py-3 text-12-regular text-foreground-subtle">{language.t("common.loading")}</div>}
             >
-              <Show
-                when={state.report}
-                fallback={
-                  <div class="py-3 text-12-regular text-foreground-subtle">
-                    {language.t(state.failed ? "settings.data.loadFailed" : "settings.data.loading")}
-                  </div>
-                }
-              >
-                {(report) => (
-                  <>
-                    <div class="rounded-lg border border-border bg-surface px-3 py-2">
-                      <div class="text-11-regular text-foreground-subtle">
-                        {language.t("settings.data.total" as never)}
-                      </div>
-                      <div class="mt-0.5 text-18-semibold tabular-nums text-foreground">
-                        {formatResourceSize(report().totalSize)}
-                      </div>
-                    </div>
-                    <div class="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
-                      <For each={report().locations}>
-                        {(location) => (
-                          <div class="flex items-center gap-2 px-3 py-2">
-                            <Icon
-                              name={
-                                location.id === "logs" ? "console" : location.id === "temp" ? "lu-clock" : "database"
-                              }
-                              size="small"
-                              class="shrink-0 text-foreground-subtle"
-                            />
-                            <div class="min-w-0 flex-1">
-                              <div class="truncate text-12-medium text-foreground">{locationLabel(location.id)}</div>
-                              <div class="text-11-regular text-foreground-subtle">
-                                {location.fileCount} {language.t("settings.data.files" as never)}
-                              </div>
-                            </div>
-                            <span class="shrink-0 text-12-medium tabular-nums text-foreground-subtle">
-                              {formatResourceSize(location.size)}
-                            </span>
-                          </div>
-                        )}
-                      </For>
-                    </div>
-                    <div class="flex items-center justify-between gap-2 pt-1">
-                      <span class="text-11-regular text-foreground-subtle">
-                        {language.t("settings.data.cleanupDays" as never)} {state.cleanup.olderThanDays}{" "}
-                        {language.t("settings.data.days" as never)}
-                      </span>
-                      <button
-                        type="button"
-                        class="flex items-center gap-1 rounded-md bg-surface-critical-weak px-2 py-1.5 text-11-medium text-foreground transition-colors hover:bg-surface-critical-base/20"
-                        disabled={state.cleaning || state.loading}
-                        onClick={() => void clean()}
-                      >
-                        <Icon name="trash" size="small" />
-                        {state.cleaning ? "…" : language.t("settings.data.cleanNow" as never)}
-                      </button>
-                    </div>
-                    <Show when={state.message}>
-                      <div class="text-11-regular text-foreground-subtle" role="status">
-                        {state.message}
-                      </div>
-                    </Show>
-                  </>
-                )}
-              </Show>
-            </Show>
+              <ResourceMonitorOverview
+                available={available()}
+                report={state.report}
+                cleanup={state.cleanup}
+                loading={state.loading}
+                failed={state.failed}
+                cleaning={state.cleaning}
+                message={state.message}
+                onClean={clean}
+              />
+            </Suspense>
           </Show>
-          <Show when={state.tab === "ports"}>
-            <PortMonitorPanel />
+          <Show when={state.tab === "ports" && state.open}>
+            <Suspense
+              fallback={<div class="py-3 text-12-regular text-foreground-subtle">{language.t("common.loading")}</div>}
+            >
+              <PortMonitorPanel />
+            </Suspense>
           </Show>
         </div>
       </div>

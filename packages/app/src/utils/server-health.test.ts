@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { ServerConnection } from "@/context/server"
-import { checkServerHealth } from "./server-health"
+import { checkServerHealth, checkStartupServerHealth } from "./server-health"
 
 const server: ServerConnection.HttpBase = {
   url: "http://localhost:4096",
@@ -119,5 +119,70 @@ describe("checkServerHealth", () => {
 
     expect(count).toBe(3)
     expect(result).toEqual({ healthy: false })
+  })
+})
+
+describe("checkStartupServerHealth", () => {
+  test("retries blocking non-HTTP connections until healthy and then settles", async () => {
+    let count = 0
+    let settled = 0
+    const waits: number[] = []
+    const result = await checkStartupServerHealth({
+      check: async () => {
+        count += 1
+        return count < 3 ? { healthy: false } : { healthy: true, version: "1.2.3" }
+      },
+      shouldRetryOnce: () => false,
+      sleep: async (ms) => {
+        waits.push(ms)
+      },
+      onSettled: () => settled++,
+    })
+
+    expect(count).toBe(3)
+    expect(waits).toEqual([500, 500])
+    expect(settled).toBe(1)
+    expect(result).toEqual({ healthy: true, version: "1.2.3" })
+  })
+
+  test("limits HTTP/background failures to one delayed retry", async () => {
+    let count = 0
+    const waits: number[] = []
+    const result = await checkStartupServerHealth({
+      check: async () => {
+        count += 1
+        return { healthy: false }
+      },
+      shouldRetryOnce: () => true,
+      sleep: async (ms) => {
+        waits.push(ms)
+      },
+      onSettled: () => {},
+    })
+
+    expect(count).toBe(2)
+    expect(waits).toEqual([1_000])
+    expect(result).toEqual({ healthy: false })
+  })
+
+  test("times out an in-flight probe and does not schedule another retry", async () => {
+    let count = 0
+    let release!: (value: { healthy: boolean }) => void
+    const pending = new Promise<{ healthy: boolean }>((resolve) => (release = resolve))
+    const result = await checkStartupServerHealth({
+      check: () => {
+        count += 1
+        return pending
+      },
+      shouldRetryOnce: () => false,
+      timeoutMs: 5,
+      onSettled: () => {},
+    })
+    release({ healthy: false })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(result).toEqual({ healthy: false })
+    expect(count).toBe(1)
   })
 })

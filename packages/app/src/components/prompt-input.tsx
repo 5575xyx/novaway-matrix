@@ -45,7 +45,7 @@ import { DockShellForm, DockTray } from "@novaway/ui/dock-surface"
 import { AppIcon } from "@/components/app-icon"
 import { Icon, type IconProps } from "@novaway/ui/icon"
 import { FileIcon } from "@novaway/ui/file-icon"
-import FileTree from "@/components/file-tree"
+import { ImagePreview } from "@novaway/ui/image-preview"
 import { ProviderIcon } from "@novaway/ui/provider-icon"
 import { modelColor, modelIconId } from "@/utils/provider-icon"
 import { Tooltip, TooltipKeybind } from "@novaway/ui/tooltip"
@@ -54,7 +54,7 @@ import { HoverCard } from "@novaway/ui/hover-card"
 import { IconButton } from "@novaway/ui/icon-button"
 import { Switch } from "@novaway/ui/switch"
 import { PermissionModeSelect } from "@/components/permission-mode-select"
-import { TeamModeHoverSelect } from "@/components/team-mode-select"
+import { TeamModeSelect } from "@/components/team-mode-select"
 import { SessionBackgroundTrigger } from "@/components/session-background-trigger"
 import type { Session } from "@novaway/sdk/v2"
 import { useDialog } from "@novaway/ui/context/dialog"
@@ -98,28 +98,42 @@ import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { extensionEnabled } from "@/components/extension-config"
-import { officePluginEntries } from "@/pages/home/office-plugins"
-import { ImagePreview } from "@novaway/ui/image-preview"
 import { useQueries } from "@tanstack/solid-query"
 import { agentDisplayName } from "@/utils/agent"
 import { pathKey } from "@/utils/path-key"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
-import { officePptTemplateName } from "@/pages/session/office-ppt-template-catalog"
+import { officePptTemplateName } from "@/pages/session/office-ppt-template-names"
 import { ProjectSwitcherChip } from "@/components/project-switcher"
-import { DialogCreateProject } from "@/components/dialog-create-project"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useGitSnapshot } from "@/pages/session/git-panel"
-import { installedOfficeAgent } from "@/pages/session/office-agent-scenarios"
+import { installedOfficeAgent } from "@/pages/session/office-agent-installed"
 import { DEFAULT_AGENT } from "@/context/agent-permission"
-import { transformOfficePrompt } from "@/pages/session/office-agent-prompt"
 import { Dialog as KobalteDialog } from "@kobalte/core/dialog"
+
+const FileTree = lazy(() => import("@/components/file-tree"))
+const PromptVoiceDictation = lazy(() =>
+  import("@/components/prompt-voice-dictation").then((module) => ({ default: module.PromptVoiceDictation })),
+)
+const DialogCreateProject = lazy(() =>
+  import("@/components/dialog-create-project").then((module) => ({ default: module.DialogCreateProject })),
+)
+const DialogEditGoal = lazy(() =>
+  import("@/components/dialog-edit-goal").then((module) => ({ default: module.DialogEditGoal })),
+)
+
+function PromptDialogLoading(props: { title: string }) {
+  const language = useLanguage()
+  return (
+    <Dialog title={props.title}>
+      <div class="p-5 text-ui-caption text-foreground-subtle">{language.t("common.loading")}</div>
+    </Dialog>
+  )
+}
 
 const OfficePptTemplateGallery = lazy(() =>
   import("@/components/office-ppt-template-gallery").then((module) => ({ default: module.OfficePptTemplateGallery })),
 )
 import { Dialog } from "@novaway/ui/dialog"
-import { PromptVoiceDictation } from "@/components/prompt-voice-dictation"
-import { DialogEditGoal } from "@/components/dialog-edit-goal"
 
 interface PromptInputProps {
   class?: string
@@ -235,7 +249,12 @@ function AddMenuItem(props: {
         when={props.active}
         fallback={
           <Show when={props.hint}>
-            <span class="mt-0.5 shrink-0 text-11-regular text-foreground-subtlest">{props.hint}</span>
+            <span
+              class="mt-0.5 max-w-28 shrink-0 truncate text-right text-11-regular text-foreground-subtlest"
+              title={props.hint}
+            >
+              {props.hint}
+            </span>
           </Show>
         }
       >
@@ -388,12 +407,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    * 办公模式下已经启用的插件（= 内置扩展）。输入框顶上只显示前三个图标 + 数量，
    * 真正的开关在弹层里，和扩展设置页写同一份 config。
    */
-  const enabledOfficePlugins = createMemo(() => {
-    if (!officeWorkbenchMode()) return []
-    return officePluginEntries()
-      .map((entry) => entry.extension)
-      .filter((extension) => extensionEnabled(globalSync.data.config, extension))
+  const [officePluginCatalog] = createResource(officeWorkbenchMode, async (enabled) => {
+    if (!enabled) return []
+    return (await import("@/pages/home/office-plugins")).officePluginEntries()
   })
+  const enabledOfficePlugins = createMemo(() =>
+    (officePluginCatalog() ?? [])
+      .map((entry) => entry.extension)
+      .filter((extension) => extensionEnabled(globalSync.data.config, extension)),
+  )
 
   const officeAgent = createMemo(() =>
     installedOfficeAgent(local.agent.list(), office.activeID(), local.agent.current()?.name),
@@ -711,6 +733,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
   })
   const voiceEnabled = createMemo(() => voiceConfig().enabled === true)
+  const voiceInputActive = createMemo(() => voiceEnabled() && store.mode === "normal" && !store.optimizing)
   const voiceMode = createMemo<"toggle" | "hold">(() => (voiceConfig().mode === "hold" ? "hold" : "toggle"))
   const voiceLanguage = createMemo(
     () => (voiceConfig().language as string | undefined) || (language.locale().startsWith("zh") ? "zh-CN" : "en-US"),
@@ -1191,12 +1214,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    * popover-content 的 overflow:hidden 裁剪；父级 Popover 需要把这些节点当作内容区，
    * 否则点浮层里的搜索框/文件时会先被 outside 判定关掉。
    */
-  const [addSubmenu, setAddSubmenu] = createSignal<"workspace" | "expert" | null>(null)
-  const flyouts: { workspace?: HTMLElement; expert?: HTMLElement } = {}
-  const openSubmenu = (name: "workspace" | "expert") => {
+  const [addSubmenu, setAddSubmenu] = createSignal<"workspace" | null>(null)
+  const flyouts: { workspace?: HTMLElement } = {}
+  const openSubmenu = (name: "workspace") => {
     setAddSubmenu(name)
   }
-  const closeSubmenu = (name: "workspace" | "expert") => {
+  const closeSubmenu = (name: "workspace") => {
     setAddSubmenu((current) => (current === name ? null : current))
   }
 
@@ -2226,15 +2249,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const transformPrompt = (value: Prompt) => {
     if (!officeWorkbenchMode() || store.mode !== "normal") return value
     const launchConfig = office.launchConfig()
-    const result = transformOfficePrompt({
-      prompt: value,
-      actionID: office.activeID(),
-      skillName: officeAgent()?.options?.defaultSkill as string | undefined,
-      quickMode: office.quickMode(),
-      pptTemplate: office.pptTemplate(),
-      launchConfig,
-    })
-    return result
+    return import("@/pages/session/office-agent-prompt").then((module) =>
+      module.transformOfficePrompt({
+        prompt: value,
+        actionID: office.activeID(),
+        skillName: officeAgent()?.options?.defaultSkill as string | undefined,
+        quickMode: office.quickMode(),
+        pptTemplate: office.pptTemplate(),
+        launchConfig,
+      }),
+    )
   }
   const accepting = createMemo(() => {
     const id = sessionID()
@@ -2246,7 +2270,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     autoAcceptEffective() ? language.t("permissions.prompt.tooltip.on") : language.t("permissions.prompt.tooltip.off"),
   )
 
-  const { abort, handleSubmit: submitPrompt, stopPhase, confirmStopped, disposeStopConfirmation } = createPromptSubmit({
+  const {
+    abort,
+    handleSubmit: submitPrompt,
+    stopPhase,
+    confirmStopped,
+    disposeStopConfirmation,
+  } = createPromptSubmit({
     info,
     imageAttachments,
     commentCount,
@@ -3024,31 +3054,35 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onClick={() => {
                       const execution = goal()
                       dialog.show(() => (
-                        <DialogEditGoal
-                          directory={sdk.directory}
-                          sessionID={execution.sessionID}
-                          goalID={execution.goalId}
-                          title={execution.title}
-                          description={store.goalState?.description ?? store.goalText ?? execution.title}
-                          successCriteria={
-                            store.goalState?.successCriteria ?? [language.t("prompt.goal.defaultCriteria" as never)]
-                          }
-                          onSave={(value) => {
-                            setStore("goalExecution", { ...execution, title: value.title })
-                            setStore("goalText", value.description)
-                            setStore("goalState", {
-                              ...(store.goalState ?? { status: "in_progress", progress: 0 }),
-                              title: value.title,
-                              description: value.description,
-                              successCriteria: value.successCriteria,
-                            })
-                            setPersistedGoal({
-                              goalId: execution.goalId,
-                              title: value.title,
-                              startedAt: store.goalStartedAt ?? execution.startedAt,
-                            })
-                          }}
-                        />
+                        <Suspense
+                          fallback={<PromptDialogLoading title={language.t("prompt.goal.action.edit" as never)} />}
+                        >
+                          <DialogEditGoal
+                            directory={sdk.directory}
+                            sessionID={execution.sessionID}
+                            goalID={execution.goalId}
+                            title={execution.title}
+                            description={store.goalState?.description ?? store.goalText ?? execution.title}
+                            successCriteria={
+                              store.goalState?.successCriteria ?? [language.t("prompt.goal.defaultCriteria" as never)]
+                            }
+                            onSave={(value) => {
+                              setStore("goalExecution", { ...execution, title: value.title })
+                              setStore("goalText", value.description)
+                              setStore("goalState", {
+                                ...(store.goalState ?? { status: "in_progress", progress: 0 }),
+                                title: value.title,
+                                description: value.description,
+                                successCriteria: value.successCriteria,
+                              })
+                              setPersistedGoal({
+                                goalId: execution.goalId,
+                                title: value.title,
+                                startedAt: store.goalStartedAt ?? execution.startedAt,
+                              })
+                            }}
+                          />
+                        </Suspense>
                       ))
                     }}
                   >
@@ -3315,15 +3349,39 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
             <div class="relative z-20 flex items-center gap-1 pointer-events-auto">
               <Show when={!globalChat()}>
-                <PromptVoiceDictation
-                  enabled={voiceEnabled() && store.mode === "normal" && !store.optimizing}
-                  language={voiceLanguage()}
-                  mode={voiceMode()}
-                  engine={voiceEngine()}
-                  endpoint={voiceEndpoint()}
-                  model={voiceModel()}
-                  onText={insertVoiceText}
-                />
+                <Show
+                  when={voiceInputActive()}
+                  fallback={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      class="size-8 p-0"
+                      disabled
+                      aria-label="开始语音输入"
+                      title="请先在设置 → 语音中启用语音输入"
+                    >
+                      <Icon name="microphone" size="small" />
+                    </Button>
+                  }
+                >
+                  <Suspense
+                    fallback={
+                      <Button type="button" variant="ghost" class="size-8 p-0" disabled aria-label="开始语音输入">
+                        <Icon name="microphone" size="small" />
+                      </Button>
+                    }
+                  >
+                    <PromptVoiceDictation
+                      enabled={voiceInputActive()}
+                      language={voiceLanguage()}
+                      mode={voiceMode()}
+                      engine={voiceEngine()}
+                      endpoint={voiceEndpoint()}
+                      model={voiceModel()}
+                      onText={insertVoiceText}
+                    />
+                  </Suspense>
+                </Show>
               </Show>
               <Show when={store.optimizeSnapshot !== null && !store.optimizing}>
                 <Tooltip placement="top" value="撤销优化，恢复原文">
@@ -3908,7 +3966,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 </Show>
               </Show>
               <Show when={pendingStop()}>
-                <span role="status" class="text-12-regular text-foreground-subtle">{pendingStopLabel()}</span>
+                <span role="status" class="text-12-regular text-foreground-subtle">
+                  {pendingStopLabel()}
+                </span>
               </Show>
               <Tooltip
                 placement="top"
@@ -3921,15 +3981,24 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   disabled={
                     stopping()
                       ? !!pendingStop()
-                      : blank() || officeUnavailable() || store.optimizing || agentsLoading() || providersLoading() ||
-                        !local.agent.current() || !local.model.current()
+                      : blank() ||
+                        officeUnavailable() ||
+                        store.optimizing ||
+                        agentsLoading() ||
+                        providersLoading() ||
+                        !local.agent.current() ||
+                        !local.model.current()
                   }
                   tabIndex={store.mode === "normal" ? undefined : -1}
                   icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "paper-plane"}
                   variant="primary"
                   class="size-8"
                   aria-label={
-                    stopping() ? (pendingStop() ? pendingStopLabel() : language.t("prompt.action.stop")) : language.t("prompt.action.send")
+                    stopping()
+                      ? pendingStop()
+                        ? pendingStopLabel()
+                        : language.t("prompt.action.stop")
+                      : language.t("prompt.action.send")
                   }
                 />
               </Tooltip>
@@ -3954,7 +4023,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   }}
                   gutter={6}
                   // 子级浮层被 portal 到 body，不在 popover-content 里，得显式让父级认作“内部”。
-                  outsideIgnore={() => [flyouts.workspace, flyouts.expert].filter(Boolean) as HTMLElement[]}
+                  outsideIgnore={() => [flyouts.workspace].filter(Boolean) as HTMLElement[]}
                   triggerAs="button"
                   placement="top-start"
                   triggerProps={
@@ -4029,11 +4098,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             <Show
                               when={workspaceQuery().trim()}
                               fallback={
-                                <FileTree
-                                  path=""
-                                  onFileClick={(node) => pickWorkspaceFile(node.path)}
-                                  draggable={false}
-                                />
+                                <Suspense
+                                  fallback={
+                                    <div class="px-2 py-3 text-12-regular text-foreground-subtlest">
+                                      {language.t("common.loading")}
+                                    </div>
+                                  }
+                                >
+                                  <FileTree
+                                    path=""
+                                    onFileClick={(node) => pickWorkspaceFile(node.path)}
+                                    draggable={false}
+                                  />
+                                </Suspense>
                               }
                             >
                               <Show
@@ -4085,22 +4162,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       />
                     </AddMenuGroup>
                     <AddMenuGroup label="这一轮怎么跑">
-                      <Show when={!globalChat()}>
-                        <TeamModeHoverSelect
-                          sessionID={sessionID()}
-                          contentRef={(element) => (flyouts.expert = element)}
-                          trigger={
-                            <AddMenuItem
-                              action="prompt-expert"
-                              icon="brain"
-                              title={language.t("team.mode.menuTitle")}
-                              description={language.t("team.mode.menuDescription")}
-                              hint="▸"
-                              onSelect={() => undefined}
-                            />
-                          }
-                        />
-                      </Show>
                       <AddMenuItem
                         action="prompt-plan-mode"
                         icon="checklist"
@@ -4127,6 +4188,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     </AddMenuGroup>
                   </div>
                 </Popover>
+              </Show>
+              <Show when={!globalChat()}>
+                <TeamModeSelect sessionID={sessionID()} />
               </Show>
               <Show when={!globalChat()}>
                 <div data-component="prompt-auto-accept" class="flex items-center">
@@ -4193,12 +4257,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 onClick={() => {
                   setProjectMenuOpen(false)
                   dialog.show(() => (
-                    <DialogCreateProject
-                      onCreate={(path) => {
-                        layout.sidePane.close()
-                        navigate(`/${base64Encode(path)}`)
-                      }}
-                    />
+                    <Suspense
+                      fallback={
+                        <PromptDialogLoading title={language.t("command.project.create.dialog.title" as never)} />
+                      }
+                    >
+                      <DialogCreateProject
+                        onCreate={(path) => {
+                          layout.sidePane.close()
+                          navigate(`/${base64Encode(path)}`)
+                        }}
+                      />
+                    </Suspense>
                   ))
                 }}
                 class="flex items-center gap-2 rounded-md border-t border-border px-2 py-2 text-left text-12-regular text-foreground transition-colors hover:bg-hover"

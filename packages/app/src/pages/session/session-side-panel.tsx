@@ -1,4 +1,16 @@
-import { For, on, onCleanup, onMount, Show, Suspense, createEffect, createMemo, createSignal, type JSX } from "solid-js"
+import {
+  For,
+  lazy,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+  createEffect,
+  createMemo,
+  createSignal,
+  type JSX,
+} from "solid-js"
 import { createStore } from "solid-js/store"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
@@ -39,29 +51,43 @@ import {
   type SidePaneTab,
 } from "@/context/layout"
 import { createSessionTabs, getTabReorderIndex, resolveFileHostCleanup, type Sizing } from "@/pages/session/helpers"
-import { confirmOfficeEditorClose } from "@/pages/session/office-editor-session"
-import { disposeOfficeEditorsForDirectory, reconcileOfficeEditors } from "@/pages/session/office-editor-keepalive"
-import { FileTabContent, preloadSessionFileModules } from "@/pages/session/file-tabs"
 import { forgetTextHistory } from "@/pages/session/text-history"
-import { PreviewPanel } from "@/pages/session/preview-panel"
-import { SidePaneSessionPanel } from "@/pages/session/side-pane-session"
-import { SidePaneBackgroundOutput } from "@/pages/session/side-pane-background"
-import { GitSourceControlPanel } from "@/pages/session/git-source-control"
 import { useSideChat } from "@/pages/session/use-side-chat"
-import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { setSessionHandoff } from "@/pages/session/handoff"
 import { hijackLiveFollow } from "@/pages/session/live-follow"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { drainQueuedOpenFiles, queuedOpenFiles } from "@/pages/layout/open-files"
-import { WorkspaceFileTree } from "@/pages/layout/workspace-file-tree"
-import { preloadOfficeEditorFor } from "@/pages/session/office-editor-host"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
-import { AndroidEmulatorPanel } from "@/pages/session/android-emulator-panel"
 import {
   isAndroidEmulatorPanelReady,
   subscribeAndroidEmulatorStatus,
   type AndroidEmulatorStatusSnapshot,
 } from "@/pages/session/android-emulator-status-event"
+
+const PreviewPanel = lazy(() =>
+  import("@/pages/session/preview-panel").then((module) => ({ default: module.PreviewPanel })),
+)
+const SidePaneSessionPanel = lazy(() =>
+  import("@/pages/session/side-pane-session").then((module) => ({ default: module.SidePaneSessionPanel })),
+)
+const SidePaneBackgroundOutput = lazy(() =>
+  import("@/pages/session/side-pane-background").then((module) => ({ default: module.SidePaneBackgroundOutput })),
+)
+const TerminalPanel = lazy(() =>
+  import("@/pages/session/terminal-panel").then((module) => ({ default: module.TerminalPanel })),
+)
+const AndroidEmulatorPanel = lazy(() =>
+  import("@/pages/session/android-emulator-panel").then((module) => ({ default: module.AndroidEmulatorPanel })),
+)
+const FileTabContent = lazy(() =>
+  import("@/pages/session/file-tabs").then((module) => ({ default: module.FileTabContent })),
+)
+const WorkspaceFileTree = lazy(() =>
+  import("@/pages/layout/workspace-file-tree").then((module) => ({ default: module.WorkspaceFileTree })),
+)
+const GitSourceControlPanel = lazy(() =>
+  import("@/pages/session/git-source-control").then((module) => ({ default: module.GitSourceControlPanel })),
+)
 
 const sidePaneTabs: Array<{
   id: SidePaneTab
@@ -125,6 +151,14 @@ export function SessionSidePanel(props: {
   const platform = usePlatform()
   const sdk = useSDK()
   const dialog = useDialog()
+  const paneLoading = () => (
+    <div
+      class="flex min-h-0 min-w-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+      role="status"
+    >
+      {language.t("common.loading")}
+    </div>
+  )
   const { params, sessionKey, tabs } = useSessionLayout()
   const [androidEmulatorReady, setAndroidEmulatorReady] = createSignal(false)
   const [androidEmulatorStatusLoaded, setAndroidEmulatorStatusLoaded] = createSignal(false)
@@ -149,17 +183,25 @@ export function SessionSidePanel(props: {
     if (layout.sidePane.tabs().includes("android-emulator")) layout.sidePane.remove("android-emulator")
   })
 
-  // 右侧面板的编辑器代码在会话页挂载后静默预热；文件内容仍只在用户真正打开时读取。
-  onMount(preloadSessionFileModules)
+  let officeKeepAlive: Promise<typeof import("@/pages/session/office-editor-keepalive")> | undefined
+  const loadOfficeKeepAlive = () => {
+    if (officeKeepAlive) return officeKeepAlive
+    officeKeepAlive = import("@/pages/session/office-editor-keepalive").catch((error) => {
+      officeKeepAlive = undefined
+      throw error
+    })
+    return officeKeepAlive
+  }
+
   const preloadedOfficePaths = new Set<string>()
   createEffect(() => {
     for (const tab of layout.sidePane.tabs()) {
       const path = file.pathFromTab(tab)
       if (!path || !isOfficePreviewPath(path) || preloadedOfficePaths.has(path)) continue
       preloadedOfficePaths.add(path)
-      void preloadOfficeEditorFor(path)?.catch(() => {
-        preloadedOfficePaths.delete(path)
-      })
+      void import("@/pages/session/office-editor-host")
+        .then((module) => module.preloadOfficeEditorFor(path))
+        .catch(() => preloadedOfficePaths.delete(path))
     }
   })
 
@@ -222,11 +264,17 @@ export function SessionSidePanel(props: {
     const open = new Set<string>()
     for (const item of tabs().all()) {
       const target = file.pathFromTab(item)
-      if (target) open.add(target)
+      if (target && isOfficePreviewPath(target)) open.add(target)
     }
-    reconcileOfficeEditors(sdk.directory, open)
+    if (open.size === 0 && !officeKeepAlive) return
+    void loadOfficeKeepAlive()
+      .then((module) => module.reconcileOfficeEditors(sdk.directory, open))
+      .catch(() => undefined)
   })
-  onCleanup(() => disposeOfficeEditorsForDirectory(sdk.directory))
+  onCleanup(() => {
+    if (!officeKeepAlive) return
+    void officeKeepAlive.then((module) => module.disposeOfficeEditorsForDirectory(sdk.directory)).catch(() => undefined)
+  })
   /** 顶层只显示宿主标签，具体文件标签放在下面一行。 */
   const builtinStripTabs = createMemo(() =>
     layout.sidePane
@@ -447,10 +495,21 @@ export function SessionSidePanel(props: {
   })
   const sessionTabOf = (id: string | null) => (id ? layout.sidePane.dynamicTabs()[id] : undefined)
 
-  const renderSessionTab = (session: SidePaneSessionTab) =>
-    session.kind === "background" ? <SidePaneBackgroundOutput tab={session} /> : <SidePaneSessionPanel tab={session} />
+  const renderSessionTab = (session: SidePaneSessionTab) => (
+    <Suspense fallback={paneLoading()}>
+      {session.kind === "background" ? (
+        <SidePaneBackgroundOutput tab={session} />
+      ) : (
+        <SidePaneSessionPanel tab={session} />
+      )}
+    </Suspense>
+  )
 
   const treeVisible = createMemo(() => tab() === "preview" && layout.sidePane.tree())
+  const [treeRequested, setTreeRequested] = createSignal(treeVisible())
+  createEffect(() => {
+    if (treeVisible()) setTreeRequested(true)
+  })
 
   /** 文件树独立于编辑区挂载；切换文件、显示空态或改变编辑器分屏都不替换它。 */
   const fileTreePane = () => (
@@ -469,15 +528,30 @@ export function SessionSidePanel(props: {
         <Show
           when={fileTreeView() === "files"}
           fallback={
-            <GitSourceControlPanel onOpenFile={props.focusReviewDiff} onBack={() => setFileTreeView("files")} />
+            <Suspense fallback={<div class="flex-1" />}>
+              <GitSourceControlPanel onOpenFile={props.focusReviewDiff} onBack={() => setFileTreeView("files")} />
+            </Suspense>
           }
         >
-          <WorkspaceFileTree
-            directory={sdk.directory}
-            sessionKey={sessionKey}
-            onOpenGit={() => setFileTreeView("git")}
-            active={treeVisible}
-          />
+          <Show when={treeRequested()} fallback={<div class="flex-1" />}>
+            <Suspense
+              fallback={
+                <div
+                  class="flex flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                  role="status"
+                >
+                  {language.t("common.loading")}
+                </div>
+              }
+            >
+              <WorkspaceFileTree
+                directory={sdk.directory}
+                sessionKey={sessionKey}
+                onOpenGit={() => setFileTreeView("git")}
+                active={treeVisible}
+              />
+            </Suspense>
+          </Show>
         </Show>
         <Show when={treeVisible()}>
           <ResizeHandle
@@ -527,18 +601,41 @@ export function SessionSidePanel(props: {
       return (
         <Tabs value={id} onChange={(value) => tabs().setActive(value)} class="flex min-h-0 flex-1 flex-col">
           {/* 文件资源挂起时仅替换编辑器内容，文件树和文件标签仍然显示。 */}
-          <Suspense fallback={null}>
+          <Suspense
+            fallback={
+              <div
+                class="flex min-h-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                role="status"
+              >
+                {language.t("common.loading")}
+              </div>
+            }
+          >
             <FileTabContent tab={id} />
           </Suspense>
         </Tabs>
       )
     }
     if (id === "browser") {
-      return <PreviewPanel files={{ count: () => openedTabs().length, open: () => layout.sidePane.add("preview") }} />
+      return (
+        <Suspense fallback={paneLoading()}>
+          <PreviewPanel files={{ count: () => openedTabs().length, open: () => layout.sidePane.add("preview") }} />
+        </Suspense>
+      )
     }
-    if (id === "terminal") return <TerminalPanel variant="pane" />
+    if (id === "terminal")
+      return (
+        <Suspense fallback={paneLoading()}>
+          <TerminalPanel variant="pane" />
+        </Suspense>
+      )
     if (id === "review") return props.reviewPanel()
-    if (id === "android-emulator") return <AndroidEmulatorPanel />
+    if (id === "android-emulator")
+      return (
+        <Suspense fallback={paneLoading()}>
+          <AndroidEmulatorPanel />
+        </Suspense>
+      )
     const session = sessionTabOf(id)
     if (session) return renderSessionTab(session)
     return emptyPane()
@@ -600,7 +697,10 @@ export function SessionSidePanel(props: {
       onClose={() => {
         void (async () => {
           const closed = file.pathFromTab(fileTab)
-          if (!(await confirmOfficeEditorClose(closed))) return
+          if (closed && isOfficePreviewPath(closed)) {
+            if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed)))
+              return
+          }
           if (closed) forgetTextHistory(closed)
           tabs().close(fileTab)
         })()
@@ -611,7 +711,11 @@ export function SessionSidePanel(props: {
         void (async () => {
           const others = openedTabs().filter((other) => other !== fileTab)
           for (const other of others) {
-            if (!(await confirmOfficeEditorClose(file.pathFromTab(other)))) return
+            const otherPath = file.pathFromTab(other)
+            if (otherPath && isOfficePreviewPath(otherPath)) {
+              if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(otherPath)))
+                return
+            }
           }
           for (const other of others) {
             const closed = file.pathFromTab(other)
