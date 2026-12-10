@@ -619,13 +619,17 @@
 }
 
 [data-component="context-tool-group-trigger"][data-tone="done"] [data-slot="context-tool-group-label"],
-[data-component="context-tool-group-trigger"][data-tone="done"] [data-slot="context-tool-group-label"] [data-slot="tool-status-done"],
+[data-component="context-tool-group-trigger"][data-tone="done"]
+  [data-slot="context-tool-group-label"]
+  [data-slot="tool-status-done"],
 [data-component="context-tool-group-trigger"][data-tone="done"] [data-slot="context-tool-group-summary"] {
   color: var(--icon-success-base) !important;
 }
 
 [data-component="context-tool-group-trigger"][data-tone="error"] [data-slot="context-tool-group-label"],
-[data-component="context-tool-group-trigger"][data-tone="error"] [data-slot="context-tool-group-label"] [data-slot="tool-status-done"],
+[data-component="context-tool-group-trigger"][data-tone="error"]
+  [data-slot="context-tool-group-label"]
+  [data-slot="tool-status-done"],
 [data-component="context-tool-group-trigger"][data-tone="error"] [data-slot="context-tool-group-summary"] {
   color: var(--icon-critical-base) !important;
 }

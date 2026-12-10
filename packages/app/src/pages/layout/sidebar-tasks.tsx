@@ -4,6 +4,7 @@ import { produce } from "solid-js/store"
 import { useNavigate, useParams } from "@solidjs/router"
 import { Icon } from "@novaway/ui/icon"
 import { ContextMenu } from "@novaway/ui/context-menu"
+import { useDialog } from "@novaway/ui/context/dialog"
 import { useGlobalSync } from "@/context/global-sync"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useLanguage } from "@/context/language"
@@ -16,6 +17,7 @@ import { pathKey } from "@/utils/path-key"
 import { decode64 } from "@/utils/base64"
 import { roots, sessionStatusOf, sortedRootSessionsFrom, withinRecency, requestCloseFramePages } from "./helpers"
 import { TaskRow } from "@/components/session/task-row"
+import { DialogDeleteSession } from "@/pages/layout/dialog-delete-session"
 import { createSidebarChildIndex } from "./sidebar-child-index"
 
 export type TaskFilter = "all" | "running" | "waiting" | "archived"
@@ -189,6 +191,7 @@ export function ProjectTaskList(props: {
   const permission = usePermission()
   const notification = useNotification()
   const language = useLanguage()
+  const dialog = useDialog()
   const layout = useLayout()
   const params = useParams()
   const navigate = useNavigate()
@@ -251,68 +254,68 @@ export function ProjectTaskList(props: {
     return (
       <ContextMenu>
         <ContextMenu.Trigger as="div" class="contents">
-      <TaskRow
-        title={() => displaySessionTitle(session.title, language.t("workspace.header.untitled"))}
-        status={status}
-        unread={() => notification.session.unseenCount(session.id) > 0}
-        branch={() => child.vcs?.branch}
-        updated={() => session.time?.updated}
-        additions={() => session.summary?.additions ?? 0}
-        deletions={() => session.summary?.deletions ?? 0}
-        waitingBadge={() => status() === "waiting"}
-        level={level}
-        selected={() => {
-          const route = selectedRoute()
-          return route?.id === session.id && route.directory === sessionDirectory
-        }}
-        modeColor={() =>
-          layout.mode.all().find((mode) => mode.id === layout.mode.projectMode(session.directory))?.color
-        }
-        onClick={() => {
-          notification.session.markViewed(session.id)
-          // 数据库 / 设置等整帧页面开着时，点任务应当先退出去。
-          requestCloseFramePages()
-          // 辅助对话 / 子代理会话：点侧栏的树节点应在右侧面板里打开，
-          // 而不是整页跳到那条会话（那样会把主线从眼前挪走）。
-          const tab = Object.values(layout.sidePane.dynamicTabs()).find((item) => item.sessionID === session.id)
-          if (tab) {
-            layout.sidePane.openSession(tab)
-            return
-          }
-          navigate(`/${base64Encode(session.directory)}/session/${session.id}`)
-        }}
-        sessionID={session.id}
-        directory={session.directory}
-        pinned={layout.pinned.session(session.id)}
-        onTogglePin={() => layout.pinned.toggleSession(session.id)}
-        expander={
-          kids().length > 0
-            ? {
-                expanded: !props.childCollapsed(session.id),
-                toggle: () => props.toggleChildren(session.id),
+          <TaskRow
+            title={() => displaySessionTitle(session.title, language.t("workspace.header.untitled"))}
+            status={status}
+            unread={() => notification.session.unseenCount(session.id) > 0}
+            branch={() => child.vcs?.branch}
+            updated={() => session.time?.updated}
+            additions={() => session.summary?.additions ?? 0}
+            deletions={() => session.summary?.deletions ?? 0}
+            waitingBadge={() => status() === "waiting"}
+            level={level}
+            selected={() => {
+              const route = selectedRoute()
+              return route?.id === session.id && route.directory === sessionDirectory
+            }}
+            modeColor={() =>
+              layout.mode.all().find((mode) => mode.id === layout.mode.projectMode(session.directory))?.color
+            }
+            onClick={() => {
+              notification.session.markViewed(session.id)
+              // 数据库 / 设置等整帧页面开着时，点任务应当先退出去。
+              requestCloseFramePages()
+              // 辅助对话 / 子代理会话：点侧栏的树节点应在右侧面板里打开，
+              // 而不是整页跳到那条会话（那样会把主线从眼前挪走）。
+              const tab = Object.values(layout.sidePane.dynamicTabs()).find((item) => item.sessionID === session.id)
+              if (tab) {
+                layout.sidePane.openSession(tab)
+                return
               }
-            : undefined
-        }
-        onRename={(title) => renameSession(session, title)}
-        onArchive={() => void props.archiveSession(session)}
-        // 「移动到组」只在自定义分组模式下给，且只给根任务：子会话跟着父行走，
-        // 单独给它归类既不会改变渲染结果，只会让人以为归类丢了。
-        group={
-          level === 1 && layout.taskList.groupBy() === "custom"
-            ? {
-                items: layout.taskList.groups(),
-                current: layout.taskList.groupOf(session.id),
-                onMove: (groupId) => layout.taskList.assignGroup(session.id, groupId),
-              }
-            : undefined
-        }
-        // 删除走带确认的对话框（在 TaskRow 里弹），这里只负责把本地列表摘掉；
-        // 删的是当前会话时还要退回会话空态，否则会停在一个不存在的 id 上。
-        onDelete={() => {
-          if (params.id === session.id) navigate(`/${base64Encode(session.directory)}/session`)
-          removeSessionFromStore(session)
-        }}
-      />
+              navigate(`/${base64Encode(session.directory)}/session/${session.id}`)
+            }}
+            sessionID={session.id}
+            directory={session.directory}
+            pinned={layout.pinned.session(session.id)}
+            onTogglePin={() => layout.pinned.toggleSession(session.id)}
+            expander={
+              kids().length > 0
+                ? {
+                    expanded: !props.childCollapsed(session.id),
+                    toggle: () => props.toggleChildren(session.id),
+                  }
+                : undefined
+            }
+            onRename={(title) => renameSession(session, title)}
+            onArchive={() => void props.archiveSession(session)}
+            // 「移动到组」只在自定义分组模式下给，且只给根任务：子会话跟着父行走，
+            // 单独给它归类既不会改变渲染结果，只会让人以为归类丢了。
+            group={
+              level === 1 && layout.taskList.groupBy() === "custom"
+                ? {
+                    items: layout.taskList.groups(),
+                    current: layout.taskList.groupOf(session.id),
+                    onMove: (groupId) => layout.taskList.assignGroup(session.id, groupId),
+                  }
+                : undefined
+            }
+            // 删除走带确认的对话框（在 TaskRow 里弹），这里只负责把本地列表摘掉；
+            // 删的是当前会话时还要退回会话空态，否则会停在一个不存在的 id 上。
+            onDelete={() => {
+              if (params.id === session.id) navigate(`/${base64Encode(session.directory)}/session`)
+              removeSessionFromStore(session)
+            }}
+          />
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
           <ContextMenu.Content class="novaway-remote-menu z-[200]">
@@ -335,7 +338,9 @@ export function ProjectTaskList(props: {
             </ContextMenu.Item>
             <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => layout.pinned.toggleSession(session.id)}>
               <Icon name="pin" size="small" />
-              {language.t(layout.pinned.session(session.id) ? "session.contextMenu.unpinTask" : "session.contextMenu.pinTask")}
+              {language.t(
+                layout.pinned.session(session.id) ? "session.contextMenu.unpinTask" : "session.contextMenu.pinTask",
+              )}
             </ContextMenu.Item>
             <Show when={props.filter() !== "archived"}>
               <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => void props.archiveSession(session)}>
@@ -343,6 +348,22 @@ export function ProjectTaskList(props: {
                 {language.t("common.archive")}
               </ContextMenu.Item>
             </Show>
+            <ContextMenu.Separator class="novaway-remote-menu__separator" />
+            <ContextMenu.Item
+              class="novaway-remote-menu__key text-text-critical-base"
+              onSelect={() =>
+                dialog.show(() => (
+                  <DialogDeleteSession
+                    sessionID={session.id}
+                    title={displaySessionTitle(session.title, language.t("workspace.header.untitled"))}
+                    directory={session.directory}
+                  />
+                ))
+              }
+            >
+              <Icon name="trash" size="small" />
+              {language.t("session.delete.button")}
+            </ContextMenu.Item>
           </ContextMenu.Content>
         </ContextMenu.Portal>
       </ContextMenu>
@@ -352,37 +373,37 @@ export function ProjectTaskList(props: {
   return (
     <ContextMenu>
       <ContextMenu.Trigger as="div" class="contents" data-task-list-context-trigger>
-    <>
-      <Show when={loading() && sessions().length === 0}>
-        <div class="flex items-center gap-1.5 px-2 py-1.5 text-ui-caption text-foreground-subtle">
-          <Icon name="lu-loader" size="small" class="animate-spin" aria-hidden="true" />
-          <span>{language.t("common.loading")}</span>
-        </div>
-      </Show>
-      <Show when={props.filter() !== "all" && !props.bucket && sessions().length === 0 && !loading() && !failed()}>
-        <div class="px-2 py-1.5 text-ui-caption text-foreground-subtle">{language.t("sidebar.filter.empty")}</div>
-      </Show>
-      <Show when={failed() && !props.bucket}>
-        <button
-          type="button"
-          class="px-2 py-1.5 text-ui-caption text-foreground-subtle hover:text-foreground"
-          onClick={retry}
-        >
-          {language.t("sidebar.sessions.retry")}
-        </button>
-      </Show>
-      <Show when={sessions().length > 0}>
-        <Show when={props.bucket}>
-          {(bucket) => (
-            <TaskBucketHeader
-              label={bucket().label}
-              count={() => sessions().length}
-              expanded={bucket().expanded}
-              onToggle={bucket().onToggle}
-            />
-          )}
-        </Show>
-        {/*
+        <>
+          <Show when={loading() && sessions().length === 0}>
+            <div class="flex items-center gap-1.5 px-2 py-1.5 text-ui-caption text-foreground-subtle">
+              <Icon name="lu-loader" size="small" class="animate-spin" aria-hidden="true" />
+              <span>{language.t("common.loading")}</span>
+            </div>
+          </Show>
+          <Show when={props.filter() !== "all" && !props.bucket && sessions().length === 0 && !loading() && !failed()}>
+            <div class="px-2 py-1.5 text-ui-caption text-foreground-subtle">{language.t("sidebar.filter.empty")}</div>
+          </Show>
+          <Show when={failed() && !props.bucket}>
+            <button
+              type="button"
+              class="px-2 py-1.5 text-ui-caption text-foreground-subtle hover:text-foreground"
+              onClick={retry}
+            >
+              {language.t("sidebar.sessions.retry")}
+            </button>
+          </Show>
+          <Show when={sessions().length > 0}>
+            <Show when={props.bucket}>
+              {(bucket) => (
+                <TaskBucketHeader
+                  label={bucket().label}
+                  count={() => sessions().length}
+                  expanded={bucket().expanded}
+                  onToggle={bucket().onToggle}
+                />
+              )}
+            </Show>
+            {/*
           树形层级：项目行是这一组的根，任务缩进一级挂在它下面；任务自己的子会话
           （子智能体会话）再缩进一级。三者之间用一条竖向导引线绑住 —— 只靠缩进
           在浅色/深色下都不够清楚，而且任务行与项目行同宽时会读成一排平铺条目。
@@ -390,25 +411,30 @@ export function ProjectTaskList(props: {
           `level` 的语义因此是「相对项目根的深度」：`1` = 直接挂在项目下的任务，
           `2` = 任务的子会话（见 TaskRow 的 padding-left 计算）。
         */}
-        <Show when={!props.bucket || props.bucket.expanded()}>
-          <div class="relative flex flex-col gap-0.5 pt-0.5" data-component="task-tree">
-            <span aria-hidden="true" class="pointer-events-none absolute top-0 bottom-1 left-[15px] w-px bg-border" />
-            <For each={sessions()}>
-              {(session) => (
-                <>
-                  {rowFor(session, 1)}
-                  <Show
-                    when={!props.childCollapsed(session.id) && (childrenByParent().get(session.id) ?? []).length > 0}
-                  >
-                    <For each={childrenByParent().get(session.id) ?? []}>{(child) => rowFor(child, 2)}</For>
-                  </Show>
-                </>
-              )}
-            </For>
-          </div>
-        </Show>
-      </Show>
-    </>
+            <Show when={!props.bucket || props.bucket.expanded()}>
+              <div class="relative flex flex-col gap-0.5 pt-0.5" data-component="task-tree">
+                <span
+                  aria-hidden="true"
+                  class="pointer-events-none absolute top-0 bottom-1 left-[15px] w-px bg-border"
+                />
+                <For each={sessions()}>
+                  {(session) => (
+                    <>
+                      {rowFor(session, 1)}
+                      <Show
+                        when={
+                          !props.childCollapsed(session.id) && (childrenByParent().get(session.id) ?? []).length > 0
+                        }
+                      >
+                        <For each={childrenByParent().get(session.id) ?? []}>{(child) => rowFor(child, 2)}</For>
+                      </Show>
+                    </>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </Show>
+        </>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content class="novaway-remote-menu z-[200]">
@@ -455,21 +481,21 @@ export function TaskBucketHeader(props: {
   return (
     <ContextMenu>
       <ContextMenu.Trigger as="div" class="contents">
-    <button
-      type="button"
-      class="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
-      aria-expanded={props.expanded()}
-      aria-label={props.label}
-      onClick={() => props.onToggle()}
-    >
-      <Icon name={props.expanded() ? "chevron-down" : "chevron-right"} size="small" class="shrink-0" />
-      <span class="text-ui-caption text-foreground font-medium truncate min-w-0">{props.label}</span>
-      <Show when={props.count() > 0}>
-        <span class="ml-auto shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-ui-xs font-medium leading-none text-foreground-subtle tabular-nums">
-          {props.count()}
-        </span>
-      </Show>
-    </button>
+        <button
+          type="button"
+          class="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
+          aria-expanded={props.expanded()}
+          aria-label={props.label}
+          onClick={() => props.onToggle()}
+        >
+          <Icon name={props.expanded() ? "chevron-down" : "chevron-right"} size="small" class="shrink-0" />
+          <span class="text-ui-caption text-foreground font-medium truncate min-w-0">{props.label}</span>
+          <Show when={props.count() > 0}>
+            <span class="ml-auto shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-ui-xs font-medium leading-none text-foreground-subtle tabular-nums">
+              {props.count()}
+            </span>
+          </Show>
+        </button>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content class="novaway-remote-menu z-[200]">

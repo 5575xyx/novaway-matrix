@@ -532,6 +532,12 @@ export const Event = {
     aggregate: "sessionID",
     schema: RemovedEventSchema,
   }),
+  Cleared: SyncEvent.define({
+    type: "message.cleared",
+    version: 1,
+    aggregate: "sessionID",
+    schema: Schema.Struct({ sessionID: SessionID }),
+  }),
   PartUpdated: SyncEvent.define({
     type: "message.part.updated",
     version: 1,

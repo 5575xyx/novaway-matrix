@@ -31,6 +31,14 @@ describe("task filter drives the project badge", () => {
     expect(tasksSource).toContain('language.t("session.contextMenu.expandTaskTree")')
   })
 
+  test("task context menu deletes through the existing cascade-confirmation dialog", () => {
+    expect(tasksSource).toContain('import { DialogDeleteSession } from "@/pages/layout/dialog-delete-session"')
+    expect(tasksSource).toContain("<DialogDeleteSession")
+    expect(tasksSource).toContain("sessionID={session.id}")
+    expect(tasksSource).toContain("directory={session.directory}")
+    expect(tasksSource).toContain('language.t("session.delete.button")')
+  })
+
   test("asks for help when a non-default filter matches nothing", () => {
     // 分段（按日期 / 自定义）自己会因"这段没任务"整段不渲染，所以那句
     // 「没有匹配的任务」只在没有分段时说，否则会看到四五个空标题排队道歉。

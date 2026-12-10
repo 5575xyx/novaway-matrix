@@ -60,7 +60,7 @@ function goalTimestamp(value: string | number | undefined) {
 
 export function latestRecoverableGoal(goals: readonly RecoverableGoal[]) {
   return goals
-    .filter((goal) => (goal.status === "paused" || goal.status === "in_progress"))
+    .filter((goal) => goal.status === "paused" || goal.status === "in_progress")
     .slice()
     .sort((left, right) => goalTimestamp(right.updatedAt) - goalTimestamp(left.updatedAt))[0]
 }

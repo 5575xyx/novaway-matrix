@@ -84,7 +84,13 @@ function activeIconFile(id: string, mode = appearanceMode) {
   const item = listIcons().find((icon) => icon.id === id)
   if (!item) return defaultIconPath()
   const variant = mode === "dark" ? item.darkId : item.lightId
-  return iconFilePath(variant ?? "") ?? iconFilePath(id) ?? iconFilePath(item.lightId ?? "") ?? iconFilePath(item.darkId ?? "") ?? defaultIconPath()
+  return (
+    iconFilePath(variant ?? "") ??
+    iconFilePath(id) ??
+    iconFilePath(item.lightId ?? "") ??
+    iconFilePath(item.darkId ?? "") ??
+    defaultIconPath()
+  )
 }
 
 export function currentIconId() {
@@ -256,7 +262,8 @@ export async function saveGeneratedImageIcon(
   const sourceBuffer = source.base64
     ? Buffer.from(source.base64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, ""), "base64")
     : await fetchImageBuffer(source.url)
-  if (sourceBuffer.byteLength === 0 || sourceBuffer.byteLength > MAX_GENERATED_IMAGE_BYTES) throw new Error("生成的图片数据无效")
+  if (sourceBuffer.byteLength === 0 || sourceBuffer.byteLength > MAX_GENERATED_IMAGE_BYTES)
+    throw new Error("生成的图片数据无效")
   const buffer = await framedIcon(sourceBuffer, frame)
   const image = nativeImage.createFromBuffer(buffer)
   if (image.isEmpty()) throw new Error("生成的图片无法解码，请重试")

@@ -49,7 +49,10 @@ const PREVIEW_FILE_EXTENSIONS: readonly { extensions: readonly string[]; kind: P
 const EXTENSION_ALTERNATION = "md|html?|docx|xlsx|pptx|pdf|png|jpe?g|gif|webp|bmp|ico|avif|svg"
 
 const FILE_REFERENCE_HINT_RE = new RegExp(
-  ["file://", ...PREVIEW_FILE_EXTENSIONS.flatMap((entry) => entry.extensions.map((ext) => ext.replace(".", "\\.")))].join("|"),
+  [
+    "file://",
+    ...PREVIEW_FILE_EXTENSIONS.flatMap((entry) => entry.extensions.map((ext) => ext.replace(".", "\\."))),
+  ].join("|"),
   "i",
 )
 

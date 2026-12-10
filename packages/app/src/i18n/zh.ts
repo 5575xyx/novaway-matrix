@@ -3,6 +3,18 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "fileTree.rename.title": "重命名",
+  "session.contextMenu.deleteFile": "删除",
+  "fileTree.delete.title": "删除此项？",
+  "fileTree.delete.confirm": "确定删除{{type}}“{{name}}”吗？此操作无法撤销。",
+  "session.contextMenu.renameFile": "重命名",
+  "fileTree.rename.name": "新名称",
+  "common.create": "创建",
+  "fileTree.folder.title": "新建文件夹",
+  "fileTree.folder.name": "文件夹名称",
+  "session.contextMenu.newFolder": "新建文件夹",
+  "fileTree.name.invalid": "请输入有效名称，不能包含斜杠。",
+
   "session.contextMenu.collapseGroup": "折叠分组",
   "session.contextMenu.expandGroup": "展开分组",
   "session.contextMenu.workspace": "工作区",
@@ -2466,6 +2478,11 @@ export const dict = {
   "session.contextMenu.deliverables": "产出物",
   "session.contextMenu.askSideChat": "在辅助对话中提问",
   "session.contextMenu.collapseTools": "折叠所有工具输出",
+  "session.contextMenu.clearMessages.title": "清空会话消息",
+  "session.contextMenu.clearMessages.confirm":
+    "此操作会永久删除本会话的全部消息及其内容，但会保留任务本身和已产生的文件更改。",
+  "session.contextMenu.clearMessages.action": "清空消息",
+  "session.contextMenu.clearMessages.success": "会话消息已清空",
   "session.contextMenu.copyConversation": "复制全部会话",
   "session.contextMenu.returnToLatest": "回到最新消息",
   "session.selection.askSideChat": "在辅助对话中提问",

@@ -204,6 +204,35 @@ describe("file HttpApi", () => {
     expect(await symbols.json()).toEqual([])
   })
 
+  test("creates, renames, and removes workspace entries through guarded APIs", async () => {
+    await using tmp = await tmpdir({ git: true })
+    const post = (route: string, body: unknown) =>
+      HttpApiApp.webHandler().handler(
+        new Request(new URL(`http://localhost${route}`), {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-novaway-directory": tmp.path },
+          body: JSON.stringify(body),
+        }),
+        context,
+      )
+
+    expect((await post(FilePaths.createDirectory, { path: "new-folder" })).status).toBe(200)
+    await Bun.write(path.join(tmp.path, "new-folder", "before.txt"), "contents")
+    const renamed = await post(FilePaths.rename, { path: "new-folder/before.txt", name: "after.txt" })
+    expect(renamed.status).toBe(200)
+    expect(await renamed.json()).toBe(path.join("new-folder", "after.txt"))
+
+    const removeUrl = new URL(`http://localhost${FilePaths.list}`)
+    removeUrl.searchParams.set("path", "new-folder")
+    const removed = await HttpApiApp.webHandler().handler(
+      new Request(removeUrl, { method: "DELETE", headers: { "x-novaway-directory": tmp.path } }),
+      context,
+    )
+    expect(removed.status).toBe(200)
+    expect(await removed.json()).toBe(true)
+    expect(await Bun.file(path.join(tmp.path, "new-folder")).exists()).toBe(false)
+  })
+
   test("writes text file content", async () => {
     await using tmp = await tmpdir({ git: true })
     await Bun.write(path.join(tmp.path, "hello.txt"), "before")

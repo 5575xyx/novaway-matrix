@@ -49,7 +49,6 @@ describe("terminal create failure", () => {
   })
 })
 
-
 describe("terminal context menu", () => {
   test("offers selection copy, select all, and output clearing", () => {
     expect(terminalSource).toContain('language.t("terminal.contextMenu.copy")')

@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test"
-import { resolveTimelineViewportAnchor, timelineRecoveryWindow, TIMELINE_RECOVERY_WINDOW } from "./message-timeline.viewport"
+import {
+  resolveTimelineViewportAnchor,
+  timelineRecoveryWindow,
+  TIMELINE_RECOVERY_WINDOW,
+} from "./message-timeline.viewport"
 
 test("restores the same row and within-row offset after history insertion", () => {
   const anchor = { key: "reading", offset: 28 }

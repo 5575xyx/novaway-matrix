@@ -118011,7 +118011,10 @@ function KQ({ initial: t, children: e }) {
     (0, af.useEffect)(
       () =>
         window.slidesApi.onLanguageChanged((a) => {
-          ;(aB(a), (document.querySelector(".office-slides-editor")?.setAttribute("lang", cq(a))), (document.querySelector(".office-slides-editor")?.setAttribute("dir", pq(a))), i(a))
+          ;(aB(a),
+            document.querySelector(".office-slides-editor")?.setAttribute("lang", cq(a)),
+            document.querySelector(".office-slides-editor")?.setAttribute("dir", pq(a)),
+            i(a))
         }),
       [],
     ),
@@ -122109,7 +122112,8 @@ function q3e(t) {
 }
 var zO = 0
 function tre(t) {
-  ;((zO = Math.max(0, zO + t)), document.querySelector(".office-slides-editor")?.classList.toggle("genoffice-popover-open", zO > 0))
+  ;((zO = Math.max(0, zO + t)),
+    document.querySelector(".office-slides-editor")?.classList.toggle("genoffice-popover-open", zO > 0))
 }
 function nre(t, e) {
   let n = e?.inside,
@@ -159567,8 +159571,7 @@ async function yDt(t) {
     n.classList.add("office-slides-editor"))
   let I = n.getAttribute("data-theme") /* novaway-theme-scope:office-slides-editor */,
     z = () => {
-      ;(n.setAttribute("data-theme", e.environment.colorScheme),
-        g("app:theme-changed", e.environment.colorScheme))
+      ;(n.setAttribute("data-theme", e.environment.colorScheme), g("app:theme-changed", e.environment.colorScheme))
     }
   z()
   let V = e.onEnvironmentChange(z)
@@ -159603,9 +159606,7 @@ async function yDt(t) {
           d.clear(),
           (window.slidesApi = R),
           n.classList.remove("office-slides-editor"),
-          I
-            ? n.setAttribute("data-theme", I)
-            : n.removeAttribute("data-theme"),
+          I ? n.setAttribute("data-theme", I) : n.removeAttribute("data-theme"),
           e.signal.removeEventListener("abort", Se))
       }
     },

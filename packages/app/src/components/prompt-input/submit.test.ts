@@ -380,9 +380,7 @@ describe("prompt submit worktree selection", () => {
     await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
     await sent.promise
 
-    expect(createInputs).toEqual([
-      { directory: "/repo/worktree-a", permissionMode: "default", teamMode: "auto" },
-    ])
+    expect(createInputs).toEqual([{ directory: "/repo/worktree-a", permissionMode: "default", teamMode: "auto" }])
     expect(TeamSelection.pending(directory)).toBeUndefined()
   })
 

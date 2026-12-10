@@ -605,11 +605,14 @@ export function SessionSidePanel(props: {
                 {language.t("sidePane.newFile")}
               </ContextMenu.Item>
             </Show>
-            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => {
-              layout.sidePane.add("preview")
-              layout.sidePane.setTree(true)
-              layout.sidePane.open()
-            }}>
+            <ContextMenu.Item
+              class="novaway-remote-menu__key"
+              onSelect={() => {
+                layout.sidePane.add("preview")
+                layout.sidePane.setTree(true)
+                layout.sidePane.open()
+              }}
+            >
               <Icon name="browser" size="small" />
               {language.t("sidePane.tab.preview")}
             </ContextMenu.Item>
@@ -879,7 +882,10 @@ export function SessionSidePanel(props: {
                       onCloseOther={() => layout.sidePane.closeSecondary()}
                       onAxisChange={(axis) => layout.sidePane.openSecondary(pane().tab, axis)}
                     />
-                    <div class="side-pane-content min-h-0 min-w-0 flex flex-col" style={{ flex: `${pane().ratio} 1 0%` }}>
+                    <div
+                      class="side-pane-content min-h-0 min-w-0 flex flex-col"
+                      style={{ flex: `${pane().ratio} 1 0%` }}
+                    >
                       <Show when={pane().tab} keyed>
                         {renderPane}
                       </Show>
@@ -1265,84 +1271,84 @@ function SidePaneEmptyState(props: {
   return (
     <ContextMenu>
       <ContextMenu.Trigger as="div" class="contents">
-    <div
-      data-component="side-pane-empty"
-      class="side-pane-launcher flex-1 min-h-0 overflow-y-auto flex items-center justify-center bg-[radial-gradient(circle_at_50%_38%,color-mix(in_srgb,var(--surface-interactive-weak)_70%,transparent),transparent_58%)]"
-      classList={{ "px-5 py-10": !compact(), "px-2 py-3": compact() }}
-    >
-      <div
-        class="side-pane-launcher-content flex w-full max-w-[20rem] flex-col gap-5"
-        classList={{ "gap-2": compact() }}
-      >
-        <Show when={!compact()}>
-          <div class="flex flex-col gap-2 text-center">
-            <h2 class="text-ui-xl font-semibold text-foreground">{language.t("sidePane.empty.title")}</h2>
-            <p class="text-ui-base leading-5 text-foreground-subtle">{language.t("sidePane.empty.description")}</p>
-          </div>
-        </Show>
-        <div class="side-pane-launcher-list flex w-full flex-col gap-2">
-          <Show when={props.workspaceAvailable}>
-            <button
-              type="button"
-              data-component="side-pane-launcher-workspace-tree"
-              class="side-pane-launcher-button group flex h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-surface/70 px-3 text-ui-base font-medium text-foreground shadow-sm transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:shadow-md"
-              onClick={props.onToggleTree}
-            >
-              <Icon name="tree-structure" size="small" class="shrink-0 text-icon-interactive-base" />
-              <span class="side-pane-launcher-label min-w-0 flex-1 truncate text-left">
-                {language.t("sidebar.tree.workspaceFiles")}
-              </span>
-            </button>
-          </Show>
-          <button
-            type="button"
-            data-component="side-pane-launcher-external-files"
-            class="side-pane-launcher-button group flex h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-surface/70 px-3 text-ui-base font-medium text-foreground shadow-sm transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:shadow-md"
-            onClick={props.onOpenFiles}
+        <div
+          data-component="side-pane-empty"
+          class="side-pane-launcher flex-1 min-h-0 overflow-y-auto flex items-center justify-center bg-[radial-gradient(circle_at_50%_38%,color-mix(in_srgb,var(--surface-interactive-weak)_70%,transparent),transparent_58%)]"
+          classList={{ "px-5 py-10": !compact(), "px-2 py-3": compact() }}
+        >
+          <div
+            class="side-pane-launcher-content flex w-full max-w-[20rem] flex-col gap-5"
+            classList={{ "gap-2": compact() }}
           >
-            <Icon name="plus" size="small" class="shrink-0 text-foreground-subtlest" />
-            <span class="side-pane-launcher-label min-w-0 flex-1 truncate text-left">
-              {language.t("sidePane.newFile")}
-            </span>
-          </button>
-          <For
-            each={sidePaneTabs.filter(
-              (item) =>
-                item.id !== "preview" &&
-                item.id !== "office" &&
-                (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)) &&
-                (item.id !== "android-emulator" || props.androidEmulatorReady),
-            )}
-          >
-            {(item) => (
+            <Show when={!compact()}>
+              <div class="flex flex-col gap-2 text-center">
+                <h2 class="text-ui-xl font-semibold text-foreground">{language.t("sidePane.empty.title")}</h2>
+                <p class="text-ui-base leading-5 text-foreground-subtle">{language.t("sidePane.empty.description")}</p>
+              </div>
+            </Show>
+            <div class="side-pane-launcher-list flex w-full flex-col gap-2">
+              <Show when={props.workspaceAvailable}>
+                <button
+                  type="button"
+                  data-component="side-pane-launcher-workspace-tree"
+                  class="side-pane-launcher-button group flex h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-surface/70 px-3 text-ui-base font-medium text-foreground shadow-sm transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:shadow-md"
+                  onClick={props.onToggleTree}
+                >
+                  <Icon name="tree-structure" size="small" class="shrink-0 text-icon-interactive-base" />
+                  <span class="side-pane-launcher-label min-w-0 flex-1 truncate text-left">
+                    {language.t("sidebar.tree.workspaceFiles")}
+                  </span>
+                </button>
+              </Show>
               <button
                 type="button"
+                data-component="side-pane-launcher-external-files"
                 class="side-pane-launcher-button group flex h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-surface/70 px-3 text-ui-base font-medium text-foreground shadow-sm transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:shadow-md"
-                onClick={() => layout.sidePane.add(item.id)}
+                onClick={props.onOpenFiles}
               >
-                <Icon name={item.icon} size="small" class="shrink-0 text-foreground-subtlest" />
+                <Icon name="plus" size="small" class="shrink-0 text-foreground-subtlest" />
                 <span class="side-pane-launcher-label min-w-0 flex-1 truncate text-left">
-                  {language.t(item.labelKey)}
+                  {language.t("sidePane.newFile")}
                 </span>
               </button>
-            )}
-          </For>
-          {/* 侧边对话：不打断主线的并行小对话。
+              <For
+                each={sidePaneTabs.filter(
+                  (item) =>
+                    item.id !== "preview" &&
+                    item.id !== "office" &&
+                    (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)) &&
+                    (item.id !== "android-emulator" || props.androidEmulatorReady),
+                )}
+              >
+                {(item) => (
+                  <button
+                    type="button"
+                    class="side-pane-launcher-button group flex h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-surface/70 px-3 text-ui-base font-medium text-foreground shadow-sm transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:shadow-md"
+                    onClick={() => layout.sidePane.add(item.id)}
+                  >
+                    <Icon name={item.icon} size="small" class="shrink-0 text-foreground-subtlest" />
+                    <span class="side-pane-launcher-label min-w-0 flex-1 truncate text-left">
+                      {language.t(item.labelKey)}
+                    </span>
+                  </button>
+                )}
+              </For>
+              {/* 侧边对话：不打断主线的并行小对话。
               放在内置入口之后 —— 它是"额外开一条线"，不是面板的常规用法。 */}
-          <button
-            type="button"
-            data-component="side-pane-launcher-side-chat"
-            class="side-pane-launcher-button flex h-12 min-w-0 items-center gap-3 rounded-xl border border-dashed border-border px-3 text-ui-base font-medium text-foreground transition-colors hover:border-border-hover hover:bg-hover"
-            onClick={() => void sideChat.open()}
-          >
-            <Icon name="speech-bubble" size="small" class="shrink-0 text-foreground-subtlest" />
-            <span class="side-pane-launcher-label min-w-0 flex-1 truncate text-left">
-              {language.t("sidePane.sideChat.open")}
-            </span>
-          </button>
+              <button
+                type="button"
+                data-component="side-pane-launcher-side-chat"
+                class="side-pane-launcher-button flex h-12 min-w-0 items-center gap-3 rounded-xl border border-dashed border-border px-3 text-ui-base font-medium text-foreground transition-colors hover:border-border-hover hover:bg-hover"
+                onClick={() => void sideChat.open()}
+              >
+                <Icon name="speech-bubble" size="small" class="shrink-0 text-foreground-subtlest" />
+                <span class="side-pane-launcher-label min-w-0 flex-1 truncate text-left">
+                  {language.t("sidePane.sideChat.open")}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content class="novaway-remote-menu z-[200]">

@@ -1,24 +1,24 @@
 // Derived from stablyai/orca Scrcpy server args (MIT); server protocol pinned to 2.4.
 // Command options are coupled to SCRCPY_SERVER_VERSION; update protocol handling with the pinned server.
 
-export const SCRCPY_SERVER_VERSION = '2.4'
-export const SCRCPY_DEVICE_JAR_PATH = '/data/local/tmp/scrcpy-server.jar'
+export const SCRCPY_SERVER_VERSION = "2.4"
+export const SCRCPY_DEVICE_JAR_PATH = "/data/local/tmp/scrcpy-server.jar"
 
 export function pushScrcpyServerArgs(
   serial: string,
   localJarPath: string,
-  deviceJarPath: string = SCRCPY_DEVICE_JAR_PATH
+  deviceJarPath: string = SCRCPY_DEVICE_JAR_PATH,
 ): string[] {
-  return ['-s', serial, 'push', localJarPath, deviceJarPath]
+  return ["-s", serial, "push", localJarPath, deviceJarPath]
 }
 
 // tunnel_forward makes adb forward local TCP to the server's abstract socket.
 export function scrcpyForwardArgs(serial: string, localPort: number, scid: string): string[] {
-  return ['-s', serial, 'forward', `tcp:${localPort}`, `localabstract:scrcpy_${scid}`]
+  return ["-s", serial, "forward", `tcp:${localPort}`, `localabstract:scrcpy_${scid}`]
 }
 
 export function scrcpyRemoveForwardArgs(serial: string, localPort: number): string[] {
-  return ['-s', serial, 'forward', '--remove', `tcp:${localPort}`]
+  return ["-s", serial, "forward", "--remove", `tcp:${localPort}`]
 }
 
 export type ScrcpyServerOptions = {
@@ -35,13 +35,13 @@ export function startScrcpyServerArgs(serial: string, options: ScrcpyServerOptio
   const jar = options.deviceJarPath ?? SCRCPY_DEVICE_JAR_PATH
   const params = [
     `scid=${options.scid}`,
-    'log_level=info',
-    'tunnel_forward=true',
-    'audio=false',
-    'control=true',
-    'cleanup=true',
-    'clipboard_autosync=false',
-    'video_codec=h264'
+    "log_level=info",
+    "tunnel_forward=true",
+    "audio=false",
+    "control=true",
+    "cleanup=true",
+    "clipboard_autosync=false",
+    "video_codec=h264",
   ]
   if (options.maxSize !== undefined) {
     params.push(`max_size=${options.maxSize}`)
@@ -53,14 +53,14 @@ export function startScrcpyServerArgs(serial: string, options: ScrcpyServerOptio
     params.push(`video_bit_rate=${options.videoBitRate}`)
   }
   return [
-    '-s',
+    "-s",
     serial,
-    'shell',
+    "shell",
     `CLASSPATH=${jar}`,
-    'app_process',
-    '/',
-    'com.genymobile.scrcpy.Server',
+    "app_process",
+    "/",
+    "com.genymobile.scrcpy.Server",
     version,
-    ...params
+    ...params,
   ]
 }

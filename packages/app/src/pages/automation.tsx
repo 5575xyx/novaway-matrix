@@ -516,7 +516,12 @@ const AutomationDialog: Component<{
         </>
       }
     >
-      <form id="automation-create-form" class="flex flex-col gap-4 px-2.5 pb-3" onSubmit={(event) => void submit(event)} data-component="dialog-form">
+      <form
+        id="automation-create-form"
+        class="flex flex-col gap-4 px-2.5 pb-3"
+        onSubmit={(event) => void submit(event)}
+        data-component="dialog-form"
+      >
         <TextField
           label={language.t("automation.field.title" as never)}
           value={title()}

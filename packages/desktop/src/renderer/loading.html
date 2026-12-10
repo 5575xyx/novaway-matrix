@@ -45,10 +45,14 @@
         animation: startup-spin 0.9s linear infinite;
       }
       @keyframes startup-spin {
-        to { transform: rotate(360deg); }
+        to {
+          transform: rotate(360deg);
+        }
       }
       @keyframes startup-breathe {
-        50% { opacity: 0.48; }
+        50% {
+          opacity: 0.48;
+        }
       }
       /* 加载动画的颜色全部走主题 token，不再写死深色一套。
        *

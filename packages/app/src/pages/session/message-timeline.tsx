@@ -17,6 +17,7 @@ import {
 } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { SelectionActionMenu } from "@/pages/session/selection-action-menu"
+import { ConfirmDialog } from "@/components/dialog-confirm"
 import { useSideChat } from "@/pages/session/use-side-chat"
 import "@/components/session/register-lazy-tool-renderers"
 import { useNavigate } from "@solidjs/router"
@@ -110,10 +111,7 @@ import { useWorkingPhrase } from "./use-working-phrase"
 import type { EvidenceImage, PreviewTarget } from "./message-timeline.data"
 import { ProviderAvatar } from "@/components/provider-avatar"
 import { MessageCommentCard } from "./message-comment-card"
-import {
-  extractOfficeArtifact,
-  visibleOfficeMessage,
-} from "./office-artifact"
+import { extractOfficeArtifact, visibleOfficeMessage } from "./office-artifact"
 
 const OfficeArtifactActions = lazy(() =>
   import("./office-artifact-actions").then((module) => ({ default: module.OfficeArtifactActions })),
@@ -1132,7 +1130,9 @@ export function MessageTimeline(props: {
     const messages = turn ? [turn.userMessage, ...turn.assistants] : []
     return messages
       .flatMap((item) => getMsgParts(item.id))
-      .filter((part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic && !part.ignored)
+      .filter(
+        (part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic && !part.ignored,
+      )
       .map((part) => part.text)
       .filter(Boolean)
       .join("\n\n")
@@ -1141,7 +1141,9 @@ export function MessageTimeline(props: {
   const contextualConversationText = () =>
     sessionMessages()
       .flatMap((message) => getMsgParts(message.id))
-      .filter((part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic && !part.ignored)
+      .filter(
+        (part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic && !part.ignored,
+      )
       .map((part) => part.text)
       .filter(Boolean)
       .join("\n\n")
@@ -3258,257 +3260,258 @@ export function MessageTimeline(props: {
           }}
         >
           <ScrollView
-        viewportRef={bindListRoot}
-        hideScrollbar
-        data-tool-density="compact"
-        onWheel={handleListWheel}
-        onTouchStart={handleListTouchStart}
-        onTouchMove={handleListTouchMove}
-        onTouchEnd={handleListTouchEnd}
-        onTouchCancel={handleListTouchEnd}
-        onPointerDown={handleListPointerDown}
-        onScroll={handleListScroll}
-        onKeyDown={(event) => {
-          if (event.target === event.currentTarget && scrollKey(event)) props.onMarkScrollGesture(event.currentTarget)
-        }}
-        onClick={props.onAutoScrollInteraction}
-        class="session-timeline-scroll relative min-w-0 w-full h-full"
-        style={{
-          "--session-title-height": showHeader() ? "40px" : "0px",
-          "--sticky-accordion-top": showHeader() ? "48px" : "0px",
-        }}
-      >
-        <Show when={showHeader()}>
-          <div
-            ref={(el) => {
-              head = el
-              updateTitleMetrics()
+            viewportRef={bindListRoot}
+            hideScrollbar
+            data-tool-density="compact"
+            onWheel={handleListWheel}
+            onTouchStart={handleListTouchStart}
+            onTouchMove={handleListTouchMove}
+            onTouchEnd={handleListTouchEnd}
+            onTouchCancel={handleListTouchEnd}
+            onPointerDown={handleListPointerDown}
+            onScroll={handleListScroll}
+            onKeyDown={(event) => {
+              if (event.target === event.currentTarget && scrollKey(event))
+                props.onMarkScrollGesture(event.currentTarget)
             }}
-            data-session-title
-            classList={{
-              "sticky top-0 z-30 bg-[linear-gradient(to_bottom,var(--panel)_48px,transparent)]": true,
-              "w-full": true,
-              "pb-4": true,
-              "pl-2 pr-3 md:pl-4 md:pr-3": true,
+            onClick={props.onAutoScrollInteraction}
+            class="session-timeline-scroll relative min-w-0 w-full h-full"
+            style={{
+              "--session-title-height": showHeader() ? "40px" : "0px",
+              "--sticky-accordion-top": showHeader() ? "48px" : "0px",
             }}
           >
-            <div class="h-12 w-full flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1 min-w-0 flex-1 pr-3">
-                <div class="flex items-center min-w-0 grow-1">
-                  <Show when={parentID()}>
-                    <button
-                      type="button"
-                      data-slot="session-title-parent"
-                      class="min-w-0 max-w-[40%] truncate text-14-medium text-foreground-subtle transition-colors hover:text-foreground"
-                      onClick={navigateParent}
-                    >
-                      {parentTitle()}
-                    </button>
-                    <span
-                      data-slot="session-title-separator"
-                      class="px-2 text-14-medium text-foreground-subtle"
-                      aria-hidden="true"
-                    >
-                      /
-                    </span>
-                  </Show>
-                  <div
-                    class="shrink-0 flex items-center justify-center overflow-hidden transition-[width,margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                    style={{
-                      width: working() ? "16px" : "0px",
-                      "margin-right": working() ? "8px" : "0px",
-                    }}
-                    aria-hidden="true"
-                  >
-                    <Show when={workingStatus() !== "hidden"}>
-                      <div
-                        class="transition-opacity duration-200 ease-out"
-                        classList={{ "opacity-0": workingStatus() === "hiding" }}
-                      >
-                        <div class="relative size-4 flex items-center justify-center">
-                          <div class="absolute inset-0 rounded-full border-[1.5px] border-interactive-base animate-[ping_1.5s_cubic-bezier(0,0,0.2,1)_infinite] opacity-75" />
-                          <div class="size-1.5 rounded-full bg-surface-interactive-base" />
-                        </div>
-                      </div>
-                    </Show>
-                  </div>
-                  <Show when={childTitle() || title.editing}>
-                    <Show
-                      when={title.editing}
-                      fallback={
-                        <h1
-                          data-slot="session-title-child"
-                          class="text-14-medium text-foreground truncate grow-1 min-w-0"
-                          onDblClick={openTitleEditor}
+            <Show when={showHeader()}>
+              <div
+                ref={(el) => {
+                  head = el
+                  updateTitleMetrics()
+                }}
+                data-session-title
+                classList={{
+                  "sticky top-0 z-30 bg-[linear-gradient(to_bottom,var(--panel)_48px,transparent)]": true,
+                  "w-full": true,
+                  "pb-4": true,
+                  "pl-2 pr-3 md:pl-4 md:pr-3": true,
+                }}
+              >
+                <div class="h-12 w-full flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1 min-w-0 flex-1 pr-3">
+                    <div class="flex items-center min-w-0 grow-1">
+                      <Show when={parentID()}>
+                        <button
+                          type="button"
+                          data-slot="session-title-parent"
+                          class="min-w-0 max-w-[40%] truncate text-14-medium text-foreground-subtle transition-colors hover:text-foreground"
+                          onClick={navigateParent}
                         >
-                          {childTitle()}
-                        </h1>
-                      }
-                    >
-                      <InlineInput
-                        ref={(el) => {
-                          titleRef = el
+                          {parentTitle()}
+                        </button>
+                        <span
+                          data-slot="session-title-separator"
+                          class="px-2 text-14-medium text-foreground-subtle"
+                          aria-hidden="true"
+                        >
+                          /
+                        </span>
+                      </Show>
+                      <div
+                        class="shrink-0 flex items-center justify-center overflow-hidden transition-[width,margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        style={{
+                          width: working() ? "16px" : "0px",
+                          "margin-right": working() ? "8px" : "0px",
                         }}
-                        data-slot="session-title-child"
-                        value={title.draft}
-                        disabled={titleMutation.isPending}
-                        class="text-14-medium text-foreground grow-1 min-w-0 rounded-[6px] pl-1 -ml-1"
-                        style={{ "--inline-input-shadow": "var(--shadow-xs-border-select)" }}
-                        onInput={(event) => setTitle("draft", event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          event.stopPropagation()
-                          if (event.key === "Enter") {
-                            event.preventDefault()
-                            void saveTitleEditor()
-                            return
+                        aria-hidden="true"
+                      >
+                        <Show when={workingStatus() !== "hidden"}>
+                          <div
+                            class="transition-opacity duration-200 ease-out"
+                            classList={{ "opacity-0": workingStatus() === "hiding" }}
+                          >
+                            <div class="relative size-4 flex items-center justify-center">
+                              <div class="absolute inset-0 rounded-full border-[1.5px] border-interactive-base animate-[ping_1.5s_cubic-bezier(0,0,0.2,1)_infinite] opacity-75" />
+                              <div class="size-1.5 rounded-full bg-surface-interactive-base" />
+                            </div>
+                          </div>
+                        </Show>
+                      </div>
+                      <Show when={childTitle() || title.editing}>
+                        <Show
+                          when={title.editing}
+                          fallback={
+                            <h1
+                              data-slot="session-title-child"
+                              class="text-14-medium text-foreground truncate grow-1 min-w-0"
+                              onDblClick={openTitleEditor}
+                            >
+                              {childTitle()}
+                            </h1>
                           }
-                          if (event.key === "Escape") {
-                            event.preventDefault()
-                            closeTitleEditor()
-                          }
-                        }}
-                        onBlur={closeTitleEditor}
-                      />
-                    </Show>
+                        >
+                          <InlineInput
+                            ref={(el) => {
+                              titleRef = el
+                            }}
+                            data-slot="session-title-child"
+                            value={title.draft}
+                            disabled={titleMutation.isPending}
+                            class="text-14-medium text-foreground grow-1 min-w-0 rounded-[6px] pl-1 -ml-1"
+                            style={{ "--inline-input-shadow": "var(--shadow-xs-border-select)" }}
+                            onInput={(event) => setTitle("draft", event.currentTarget.value)}
+                            onKeyDown={(event) => {
+                              event.stopPropagation()
+                              if (event.key === "Enter") {
+                                event.preventDefault()
+                                void saveTitleEditor()
+                                return
+                              }
+                              if (event.key === "Escape") {
+                                event.preventDefault()
+                                closeTitleEditor()
+                              }
+                            }}
+                            onBlur={closeTitleEditor}
+                          />
+                        </Show>
+                      </Show>
+                    </div>
+                  </div>
+                  <Show when={sessionID()} keyed>
+                    {(id) => (
+                      <div class="shrink-0 flex items-center gap-3">
+                        <button
+                          type="button"
+                          class="hidden h-8 items-center gap-1.5 rounded-[7px] border border-border bg-background px-2.5 text-11-medium text-foreground-subtle outline-none transition-colors hover:border-interactive-hover/40 hover:text-interactive-base md:inline-flex"
+                          title="把当前对话需求保存为可复用工作流"
+                          disabled={saveConversationWorkflow.isPending || !latestUserPrompt()}
+                          onClick={() => saveConversationWorkflow.mutate()}
+                        >
+                          <Icon name="branch" size="small" />
+                          <span>{saveConversationWorkflow.isPending ? "保存中" : "存为工作流"}</span>
+                        </button>
+                      </div>
+                    )}
                   </Show>
                 </div>
               </div>
-              <Show when={sessionID()} keyed>
-                {(id) => (
-                  <div class="shrink-0 flex items-center gap-3">
-                    <button
-                      type="button"
-                      class="hidden h-8 items-center gap-1.5 rounded-[7px] border border-border bg-background px-2.5 text-11-medium text-foreground-subtle outline-none transition-colors hover:border-interactive-hover/40 hover:text-interactive-base md:inline-flex"
-                      title="把当前对话需求保存为可复用工作流"
-                      disabled={saveConversationWorkflow.isPending || !latestUserPrompt()}
-                      onClick={() => saveConversationWorkflow.mutate()}
-                    >
-                      <Icon name="branch" size="small" />
-                      <span>{saveConversationWorkflow.isPending ? "保存中" : "存为工作流"}</span>
-                    </button>
+            </Show>
+            <div ref={setTimelineContent}>
+              <Show
+                when={!virtualFallback()}
+                fallback={
+                  <div class="flex flex-col" ref={fallbackRows} data-slot="timeline-recovery-window">
+                    <Show when={fallbackWindow().start > 0}>
+                      <Button
+                        variant="ghost"
+                        class="self-center"
+                        onClick={() => {
+                          const key = timelineRowKeys()[fallbackWindow().start - 1]
+                          if (key) showFallbackRow({ key, offset: 0 }, true)
+                        }}
+                      >
+                        {language.t("session.messages.renderEarlier")}
+                      </Button>
+                    </Show>
+                    <For each={fallbackWindow().keys}>
+                      {(key) => (
+                        <div data-fallback-row={key}>
+                          <TimelineRowView rowKey={key} />
+                        </div>
+                      )}
+                    </For>
+                    <Show when={fallbackWindow().end < timelineRowKeys().length}>
+                      <div class="flex justify-center gap-2">
+                        <Button
+                          variant="ghost"
+                          onClick={() => {
+                            const key = timelineRowKeys()[fallbackWindow().end]
+                            if (key) showFallbackRow({ key, offset: 0 }, true)
+                          }}
+                        >
+                          {language.t("session.messages.renderLater")}
+                        </Button>
+                        <Button variant="ghost" onClick={resumeTimelineScroll}>
+                          {language.t("session.messages.jumpToLatest")}
+                        </Button>
+                      </div>
+                    </Show>
                   </div>
-                )}
+                }
+              >
+                <Show when={scrollRoot() ? virtualGeneration() + 1 : undefined} keyed>
+                  {(_generation) => {
+                    const root = () => scrollRoot()!
+                    return (
+                      <Virtualizer
+                        bufferSize={100}
+                        data={timelineRowKeys()}
+                        cache={virtualCache()}
+                        itemSize={virtualCache() ? undefined : timelineFallbackItemSize}
+                        scrollRef={root()}
+                        shift={props.historyShift}
+                        keepMounted={keepMounted()}
+                        startMargin={showHeader() ? 64 : 0}
+                        ref={(handle) => {
+                          if (!handle) {
+                            writeTimelineCache(virtualizerSessionKey, virtualizerRowKeys, virtualizer)
+                            virtualizer = undefined
+                            return
+                          }
+                          virtualizer = handle
+                          virtualizerSessionKey = cacheSessionKey
+                          virtualizerRowKeys = cacheRowKeys
+                          maybeAnchorBottom()
+                          if (recoverAttempts > 0) {
+                            const key = sessionKey()
+                            if (recoveryAnchorFrame !== undefined) cancelAnimationFrame(recoveryAnchorFrame)
+                            recoveryAnchorFrame = requestAnimationFrame(() => {
+                              recoveryAnchorFrame = undefined
+                              if (disposed || virtualizer !== handle || sessionKey() !== key) return
+                              const target = listRoot
+                              if (target?.isConnected) restoreAfterBlank(target)
+                            })
+                          }
+                          // 首次挂载时容器可能还在隐藏的过渡层里，virtua 收不到尺寸回调。
+                          // 这里在几帧之后补一次强制测量，否则会出现「有数据但空白」。
+                          setTimeout(nudgeViewport, 0)
+                          setTimeout(nudgeViewport, 250)
+                        }}
+                      >
+                        {(key) => <TimelineRowView rowKey={key} />}
+                      </Virtualizer>
+                    )
+                  }}
+                </Show>
+              </Show>
+              <Show when={turnSuggestions().length > 0}>
+                <div
+                  class="mx-auto w-full px-4 md:px-5 pb-5 pt-3"
+                  style={{ "max-width": "var(--session-content-max-width, 820px)" }}
+                >
+                  <div class="flex flex-wrap gap-2">
+                    <For each={turnSuggestions()}>
+                      {(suggestion) => (
+                        <button
+                          type="button"
+                          class="rounded-lg border border-border bg-surface px-3 py-2 text-left text-12-regular text-foreground-subtle transition-colors hover:border-interactive-hover/50 hover:bg-hover hover:text-foreground"
+                          onClick={() => {
+                            if (props.onSuggestionSelect) {
+                              props.onSuggestionSelect(suggestion)
+                              return
+                            }
+                            const id = sessionID()
+                            if (!id) return
+                            navigate(`/${params.dir}/session/${id}?prompt=${encodeURIComponent(suggestion)}&submit=1`)
+                          }}
+                        >
+                          {suggestion}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
               </Show>
             </div>
-          </div>
-        </Show>
-        <div ref={setTimelineContent}>
-          <Show
-            when={!virtualFallback()}
-            fallback={
-              <div class="flex flex-col" ref={fallbackRows} data-slot="timeline-recovery-window">
-                <Show when={fallbackWindow().start > 0}>
-                  <Button
-                    variant="ghost"
-                    class="self-center"
-                    onClick={() => {
-                      const key = timelineRowKeys()[fallbackWindow().start - 1]
-                      if (key) showFallbackRow({ key, offset: 0 }, true)
-                    }}
-                  >
-                    {language.t("session.messages.renderEarlier")}
-                  </Button>
-                </Show>
-                <For each={fallbackWindow().keys}>
-                  {(key) => (
-                    <div data-fallback-row={key}>
-                      <TimelineRowView rowKey={key} />
-                    </div>
-                  )}
-                </For>
-                <Show when={fallbackWindow().end < timelineRowKeys().length}>
-                  <div class="flex justify-center gap-2">
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        const key = timelineRowKeys()[fallbackWindow().end]
-                        if (key) showFallbackRow({ key, offset: 0 }, true)
-                      }}
-                    >
-                      {language.t("session.messages.renderLater")}
-                    </Button>
-                    <Button variant="ghost" onClick={resumeTimelineScroll}>
-                      {language.t("session.messages.jumpToLatest")}
-                    </Button>
-                  </div>
-                </Show>
-              </div>
-            }
-          >
-            <Show when={scrollRoot() ? virtualGeneration() + 1 : undefined} keyed>
-              {(_generation) => {
-                const root = () => scrollRoot()!
-                return (
-                  <Virtualizer
-                    bufferSize={100}
-                    data={timelineRowKeys()}
-                    cache={virtualCache()}
-                    itemSize={virtualCache() ? undefined : timelineFallbackItemSize}
-                    scrollRef={root()}
-                    shift={props.historyShift}
-                    keepMounted={keepMounted()}
-                    startMargin={showHeader() ? 64 : 0}
-                    ref={(handle) => {
-                      if (!handle) {
-                        writeTimelineCache(virtualizerSessionKey, virtualizerRowKeys, virtualizer)
-                        virtualizer = undefined
-                        return
-                      }
-                      virtualizer = handle
-                      virtualizerSessionKey = cacheSessionKey
-                      virtualizerRowKeys = cacheRowKeys
-                      maybeAnchorBottom()
-                      if (recoverAttempts > 0) {
-                        const key = sessionKey()
-                        if (recoveryAnchorFrame !== undefined) cancelAnimationFrame(recoveryAnchorFrame)
-                        recoveryAnchorFrame = requestAnimationFrame(() => {
-                          recoveryAnchorFrame = undefined
-                          if (disposed || virtualizer !== handle || sessionKey() !== key) return
-                          const target = listRoot
-                          if (target?.isConnected) restoreAfterBlank(target)
-                        })
-                      }
-                      // 首次挂载时容器可能还在隐藏的过渡层里，virtua 收不到尺寸回调。
-                      // 这里在几帧之后补一次强制测量，否则会出现「有数据但空白」。
-                      setTimeout(nudgeViewport, 0)
-                      setTimeout(nudgeViewport, 250)
-                    }}
-                  >
-                    {(key) => <TimelineRowView rowKey={key} />}
-                  </Virtualizer>
-                )
-              }}
-            </Show>
-          </Show>
-          <Show when={turnSuggestions().length > 0}>
-            <div
-              class="mx-auto w-full px-4 md:px-5 pb-5 pt-3"
-              style={{ "max-width": "var(--session-content-max-width, 820px)" }}
-            >
-              <div class="flex flex-wrap gap-2">
-                <For each={turnSuggestions()}>
-                  {(suggestion) => (
-                    <button
-                      type="button"
-                      class="rounded-lg border border-border bg-surface px-3 py-2 text-left text-12-regular text-foreground-subtle transition-colors hover:border-interactive-hover/50 hover:bg-hover hover:text-foreground"
-                      onClick={() => {
-                        if (props.onSuggestionSelect) {
-                          props.onSuggestionSelect(suggestion)
-                          return
-                        }
-                        const id = sessionID()
-                        if (!id) return
-                        navigate(`/${params.dir}/session/${id}?prompt=${encodeURIComponent(suggestion)}&submit=1`)
-                      }}
-                    >
-                      {suggestion}
-                    </button>
-                  )}
-                </For>
-              </div>
-            </div>
-          </Show>
-        </div>
           </ScrollView>
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
@@ -3595,6 +3598,65 @@ export function MessageTimeline(props: {
               <Icon name="copy" size="small" />
               {language.t("session.contextMenu.copyConversation")}
             </ContextMenu.Item>
+            <Show when={!contextMessageID() && sessionID()}>
+              <ContextMenu.Separator class="novaway-remote-menu__separator" />
+              <ContextMenu.Item
+                class="novaway-remote-menu__key text-text-critical-base"
+                onSelect={() => {
+                  const id = sessionID()
+                  if (!id) return
+                  dialog.show(() => (
+                    <ConfirmDialog
+                      open
+                      variant="danger"
+                      title={language.t("session.contextMenu.clearMessages.title")}
+                      description={language.t("session.contextMenu.clearMessages.confirm")}
+                      confirmText={language.t("session.contextMenu.clearMessages.action")}
+                      onConfirm={() => {
+                        void sdk.client.session.clearMessages({ sessionID: id }).then(
+                          () => {
+                            sync.session.dropMessages(id, () => true)
+                            showToast({
+                              variant: "success",
+                              title: language.t("session.contextMenu.clearMessages.success"),
+                            })
+                          },
+                          (error: unknown) => {
+                            showToast({
+                              variant: "error",
+                              title: language.t("common.requestFailed"),
+                              description: errorMessage(error),
+                            })
+                          },
+                        )
+                      }}
+                      onClose={dialog.close}
+                    />
+                  ))
+                }}
+              >
+                <Icon name="trash" size="small" />
+                {language.t("session.contextMenu.clearMessages.action")}
+              </ContextMenu.Item>
+            </Show>
+            <Show when={!contextMessageID() && sessionID()}>
+              <ContextMenu.Separator class="novaway-remote-menu__separator" />
+              <ContextMenu.Item
+                class="novaway-remote-menu__key text-text-critical-base"
+                onSelect={() => {
+                  const id = sessionID()
+                  if (!id) return
+                  void import("@/pages/layout/dialog-delete-session").then((module) =>
+                    dialog.show(() => (
+                      <module.DialogDeleteSession sessionID={id} title={titleLabel() ?? ""} directory={sdk.directory} />
+                    )),
+                  )
+                }}
+              >
+                <Icon name="trash" size="small" />
+                {language.t("session.delete.button")}
+              </ContextMenu.Item>
+            </Show>
             <ContextMenu.Item class="novaway-remote-menu__key" onSelect={resumeTimelineScroll}>
               <Icon name="arrow-down-to-line" size="small" />
               {language.t("session.contextMenu.returnToLatest")}

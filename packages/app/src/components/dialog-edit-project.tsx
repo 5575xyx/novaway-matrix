@@ -113,13 +113,24 @@ export function DialogEditProject(props: { project: LocalProject }) {
           <Button type="button" variant="ghost" size="large" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="edit-project-form" variant="primary" size="large" disabled={saveMutation.isPending}>
+          <Button
+            type="submit"
+            form="edit-project-form"
+            variant="primary"
+            size="large"
+            disabled={saveMutation.isPending}
+          >
             {saveMutation.isPending ? language.t("common.saving") : language.t("common.save")}
           </Button>
         </>
       }
     >
-      <form id="edit-project-form" onSubmit={handleSubmit} class="flex flex-col gap-6 p-6 pt-0" data-component="dialog-form">
+      <form
+        id="edit-project-form"
+        onSubmit={handleSubmit}
+        class="flex flex-col gap-6 p-6 pt-0"
+        data-component="dialog-form"
+      >
         <div class="flex flex-col gap-4">
           <TextField
             autofocus
@@ -261,7 +272,6 @@ export function DialogEditProject(props: { project: LocalProject }) {
             class="max-h-14 w-full overflow-y-auto font-mono text-xs"
           />
         </div>
-
       </form>
     </Dialog>
   )

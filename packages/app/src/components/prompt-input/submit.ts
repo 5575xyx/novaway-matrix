@@ -258,7 +258,9 @@ type PromptSubmitInput = {
   onQueue?: (draft: FollowupDraft) => void
   onAbort?: () => void
   onSubmit?: () => void
-  transformPrompt?: (prompt: Prompt) =>
+  transformPrompt?: (
+    prompt: Prompt,
+  ) =>
     | Prompt
     | { prompt: Prompt; syntheticText?: string }
     | Promise<Prompt | { prompt: Prompt; syntheticText?: string }>

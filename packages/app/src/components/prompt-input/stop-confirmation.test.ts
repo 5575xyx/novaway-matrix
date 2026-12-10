@@ -32,7 +32,9 @@ test("idle can confirm the stop before its HTTP response and cancels an outstand
   const jobs = new Set<() => void>()
   const controller = createStopConfirmation({
     onChange: (_, phase) => phases.push(phase),
-    onTimeout: () => { throw new Error("Unexpected timeout") },
+    onTimeout: () => {
+      throw new Error("Unexpected timeout")
+    },
     schedule(run) {
       jobs.add(run)
       return () => jobs.delete(run)

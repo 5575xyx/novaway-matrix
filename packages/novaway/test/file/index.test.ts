@@ -44,6 +44,10 @@ const list = Effect.fn("FileTest.list")(function* (dir?: string) {
   return yield* file.list(dir)
 })
 
+const createDirectory = (directory: string) => File.Service.use((svc) => svc.createDirectory(directory))
+const renameFile = (file: string, name: string) => File.Service.use((svc) => svc.rename(file, name))
+const removeFile = (file: string) => File.Service.use((svc) => svc.remove(file))
+
 const search = Effect.fn("FileTest.search")(function* (input: {
   query: string
   limit?: number
@@ -88,6 +92,35 @@ const setupSearchableRepo = Effect.fn("FileTest.setupSearchableRepo")(function* 
 })
 
 describe("file/index Filesystem patterns", () => {
+  describe("workspace mutations", () => {
+    it.instance("creates directories, renames entries, and removes files and directories", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const fsys = yield* AppFileSystem.Service
+        yield* createDirectory("new-folder")
+        yield* fsys.writeFileString(path.join(test.directory, "new-folder", "before.txt"), "contents")
+        expect(yield* renameFile("new-folder/before.txt", "after.txt")).toBe(path.join("new-folder", "after.txt"))
+        expect(yield* fsys.readFileString(path.join(test.directory, "new-folder", "after.txt"))).toBe("contents")
+        yield* removeFile("new-folder")
+        expect(yield* fsys.exists(path.join(test.directory, "new-folder"))).toBe(false)
+      }),
+    )
+
+    it.instance("rejects traversal, workspace roots, and the git metadata directory", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const file = yield* File.Service
+        const traversal = yield* file.remove("../outside").pipe(Effect.exit)
+        const root = yield* file.remove(".").pipe(Effect.exit)
+        const git = yield* file.remove(".git/config").pipe(Effect.exit)
+        for (const exit of [traversal, root, git]) {
+          expect(Exit.isFailure(exit)).toBe(true)
+          if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(File.OperationError)
+        }
+        expect(test.directory.length).toBeGreaterThan(0)
+      }),
+    )
+  })
   describe("read() - text content", () => {
     it.instance("reads text file via Filesystem.readText()", () =>
       Effect.gen(function* () {

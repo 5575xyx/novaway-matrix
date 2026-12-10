@@ -318,8 +318,7 @@ export const SettingsMemoryEvolution: Component<{ directory?: string }> = (props
             </Button>
           </>
         }
-      >
-      </Dialog>
+      ></Dialog>
     ))
   }
 

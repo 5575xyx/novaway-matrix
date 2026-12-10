@@ -17,7 +17,7 @@ const PTS_MASK = (1n << 62n) - 1n
 export type ScrcpyVideoMeta = { codecId: string; width: number; height: number }
 
 function parseCodecId(bytes: Buffer): string {
-  let id = ''
+  let id = ""
   for (const byte of bytes) {
     if (byte !== 0) {
       id += String.fromCharCode(byte)
@@ -34,7 +34,7 @@ export function parseScrcpyVideoMeta(buffer: Buffer): ScrcpyVideoMeta | null {
   return {
     codecId: parseCodecId(buffer.subarray(0, 4)),
     width: buffer.readUInt32BE(4),
-    height: buffer.readUInt32BE(8)
+    height: buffer.readUInt32BE(8),
   }
 }
 
@@ -65,7 +65,7 @@ export function parseScrcpyVideoFrames(buffer: RelayFrameBuffer): ScrcpyVideoFra
       config: (meta & CONFIG_FLAG) !== 0n,
       keyFrame: (meta & KEY_FRAME_FLAG) !== 0n,
       pts: meta & PTS_MASK,
-      data: Buffer.from(packet.subarray(FRAME_HEADER_SIZE))
+      data: Buffer.from(packet.subarray(FRAME_HEADER_SIZE)),
     })
   }
 

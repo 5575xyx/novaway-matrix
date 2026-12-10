@@ -348,8 +348,7 @@ function isHtmlResponse(response: Response, source: string): boolean {
 function injectInspectorTag(body: Buffer): ArrayBuffer {
   const tag = `<script src="${LOCAL_FILE_PROTOCOL}://${LOCAL_FILE_HOST}${INSPECTOR_PATH}"></script>`
   const text = body.toString("latin1")
-  const splice = (offset: number): ArrayBuffer =>
-    toBytes(`${text.slice(0, offset)}${tag}${text.slice(offset)}`)
+  const splice = (offset: number): ArrayBuffer => toBytes(`${text.slice(0, offset)}${tag}${text.slice(offset)}`)
 
   const closing = text.match(/<\/body\s*>/i)
   if (closing?.index !== undefined) return splice(closing.index)

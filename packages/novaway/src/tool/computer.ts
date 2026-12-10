@@ -126,11 +126,18 @@ export const ComputerClickTool = Tool.define(
                 mode: result?.mode ?? "foreground",
                 verified: Boolean(evidence),
               },
-              output: result?.mode === "background"
-                ? `Clicked element ${params.ref} in the background without moving the desktop pointer.`
-                : `Clicked element ${params.ref} using foreground input${evidence ? " and captured post-action evidence." : "."}`,
+              output:
+                result?.mode === "background"
+                  ? `Clicked element ${params.ref} in the background without moving the desktop pointer.`
+                  : `Clicked element ${params.ref} using foreground input${evidence ? " and captured post-action evidence." : "."}`,
               attachments: evidence
-                ? [{ type: "file" as const, mime: evidence.mime, url: `data:${evidence.mime};base64,${evidence.base64}` }]
+                ? [
+                    {
+                      type: "file" as const,
+                      mime: evidence.mime,
+                      url: `data:${evidence.mime};base64,${evidence.base64}`,
+                    },
+                  ]
                 : undefined,
             }
           }
@@ -219,24 +226,31 @@ export const ComputerTypeTool = Tool.define(
   "computer_type",
   Effect.gen(function* () {
     return {
-      description: "Type text into the focused window, or target a control from the latest computer_snapshot. On Windows, semantic targets try UI Automation ValuePattern first; unsupported controls use foreground typing.",
+      description:
+        "Type text into the focused window, or target a control from the latest computer_snapshot. On Windows, semantic targets try UI Automation ValuePattern first; unsupported controls use foreground typing.",
       parameters: Schema.Struct({
         text: Schema.String.annotate({ description: "Text to type" }),
         window: Schema.optional(Schema.String.annotate({ description: "Target window from computer_snapshot" })),
-        ref: Schema.optional(Schema.String.annotate({ description: "Target editable element ref from computer_snapshot" })),
+        ref: Schema.optional(
+          Schema.String.annotate({ description: "Target editable element ref from computer_snapshot" }),
+        ),
       }),
       execute: (params: { text: string; window?: string; ref?: string }, ctx: Tool.Context) =>
         Effect.gen(function* () {
           if (Boolean(params.window) !== Boolean(params.ref)) throw new Error("Provide both window and ref, or neither")
           yield* ask(ctx, "type", params.ref ? `${params.window}:${params.ref}` : params.text.slice(0, 40))
-          const result = params.ref && Computer.platform() === "windows"
-            ? yield* Effect.promise(() => Computer.typeElement(params.window!, params.ref!, params.text))
-            : { mode: "foreground" as const }
+          const result =
+            params.ref && Computer.platform() === "windows"
+              ? yield* Effect.promise(() => Computer.typeElement(params.window!, params.ref!, params.text))
+              : { mode: "foreground" as const }
           if (result.mode === "foreground") yield* Effect.promise(() => Computer.type(params.text))
           return {
             title: "Typed " + params.text.length + " chars",
             metadata: { length: params.text.length, mode: result.mode },
-            output: result.mode === "background" ? "Set text through the target control without using desktop keyboard input." : "Typed text using foreground keyboard input.",
+            output:
+              result.mode === "background"
+                ? "Set text through the target control without using desktop keyboard input."
+                : "Typed text using foreground keyboard input.",
           }
         }),
     }

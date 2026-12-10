@@ -17,7 +17,8 @@
   cursor: pointer;
   transition: all var(--transition-fast);
 }
-.office-docx-editor .ai-plus-btn:hover,.office-docx-editor .ai-plus-btn.open {
+.office-docx-editor .ai-plus-btn:hover,
+.office-docx-editor .ai-plus-btn.open {
   background: var(--hover);
   color: var(--text);
 }
@@ -498,7 +499,9 @@
 .office-docx-editor .gcp-section-title:first-child {
   margin-top: 2px;
 }
-.office-docx-editor .gcp-theme-base,.office-docx-editor .gcp-theme-shades,.office-docx-editor .gcp-standard-row {
+.office-docx-editor .gcp-theme-base,
+.office-docx-editor .gcp-theme-shades,
+.office-docx-editor .gcp-standard-row {
   display: grid;
   grid-template-columns: repeat(10, 20px);
   column-gap: 4px;
@@ -521,7 +524,9 @@
   border-radius: 0;
   cursor: pointer;
 }
-.office-docx-editor .gcp-palette.gcp-palette .gcp-swatch:hover,.office-docx-editor .gcp-palette.gcp-palette .gcp-swatch:focus-visible,.office-docx-editor .gcp-palette.gcp-palette .gcp-swatch.selected {
+.office-docx-editor .gcp-palette.gcp-palette .gcp-swatch:hover,
+.office-docx-editor .gcp-palette.gcp-palette .gcp-swatch:focus-visible,
+.office-docx-editor .gcp-palette.gcp-palette .gcp-swatch.selected {
   position: relative;
   z-index: 1;
   outline: 2px solid var(--accent);
@@ -546,7 +551,8 @@
 .office-docx-editor .gcp-palette.gcp-palette .gcp-more:hover {
   background: var(--hover);
 }
-.office-docx-editor .gcp-palette.gcp-palette .gcp-more-icon,.office-docx-editor .gcp-palette.gcp-palette .gcp-more-icon:hover {
+.office-docx-editor .gcp-palette.gcp-palette .gcp-more-icon,
+.office-docx-editor .gcp-palette.gcp-palette .gcp-more-icon:hover {
   display: inline-flex;
   min-width: 0;
   width: auto;
@@ -701,7 +707,8 @@
   right: calc(anchor(right) + 4px);
   z-index: 61;
 }
-.office-docx-editor .ribbon-collapse-btn,.office-docx-editor .ribbon-expand-btn {
+.office-docx-editor .ribbon-collapse-btn,
+.office-docx-editor .ribbon-expand-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -715,7 +722,8 @@
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
-.office-docx-editor .ribbon-collapse-btn:hover,.office-docx-editor .ribbon-expand-btn:hover {
+.office-docx-editor .ribbon-collapse-btn:hover,
+.office-docx-editor .ribbon-expand-btn:hover {
   background: var(--hover);
   color: var(--text);
 }
@@ -731,7 +739,8 @@
   font-size: 0.95em;
   line-height: 1.45;
 }
-.office-docx-editor .ai-md-table th,.office-docx-editor .ai-md-table td {
+.office-docx-editor .ai-md-table th,
+.office-docx-editor .ai-md-table td {
   border: 1px solid var(--border);
   padding: 4px 10px;
   text-align: left;
@@ -765,7 +774,8 @@
   font-size: inherit;
   white-space: pre;
 }
-.office-docx-editor[data-ai-font-size] .ai-chat,.office-docx-editor[data-ai-font-size] .ai-composer {
+.office-docx-editor[data-ai-font-size] .ai-chat,
+.office-docx-editor[data-ai-font-size] .ai-composer {
   zoom: var(--ai-font-zoom, 1);
 }
 .office-docx-editor[data-ai-panel-side="right"] {
@@ -782,7 +792,7 @@
 .office-docx-editor[data-ai-panel-side="right"] .sheet-body {
   grid-template-columns: minmax(0, 1fr) var(--copilot-width, 360px);
 }
-.office-docx-editor[data-ai-panel-side="right"] .sheet-body>.copilot {
+.office-docx-editor[data-ai-panel-side="right"] .sheet-body > .copilot {
   order: 1;
 }
 .office-docx-editor[data-ai-panel-side="right"] .app-shell.copilot-collapsed .sheet-body {
@@ -953,7 +963,8 @@
   --docs-toast-ink: #fff;
   --docs-toast-ok: #34c759;
 }
-.office-docx-editor,.office-docx-editor .page-dark .doc-textbox-filled {
+.office-docx-editor,
+.office-docx-editor .page-dark .doc-textbox-filled {
   --ai-highlight: #fff3c4;
   --ai-highlight-border: #f2b900;
   --docs-paper: #ffffff;
@@ -1167,7 +1178,9 @@
 .office-docx-editor:lang(zh-TW) {
   --ui-cjk: "PingFang TC", "Microsoft JhengHei";
 }
-.office-docx-editor,.office-docx-editor,.office-docx-editor {
+.office-docx-editor,
+.office-docx-editor,
+.office-docx-editor {
   height: 100%;
   margin: 0;
 }
@@ -1228,7 +1241,11 @@
   -webkit-app-region: drag;
   user-select: none;
 }
-.office-docx-editor .ribbon-tabs button,.office-docx-editor .ribbon-tabs .file-tab-wrap,.office-docx-editor .ribbon-tabs .autosave-toggle,.office-docx-editor .ribbon-tabs .qa-btn,.office-docx-editor.genoffice-popover-open .ribbon-tabs {
+.office-docx-editor .ribbon-tabs button,
+.office-docx-editor .ribbon-tabs .file-tab-wrap,
+.office-docx-editor .ribbon-tabs .autosave-toggle,
+.office-docx-editor .ribbon-tabs .qa-btn,
+.office-docx-editor.genoffice-popover-open .ribbon-tabs {
   -webkit-app-region: no-drag;
 }
 .office-docx-editor .ribbon-tabs-mac {
@@ -1282,7 +1299,8 @@
   padding: 6px 16px;
   margin-right: 6px;
 }
-.office-docx-editor .ribbon-tab-file:hover,.office-docx-editor .ribbon-tab-file.open {
+.office-docx-editor .ribbon-tab-file:hover,
+.office-docx-editor .ribbon-tab-file.open {
   background: var(--word-blue-dark);
 }
 .office-docx-editor .file-tab-wrap {
@@ -1351,7 +1369,8 @@
   cursor: pointer;
   color: var(--text);
 }
-.office-docx-editor .copilot-btn:hover,.office-docx-editor .copilot-btn.active {
+.office-docx-editor .copilot-btn:hover,
+.office-docx-editor .copilot-btn.active {
   border-color: var(--word-blue);
   color: var(--word-blue);
 }
@@ -1459,7 +1478,7 @@
   min-height: 22px;
   flex: none;
 }
-.office-docx-editor .ribbon-compact .rb-big>span:not(.rb-big-icon) {
+.office-docx-editor .ribbon-compact .rb-big > span:not(.rb-big-icon) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1575,7 +1594,7 @@
   flex-direction: column;
   align-items: stretch;
 }
-.office-docx-editor .rb-big-split>.rb-big {
+.office-docx-editor .rb-big-split > .rb-big {
   padding-bottom: 0;
 }
 .office-docx-editor .rb-big-split-caret {
@@ -1593,7 +1612,8 @@
   color: var(--text);
   cursor: pointer;
 }
-.office-docx-editor .rb-big-split-caret:hover:not(:disabled),.office-docx-editor .rb-big-split-caret.active {
+.office-docx-editor .rb-big-split-caret:hover:not(:disabled),
+.office-docx-editor .rb-big-split-caret.active {
   background: var(--hover);
 }
 .office-docx-editor .rb-big-split-caret:disabled {
@@ -1609,7 +1629,7 @@
   gap: 8px;
   white-space: nowrap;
 }
-.office-docx-editor .spacing-menu.paste-menu button>svg {
+.office-docx-editor .spacing-menu.paste-menu button > svg {
   flex-shrink: 0;
 }
 .office-docx-editor .rb-big.active .rb-big-icon {
@@ -1627,7 +1647,8 @@
 .office-docx-editor .rb-big.ai-entry.active {
   background: var(--active-bg);
 }
-.office-docx-editor .rb-big.ai-entry:hover:not(:disabled) .rb-big-icon,.office-docx-editor .rb-big.ai-entry.active .rb-big-icon {
+.office-docx-editor .rb-big.ai-entry:hover:not(:disabled) .rb-big-icon,
+.office-docx-editor .rb-big.ai-entry.active .rb-big-icon {
   background: transparent;
 }
 .office-docx-editor .rb-col {
@@ -1695,11 +1716,13 @@
 .office-docx-editor .rb-font-size {
   width: 44px;
 }
-.office-docx-editor .rb-font-size::-webkit-outer-spin-button,.office-docx-editor .rb-font-size::-webkit-inner-spin-button {
+.office-docx-editor .rb-font-size::-webkit-outer-spin-button,
+.office-docx-editor .rb-font-size::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
-.office-docx-editor .rb-font-size,.office-docx-editor .rb-font-family {
+.office-docx-editor .rb-font-size,
+.office-docx-editor .rb-font-family {
   border-right: none;
   border-radius: 3px 0 0 3px;
 }
@@ -1757,7 +1780,8 @@
   display: flex;
   align-items: center;
 }
-.office-docx-editor .rb-split-wrap,.office-docx-editor .rb-color-wrap {
+.office-docx-editor .rb-split-wrap,
+.office-docx-editor .rb-color-wrap {
   anchor-name: --rb-drop-wrap;
   anchor-scope: --rb-drop-wrap;
 }
@@ -1779,16 +1803,19 @@
   opacity: 0.35;
   cursor: default;
 }
-.office-docx-editor .rb-split-wrap:has(>.rb-icon+.rb-caret)>.rb-icon {
+.office-docx-editor .rb-split-wrap:has(> .rb-icon + .rb-caret) > .rb-icon {
   border-radius: 3px 0 0 3px;
 }
-.office-docx-editor .rb-split-wrap:has(>.rb-icon+.rb-caret)>.rb-caret {
+.office-docx-editor .rb-split-wrap:has(> .rb-icon + .rb-caret) > .rb-caret {
   height: 30px;
 }
-.office-docx-editor .rb-split-wrap:has(>.rb-icon+.rb-caret):hover>.rb-icon:not(:disabled),.office-docx-editor .rb-split-wrap:has(>.rb-icon+.rb-caret):hover>.rb-caret:not(:disabled) {
+.office-docx-editor .rb-split-wrap:has(> .rb-icon + .rb-caret):hover > .rb-icon:not(:disabled),
+.office-docx-editor .rb-split-wrap:has(> .rb-icon + .rb-caret):hover > .rb-caret:not(:disabled) {
   background: var(--hover);
 }
-.office-docx-editor .rb-split-wrap:has(>.rb-icon+.rb-caret)>.rb-icon:hover:not(:disabled),.office-docx-editor .rb-split-wrap:has(>.rb-icon+.rb-caret)>.rb-caret:hover:not(:disabled),.office-docx-editor .rb-split-wrap:has(>.rb-icon+.rb-caret)>.rb-caret.active {
+.office-docx-editor .rb-split-wrap:has(> .rb-icon + .rb-caret) > .rb-icon:hover:not(:disabled),
+.office-docx-editor .rb-split-wrap:has(> .rb-icon + .rb-caret) > .rb-caret:hover:not(:disabled),
+.office-docx-editor .rb-split-wrap:has(> .rb-icon + .rb-caret) > .rb-caret.active {
   background: var(--active-bg);
 }
 .office-docx-editor .rb-color-caret {
@@ -1884,7 +1911,8 @@
   border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
   border-radius: 0;
 }
-.office-docx-editor .color-highlight-swatch:hover,.office-docx-editor .color-highlight-swatch.selected {
+.office-docx-editor .color-highlight-swatch:hover,
+.office-docx-editor .color-highlight-swatch.selected {
   position: relative;
   z-index: 1;
   outline: 2px solid var(--accent);
@@ -2028,7 +2056,7 @@
   margin-top: 4px;
   cursor: default;
 }
-.office-docx-editor .rb-font-family-menu>div:first-child>.rb-menu-group-label {
+.office-docx-editor .rb-font-family-menu > div:first-child > .rb-menu-group-label {
   border-top: none;
   margin-top: 0;
   padding-top: 4px;
@@ -2492,7 +2520,7 @@
   font-weight: 600;
   color: var(--text-dim);
 }
-.office-docx-editor .layout-menu-head+button {
+.office-docx-editor .layout-menu-head + button {
   margin-top: 0;
 }
 .office-docx-editor .layout-menu.layout-menu-scroll {
@@ -2509,27 +2537,55 @@
   padding: inherit;
   overflow: clip;
 }
-.office-docx-editor tr:not([style*="height"]):not(:has(>td:not(.cell-vert-host):not([data-grid-gap]),>th:not(.cell-vert-host):not([data-grid-gap])))>:is(td,th)>.cell-vert {
+.office-docx-editor
+  tr:not([style*="height"]):not(
+    :has(> td:not(.cell-vert-host):not([data-grid-gap]), > th:not(.cell-vert-host):not([data-grid-gap]))
+  )
+  > :is(td, th)
+  > .cell-vert {
   position: static;
   inset: auto;
   padding: 0;
 }
-.office-docx-editor tr.row-rev-ins>td,.office-docx-editor tr.row-rev-ins>th,.office-docx-editor td.cell-rev-ins,.office-docx-editor th.cell-rev-ins {
+.office-docx-editor tr.row-rev-ins > td,
+.office-docx-editor tr.row-rev-ins > th,
+.office-docx-editor td.cell-rev-ins,
+.office-docx-editor th.cell-rev-ins {
   background: var(--docs-paper-ins-bg);
 }
-.office-docx-editor tr.row-rev-del>td,.office-docx-editor tr.row-rev-del>th,.office-docx-editor td.cell-rev-del,.office-docx-editor th.cell-rev-del {
+.office-docx-editor tr.row-rev-del > td,
+.office-docx-editor tr.row-rev-del > th,
+.office-docx-editor td.cell-rev-del,
+.office-docx-editor th.cell-rev-del {
   background: var(--docs-paper-del-bg);
 }
-.office-docx-editor .rev-display-none tr.row-rev-del,.office-docx-editor .rev-display-none td.cell-rev-del,.office-docx-editor .rev-display-none th.cell-rev-del,.office-docx-editor .rev-display-simple tr.row-rev-del,.office-docx-editor .rev-display-simple td.cell-rev-del,.office-docx-editor .rev-display-simple th.cell-rev-del {
+.office-docx-editor .rev-display-none tr.row-rev-del,
+.office-docx-editor .rev-display-none td.cell-rev-del,
+.office-docx-editor .rev-display-none th.cell-rev-del,
+.office-docx-editor .rev-display-simple tr.row-rev-del,
+.office-docx-editor .rev-display-simple td.cell-rev-del,
+.office-docx-editor .rev-display-simple th.cell-rev-del {
   display: none;
 }
-.office-docx-editor .rev-display-none tr.row-rev-ins>td,.office-docx-editor .rev-display-none tr.row-rev-ins>th,.office-docx-editor .rev-display-none td.cell-rev-ins,.office-docx-editor .rev-display-none th.cell-rev-ins,.office-docx-editor .rev-display-simple tr.row-rev-ins>td,.office-docx-editor .rev-display-simple tr.row-rev-ins>th,.office-docx-editor .rev-display-simple td.cell-rev-ins,.office-docx-editor .rev-display-simple th.cell-rev-ins {
+.office-docx-editor .rev-display-none tr.row-rev-ins > td,
+.office-docx-editor .rev-display-none tr.row-rev-ins > th,
+.office-docx-editor .rev-display-none td.cell-rev-ins,
+.office-docx-editor .rev-display-none th.cell-rev-ins,
+.office-docx-editor .rev-display-simple tr.row-rev-ins > td,
+.office-docx-editor .rev-display-simple tr.row-rev-ins > th,
+.office-docx-editor .rev-display-simple td.cell-rev-ins,
+.office-docx-editor .rev-display-simple th.cell-rev-ins {
   background: none;
 }
-.office-docx-editor .rev-display-original tr.row-rev-ins,.office-docx-editor .rev-display-original td.cell-rev-ins,.office-docx-editor .rev-display-original th.cell-rev-ins {
+.office-docx-editor .rev-display-original tr.row-rev-ins,
+.office-docx-editor .rev-display-original td.cell-rev-ins,
+.office-docx-editor .rev-display-original th.cell-rev-ins {
   display: none;
 }
-.office-docx-editor .rev-display-original tr.row-rev-del>td,.office-docx-editor .rev-display-original tr.row-rev-del>th,.office-docx-editor .rev-display-original td.cell-rev-del,.office-docx-editor .rev-display-original th.cell-rev-del {
+.office-docx-editor .rev-display-original tr.row-rev-del > td,
+.office-docx-editor .rev-display-original tr.row-rev-del > th,
+.office-docx-editor .rev-display-original td.cell-rev-del,
+.office-docx-editor .rev-display-original th.cell-rev-del {
   background: none;
 }
 .office-docx-editor .pos-grid {
@@ -2594,7 +2650,7 @@
   font-size: 12px;
   color: var(--text);
 }
-.office-docx-editor .layout-num>span:first-child {
+.office-docx-editor .layout-num > span:first-child {
   width: 44px;
   text-align: right;
   color: var(--text-dim);
@@ -2833,7 +2889,7 @@
 .office-docx-editor .modal.style-dialog {
   width: 560px;
 }
-.office-docx-editor .style-dialog .font-dialog-row+.font-dialog-row {
+.office-docx-editor .style-dialog .font-dialog-row + .font-dialog-row {
   margin-top: 10px;
 }
 .office-docx-editor .style-dialog-num {
@@ -2916,7 +2972,7 @@
 .office-docx-editor .mp-block {
   position: absolute;
 }
-.office-docx-editor .ProseMirror.doc-painter-cursor>* {
+.office-docx-editor .ProseMirror.doc-painter-cursor > * {
   cursor:
     url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2728%27%20height=%2728%27%20viewBox=%270%200%2028%2028%27%3E%3Cg%20stroke=%27white%27%20stroke-width=%273.4%27%20paint-order=%27stroke%27%20stroke-linecap=%27round%27%20fill=%27none%27%3E%3Cpath%20d=%27M2%205h5M2%2023h5M4.5%205v18%27/%3E%3C/g%3E%3Cg%20stroke=%27black%27%20stroke-width=%271.5%27%20fill=%27none%27%20stroke-linecap=%27round%27%3E%3Cpath%20d=%27M2%205h5M2%2023h5M4.5%205v18%27/%3E%3C/g%3E%3Crect%20x=%2716.6%27%20y=%273.5%27%20width=%273%27%20height=%275.2%27%20rx=%271.4%27%20fill=%27black%27%20stroke=%27white%27%20stroke-width=%271.2%27%20paint-order=%27stroke%27/%3E%3Crect%20x=%2710.5%27%20y=%278.2%27%20width=%2715%27%20height=%2710.3%27%20rx=%271.6%27%20fill=%27black%27%20stroke=%27white%27%20stroke-width=%271.2%27%20paint-order=%27stroke%27/%3E%3Cpath%20d=%27M10.5%2012.4%20H25.5%27%20stroke=%27white%27%20stroke-width=%271.3%27/%3E%3Cpath%20d=%27M15%2014.9%20V16.9%20M21%2014.9%20V16.9%27%20stroke=%27white%27%20stroke-width=%271.3%27%20stroke-linecap=%27round%27/%3E%3C/svg%3E)
       4 14,
@@ -2950,7 +3006,11 @@
 .office-docx-editor .ProseMirror-focused .ProseMirror-gapcursor {
   display: block;
 }
-.office-docx-editor .show-marks .doc-page p:after,.office-docx-editor .show-marks .doc-page h1:after,.office-docx-editor .show-marks .doc-page h2:after,.office-docx-editor .show-marks .doc-page h3:after,.office-docx-editor .show-marks .doc-page h4:after {
+.office-docx-editor .show-marks .doc-page p:after,
+.office-docx-editor .show-marks .doc-page h1:after,
+.office-docx-editor .show-marks .doc-page h2:after,
+.office-docx-editor .show-marks .doc-page h3:after,
+.office-docx-editor .show-marks .doc-page h4:after {
   content: "\b6";
   color: var(--docs-paper-mark);
   opacity: 0.55;
@@ -2966,7 +3026,9 @@
 .office-docx-editor .doc-page .doc-col-block {
   width: var(--col-w, auto);
 }
-.office-docx-editor .doc-page .doc-col-block.doc-protected-floating,.office-docx-editor .doc-page .doc-col-block.doc-img-float,.office-docx-editor .doc-page .doc-col-block.doc-protected-wrapside {
+.office-docx-editor .doc-page .doc-col-block.doc-protected-floating,
+.office-docx-editor .doc-page .doc-col-block.doc-img-float,
+.office-docx-editor .doc-page .doc-col-block.doc-protected-wrapside {
   width: var(--col-w, 100%);
   max-width: var(--col-w, 100%);
 }
@@ -2978,7 +3040,8 @@
 .office-docx-editor .editor-scroll .doc-page:not(.measuring-columns) .doc-col-block {
   transform: translate(calc(var(--col-dx, 0px) + var(--page-cx, 0px)), var(--col-dy, 0px));
 }
-.office-docx-editor .doc-page,.office-docx-editor .doc-page .doc-charspace-block {
+.office-docx-editor .doc-page,
+.office-docx-editor .doc-page .doc-charspace-block {
   letter-spacing: var(--doc-char-space-sb, var(--doc-char-space, normal));
 }
 .office-docx-editor .doc-page .page-gap-hf {
@@ -3051,13 +3114,15 @@
 .office-docx-editor .pv-page-border-back {
   z-index: -1;
 }
-.office-docx-editor .page-line-numbers,.office-docx-editor .pv-line-numbers {
+.office-docx-editor .page-line-numbers,
+.office-docx-editor .pv-line-numbers {
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 3;
 }
-.office-docx-editor .page-line-number,.office-docx-editor .pv-line-number {
+.office-docx-editor .page-line-number,
+.office-docx-editor .pv-line-number {
   position: absolute;
   text-align: right;
   white-space: nowrap;
@@ -3068,7 +3133,8 @@
 .office-docx-editor .ProseMirror.doc-tabs-measuring .has-tab-stops {
   text-align: left !important;
 }
-.office-docx-editor .doc-tab,.office-docx-editor .doc-justify-symbol {
+.office-docx-editor .doc-tab,
+.office-docx-editor .doc-justify-symbol {
   text-justify: none;
 }
 .office-docx-editor .doc-tab-collapse {
@@ -3086,10 +3152,14 @@
 .office-docx-editor .doc-tab-glue {
   white-space: pre;
 }
-.office-docx-editor .doc-tab-leader-dot,.office-docx-editor .doc-tab-leader-middleDot,.office-docx-editor .doc-tab-leader-hyphen {
+.office-docx-editor .doc-tab-leader-dot,
+.office-docx-editor .doc-tab-leader-middleDot,
+.office-docx-editor .doc-tab-leader-hyphen {
   position: relative;
 }
-.office-docx-editor .doc-tab-leader-dot:before,.office-docx-editor .doc-tab-leader-middleDot:before,.office-docx-editor .doc-tab-leader-hyphen:before {
+.office-docx-editor .doc-tab-leader-dot:before,
+.office-docx-editor .doc-tab-leader-middleDot:before,
+.office-docx-editor .doc-tab-leader-hyphen:before {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -3330,7 +3400,7 @@
   color: var(--docs-on-accent);
   white-space: nowrap;
 }
-.office-docx-editor .page-wrap.hf-editing .ProseMirror>:not(.page-gap) {
+.office-docx-editor .page-wrap.hf-editing .ProseMirror > :not(.page-gap) {
   opacity: 0.55;
 }
 .office-docx-editor .page-hf-header {
@@ -3343,13 +3413,16 @@
   border-top: 1px dashed transparent;
   padding-top: 2px;
 }
-.office-docx-editor .page-hf-header.page-hf-editing,.office-docx-editor .page-hf-footer.page-hf-editing {
+.office-docx-editor .page-hf-header.page-hf-editing,
+.office-docx-editor .page-hf-footer.page-hf-editing {
   border-color: var(--docs-paper-hf-line);
 }
-.office-docx-editor .page-hf:not(.page-hf-editing)>:not(.page-hf-tags) {
+.office-docx-editor .page-hf:not(.page-hf-editing) > :not(.page-hf-tags) {
   opacity: 0.5;
 }
-.office-docx-editor .page-gap:not(.page-gap-inline):after,.office-docx-editor .page-wrap:not(.paper-mixed):before,.office-docx-editor .page-wrap:not(.paper-mixed):after {
+.office-docx-editor .page-gap:not(.page-gap-inline):after,
+.office-docx-editor .page-wrap:not(.paper-mixed):before,
+.office-docx-editor .page-wrap:not(.paper-mixed):after {
   content: "";
   position: absolute;
   pointer-events: none;
@@ -3384,7 +3457,8 @@
     calc(100% - var(--gap-mr, 96px) + var(--cm-len)) 100%,
     calc(100% - var(--gap-mr, 96px)) 100%;
 }
-.office-docx-editor .page-wrap:not(.paper-mixed):before,.office-docx-editor .page-wrap:not(.paper-mixed):after {
+.office-docx-editor .page-wrap:not(.paper-mixed):before,
+.office-docx-editor .page-wrap:not(.paper-mixed):after {
   left: calc((100% - var(--markup-w, 0px) - var(--page-w, 816px)) / 2);
   width: var(--page-w, 816px);
   z-index: 1;
@@ -3417,7 +3491,7 @@
     calc(100% - var(--page-mr, 96px) + var(--cm-len)) 0,
     calc(100% - var(--page-mr, 96px)) 0;
 }
-.office-docx-editor .pv-page .page-hf:not(.page-hf-editing)>:not(.page-hf-tags) {
+.office-docx-editor .pv-page .page-hf:not(.page-hf-editing) > :not(.page-hf-tags) {
   opacity: 1;
 }
 .office-docx-editor .pv-clip .page-gap:after {
@@ -3532,7 +3606,8 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.office-docx-editor .nav-row.drop-before:before,.office-docx-editor .nav-row.drop-after:after {
+.office-docx-editor .nav-row.drop-before:before,
+.office-docx-editor .nav-row.drop-after:after {
   content: "";
   position: absolute;
   left: 6px;
@@ -3609,7 +3684,8 @@
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
-.office-docx-editor .nav-result:hover,.office-docx-editor .nav-result.on {
+.office-docx-editor .nav-result:hover,
+.office-docx-editor .nav-result.on {
   background: var(--hover);
 }
 .office-docx-editor .nav-result mark {
@@ -3727,27 +3803,38 @@
   text-decoration-color: var(--docs-paper-rev-ink);
   opacity: 0.72;
 }
-.office-docx-editor .doc-ins .doc-del,.office-docx-editor .doc-del .doc-ins {
+.office-docx-editor .doc-ins .doc-del,
+.office-docx-editor .doc-del .doc-ins {
   text-decoration: underline line-through;
 }
-.office-docx-editor .rev-display-none .doc-ins,.office-docx-editor .rev-display-simple .doc-ins {
+.office-docx-editor .rev-display-none .doc-ins,
+.office-docx-editor .rev-display-simple .doc-ins {
   color: inherit;
   text-decoration: none;
 }
-.office-docx-editor .rev-display-none .doc-del,.office-docx-editor .rev-display-none .has-move-from,.office-docx-editor .rev-display-none .doc-para-del-collapse,.office-docx-editor .rev-display-simple .doc-del,.office-docx-editor .rev-display-simple .has-move-from,.office-docx-editor .rev-display-simple .doc-para-del-collapse {
+.office-docx-editor .rev-display-none .doc-del,
+.office-docx-editor .rev-display-none .has-move-from,
+.office-docx-editor .rev-display-none .doc-para-del-collapse,
+.office-docx-editor .rev-display-simple .doc-del,
+.office-docx-editor .rev-display-simple .has-move-from,
+.office-docx-editor .rev-display-simple .doc-para-del-collapse {
   display: none;
 }
-.office-docx-editor .rev-display-none .has-move-to,.office-docx-editor .rev-display-simple .has-move-to {
+.office-docx-editor .rev-display-none .has-move-to,
+.office-docx-editor .rev-display-simple .has-move-to {
   background: none;
 }
-.office-docx-editor .rev-display-none .has-rpr-change,.office-docx-editor .rev-display-simple .has-rpr-change {
+.office-docx-editor .rev-display-none .has-rpr-change,
+.office-docx-editor .rev-display-simple .has-rpr-change {
   text-decoration: none;
 }
-.office-docx-editor .rev-display-none .has-ppr-change,.office-docx-editor .rev-display-simple .has-ppr-change {
+.office-docx-editor .rev-display-none .has-ppr-change,
+.office-docx-editor .rev-display-simple .has-ppr-change {
   border-left: none;
   padding-left: 0;
 }
-.office-docx-editor .rev-display-none .has-ppr-change:after,.office-docx-editor .rev-display-simple .has-ppr-change:after {
+.office-docx-editor .rev-display-none .has-ppr-change:after,
+.office-docx-editor .rev-display-simple .has-ppr-change:after {
   content: none;
 }
 .office-docx-editor .rev-display-original .doc-del {
@@ -3755,7 +3842,8 @@
   text-decoration: none;
   opacity: 1;
 }
-.office-docx-editor .rev-display-original .doc-ins,.office-docx-editor .rev-display-original .has-move-to {
+.office-docx-editor .rev-display-original .doc-ins,
+.office-docx-editor .rev-display-original .has-move-to {
   display: none;
 }
 .office-docx-editor .rev-display-original .has-move-from {
@@ -3772,7 +3860,14 @@
 .office-docx-editor .rev-display-original .has-ppr-change:after {
   content: none;
 }
-.office-docx-editor .rev-display-none .doc-ins .doc-del,.office-docx-editor .rev-display-simple .doc-ins .doc-del,.office-docx-editor .rev-display-original .doc-del .doc-ins,.office-docx-editor .rev-balloon .doc-del,.office-docx-editor .rev-balloon .doc-para-del-collapse,.office-docx-editor .rev-balloon tr.row-rev-del,.office-docx-editor .rev-balloon td.cell-rev-del,.office-docx-editor .rev-balloon th.cell-rev-del {
+.office-docx-editor .rev-display-none .doc-ins .doc-del,
+.office-docx-editor .rev-display-simple .doc-ins .doc-del,
+.office-docx-editor .rev-display-original .doc-del .doc-ins,
+.office-docx-editor .rev-balloon .doc-del,
+.office-docx-editor .rev-balloon .doc-para-del-collapse,
+.office-docx-editor .rev-balloon tr.row-rev-del,
+.office-docx-editor .rev-balloon td.cell-rev-del,
+.office-docx-editor .rev-balloon th.cell-rev-del {
   display: none;
 }
 .office-docx-editor .rev-balloon .has-ppr-change {
@@ -3782,7 +3877,9 @@
 .office-docx-editor .rev-balloon .has-ppr-change:after {
   content: none;
 }
-.office-docx-editor .rev-display-none .doc-para-content-del:after,.office-docx-editor .rev-display-simple .doc-para-content-del:after,.office-docx-editor .rev-balloon .doc-para-content-del:after {
+.office-docx-editor .rev-display-none .doc-para-content-del:after,
+.office-docx-editor .rev-display-simple .doc-para-content-del:after,
+.office-docx-editor .rev-balloon .doc-para-content-del:after {
   content: "\200b";
   margin-left: 0;
   font-size: inherit;
@@ -3790,7 +3887,9 @@
   border: none;
   padding: 0;
 }
-.office-docx-editor .rev-display-none .doc-para-content-del>br.ProseMirror-trailingBreak,.office-docx-editor .rev-display-simple .doc-para-content-del>br.ProseMirror-trailingBreak,.office-docx-editor .rev-balloon .doc-para-content-del>br.ProseMirror-trailingBreak {
+.office-docx-editor .rev-display-none .doc-para-content-del > br.ProseMirror-trailingBreak,
+.office-docx-editor .rev-display-simple .doc-para-content-del > br.ProseMirror-trailingBreak,
+.office-docx-editor .rev-balloon .doc-para-content-del > br.ProseMirror-trailingBreak {
   display: none;
 }
 .office-docx-editor .compare-meta {
@@ -3867,7 +3966,8 @@
   border-color: var(--accent);
   color: var(--docs-on-accent);
 }
-.office-docx-editor .comment-card-del,.office-docx-editor .comment-card-edit {
+.office-docx-editor .comment-card-del,
+.office-docx-editor .comment-card-edit {
   margin-left: auto;
   border: none;
   background: none;
@@ -3880,7 +3980,7 @@
   padding: 3px;
   border-radius: 4px;
 }
-.office-docx-editor .comment-card-edit+.comment-card-del {
+.office-docx-editor .comment-card-edit + .comment-card-del {
   margin-left: 0;
 }
 .office-docx-editor .comment-card-del:hover {
@@ -3900,7 +4000,9 @@
   background: var(--docs-paper-comment-bg);
   border-bottom: 2px dashed var(--docs-paper-comment-line);
 }
-.office-docx-editor .doc-comment:has(.doc-comment-resolved),.office-docx-editor .doc-comment-resolved,.office-docx-editor .doc-comment-resolved .doc-comment {
+.office-docx-editor .doc-comment:has(.doc-comment-resolved),
+.office-docx-editor .doc-comment-resolved,
+.office-docx-editor .doc-comment-resolved .doc-comment {
   background: none;
   border-bottom: none;
   cursor: text;
@@ -4135,7 +4237,8 @@
   top: 1px;
   border-top: 6px solid var(--docs-ruler-btn-ink);
 }
-.office-docx-editor .ruler-ind-hanging,.office-docx-editor .ruler-ind-right {
+.office-docx-editor .ruler-ind-hanging,
+.office-docx-editor .ruler-ind-right {
   top: 8px;
   border-bottom: 6px solid var(--docs-ruler-btn-ink);
 }
@@ -4178,7 +4281,7 @@
   gap: 4px;
   justify-content: center;
 }
-.office-docx-editor .hf-distance>span:first-child {
+.office-docx-editor .hf-distance > span:first-child {
   width: auto;
 }
 .office-docx-editor .hf-menu {
@@ -4299,7 +4402,10 @@
   color-scheme: dark;
 }
 
-.office-docx-editor[data-color-scheme="dark"] .doc-zoom,.office-docx-editor[data-color-scheme="dark"] .doc-live,.office-docx-editor[data-color-scheme="dark"] .doc-page,.office-docx-editor[data-color-scheme="dark"] .mp-page {
+.office-docx-editor[data-color-scheme="dark"] .doc-zoom,
+.office-docx-editor[data-color-scheme="dark"] .doc-live,
+.office-docx-editor[data-color-scheme="dark"] .doc-page,
+.office-docx-editor[data-color-scheme="dark"] .mp-page {
   --page-bg: #1e1e1e !important;
   --docs-paper: #1e1e1e;
   --docs-paper-ink: #ffffff;
@@ -4307,7 +4413,8 @@
   color: var(--docs-paper-ink);
 }
 
-.office-docx-editor[data-color-scheme="dark"] .doc-page *,.office-docx-editor[data-color-scheme="dark"] .mp-page * {
+.office-docx-editor[data-color-scheme="dark"] .doc-page *,
+.office-docx-editor[data-color-scheme="dark"] .mp-page * {
   --docs-paper: #1e1e1e;
 }
 
@@ -4368,46 +4475,51 @@
   .office-docx-editor .page-dark [data-ink="light"] [data-ink="dark"]:where(:not(.doc-textbox-filled *)) {
     --docs-paper-ink: #ffffff;
   }
-  .office-docx-editor :where(.page-dark) [style*="--dk-c:"]:where(:not(.doc-textbox-filled,.doc-textbox-filled *)) {
+  .office-docx-editor :where(.page-dark) [style*="--dk-c:"]:where(:not(.doc-textbox-filled, .doc-textbox-filled *)) {
     color: var(--dk-c) !important;
   }
-  .office-docx-editor :where(.page-dark) [style*="--dk-bg:"]:where(:not(.doc-textbox-filled,.doc-textbox-filled *)) {
+  .office-docx-editor :where(.page-dark) [style*="--dk-bg:"]:where(:not(.doc-textbox-filled, .doc-textbox-filled *)) {
     background-color: var(--dk-bg) !important;
   }
-  .office-docx-editor :where(.page-dark) [style*="--dk-bg:"]:where(:not(.doc-textbox-filled,.doc-textbox-filled *)) {
+  .office-docx-editor :where(.page-dark) [style*="--dk-bg:"]:where(:not(.doc-textbox-filled, .doc-textbox-filled *)) {
     --pbdr-fill: var(--dk-bg) !important;
   }
-  .office-docx-editor :where(.page-dark) [style*="--dk-bgi:"]:where(:not(.doc-textbox-filled,.doc-textbox-filled *)) {
+  .office-docx-editor :where(.page-dark) [style*="--dk-bgi:"]:where(:not(.doc-textbox-filled, .doc-textbox-filled *)) {
     background-image: var(--dk-bgi) !important;
   }
-  .office-docx-editor :where(.page-dark) [style*="--dk-b-t:"]:where(:not(.doc-textbox-filled,.doc-textbox-filled *)) {
+  .office-docx-editor :where(.page-dark) [style*="--dk-b-t:"]:where(:not(.doc-textbox-filled, .doc-textbox-filled *)) {
     border-top: var(--dk-b-t) !important;
   }
-  .office-docx-editor :where(.page-dark) [style*="--dk-b-r:"]:where(:not(.doc-textbox-filled,.doc-textbox-filled *)) {
+  .office-docx-editor :where(.page-dark) [style*="--dk-b-r:"]:where(:not(.doc-textbox-filled, .doc-textbox-filled *)) {
     border-right: var(--dk-b-r) !important;
   }
-  .office-docx-editor :where(.page-dark) [style*="--dk-b-b:"]:where(:not(.doc-textbox-filled,.doc-textbox-filled *)) {
+  .office-docx-editor :where(.page-dark) [style*="--dk-b-b:"]:where(:not(.doc-textbox-filled, .doc-textbox-filled *)) {
     border-bottom: var(--dk-b-b) !important;
   }
-  .office-docx-editor :where(.page-dark) [style*="--dk-b-l:"]:where(:not(.doc-textbox-filled,.doc-textbox-filled *)) {
+  .office-docx-editor :where(.page-dark) [style*="--dk-b-l:"]:where(:not(.doc-textbox-filled, .doc-textbox-filled *)) {
     border-left: var(--dk-b-l) !important;
   }
-  .office-docx-editor .page-dark .doc-table td:where(:not(.doc-textbox-filled *)),.office-docx-editor .page-dark .doc-table th:where(:not(.doc-textbox-filled *)) {
+  .office-docx-editor .page-dark .doc-table td:where(:not(.doc-textbox-filled *)),
+  .office-docx-editor .page-dark .doc-table th:where(:not(.doc-textbox-filled *)) {
     border-top: var(--dk-tb-h, none);
     border-bottom: var(--dk-tb-h, none);
     border-left: var(--dk-tb-v, none);
     border-right: var(--dk-tb-v, none);
   }
-  .office-docx-editor .page-dark .doc-table tr:first-child>td:where(:not(.doc-textbox-filled *)),.office-docx-editor .page-dark .doc-table tr:first-child>th:where(:not(.doc-textbox-filled *)) {
+  .office-docx-editor .page-dark .doc-table tr:first-child > td:where(:not(.doc-textbox-filled *)),
+  .office-docx-editor .page-dark .doc-table tr:first-child > th:where(:not(.doc-textbox-filled *)) {
     border-top: var(--dk-tb-t, var(--dk-tb-h, none));
   }
-  .office-docx-editor .page-dark .doc-table tr:last-child>td:where(:not(.doc-textbox-filled *)),.office-docx-editor .page-dark .doc-table tr:last-child>th:where(:not(.doc-textbox-filled *)) {
+  .office-docx-editor .page-dark .doc-table tr:last-child > td:where(:not(.doc-textbox-filled *)),
+  .office-docx-editor .page-dark .doc-table tr:last-child > th:where(:not(.doc-textbox-filled *)) {
     border-bottom: var(--dk-tb-b, var(--dk-tb-h, none));
   }
-  .office-docx-editor .page-dark .doc-table td:first-child:where(:not(.doc-textbox-filled *)),.office-docx-editor .page-dark .doc-table th:first-child:where(:not(.doc-textbox-filled *)) {
+  .office-docx-editor .page-dark .doc-table td:first-child:where(:not(.doc-textbox-filled *)),
+  .office-docx-editor .page-dark .doc-table th:first-child:where(:not(.doc-textbox-filled *)) {
     border-left: var(--dk-tb-l, var(--dk-tb-v, none));
   }
-  .office-docx-editor .page-dark .doc-table td:last-child:where(:not(.doc-textbox-filled *)),.office-docx-editor .page-dark .doc-table th:last-child:where(:not(.doc-textbox-filled *)) {
+  .office-docx-editor .page-dark .doc-table td:last-child:where(:not(.doc-textbox-filled *)),
+  .office-docx-editor .page-dark .doc-table th:last-child:where(:not(.doc-textbox-filled *)) {
     border-right: var(--dk-tb-r, var(--dk-tb-v, none));
   }
 }
@@ -4415,7 +4527,8 @@
   position: relative;
   margin-top: 14pt;
 }
-.office-docx-editor .doc-page .page-break-before:where(:not(.doc-li)):before,.office-docx-editor .doc-page .doc-li.page-break-before:after {
+.office-docx-editor .doc-page .page-break-before:where(:not(.doc-li)):before,
+.office-docx-editor .doc-page .doc-li.page-break-before:after {
   content: attr(data-page-break-label);
   position: absolute;
   top: -19px;
@@ -4461,7 +4574,7 @@
 .office-docx-editor .page-gap-table {
   display: table-row;
 }
-.office-docx-editor .doc-table .page-gap-table>td {
+.office-docx-editor .doc-table .page-gap-table > td {
   position: relative;
   height: auto;
   padding: 0;
@@ -4621,7 +4734,8 @@
   cursor: default;
   user-select: none;
 }
-.office-docx-editor .page-gap+.page-break-before:where(:not(.doc-li)):before,.office-docx-editor .page-gap+.doc-li.page-break-before:after {
+.office-docx-editor .page-gap + .page-break-before:where(:not(.doc-li)):before,
+.office-docx-editor .page-gap + .doc-li.page-break-before:after {
   display: none;
 }
 .office-docx-editor .page-break-lead:not(.measuring-natural *) {
@@ -4646,7 +4760,7 @@
   flex-direction: column;
   background: var(--docs-pv-canvas);
 }
-.office-docx-editor .app.pv-exporting>*:not(.pagination-preview) {
+.office-docx-editor .app.pv-exporting > *:not(.pagination-preview) {
   content-visibility: hidden;
 }
 .office-docx-editor .pv-page.pv-print-skip {
@@ -4723,7 +4837,7 @@
   z-index: -1;
   pointer-events: none;
 }
-.office-docx-editor .pv-sheet>.pv-clip {
+.office-docx-editor .pv-sheet > .pv-clip {
   margin-right: calc(-1 * var(--pv-mr, 0px));
   margin-left: calc(-1 * var(--pv-ml, 0px));
   padding-left: var(--pv-ml, 0px);
@@ -4801,7 +4915,9 @@
 .office-docx-editor .pv-col {
   flex: none;
 }
-.office-docx-editor .pv-clip .page-gap,.office-docx-editor .pv-clip .page-gap-cut,.office-docx-editor .pv-clip .page-float-host {
+.office-docx-editor .pv-clip .page-gap,
+.office-docx-editor .pv-clip .page-gap-cut,
+.office-docx-editor .pv-clip .page-float-host {
   display: none;
 }
 .office-docx-editor .pv-clip .doc-page {
@@ -4813,7 +4929,8 @@
   min-height: 0;
   pointer-events: none;
 }
-.office-docx-editor .pv-clip .doc-page .page-break-before:where(:not(.doc-li)):before,.office-docx-editor .pv-clip .doc-page .doc-li.page-break-before:after {
+.office-docx-editor .pv-clip .doc-page .page-break-before:where(:not(.doc-li)):before,
+.office-docx-editor .pv-clip .doc-page .doc-li.page-break-before:after {
   visibility: hidden;
 }
 .office-docx-editor .pv-page .page-hf {
@@ -4832,7 +4949,12 @@
   color: var(--docs-paper-ink-faint);
   user-select: none;
 }
-.office-docx-editor .doc-page h1,.office-docx-editor .doc-page h2,.office-docx-editor .doc-page h3,.office-docx-editor .doc-page h4,.office-docx-editor .doc-page h5,.office-docx-editor .doc-page h6 {
+.office-docx-editor .doc-page h1,
+.office-docx-editor .doc-page h2,
+.office-docx-editor .doc-page h3,
+.office-docx-editor .doc-page h4,
+.office-docx-editor .doc-page h5,
+.office-docx-editor .doc-page h6 {
   font-weight: 400;
   line-height: 1.2;
   margin: 14pt 0 4pt;
@@ -4849,12 +4971,14 @@
   font-size: 12pt;
   color: inherit;
 }
-.office-docx-editor .doc-page h4:where(:not(.doc-outline-only)),.office-docx-editor .doc-page h5:where(:not(.doc-outline-only)),.office-docx-editor .doc-page h6:where(:not(.doc-outline-only)) {
+.office-docx-editor .doc-page h4:where(:not(.doc-outline-only)),
+.office-docx-editor .doc-page h5:where(:not(.doc-outline-only)),
+.office-docx-editor .doc-page h6:where(:not(.doc-outline-only)) {
   font-size: 11pt;
   color: inherit;
   font-style: italic;
 }
-.office-docx-editor .doc-page :where(h1,h2,h3,h4,h5,h6).doc-outline-only {
+.office-docx-editor .doc-page :where(h1, h2, h3, h4, h5, h6).doc-outline-only {
   font-size: inherit;
 }
 .office-docx-editor .doc-ltr-runs {
@@ -4887,22 +5011,64 @@
 .office-docx-editor .doc-li.ilvl-4 {
   padding-inline-start: var(--li-left, var(--style-li-left, 1.75in));
 }
-.office-docx-editor .doc-page>.sp-auto-b:nth-child(1 of:not(.page-float-host)) {
+.office-docx-editor .doc-page > .sp-auto-b:nth-child(1 of:not(.page-float-host)) {
   margin-top: 0 !important;
 }
-.office-docx-editor .doc-table :is(td,th,.cell-clip,.cell-vert)>.sp-auto-b:nth-child(1 of:not(.doc-cell-boxes)) {
+.office-docx-editor .doc-table :is(td, th, .cell-clip, .cell-vert) > .sp-auto-b:nth-child(1 of:not(.doc-cell-boxes)) {
   margin-top: 0 !important;
 }
-.office-docx-editor .doc-table :is(td,th,.cell-clip,.cell-vert)>.sp-auto-a:nth-last-child(1 of:not(.doc-cell-boxes)) {
+.office-docx-editor
+  .doc-table
+  :is(td, th, .cell-clip, .cell-vert)
+  > .sp-auto-a:nth-last-child(1 of:not(.doc-cell-boxes)) {
   margin-bottom: 0 !important;
 }
-.office-docx-editor .doc-page :is(p,.doc-li).ctx-sp:not([data-style]):has(+:is(p,.doc-li):not([data-style])) {
+.office-docx-editor .doc-page :is(p, .doc-li).ctx-sp:not([data-style]):has(+ :is(p, .doc-li):not([data-style])) {
   margin-bottom: 0 !important;
 }
-.office-docx-editor .doc-page :is(p,.doc-li):not([data-style])+:is(p,.doc-li).ctx-sp:not([data-style]) {
+.office-docx-editor .doc-page :is(p, .doc-li):not([data-style]) + :is(p, .doc-li).ctx-sp:not([data-style]) {
   margin-top: 0 !important;
 }
-.office-docx-editor .doc-page :is(p,.doc-li).ctx-sp:not([data-style]):has(+table.doc-table>tbody>tr:first-child>:is(td,th):first-child>:is(p,.doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes)),+table.doc-table>tbody>tr:first-child>:is(td,th):first-child>:is(.cell-clip,.cell-vert)>:is(p,.doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes))),.office-docx-editor .doc-table :is(:is(td,th):is(:last-child,:has(+:is(td,th)>:is(p,.doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes)),+:is(td,th)>:is(.cell-clip,.cell-vert)>:is(p,.doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes))))>:is(p,.doc-li).ctx-sp:not([data-style]):nth-last-child(1 of:not(.doc-cell-boxes)),:is(td,th):is(:last-child,:has(+:is(td,th)>:is(p,.doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes)),+:is(td,th)>:is(.cell-clip,.cell-vert)>:is(p,.doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes))))>:is(.cell-clip,.cell-vert)>:is(p,.doc-li).ctx-sp:not([data-style]):nth-last-child(1 of:not(.doc-cell-boxes))) {
+.office-docx-editor
+  .doc-page
+  :is(p, .doc-li).ctx-sp:not([data-style]):has(
+    + table.doc-table
+      > tbody
+      > tr:first-child
+      > :is(td, th):first-child
+      > :is(p, .doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes)),
+    + table.doc-table
+      > tbody
+      > tr:first-child
+      > :is(td, th):first-child
+      > :is(.cell-clip, .cell-vert)
+      > :is(p, .doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes))
+  ),
+.office-docx-editor
+  .doc-table
+  :is(
+    :is(td, th):is(
+        :last-child,
+        :has(
+          + :is(td, th) > :is(p, .doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes)),
+          + :is(td, th)
+            > :is(.cell-clip, .cell-vert)
+            > :is(p, .doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes))
+        )
+      )
+      > :is(p, .doc-li).ctx-sp:not([data-style]):nth-last-child(1 of:not(.doc-cell-boxes)),
+    :is(td, th):is(
+        :last-child,
+        :has(
+          + :is(td, th) > :is(p, .doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes)),
+          + :is(td, th)
+            > :is(.cell-clip, .cell-vert)
+            > :is(p, .doc-li):not([data-style]):nth-child(1 of:not(.doc-cell-boxes))
+        )
+      )
+      > :is(.cell-clip, .cell-vert)
+      > :is(p, .doc-li).ctx-sp:not([data-style]):nth-last-child(1 of:not(.doc-cell-boxes))
+  ) {
   margin-bottom: 0 !important;
 }
 .office-docx-editor .doc-li:before {
@@ -4917,7 +5083,8 @@
   vertical-align: var(--li-marker-va, baseline);
   color: var(--li-marker-color, inherit);
 }
-.office-docx-editor .page-dark .doc-li[style*="--dk-li-mc:"]:before,.office-docx-editor .page-dark [data-stray-marker][style*="--dk-li-mc:"] .doc-li-stray:before {
+.office-docx-editor .page-dark .doc-li[style*="--dk-li-mc:"]:before,
+.office-docx-editor .page-dark [data-stray-marker][style*="--dk-li-mc:"] .doc-li-stray:before {
   color: var(--dk-li-mc);
 }
 .office-docx-editor .doc-li-bullet:before {
@@ -4938,7 +5105,7 @@
 .office-docx-editor .doc-li-ordered:before {
   content: counter(doc-ol) ".";
 }
-.office-docx-editor .doc-page>:not(.doc-li-ordered)+.doc-li-ordered {
+.office-docx-editor .doc-page > :not(.doc-li-ordered) + .doc-li-ordered {
   counter-set: doc-ol 1;
 }
 .office-docx-editor .doc-page .doc-li[data-marker] {
@@ -4957,7 +5124,8 @@
 .office-docx-editor .doc-page .doc-li[data-suff="space"][data-marker]:not([data-marker-pic]):before {
   content: attr(data-marker) "\a0";
 }
-.office-docx-editor .doc-page .doc-li[data-marker-pic]:before,.office-docx-editor .doc-page [data-stray-marker][data-marker-pic] .doc-li-stray:before {
+.office-docx-editor .doc-page .doc-li[data-marker-pic]:before,
+.office-docx-editor .doc-page [data-stray-marker][data-marker-pic] .doc-li-stray:before {
   content: "";
   width: 1em;
   min-width: 0;
@@ -4971,10 +5139,12 @@
 .office-docx-editor .doc-page [data-stray-marker][data-marker-pic] .doc-li-stray:before {
   margin-inline-end: max(0px, calc(var(--li-tab, var(--li-hang, var(--style-li-hang, 0))) - 1em));
 }
-.office-docx-editor .doc-page .doc-li[data-suff][data-marker-pic]:before,.office-docx-editor .doc-page [data-stray-marker][data-suff][data-marker-pic] .doc-li-stray:before {
+.office-docx-editor .doc-page .doc-li[data-suff][data-marker-pic]:before,
+.office-docx-editor .doc-page [data-stray-marker][data-suff][data-marker-pic] .doc-li-stray:before {
   margin-inline-end: 0;
 }
-.office-docx-editor .doc-page .doc-li[data-suff="space"][data-marker-pic]:before,.office-docx-editor .doc-page [data-stray-marker][data-suff="space"][data-marker-pic] .doc-li-stray:before {
+.office-docx-editor .doc-page .doc-li[data-suff="space"][data-marker-pic]:before,
+.office-docx-editor .doc-page [data-stray-marker][data-suff="space"][data-marker-pic] .doc-li-stray:before {
   margin-inline-end: 0.25em;
 }
 .office-docx-editor .doc-protected {
@@ -5008,11 +5178,12 @@
   opacity: 0;
   pointer-events: none;
 }
-.office-docx-editor .doc-protected:hover>.doc-move-handle,.office-docx-editor .ProseMirror-focused .doc-protected.ProseMirror-selectednode>.doc-move-handle {
+.office-docx-editor .doc-protected:hover > .doc-move-handle,
+.office-docx-editor .ProseMirror-focused .doc-protected.ProseMirror-selectednode > .doc-move-handle {
   opacity: 1;
   pointer-events: auto;
 }
-.office-docx-editor .doc-protected[data-doc-protected="image"]>.doc-move-handle {
+.office-docx-editor .doc-protected[data-doc-protected="image"] > .doc-move-handle {
   display: none;
 }
 .office-docx-editor .doc-protected[data-doc-protected="image"] .doc-img-wrap {
@@ -5039,15 +5210,18 @@
   opacity: 0;
   pointer-events: none;
 }
-.office-docx-editor .doc-protected-textboxes:hover>.box-resize-handle,.office-docx-editor .ProseMirror-focused .doc-protected-textboxes.ProseMirror-selectednode>.box-resize-handle,.office-docx-editor .doc-protected-chart:hover>.box-resize-handle,.office-docx-editor .ProseMirror-focused .doc-protected-chart.ProseMirror-selectednode>.box-resize-handle {
+.office-docx-editor .doc-protected-textboxes:hover > .box-resize-handle,
+.office-docx-editor .ProseMirror-focused .doc-protected-textboxes.ProseMirror-selectednode > .box-resize-handle,
+.office-docx-editor .doc-protected-chart:hover > .box-resize-handle,
+.office-docx-editor .ProseMirror-focused .doc-protected-chart.ProseMirror-selectednode > .box-resize-handle {
   opacity: 1;
   pointer-events: auto;
 }
-.office-docx-editor .doc-content-editing>.box-resize-handle {
+.office-docx-editor .doc-content-editing > .box-resize-handle {
   opacity: 0;
   pointer-events: none;
 }
-.office-docx-editor .doc-page>.doc-table {
+.office-docx-editor .doc-page > .doc-table {
   margin: 0;
 }
 .office-docx-editor .doc-protected[data-doc-protected="table"] {
@@ -5073,37 +5247,46 @@
   --doc-row-pad-t: initial;
   --doc-row-pad-b: initial;
 }
-.office-docx-editor .doc-table.doc-table-autofit-contents,.office-docx-editor .doc-table.doc-table-autofit-window {
+.office-docx-editor .doc-table.doc-table-autofit-contents,
+.office-docx-editor .doc-table.doc-table-autofit-window {
   table-layout: auto;
 }
 .office-docx-editor .doc-table.doc-table-autofit-contents {
   max-width: 100%;
 }
-.office-docx-editor .doc-table td,.office-docx-editor .doc-table th {
+.office-docx-editor .doc-table td,
+.office-docx-editor .doc-table th {
   box-sizing: border-box;
   --doc-grid-pitch: 0.0001px;
 }
-.office-docx-editor .doc-table td .doc-p-empty,.office-docx-editor .doc-table th .doc-p-empty {
+.office-docx-editor .doc-table td .doc-p-empty,
+.office-docx-editor .doc-table th .doc-p-empty {
   --doc-line-factor: var(--doc-line-factor-latin, 1.2);
 }
-.office-docx-editor .doc-table td>.doc-nested-table+.doc-p-empty:last-child,.office-docx-editor .doc-table th>.doc-nested-table+.doc-p-empty:last-child,.office-docx-editor .doc-table td>table.doc-table+.doc-p-empty:last-child,.office-docx-editor .doc-table th>table.doc-table+.doc-p-empty:last-child {
+.office-docx-editor .doc-table td > .doc-nested-table + .doc-p-empty:last-child,
+.office-docx-editor .doc-table th > .doc-nested-table + .doc-p-empty:last-child,
+.office-docx-editor .doc-table td > table.doc-table + .doc-p-empty:last-child,
+.office-docx-editor .doc-table th > table.doc-table + .doc-p-empty:last-child {
   height: 0;
   min-height: 0;
   line-height: 0;
   padding: 0;
   margin: 0 !important;
 }
-.office-docx-editor .doc-table td[data-hide-mark]>.doc-p-empty:not(.doc-p-pic):only-child,.office-docx-editor .doc-table th[data-hide-mark]>.doc-p-empty:not(.doc-p-pic):only-child {
+.office-docx-editor .doc-table td[data-hide-mark] > .doc-p-empty:not(.doc-p-pic):only-child,
+.office-docx-editor .doc-table th[data-hide-mark] > .doc-p-empty:not(.doc-p-pic):only-child {
   height: 0;
   min-height: 0;
   line-height: 0;
   padding: 0;
   margin: 0 !important;
 }
-.office-docx-editor .doc-table td .doc-page-br,.office-docx-editor .doc-table th .doc-page-br {
+.office-docx-editor .doc-table td .doc-page-br,
+.office-docx-editor .doc-table th .doc-page-br {
   display: none;
 }
-.office-docx-editor .doc-table td,.office-docx-editor .doc-table th {
+.office-docx-editor .doc-table td,
+.office-docx-editor .doc-table th {
   border-top: var(--doc-b-h, none);
   border-bottom: var(--doc-b-h, none);
   border-left: var(--doc-b-v, none);
@@ -5119,14 +5302,15 @@
   vertical-align: top;
   overflow-wrap: break-word;
 }
-.office-docx-editor .doc-table td:before,.office-docx-editor .doc-table th:before {
+.office-docx-editor .doc-table td:before,
+.office-docx-editor .doc-table th:before {
   content: "";
   display: block;
   --cell-bd-sum: calc((var(--cell-bd-t) + var(--cell-bd-b)) * var(--doc-bd-share, 0.5));
   height: max(0px, var(--cell-bd-sum));
   margin-bottom: min(0px, var(--cell-bd-sum));
 }
-.office-docx-editor .doc-table .page-gap-table>td:before {
+.office-docx-editor .doc-table .page-gap-table > td:before {
   content: none;
 }
 .office-docx-editor .doc-table tr.page-repeat-header {
@@ -5134,19 +5318,23 @@
   user-select: none;
   pointer-events: none;
 }
-.office-docx-editor .doc-table tr:first-child>td,.office-docx-editor .doc-table tr:first-child>th {
+.office-docx-editor .doc-table tr:first-child > td,
+.office-docx-editor .doc-table tr:first-child > th {
   border-top: var(--doc-b-t, var(--doc-b-h, none));
   --cell-bd-t: var(--doc-bd-t, var(--doc-bd-h, 0px));
 }
-.office-docx-editor .doc-table tr:last-child>td,.office-docx-editor .doc-table tr:last-child>th {
+.office-docx-editor .doc-table tr:last-child > td,
+.office-docx-editor .doc-table tr:last-child > th {
   border-bottom: var(--doc-b-b, var(--doc-b-h, none));
   --cell-bd-b: var(--doc-bd-b, var(--doc-bd-h, 0px));
 }
-.office-docx-editor .doc-table td:first-child,.office-docx-editor .doc-table th:first-child {
+.office-docx-editor .doc-table td:first-child,
+.office-docx-editor .doc-table th:first-child {
   border-left: var(--doc-b-l, var(--doc-b-v, none));
   --cell-bw-l: var(--doc-bw-l, var(--doc-bw-v, 0px));
 }
-.office-docx-editor .doc-table td:last-child,.office-docx-editor .doc-table th:last-child {
+.office-docx-editor .doc-table td:last-child,
+.office-docx-editor .doc-table th:last-child {
   border-right: var(--doc-b-r, var(--doc-b-v, none));
   --cell-bw-r: var(--doc-bw-r, var(--doc-bw-v, 0px));
 }
@@ -5154,10 +5342,14 @@
   font-weight: inherit;
   text-align: inherit;
 }
-.office-docx-editor .doc-table .selectedCell,.office-docx-editor .doc-table.ProseMirror-selectednode>tbody>tr:not(.page-gap-table)>td,.office-docx-editor .doc-table.ProseMirror-selectednode>tbody>tr:not(.page-gap-table)>th {
+.office-docx-editor .doc-table .selectedCell,
+.office-docx-editor .doc-table.ProseMirror-selectednode > tbody > tr:not(.page-gap-table) > td,
+.office-docx-editor .doc-table.ProseMirror-selectednode > tbody > tr:not(.page-gap-table) > th {
   position: relative;
 }
-.office-docx-editor .doc-table .selectedCell:after,.office-docx-editor .doc-table.ProseMirror-selectednode>tbody>tr:not(.page-gap-table)>td:after,.office-docx-editor .doc-table.ProseMirror-selectednode>tbody>tr:not(.page-gap-table)>th:after {
+.office-docx-editor .doc-table .selectedCell:after,
+.office-docx-editor .doc-table.ProseMirror-selectednode > tbody > tr:not(.page-gap-table) > td:after,
+.office-docx-editor .doc-table.ProseMirror-selectednode > tbody > tr:not(.page-gap-table) > th:after {
   position: absolute;
   inset: 0;
   content: "";
@@ -5167,10 +5359,13 @@
 .office-docx-editor .doc-page.resize-cursor {
   cursor: col-resize;
 }
-.office-docx-editor .doc-page.row-resize-cursor,.office-docx-editor .row-resize-cursor .doc-table td,.office-docx-editor .row-resize-cursor .doc-table th {
+.office-docx-editor .doc-page.row-resize-cursor,
+.office-docx-editor .row-resize-cursor .doc-table td,
+.office-docx-editor .row-resize-cursor .doc-table th {
   cursor: row-resize;
 }
-.office-docx-editor .resize-cursor .doc-table td,.office-docx-editor .resize-cursor .doc-table th {
+.office-docx-editor .resize-cursor .doc-table td,
+.office-docx-editor .resize-cursor .doc-table th {
   position: relative;
 }
 .office-docx-editor .column-resize-handle {
@@ -5195,7 +5390,8 @@
   min-width: 66px;
   padding: 2px 6px;
 }
-.office-docx-editor .table-tool-row,.office-docx-editor .table-tool-grid {
+.office-docx-editor .table-tool-row,
+.office-docx-editor .table-tool-grid {
   display: flex;
   align-items: center;
   gap: 3px;
@@ -5218,13 +5414,15 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.office-docx-editor .table-tool-row>button,.office-docx-editor .table-tool-grid>button {
+.office-docx-editor .table-tool-row > button,
+.office-docx-editor .table-tool-grid > button {
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
   gap: 5px;
 }
-.office-docx-editor .table-tool-row>button svg,.office-docx-editor .table-tool-grid>button svg {
+.office-docx-editor .table-tool-row > button svg,
+.office-docx-editor .table-tool-grid > button svg {
   flex: none;
   opacity: 0.9;
 }
@@ -5262,7 +5460,7 @@
   justify-content: flex-start;
   gap: 5px;
 }
-.office-docx-editor .table-option-toggle>span:last-child {
+.office-docx-editor .table-option-toggle > span:last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5306,7 +5504,8 @@
   border-color: var(--border);
   background: var(--surface);
 }
-.office-docx-editor .table-command-button:hover:not(:disabled),.office-docx-editor .table-command-button.active {
+.office-docx-editor .table-command-button:hover:not(:disabled),
+.office-docx-editor .table-command-button.active {
   border-color: var(--border-strong);
   background: var(--hover);
 }
@@ -5318,14 +5517,15 @@
   gap: 1px;
   text-align: left;
 }
-.office-docx-editor .table-command-copy>span,.office-docx-editor .table-command-copy>small {
+.office-docx-editor .table-command-copy > span,
+.office-docx-editor .table-command-copy > small {
   display: block;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.office-docx-editor .table-command-copy>small {
+.office-docx-editor .table-command-copy > small {
   color: var(--text-dim);
   font-size: 10px;
 }
@@ -5343,7 +5543,7 @@
   border-radius: 6px;
   text-align: left;
 }
-.office-docx-editor .layout-menu.table-autofit-menu button>span {
+.office-docx-editor .layout-menu.table-autofit-menu button > span {
   color: var(--text);
   font-size: 12px;
 }
@@ -5370,11 +5570,12 @@
   grid-template-rows: repeat(3, 20px);
   align-content: center;
 }
-.office-docx-editor .table-tool-col-three>.table-tool-grid {
+.office-docx-editor .table-tool-col-three > .table-tool-grid {
   flex: none;
   gap: 2px 3px;
 }
-.office-docx-editor .table-tool-group .table-tool-stack-three .table-command-row,.office-docx-editor .table-tool-group .table-tool-col-three button {
+.office-docx-editor .table-tool-group .table-tool-stack-three .table-command-row,
+.office-docx-editor .table-tool-group .table-tool-col-three button {
   min-height: 20px;
   padding-top: 0;
   padding-bottom: 0;
@@ -5403,7 +5604,9 @@
   border-radius: 0 3px 3px 0;
   background: var(--surface);
 }
-.office-docx-editor .table-tool-group .table-split-main:hover:not(:disabled),.office-docx-editor .table-tool-group .table-split-caret:hover:not(:disabled),.office-docx-editor .table-tool-group .table-split-caret.active {
+.office-docx-editor .table-tool-group .table-split-main:hover:not(:disabled),
+.office-docx-editor .table-tool-group .table-split-caret:hover:not(:disabled),
+.office-docx-editor .table-tool-group .table-split-caret.active {
   border-color: var(--border-strong);
   background: var(--hover);
 }
@@ -5423,7 +5626,7 @@
   border-color: var(--border-strong);
   background: var(--hover);
 }
-.office-docx-editor .table-command-row>span {
+.office-docx-editor .table-command-row > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -5449,11 +5652,11 @@
 .office-docx-editor .doc-protected-textboxes.doc-protected-boxes-right {
   margin-left: auto;
 }
-.office-docx-editor .doc-protected-floating>.doc-textbox {
+.office-docx-editor .doc-protected-floating > .doc-textbox {
   translate: 0 var(--page-float-dy, 0px);
   max-width: none;
 }
-.office-docx-editor .pv-clip .doc-protected-floating>.doc-textbox {
+.office-docx-editor .pv-clip .doc-protected-floating > .doc-textbox {
   translate: none;
 }
 .office-docx-editor .doc-protected.doc-protected-floating {
@@ -5476,7 +5679,7 @@
 .office-docx-editor .doc-protected.doc-protected-floating.doc-protected-pagepinned {
   position: static;
 }
-.office-docx-editor .doc-protected-pagepinned>.doc-move-handle {
+.office-docx-editor .doc-protected-pagepinned > .doc-move-handle {
   display: none;
 }
 .office-docx-editor .doc-protected.doc-img-float {
@@ -5493,19 +5696,22 @@
 .office-docx-editor .doc-protected.doc-img-float.img-wrap-band {
   height: auto;
 }
-.office-docx-editor .doc-img-float>.doc-img-wrap {
+.office-docx-editor .doc-img-float > .doc-img-wrap {
   translate: 0 var(--page-float-dy, 0px);
 }
-.office-docx-editor .doc-img-float.img-wrap-band>.doc-img-wrap,.office-docx-editor .doc-img-float.img-wrap-band>.doc-img-wrap>.doc-protected-img {
+.office-docx-editor .doc-img-float.img-wrap-band > .doc-img-wrap,
+.office-docx-editor .doc-img-float.img-wrap-band > .doc-img-wrap > .doc-protected-img {
   max-width: none;
 }
-.office-docx-editor .doc-cell-boxes>.doc-textbox,.office-docx-editor .doc-cell-boxes>div {
+.office-docx-editor .doc-cell-boxes > .doc-textbox,
+.office-docx-editor .doc-cell-boxes > div {
   translate: var(--cell-page-dx, 0px) calc(var(--page-float-dy, 0px) + var(--cell-page-dy, 0px));
 }
-.office-docx-editor .pv-clip .doc-cell-boxes>.doc-textbox,.office-docx-editor .pv-clip .doc-cell-boxes>div {
+.office-docx-editor .pv-clip .doc-cell-boxes > .doc-textbox,
+.office-docx-editor .pv-clip .doc-cell-boxes > div {
   translate: none;
 }
-.office-docx-editor .pv-clip .doc-cell-boxes-page>.doc-textbox[data-cell-page] {
+.office-docx-editor .pv-clip .doc-cell-boxes-page > .doc-textbox[data-cell-page] {
   visibility: hidden;
 }
 .office-docx-editor .pv-cell-page-box {
@@ -5514,7 +5720,7 @@
   height: 0;
   overflow: visible;
 }
-.office-docx-editor .pv-cell-page-box>.doc-textbox {
+.office-docx-editor .pv-cell-page-box > .doc-textbox {
   left: 0 !important;
   top: 0 !important;
   translate: none;
@@ -5523,35 +5729,43 @@
 .office-docx-editor .pv-clip img[data-pv-overlaid="1"] {
   visibility: hidden;
 }
-.office-docx-editor .pv-clip .doc-img-float>.doc-img-wrap {
+.office-docx-editor .pv-clip .doc-img-float > .doc-img-wrap {
   translate: none;
 }
 .office-docx-editor .doc-protected.doc-protected-floating.doc-protected-floating-stray {
   height: auto;
   display: flow-root;
 }
-.office-docx-editor .pv-clip [data-anchor-dy]>.doc-textbox {
+.office-docx-editor .pv-clip [data-anchor-dy] > .doc-textbox {
   translate: 0 var(--pv-anchor-lift, 0px);
 }
-.office-docx-editor .pv-page [data-pv-pagerel="1"],.office-docx-editor .pv-page .doc-anchor-origin[data-pv-pagerel="1"] {
+.office-docx-editor .pv-page [data-pv-pagerel="1"],
+.office-docx-editor .pv-page .doc-anchor-origin[data-pv-pagerel="1"] {
   position: static;
 }
-.office-docx-editor .pv-page [data-pv-pagerel="1"]>.doc-textbox[data-page-rel-v="1"],.office-docx-editor .pv-page [data-pv-pagerel="1"]>.doc-img-wrap[data-page-rel-v="1"],.office-docx-editor .pv-page [data-pv-pagerel="1"] .doc-inline-img-anchor>img[data-page-rel-v="1"] {
+.office-docx-editor .pv-page [data-pv-pagerel="1"] > .doc-textbox[data-page-rel-v="1"],
+.office-docx-editor .pv-page [data-pv-pagerel="1"] > .doc-img-wrap[data-page-rel-v="1"],
+.office-docx-editor .pv-page [data-pv-pagerel="1"] .doc-inline-img-anchor > img[data-page-rel-v="1"] {
   translate: var(--pv-ml, 0px) var(--pv-mt, 0px);
 }
-.office-docx-editor .pv-page [data-pv-pagerel="1"]>.doc-textbox[data-page-rel-from="page"],.office-docx-editor .pv-page [data-pv-pagerel="1"]>.doc-img-wrap[data-page-rel-from="page"],.office-docx-editor .pv-page [data-pv-pagerel="1"] .doc-inline-img-anchor>img[data-page-rel-from="page"] {
+.office-docx-editor .pv-page [data-pv-pagerel="1"] > .doc-textbox[data-page-rel-from="page"],
+.office-docx-editor .pv-page [data-pv-pagerel="1"] > .doc-img-wrap[data-page-rel-from="page"],
+.office-docx-editor .pv-page [data-pv-pagerel="1"] .doc-inline-img-anchor > img[data-page-rel-from="page"] {
   translate: var(--pv-ml, 0px) var(--pv-mt-page, var(--pv-mt, 0px));
 }
 .office-docx-editor .pv-page [data-pv-hoist="1"] {
   position: static;
 }
-.office-docx-editor .pv-page [data-pv-hoist="1"]>.doc-textbox,.office-docx-editor .pv-page [data-pv-hoist="1"]>.doc-img-wrap {
+.office-docx-editor .pv-page [data-pv-hoist="1"] > .doc-textbox,
+.office-docx-editor .pv-page [data-pv-hoist="1"] > .doc-img-wrap {
   translate: var(--pv-ml, 0px) calc(var(--pv-mt, 0px) + var(--pv-hoist-dy, 0px));
 }
-.office-docx-editor .pv-page [data-pv-hoist-slot="center"]>.doc-textbox,.office-docx-editor .pv-page [data-pv-hoist-slot="center"]>.doc-img-wrap {
+.office-docx-editor .pv-page [data-pv-hoist-slot="center"] > .doc-textbox,
+.office-docx-editor .pv-page [data-pv-hoist-slot="center"] > .doc-img-wrap {
   translate: calc((var(--pv-ml, 0px) - var(--pv-mr, 0px)) / 2) calc(var(--pv-mt, 0px) + var(--pv-hoist-dy, 0px));
 }
-.office-docx-editor .pv-page [data-pv-hoist-slot="right"]>.doc-textbox,.office-docx-editor .pv-page [data-pv-hoist-slot="right"]>.doc-img-wrap {
+.office-docx-editor .pv-page [data-pv-hoist-slot="right"] > .doc-textbox,
+.office-docx-editor .pv-page [data-pv-hoist-slot="right"] > .doc-img-wrap {
   translate: calc(-1 * var(--pv-mr, 0px)) calc(var(--pv-mt, 0px) + var(--pv-hoist-dy, 0px));
 }
 .office-docx-editor .ProseMirror-focused .doc-protected.doc-protected-textboxes.ProseMirror-selectednode {
@@ -5570,12 +5784,13 @@
   -webkit-user-select: text;
   overflow: hidden;
 }
-.office-docx-editor .doc-protected-textboxes:not(.doc-content-editing) .doc-textbox,.office-docx-editor .doc-protected[data-doc-protected="table"]:not(.doc-content-editing) td {
+.office-docx-editor .doc-protected-textboxes:not(.doc-content-editing) .doc-textbox,
+.office-docx-editor .doc-protected[data-doc-protected="table"]:not(.doc-content-editing) td {
   cursor: move;
   user-select: none;
   -webkit-user-select: none;
 }
-.office-docx-editor .doc-content-editing>.doc-move-handle {
+.office-docx-editor .doc-content-editing > .doc-move-handle {
   opacity: 0;
   pointer-events: none;
 }
@@ -5662,7 +5877,11 @@
 .office-docx-editor .doc-page .doc-run-lf {
   line-height: var(--doc-line-max, calc(var(--doc-line-factor, 1.2) * 1em * var(--doc-line-mult, 1)));
 }
-.office-docx-editor .doc-table :is(td,th) .doc-mixed-face:not(.doc-lh-fixed) span[style*="--doc-run-lh"]:not([style*="vertical-align"]) {
+.office-docx-editor
+  .doc-table
+  :is(td, th)
+  .doc-mixed-face:not(.doc-lh-fixed)
+  span[style*="--doc-run-lh"]:not([style*="vertical-align"]) {
   line-height: calc(var(--doc-run-lh) * 1em * var(--doc-line-mult, 1));
 }
 .office-docx-editor .doc-page span.doc-cs.doc-cs-b {
@@ -5677,16 +5896,27 @@
 .office-docx-editor .doc-page span.doc-cs.doc-cs-ni:not(em *) {
   font-style: normal;
 }
-.office-docx-editor .doc-page .doc-cs-mixed span[data-cs]:not([style*="vertical-align"]),.office-docx-editor .doc-table :is(td,th) .doc-cs-mixed:not(.doc-lh-fixed) span[data-cs][style*="--doc-run-lh"]:not([style*="vertical-align"]) {
+.office-docx-editor .doc-page .doc-cs-mixed span[data-cs]:not([style*="vertical-align"]),
+.office-docx-editor
+  .doc-table
+  :is(td, th)
+  .doc-cs-mixed:not(.doc-lh-fixed)
+  span[data-cs][style*="--doc-run-lh"]:not([style*="vertical-align"]) {
   line-height: 0;
 }
-.office-docx-editor .doc-page .doc-cut-adjusted span[data-cut-adj]:not([style*="vertical-align"]),.office-docx-editor .doc-page .doc-cut-adjusted :is(strong,em),.office-docx-editor .doc-table :is(td,th) .doc-cut-adjusted:not(.doc-lh-fixed) span[data-cut-adj][style*="--doc-run-lh"]:not([style*="vertical-align"]) {
+.office-docx-editor .doc-page .doc-cut-adjusted span[data-cut-adj]:not([style*="vertical-align"]),
+.office-docx-editor .doc-page .doc-cut-adjusted :is(strong, em),
+.office-docx-editor
+  .doc-table
+  :is(td, th)
+  .doc-cut-adjusted:not(.doc-lh-fixed)
+  span[data-cut-adj][style*="--doc-run-lh"]:not([style*="vertical-align"]) {
   line-height: 0;
 }
 .office-docx-editor .doc-inline-img--behind {
   z-index: -1;
 }
-.office-docx-editor .doc-page :is(p,h1,h2,h3,h4,h5,h6,.doc-li,.doc-textbox-para,.doc-protected-field) {
+.office-docx-editor .doc-page :is(p, h1, h2, h3, h4, h5, h6, .doc-li, .doc-textbox-para, .doc-protected-field) {
   --doc-lead-gap: calc(
     (1 - var(--doc-lead-grid, 0)) * (var(--doc-line-factor, 1.2) - var(--doc-font-box, var(--doc-line-factor, 1.2))) *
       1em / 2
@@ -5702,20 +5932,24 @@
   position: relative;
   top: var(--doc-lead-shift);
 }
-.office-docx-editor .doc-page .doc-anchor-origin .doc-inline-img-anchor>img {
+.office-docx-editor .doc-page .doc-anchor-origin .doc-inline-img-anchor > img {
   translate: 0 calc(-1 * var(--doc-lead-shift, 0px));
 }
-.office-docx-editor .doc-anchor-origin .doc-inline-img-anchor>img[data-page-rel-v="1"] {
+.office-docx-editor .doc-anchor-origin .doc-inline-img-anchor > img[data-page-rel-v="1"] {
   translate: 0 calc(var(--page-float-dy, 0px) - var(--doc-lead-shift, 0px));
 }
-.office-docx-editor .pv-clip .doc-inline-img-anchor>img[data-page-rel-v="1"] {
+.office-docx-editor .pv-clip .doc-inline-img-anchor > img[data-page-rel-v="1"] {
   translate: 0 calc(-1 * var(--doc-lead-shift, 0px));
 }
-.office-docx-editor .doc-inline-img--wrap-square-left,.office-docx-editor .doc-inline-img--wrap-tight-left,.office-docx-editor .doc-inline-img--wrap-through-left {
+.office-docx-editor .doc-inline-img--wrap-square-left,
+.office-docx-editor .doc-inline-img--wrap-tight-left,
+.office-docx-editor .doc-inline-img--wrap-through-left {
   float: left;
   margin: 0 12px 0 0;
 }
-.office-docx-editor .doc-inline-img--wrap-square-right,.office-docx-editor .doc-inline-img--wrap-tight-right,.office-docx-editor .doc-inline-img--wrap-through-right {
+.office-docx-editor .doc-inline-img--wrap-square-right,
+.office-docx-editor .doc-inline-img--wrap-tight-right,
+.office-docx-editor .doc-inline-img--wrap-through-right {
   float: right;
   margin: 0 0 0 12px;
 }
@@ -5726,7 +5960,12 @@
 .office-docx-editor [data-obs-mode="1"] {
   position: relative;
 }
-.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-square-left,.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-tight-left,.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-through-left,.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-square-right,.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-tight-right,.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-through-right {
+.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-square-left,
+.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-tight-left,
+.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-through-left,
+.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-square-right,
+.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-tight-right,
+.office-docx-editor [data-obs-mode="1"] img.doc-inline-img--wrap-through-right {
   position: absolute;
   float: none;
   margin: 0 !important;
@@ -5779,7 +6018,8 @@
   line-height: 1.2;
   user-select: none;
 }
-.office-docx-editor .doc-protected-sectbreak:hover .doc-sectbreak-label,.office-docx-editor .ProseMirror-focused .doc-protected-sectbreak.ProseMirror-selectednode .doc-sectbreak-label {
+.office-docx-editor .doc-protected-sectbreak:hover .doc-sectbreak-label,
+.office-docx-editor .ProseMirror-focused .doc-protected-sectbreak.ProseMirror-selectednode .doc-sectbreak-label {
   color: var(--text-dim);
 }
 .office-docx-editor .doc-protected-rule {
@@ -5799,7 +6039,7 @@
   margin: 0;
   line-height: normal;
 }
-.office-docx-editor .doc-protected-rule-anchored>.doc-rule-line {
+.office-docx-editor .doc-protected-rule-anchored > .doc-rule-line {
   position: absolute;
   left: 0;
   top: 0;
@@ -5829,35 +6069,43 @@
 .office-docx-editor .doc-lh-fixed span {
   line-height: min(calc(var(--doc-line-factor, 1.2) * 1em), var(--doc-lh-cap, 9999px));
 }
-.office-docx-editor .doc-lh-fixed>.doc-inline-rule {
+.office-docx-editor .doc-lh-fixed > .doc-inline-rule {
   line-height: inherit;
 }
-.office-docx-editor .doc-lh-fixed>.doc-inline-rule[data-lead-rule] {
+.office-docx-editor .doc-lh-fixed > .doc-inline-rule[data-lead-rule] {
   padding-top: calc(1lh - 0.22em - var(--doc-rule-h, 1px));
   padding-bottom: 0.22em;
 }
-.office-docx-editor .doc-inline-rule+.ProseMirror-separator,.office-docx-editor .doc-inline-rule+.ProseMirror-separator+.ProseMirror-trailingBreak {
+.office-docx-editor .doc-inline-rule + .ProseMirror-separator,
+.office-docx-editor .doc-inline-rule + .ProseMirror-separator + .ProseMirror-trailingBreak {
   display: none !important;
 }
-.office-docx-editor .doc-page span:has(>.doc-inline-rule:last-of-type)+.ProseMirror-trailingBreak,.office-docx-editor .doc-page span:has(>.doc-inline-rule:last-of-type)+.ProseMirror-separator+.ProseMirror-trailingBreak {
+.office-docx-editor .doc-page span:has(> .doc-inline-rule:last-of-type) + .ProseMirror-trailingBreak,
+.office-docx-editor
+  .doc-page
+  span:has(> .doc-inline-rule:last-of-type)
+  + .ProseMirror-separator
+  + .ProseMirror-trailingBreak {
   display: none !important;
 }
-.office-docx-editor .ProseMirror-separator:has(+.doc-inline-rule) {
+.office-docx-editor .ProseMirror-separator:has(+ .doc-inline-rule) {
   display: none !important;
 }
 .office-docx-editor .doc-page br.doc-wrap-br {
   clear: both;
 }
-.office-docx-editor .doc-page br.doc-col-br+br.ProseMirror-trailingBreak {
+.office-docx-editor .doc-page br.doc-col-br + br.ProseMirror-trailingBreak {
   display: none;
 }
-.office-docx-editor .doc-page .doc-lead-col-br>br.doc-col-br:first-child,.office-docx-editor .doc-page .doc-lead-col-br>:first-child br.doc-col-br:first-of-type {
+.office-docx-editor .doc-page .doc-lead-col-br > br.doc-col-br:first-child,
+.office-docx-editor .doc-page .doc-lead-col-br > :first-child br.doc-col-br:first-of-type {
   display: none;
 }
-.office-docx-editor .doc-page br.doc-page-br+br.ProseMirror-trailingBreak,.office-docx-editor .doc-page span:has(br.doc-page-br:last-child)+br.ProseMirror-trailingBreak {
+.office-docx-editor .doc-page br.doc-page-br + br.ProseMirror-trailingBreak,
+.office-docx-editor .doc-page span:has(br.doc-page-br:last-child) + br.ProseMirror-trailingBreak {
   display: none;
 }
-.office-docx-editor .doc-page span:last-of-type>br.doc-col-br:last-child {
+.office-docx-editor .doc-page span:last-of-type > br.doc-col-br:last-child {
   display: none;
 }
 .office-docx-editor .doc-protected-broken-img {
@@ -5896,7 +6144,8 @@
 .office-docx-editor .doc-protected-field:hover {
   outline-color: var(--border-strong);
 }
-.office-docx-editor .doc-protected-field.doc-protected-field-text,.office-docx-editor .doc-protected-field.doc-protected-field-toc {
+.office-docx-editor .doc-protected-field.doc-protected-field-text,
+.office-docx-editor .doc-protected-field.doc-protected-field-toc {
   padding: 0;
 }
 .office-docx-editor .doc-toc-line {
@@ -5911,13 +6160,13 @@
   color: var(--accent);
   text-decoration: underline;
 }
-.office-docx-editor .doc-toc-l2>span:first-child {
+.office-docx-editor .doc-toc-l2 > span:first-child {
   padding-left: 1.5em;
 }
-.office-docx-editor .doc-toc-l3>span:first-child {
+.office-docx-editor .doc-toc-l3 > span:first-child {
   padding-left: 3em;
 }
-.office-docx-editor .doc-toc-l4>span:first-child {
+.office-docx-editor .doc-toc-l4 > span:first-child {
   padding-left: 4.5em;
 }
 .office-docx-editor .doc-toc-num {
@@ -5935,10 +6184,12 @@
 .office-docx-editor .doc-toc-leader-heavy {
   font-weight: 700;
 }
-.office-docx-editor .ProseMirror [contenteditable="false"] .doc-toc-dots,.office-docx-editor .ProseMirror [contenteditable="false"].doc-toc-dots {
+.office-docx-editor .ProseMirror [contenteditable="false"] .doc-toc-dots,
+.office-docx-editor .ProseMirror [contenteditable="false"].doc-toc-dots {
   white-space: nowrap;
 }
-.office-docx-editor .ProseMirror [contenteditable="false"] .doc-toc-num,.office-docx-editor .ProseMirror [contenteditable="false"].doc-toc-num {
+.office-docx-editor .ProseMirror [contenteditable="false"] .doc-toc-num,
+.office-docx-editor .ProseMirror [contenteditable="false"].doc-toc-num {
   white-space: pre;
 }
 .office-docx-editor .ProseMirror [contenteditable="false"] .doc-textbox-stray {
@@ -5952,7 +6203,8 @@
   font-size: 10px;
   user-select: none;
 }
-.office-docx-editor .doc-field-pagebreak:before,.office-docx-editor .doc-field-pagebreak:after {
+.office-docx-editor .doc-field-pagebreak:before,
+.office-docx-editor .doc-field-pagebreak:after {
   content: "";
   flex: 1;
   border-top: 1px dashed var(--border-strong);
@@ -5961,10 +6213,14 @@
   font-size: inherit;
   line-height: inherit;
 }
-.office-docx-editor .ProseMirror [contenteditable="false"].doc-field-text,.office-docx-editor .ProseMirror [contenteditable="false"] .doc-field-text {
+.office-docx-editor .ProseMirror [contenteditable="false"].doc-field-text,
+.office-docx-editor .ProseMirror [contenteditable="false"] .doc-field-text {
   white-space: pre-wrap;
 }
-.office-docx-editor .doc-content-editing .doc-toc-title,.office-docx-editor .doc-content-editing .doc-toc-page,.office-docx-editor .doc-content-editing .doc-field-text,.office-docx-editor .doc-content-editing .doc-formula-token {
+.office-docx-editor .doc-content-editing .doc-toc-title,
+.office-docx-editor .doc-content-editing .doc-toc-page,
+.office-docx-editor .doc-content-editing .doc-field-text,
+.office-docx-editor .doc-content-editing .doc-formula-token {
   cursor: text;
   user-select: text;
   -webkit-user-select: text;
@@ -6085,7 +6341,8 @@
   display: none;
   margin-top: 8px;
 }
-.office-docx-editor .ProseMirror-focused .doc-protected.ProseMirror-selectednode .doc-chart-data,.office-docx-editor .doc-protected.doc-content-editing .doc-chart-data {
+.office-docx-editor .ProseMirror-focused .doc-protected.ProseMirror-selectednode .doc-chart-data,
+.office-docx-editor .doc-protected.doc-content-editing .doc-chart-data {
   display: table;
 }
 .office-docx-editor .doc-chart-data {
@@ -6094,7 +6351,8 @@
   font-size: 10pt;
   line-height: 1.4;
 }
-.office-docx-editor .doc-chart-data th,.office-docx-editor .doc-chart-data td {
+.office-docx-editor .doc-chart-data th,
+.office-docx-editor .doc-chart-data td {
   border: 1px solid var(--docs-paper-chart-border);
   padding: 2px 10px;
   min-width: 52px;
@@ -6124,7 +6382,8 @@
     var(--docs-paper-stripe) 8px
   );
 }
-.office-docx-editor .doc-content-editing .doc-chart-title,.office-docx-editor .doc-content-editing .doc-chart-cell {
+.office-docx-editor .doc-content-editing .doc-chart-title,
+.office-docx-editor .doc-content-editing .doc-chart-cell {
   cursor: text;
   user-select: text;
   -webkit-user-select: text;
@@ -6136,7 +6395,8 @@
   outline: 1px solid var(--word-blue);
   background: var(--docs-paper-select-bg);
 }
-.office-docx-editor .ProseMirror-focused .doc-protected-field.ProseMirror-selectednode,.office-docx-editor .ProseMirror-focused .doc-protected.doc-protected-floating.ProseMirror-selectednode {
+.office-docx-editor .ProseMirror-focused .doc-protected-field.ProseMirror-selectednode,
+.office-docx-editor .ProseMirror-focused .doc-protected.doc-protected-floating.ProseMirror-selectednode {
   border: none;
 }
 .office-docx-editor .doc-protected-label {
@@ -6180,7 +6440,8 @@
   z-index: 1;
   padding: 0 4px;
 }
-.office-docx-editor .doc-diagram-canvas,.office-docx-editor .doc-diagram-canvas .doc-diagram-shape {
+.office-docx-editor .doc-diagram-canvas,
+.office-docx-editor .doc-diagram-canvas .doc-diagram-shape {
   overflow: visible;
 }
 .office-docx-editor .doc-diagram-canvas .doc-diagram-shape {
@@ -6237,10 +6498,12 @@
   padding-top: var(--doc-pic-effect-t, 0px);
   padding-bottom: calc(var(--doc-pic-effect-b, 0px) + var(--doc-pic-extra));
 }
-.office-docx-editor .doc-protected[data-doc-protected="image"] .doc-img-wrap>img,.office-docx-editor .doc-protected[data-doc-protected="image"] .doc-img-crop-viewport>img {
+.office-docx-editor .doc-protected[data-doc-protected="image"] .doc-img-wrap > img,
+.office-docx-editor .doc-protected[data-doc-protected="image"] .doc-img-crop-viewport > img {
   vertical-align: bottom;
 }
-.office-docx-editor .doc-page .doc-img-para>.doc-img-wrap,.office-docx-editor .doc-page .doc-img-para>.doc-img-wrap>.doc-protected-img {
+.office-docx-editor .doc-page .doc-img-para > .doc-img-wrap,
+.office-docx-editor .doc-page .doc-img-para > .doc-img-wrap > .doc-protected-img {
   max-width: none;
 }
 .office-docx-editor .doc-image-leading-space {
@@ -6289,7 +6552,8 @@
   margin-bottom: 8px;
   width: 100%;
 }
-.office-docx-editor .chart-data-grid th,.office-docx-editor .chart-data-grid td {
+.office-docx-editor .chart-data-grid th,
+.office-docx-editor .chart-data-grid td {
   border: 1px solid var(--border);
   padding: 0;
 }
@@ -6320,7 +6584,8 @@
   border-radius: 2px;
   white-space: pre-wrap;
 }
-.office-docx-editor .doc-ref-field[data-instr-field="FORMCHECKBOX"],.office-docx-editor .doc-checkbox-control {
+.office-docx-editor .doc-ref-field[data-instr-field="FORMCHECKBOX"],
+.office-docx-editor .doc-checkbox-control {
   cursor: pointer;
 }
 .office-docx-editor .modal-row {
@@ -6384,13 +6649,17 @@
   color: var(--text-dim);
   font-size: 15px;
 }
-.office-docx-editor .doc-protected.img-wrap-square-left,.office-docx-editor .doc-protected.img-wrap-tight-left,.office-docx-editor .doc-protected.img-wrap-through-left {
+.office-docx-editor .doc-protected.img-wrap-square-left,
+.office-docx-editor .doc-protected.img-wrap-tight-left,
+.office-docx-editor .doc-protected.img-wrap-through-left {
   float: left;
   width: fit-content;
   max-width: 60%;
   margin: 0 12px 0 0;
 }
-.office-docx-editor .doc-protected.img-wrap-square-right,.office-docx-editor .doc-protected.img-wrap-tight-right,.office-docx-editor .doc-protected.img-wrap-through-right {
+.office-docx-editor .doc-protected.img-wrap-square-right,
+.office-docx-editor .doc-protected.img-wrap-tight-right,
+.office-docx-editor .doc-protected.img-wrap-through-right {
   float: right;
   width: fit-content;
   max-width: 60%;
@@ -6403,7 +6672,7 @@
   float: left;
   margin: 2px 12px 6px 0;
 }
-.office-docx-editor .doc-page :is(.doc-table-float-left,.doc-table-float-right):not(.doc-table-float-flow) {
+.office-docx-editor .doc-page :is(.doc-table-float-left, .doc-table-float-right):not(.doc-table-float-flow) {
   position: relative;
   z-index: 1;
 }
@@ -6414,20 +6683,27 @@
 .office-docx-editor .doc-table.doc-table-float-flow {
   float: none;
 }
-.office-docx-editor .doc-page :is(.doc-table-float-left,.doc-table-float-right):not(.doc-table-float-flow)+.doc-after-tblp {
+.office-docx-editor
+  .doc-page
+  :is(.doc-table-float-left, .doc-table-float-right):not(.doc-table-float-flow)
+  + .doc-after-tblp {
   margin-top: var(--tblp-sp-before) !important;
 }
-.office-docx-editor .page-float-carry,.office-docx-editor .page-gap-carry {
+.office-docx-editor .page-float-carry,
+.office-docx-editor .page-gap-carry {
   pointer-events: none;
   user-select: none;
 }
 .office-docx-editor .page-gap-carry:before {
   display: none;
 }
-.office-docx-editor .img-wrap-behind>.doc-img-wrap {
+.office-docx-editor .img-wrap-behind > .doc-img-wrap {
   z-index: -1;
 }
-.office-docx-editor .ProseMirror-focused .doc-protected[data-doc-protected="image"].ProseMirror-selectednode .doc-img-wrap {
+.office-docx-editor
+  .ProseMirror-focused
+  .doc-protected[data-doc-protected="image"].ProseMirror-selectednode
+  .doc-img-wrap {
   outline: 2px solid var(--word-blue);
 }
 .office-docx-editor .img-resize-handle {
@@ -6485,7 +6761,10 @@
   transform: translateY(-50%);
   cursor: ew-resize;
 }
-.office-docx-editor .ProseMirror-focused .doc-protected[data-doc-protected="image"].ProseMirror-selectednode .img-resize-handle {
+.office-docx-editor
+  .ProseMirror-focused
+  .doc-protected[data-doc-protected="image"].ProseMirror-selectednode
+  .img-resize-handle {
   display: block;
 }
 .office-docx-editor .doc-inline-pic {
@@ -6494,14 +6773,14 @@
   line-height: 0;
   max-width: 100%;
 }
-.office-docx-editor .ProseMirror-focused .doc-inline-pic.ProseMirror-selectednode>img {
+.office-docx-editor .ProseMirror-focused .doc-inline-pic.ProseMirror-selectednode > img {
   outline: 1px solid var(--word-blue);
   outline-offset: -1px;
 }
-.office-docx-editor .ProseMirror-focused .doc-inline-pic.ProseMirror-selectednode>.img-resize-handle {
+.office-docx-editor .ProseMirror-focused .doc-inline-pic.ProseMirror-selectednode > .img-resize-handle {
   display: block;
 }
-.office-docx-editor .page-hf-cell:has(>*>.doc-inline-pic.ProseMirror-selectednode) {
+.office-docx-editor .page-hf-cell:has(> * > .doc-inline-pic.ProseMirror-selectednode) {
   overflow: visible;
 }
 .office-docx-editor .doc-image-anchor-marker {
@@ -6519,13 +6798,24 @@
   pointer-events: none;
   user-select: none;
 }
-.office-docx-editor .ProseMirror-focused .doc-protected[data-doc-protected="image"].ProseMirror-selectednode>.doc-image-anchor-marker {
+.office-docx-editor
+  .ProseMirror-focused
+  .doc-protected[data-doc-protected="image"].ProseMirror-selectednode
+  > .doc-image-anchor-marker {
   display: flex;
 }
 .office-docx-editor.docs-crop-active .doc-protected[data-doc-protected="image"].ProseMirror-selectednode .doc-img-wrap {
   outline: none;
 }
-.office-docx-editor.docs-crop-active .doc-protected[data-doc-protected="image"].ProseMirror-selectednode .img-resize-handle,.office-docx-editor.docs-crop-active .doc-protected[data-doc-protected="image"].ProseMirror-selectednode>.doc-image-anchor-marker,.office-docx-editor.docs-crop-active .doc-protected[data-doc-protected="image"].ProseMirror-selectednode>.doc-move-handle {
+.office-docx-editor.docs-crop-active
+  .doc-protected[data-doc-protected="image"].ProseMirror-selectednode
+  .img-resize-handle,
+.office-docx-editor.docs-crop-active
+  .doc-protected[data-doc-protected="image"].ProseMirror-selectednode
+  > .doc-image-anchor-marker,
+.office-docx-editor.docs-crop-active
+  .doc-protected[data-doc-protected="image"].ProseMirror-selectednode
+  > .doc-move-handle {
   display: none !important;
   pointer-events: none !important;
 }
@@ -6782,7 +7072,9 @@
 .office-docx-editor .ai-md {
   white-space: normal;
 }
-.office-docx-editor .ai-md p,.office-docx-editor .ai-md ul,.office-docx-editor .ai-md ol {
+.office-docx-editor .ai-md p,
+.office-docx-editor .ai-md ul,
+.office-docx-editor .ai-md ol {
   margin: 0 0 16px;
 }
 .office-docx-editor .ai-md :last-child {
@@ -6791,7 +7083,8 @@
 .office-docx-editor .ai-md p:empty {
   display: none;
 }
-.office-docx-editor .ai-md ul,.office-docx-editor .ai-md ol {
+.office-docx-editor .ai-md ul,
+.office-docx-editor .ai-md ol {
   margin-bottom: 20px;
   padding-left: 20px;
 }
@@ -6844,7 +7137,8 @@
   align-items: flex-start;
   margin-top: 12px;
 }
-.office-docx-editor .ai-msg-assistant .ai-work-group:first-child,.office-docx-editor .ai-work-group:only-child {
+.office-docx-editor .ai-msg-assistant .ai-work-group:first-child,
+.office-docx-editor .ai-work-group:only-child {
   margin-top: 0;
 }
 .office-docx-editor .ai-work-group-summary {
@@ -7001,7 +7295,8 @@
   overflow: hidden;
   background: var(--color-bg-subtle);
 }
-.office-docx-editor .ai-msg-assistant .ai-mindmap:first-child,.office-docx-editor .ai-mindmap:only-child {
+.office-docx-editor .ai-msg-assistant .ai-mindmap:first-child,
+.office-docx-editor .ai-mindmap:only-child {
   margin-top: 0;
 }
 .office-docx-editor .ai-mindmap-head {
@@ -7115,7 +7410,8 @@
 .office-docx-editor .ai-mindmap-toggle {
   cursor: pointer;
 }
-.office-docx-editor .ai-mindmap-toggle rect,.office-docx-editor .ai-mindmap-toggle circle {
+.office-docx-editor .ai-mindmap-toggle rect,
+.office-docx-editor .ai-mindmap-toggle circle {
   fill: var(--hover);
   stroke: var(--color-border-strong);
   stroke-width: 1;
@@ -7124,11 +7420,14 @@
   fill: var(--color-text-secondary);
   font-size: 10px;
 }
-.office-docx-editor .ai-mindmap-toggle:hover rect,.office-docx-editor .ai-mindmap-toggle:hover circle {
+.office-docx-editor .ai-mindmap-toggle:hover rect,
+.office-docx-editor .ai-mindmap-toggle:hover circle {
   stroke: var(--color-ai-action);
 }
 @media (prefers-reduced-motion: reduce) {
-  .office-docx-editor .ai-step-row,.office-docx-editor .ai-step-icon.running svg,.office-docx-editor .ai-work-group-summary.running .ai-work-group-label {
+  .office-docx-editor .ai-step-row,
+  .office-docx-editor .ai-step-icon.running svg,
+  .office-docx-editor .ai-work-group-summary.running .ai-work-group-label {
     animation: none;
   }
 }
@@ -7139,7 +7438,8 @@
   gap: 2px;
   height: 12px;
 }
-.office-docx-editor .ai-tool-chip-spinner:before,.office-docx-editor .ai-tool-chip-spinner:after {
+.office-docx-editor .ai-tool-chip-spinner:before,
+.office-docx-editor .ai-tool-chip-spinner:after {
   content: "";
   width: 12px;
   height: 12px;
@@ -7175,7 +7475,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .office-docx-editor .ai-tool-chip-spinner:before,.office-docx-editor .ai-tool-chip-spinner:after {
+  .office-docx-editor .ai-tool-chip-spinner:before,
+  .office-docx-editor .ai-tool-chip-spinner:after {
     animation: none;
     opacity: 0.65;
   }
@@ -7285,7 +7586,8 @@
   align-items: center;
   width: 12px;
 }
-.office-docx-editor .ai-typing-dot-grow,.office-docx-editor .ai-typing-dot-shrink {
+.office-docx-editor .ai-typing-dot-grow,
+.office-docx-editor .ai-typing-dot-shrink {
   background: var(--color-brand-secondary);
   border-radius: 50%;
 }
@@ -7321,7 +7623,7 @@
     opacity: 0.45;
   }
 }
-.office-docx-editor .ai-msg-streaming .ai-md>:last-child:after {
+.office-docx-editor .ai-msg-streaming .ai-md > :last-child:after {
   content: "";
   display: inline-block;
   width: 6px;
@@ -7343,7 +7645,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .office-docx-editor .ai-typing-label,.office-docx-editor .ai-msg-streaming .ai-md>:last-child:after {
+  .office-docx-editor .ai-typing-label,
+  .office-docx-editor .ai-msg-streaming .ai-md > :last-child:after {
     animation: none;
   }
 }
@@ -7386,7 +7689,7 @@
   align-self: center;
   background: var(--border);
 }
-.office-docx-editor .ai-msg-tool-btn~.ai-rollback-sep {
+.office-docx-editor .ai-msg-tool-btn ~ .ai-rollback-sep {
   display: block;
 }
 .office-docx-editor .ai-rollback-btn {
@@ -7523,7 +7826,8 @@
 .office-docx-editor .ai-scope-row {
   margin-bottom: 7px;
 }
-.office-docx-editor .ai-scope-hint .ai-scope-label,.office-docx-editor .ai-scope-hint .ai-scope-clear {
+.office-docx-editor .ai-scope-hint .ai-scope-label,
+.office-docx-editor .ai-scope-hint .ai-scope-clear {
   display: inline-flex;
   align-items: center;
   border: none;
@@ -7678,7 +7982,8 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.office-docx-editor .ai-ask-cancel,.office-docx-editor .ai-ask-confirm {
+.office-docx-editor .ai-ask-cancel,
+.office-docx-editor .ai-ask-confirm {
   padding: 5px 12px;
   border-radius: var(--radius-6);
   font-size: 12px;
@@ -7861,7 +8166,8 @@
   font-size: 11.5px;
   cursor: pointer;
 }
-.office-docx-editor .ai-queue-send:disabled,.office-docx-editor .ai-queue-discard:disabled {
+.office-docx-editor .ai-queue-send:disabled,
+.office-docx-editor .ai-queue-discard:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -7976,7 +8282,7 @@
   border-inline: 14px solid transparent;
   margin-bottom: -6px;
 }
-.office-docx-editor .ai-attachments>* {
+.office-docx-editor .ai-attachments > * {
   flex-shrink: 0;
 }
 .office-docx-editor .ai-attachments::-webkit-scrollbar {
@@ -8384,12 +8690,14 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
-.office-docx-editor .modal-actions button.primary,.office-docx-editor .modal-actions .btn-primary {
+.office-docx-editor .modal-actions button.primary,
+.office-docx-editor .modal-actions .btn-primary {
   border-color: var(--color-btn-primary);
   background: var(--color-btn-primary);
   color: var(--color-btn-primary-text);
 }
-.office-docx-editor .modal-actions button.primary:hover:not(:disabled),.office-docx-editor .modal-actions .btn-primary:hover:not(:disabled) {
+.office-docx-editor .modal-actions button.primary:hover:not(:disabled),
+.office-docx-editor .modal-actions .btn-primary:hover:not(:disabled) {
   border-color: var(--color-btn-primary-hover);
   background: var(--color-btn-primary-hover);
   color: var(--color-btn-primary-text);
@@ -8419,7 +8727,7 @@
   margin-top: 14px;
   padding-right: 4px;
 }
-.office-docx-editor .modal-shortcuts .sc-group+.sc-group {
+.office-docx-editor .modal-shortcuts .sc-group + .sc-group {
   margin-top: 18px;
 }
 .office-docx-editor .modal-shortcuts .sc-group h3 {
@@ -8623,7 +8931,7 @@
   font-weight: 600;
   color: var(--color-text-primary);
 }
-.office-docx-editor .protect-dialog .modal-desc+.protect-section-title {
+.office-docx-editor .protect-dialog .modal-desc + .protect-section-title {
   margin-top: 0;
   padding-top: 0;
   border-top: none;
@@ -8658,14 +8966,14 @@
     background var(--transition-fast),
     box-shadow var(--transition-fast);
 }
-.office-docx-editor .protect-dialog .protect-check input[type="checkbox"]+.ctl {
+.office-docx-editor .protect-dialog .protect-check input[type="checkbox"] + .ctl {
   border-radius: 5px;
 }
-.office-docx-editor .protect-dialog .protect-check input[type="checkbox"]:checked+.ctl {
+.office-docx-editor .protect-dialog .protect-check input[type="checkbox"]:checked + .ctl {
   border-color: var(--color-btn-primary);
   background: var(--color-btn-primary);
 }
-.office-docx-editor .protect-dialog .protect-check input[type="checkbox"]:checked+.ctl:after {
+.office-docx-editor .protect-dialog .protect-check input[type="checkbox"]:checked + .ctl:after {
   content: "";
   position: absolute;
   left: 5px;
@@ -8676,25 +8984,25 @@
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
-.office-docx-editor .protect-dialog .protect-check input[type="radio"]+.ctl {
+.office-docx-editor .protect-dialog .protect-check input[type="radio"] + .ctl {
   border-radius: 50%;
 }
-.office-docx-editor .protect-dialog .protect-check input[type="radio"]:checked+.ctl {
+.office-docx-editor .protect-dialog .protect-check input[type="radio"]:checked + .ctl {
   border-color: var(--color-btn-primary);
   box-shadow: inset 0 0 0 4.5px var(--color-btn-primary);
 }
-.office-docx-editor .protect-dialog .protect-check input:focus-visible+.ctl {
+.office-docx-editor .protect-dialog .protect-check input:focus-visible + .ctl {
   box-shadow: 0 0 0 3px var(--docs-focus-ring);
 }
-.office-docx-editor .protect-dialog .protect-check input[type="radio"]:checked:focus-visible+.ctl {
+.office-docx-editor .protect-dialog .protect-check input[type="radio"]:checked:focus-visible + .ctl {
   box-shadow:
     inset 0 0 0 4.5px var(--color-btn-primary),
     0 0 0 3px var(--docs-focus-ring);
 }
-.office-docx-editor .protect-dialog .protect-check input:disabled+.ctl {
+.office-docx-editor .protect-dialog .protect-check input:disabled + .ctl {
   opacity: 0.4;
 }
-.office-docx-editor .protect-dialog label.protect-check:has(>input:disabled) {
+.office-docx-editor .protect-dialog label.protect-check:has(> input:disabled) {
   color: var(--color-text-tertiary);
   cursor: default;
 }
@@ -8929,7 +9237,9 @@
   background: var(--surface);
   color: var(--text);
 }
-.office-docx-editor .print-options .print-select:disabled,.office-docx-editor .print-options .print-copies:disabled,.office-docx-editor .print-options .print-radio input:disabled {
+.office-docx-editor .print-options .print-select:disabled,
+.office-docx-editor .print-options .print-copies:disabled,
+.office-docx-editor .print-options .print-radio input:disabled {
   opacity: 0.55;
 }
 .office-docx-editor .print-page-count {
@@ -8981,7 +9291,9 @@
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0;
 }
-.office-docx-editor .page-wrap,.office-docx-editor .doc-page,.office-docx-editor .pv-page {
+.office-docx-editor .page-wrap,
+.office-docx-editor .doc-page,
+.office-docx-editor .pv-page {
   font-kerning: none;
 }
 .office-docx-editor .ProseMirror:focus {
@@ -9089,7 +9401,8 @@
 .office-docx-editor .find-results-toggle {
   font-variant-numeric: tabular-nums;
 }
-.office-docx-editor .find-error,.office-docx-editor .find-hint-miss {
+.office-docx-editor .find-error,
+.office-docx-editor .find-hint-miss {
   font-size: 11px;
   color: var(--danger);
 }
@@ -9133,7 +9446,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.office-docx-editor .find-result:hover,.office-docx-editor .find-result.on {
+.office-docx-editor .find-result:hover,
+.office-docx-editor .find-result.on {
   background: var(--hover);
 }
 .office-docx-editor .find-result mark {
@@ -9229,12 +9543,23 @@
   outline-offset: -2px;
 }
 @media print {
-  .office-docx-editor,.office-docx-editor,.office-docx-editor {
+  .office-docx-editor,
+  .office-docx-editor,
+  .office-docx-editor {
     height: auto !important;
     overflow: visible !important;
     background: none !important;
   }
-  .office-docx-editor .ribbon,.office-docx-editor .status-bar,.office-docx-editor .ai-dock,.office-docx-editor .nav-pane,.office-docx-editor .paste-chip,.office-docx-editor .ai-ask-pop,.office-docx-editor .ruler,.office-docx-editor .find-panel,.office-docx-editor .doc-protected-label,.office-docx-editor #hf-strip-probe {
+  .office-docx-editor .ribbon,
+  .office-docx-editor .status-bar,
+  .office-docx-editor .ai-dock,
+  .office-docx-editor .nav-pane,
+  .office-docx-editor .paste-chip,
+  .office-docx-editor .ai-ask-pop,
+  .office-docx-editor .ruler,
+  .office-docx-editor .find-panel,
+  .office-docx-editor .doc-protected-label,
+  .office-docx-editor #hf-strip-probe {
     display: none !important;
   }
   .office-docx-editor .doc-sectbreak-label {
@@ -9251,7 +9576,9 @@
     border-color: transparent !important;
     background: none !important;
   }
-  .office-docx-editor .app,.office-docx-editor .workspace,.office-docx-editor .editor-scroll {
+  .office-docx-editor .app,
+  .office-docx-editor .workspace,
+  .office-docx-editor .editor-scroll {
     display: block !important;
     overflow: visible !important;
     height: auto !important;
@@ -9277,7 +9604,8 @@
   .office-docx-editor .page-break-before {
     break-before: page;
   }
-  .office-docx-editor .page-break-before:where(:not(.doc-li)):before,.office-docx-editor .doc-li.page-break-before:after {
+  .office-docx-editor .page-break-before:where(:not(.doc-li)):before,
+  .office-docx-editor .doc-li.page-break-before:after {
     display: none !important;
   }
   .office-docx-editor .doc-field-pagebreak {
@@ -9287,7 +9615,9 @@
     margin: 0;
     padding: 0;
   }
-  .office-docx-editor .img-resize-handle,.office-docx-editor .doc-image-anchor-marker,.office-docx-editor .doc-move-handle {
+  .office-docx-editor .img-resize-handle,
+  .office-docx-editor .doc-image-anchor-marker,
+  .office-docx-editor .doc-move-handle {
     display: none !important;
   }
   .office-docx-editor .ProseMirror-focused .doc-protected.ProseMirror-selectednode {
@@ -9295,16 +9625,21 @@
     outline: none !important;
     background: none !important;
   }
-  .office-docx-editor .page-gap,.office-docx-editor .page-float-host,.office-docx-editor .page-margin-annotations {
+  .office-docx-editor .page-gap,
+  .office-docx-editor .page-float-host,
+  .office-docx-editor .page-margin-annotations {
     display: none !important;
   }
-  .office-docx-editor .page-hf-header,.office-docx-editor .page-hf-footer {
+  .office-docx-editor .page-hf-header,
+  .office-docx-editor .page-hf-footer {
     border-color: transparent !important;
   }
-  .office-docx-editor .page-hf>* {
+  .office-docx-editor .page-hf > * {
     opacity: 1 !important;
   }
-  .office-docx-editor .page-gap:after,.office-docx-editor .page-wrap:before,.office-docx-editor .page-wrap:after {
+  .office-docx-editor .page-gap:after,
+  .office-docx-editor .page-wrap:before,
+  .office-docx-editor .page-wrap:after {
     display: none !important;
   }
   .office-docx-editor .page-wrap.has-markup-area {
@@ -9313,7 +9648,7 @@
   .office-docx-editor .pv-page.pv-print-skip {
     display: none !important;
   }
-  .office-docx-editor .app:has(.pagination-preview)>*:not(.pagination-preview) {
+  .office-docx-editor .app:has(.pagination-preview) > *:not(.pagination-preview) {
     display: none !important;
   }
   .office-docx-editor .pagination-preview {
@@ -9360,7 +9695,8 @@
     overflow: visible !important;
     height: auto !important;
   }
-  .office-docx-editor .split-pane,.office-docx-editor .read-exit {
+  .office-docx-editor .split-pane,
+  .office-docx-editor .read-exit {
     display: none !important;
   }
 }
@@ -9371,7 +9707,12 @@
   display: flex;
   flex-direction: column;
 }
-.office-docx-editor .read-mode .ribbon,.office-docx-editor .read-mode .ai-dock,.office-docx-editor .read-mode .nav-pane,.office-docx-editor .read-mode .find-panel,.office-docx-editor .read-mode .comments-pane,.office-docx-editor .read-mode .split-pane {
+.office-docx-editor .read-mode .ribbon,
+.office-docx-editor .read-mode .ai-dock,
+.office-docx-editor .read-mode .nav-pane,
+.office-docx-editor .read-mode .find-panel,
+.office-docx-editor .read-mode .comments-pane,
+.office-docx-editor .read-mode .split-pane {
   display: none !important;
 }
 .office-docx-editor .read-mode .editor-scroll {
@@ -9408,14 +9749,19 @@
 .office-docx-editor .view-web .page-hf {
   display: none;
 }
-.office-docx-editor .view-outline .doc-page>:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) {
+.office-docx-editor .view-outline .doc-page > :not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) {
   display: none;
 }
 .office-docx-editor .view-outline .doc-page {
   min-height: 400px;
   column-count: auto;
 }
-.office-docx-editor .view-outline .doc-page h1,.office-docx-editor .view-outline .doc-page h2,.office-docx-editor .view-outline .doc-page h3,.office-docx-editor .view-outline .doc-page h4,.office-docx-editor .view-outline .doc-page h5,.office-docx-editor .view-outline .doc-page h6 {
+.office-docx-editor .view-outline .doc-page h1,
+.office-docx-editor .view-outline .doc-page h2,
+.office-docx-editor .view-outline .doc-page h3,
+.office-docx-editor .view-outline .doc-page h4,
+.office-docx-editor .view-outline .doc-page h5,
+.office-docx-editor .view-outline .doc-page h6 {
   position: relative;
   padding-left: 22px;
 }
@@ -9437,7 +9783,12 @@
 .office-docx-editor .view-outline .doc-page h6 {
   margin-left: 130px;
 }
-.office-docx-editor .view-outline .doc-page h1:before,.office-docx-editor .view-outline .doc-page h2:before,.office-docx-editor .view-outline .doc-page h3:before,.office-docx-editor .view-outline .doc-page h4:before,.office-docx-editor .view-outline .doc-page h5:before,.office-docx-editor .view-outline .doc-page h6:before {
+.office-docx-editor .view-outline .doc-page h1:before,
+.office-docx-editor .view-outline .doc-page h2:before,
+.office-docx-editor .view-outline .doc-page h3:before,
+.office-docx-editor .view-outline .doc-page h4:before,
+.office-docx-editor .view-outline .doc-page h5:before,
+.office-docx-editor .view-outline .doc-page h6:before {
   content: "\2295";
   position: absolute;
   left: 0;
@@ -9611,7 +9962,7 @@
   border-bottom: 1px solid var(--docs-paper-ink-faint);
   margin-bottom: 6px;
 }
-.office-docx-editor .page-notes+.page-endnotes {
+.office-docx-editor .page-notes + .page-endnotes {
   margin-top: 0;
   padding-top: 0;
 }
@@ -9757,7 +10108,7 @@
   gap: 12px;
   align-items: flex-end;
 }
-.office-docx-editor .font-dialog-row>label {
+.office-docx-editor .font-dialog-row > label {
   flex: 1;
   min-width: 0;
 }
@@ -9914,7 +10265,8 @@
   pointer-events: auto;
   touch-action: none;
 }
-.office-docx-editor .ink-tool-pen,.office-docx-editor .ink-tool-highlighter {
+.office-docx-editor .ink-tool-pen,
+.office-docx-editor .ink-tool-highlighter {
   cursor: crosshair;
 }
 .office-docx-editor .ink-tool-eraser {
@@ -9982,7 +10334,8 @@
   margin: 10px 0;
   font-size: 13px;
 }
-.office-docx-editor .pgnum-row select,.office-docx-editor .pgnum-row input {
+.office-docx-editor .pgnum-row select,
+.office-docx-editor .pgnum-row input {
   width: 180px;
   padding: 4px 6px;
 }
@@ -10064,7 +10417,9 @@
   position: relative;
   pointer-events: none;
 }
-.office-docx-editor table>.page-gap-cut,.office-docx-editor tbody>.page-gap-cut,.office-docx-editor tr>.page-gap-cut {
+.office-docx-editor table > .page-gap-cut,
+.office-docx-editor tbody > .page-gap-cut,
+.office-docx-editor tr > .page-gap-cut {
   display: none;
 }
 .office-docx-editor .page-gap-cut:before {
@@ -10201,13 +10556,13 @@
   width: 0;
   overflow: visible;
 }
-.office-docx-editor .doc-cell-boxes>.doc-textbox {
+.office-docx-editor .doc-cell-boxes > .doc-textbox {
   max-width: none;
 }
 .office-docx-editor .doc-nested-table .doc-table {
   max-width: 100%;
 }
-.office-docx-editor .doc-table .doc-p-picture>.doc-inline-img {
+.office-docx-editor .doc-table .doc-p-picture > .doc-inline-img {
   vertical-align: bottom;
 }
 .office-docx-editor .list-gallery {
@@ -10357,7 +10712,7 @@
   font-size: 13px;
   margin-bottom: 10px;
 }
-.office-docx-editor .list-dialog .fld>span:first-child {
+.office-docx-editor .list-dialog .fld > span:first-child {
   flex: 0 0 150px;
   color: var(--text-dim);
 }
@@ -10376,7 +10731,8 @@
 .office-docx-editor .list-dialog .font-check {
   padding-bottom: 6px;
 }
-.office-docx-editor .list-dialog .font-check input[type="radio"],.office-docx-editor .list-dialog .font-check input[type="checkbox"] {
+.office-docx-editor .list-dialog .font-check input[type="radio"],
+.office-docx-editor .list-dialog .font-check input[type="checkbox"] {
   display: inline-block;
   width: 16px;
   height: 16px;
@@ -10420,7 +10776,7 @@
 .office-docx-editor .list-dialog-font .fld:first-child {
   grid-column: 1 / -1;
 }
-.office-docx-editor .list-dialog-font .fld>span:first-child {
+.office-docx-editor .list-dialog-font .fld > span:first-child {
   flex-basis: 70px;
 }
 .office-docx-editor .list-dialog-preview {
@@ -10550,7 +10906,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.office-docx-editor .list-define-fields .fld>span:first-child {
+.office-docx-editor .list-define-fields .fld > span:first-child {
   flex-basis: 130px;
 }
 .office-docx-editor .list-define-grid {
@@ -10558,7 +10914,7 @@
   grid-template-columns: 1fr 1fr;
   column-gap: 12px;
 }
-.office-docx-editor .list-define-grid .fld>span:first-child {
+.office-docx-editor .list-define-grid .fld > span:first-child {
   flex-basis: 110px;
 }
 .office-docx-editor .table-style-gallery {
@@ -10690,13 +11046,13 @@
     border-color var(--transition-fast),
     color var(--transition-fast);
 }
-.office-docx-editor .table-properties-segment input:checked+span {
+.office-docx-editor .table-properties-segment input:checked + span {
   border-color: var(--border);
   background: var(--surface);
   box-shadow: var(--docs-shadow-chip);
   color: var(--text);
 }
-.office-docx-editor .table-properties-segment input:focus-visible+span {
+.office-docx-editor .table-properties-segment input:focus-visible + span {
   box-shadow: 0 0 0 3px var(--docs-focus-ring);
 }
 .office-docx-editor .table-properties-grid {
@@ -10705,7 +11061,7 @@
   gap: 10px 16px;
   margin-top: 12px;
 }
-.office-docx-editor .table-properties-grid>label {
+.office-docx-editor .table-properties-grid > label {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -10713,7 +11069,7 @@
   color: var(--text-dim);
   font-size: 12px;
 }
-.office-docx-editor .table-properties-grid label>span {
+.office-docx-editor .table-properties-grid label > span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -10767,7 +11123,8 @@
   font-size: 10px;
   line-height: 1;
 }
-.office-docx-editor .table-margin-value.top,.office-docx-editor .table-margin-value.bottom {
+.office-docx-editor .table-margin-value.top,
+.office-docx-editor .table-margin-value.bottom {
   left: 50%;
   transform: translate(-50%);
 }
@@ -10777,7 +11134,8 @@
 .office-docx-editor .table-margin-value.bottom {
   bottom: 8px;
 }
-.office-docx-editor .table-margin-value.left,.office-docx-editor .table-margin-value.right {
+.office-docx-editor .table-margin-value.left,
+.office-docx-editor .table-margin-value.right {
   top: 50%;
   transform: translateY(-50%);
 }
@@ -10788,7 +11146,8 @@
   right: 8px;
 }
 @media (max-width: 620px) {
-  .office-docx-editor .table-properties-segments,.office-docx-editor .table-properties-margin-layout {
+  .office-docx-editor .table-properties-segments,
+  .office-docx-editor .table-properties-margin-layout {
     grid-template-columns: 1fr;
   }
   .office-docx-editor .table-margin-preview {
@@ -10849,7 +11208,7 @@
   gap: 8px;
   margin: 2px 8px 0 26px;
 }
-.office-docx-editor .comment-thread-actions>button {
+.office-docx-editor .comment-thread-actions > button {
   font-size: 11px;
   padding: 2px 8px;
   border: 1px solid var(--border);
@@ -10958,7 +11317,8 @@
   flex: 1;
   min-width: 0;
 }
-.office-docx-editor .ProseMirror.doc-shape-drawing,.office-docx-editor .ProseMirror.doc-shape-drawing * {
+.office-docx-editor .ProseMirror.doc-shape-drawing,
+.office-docx-editor .ProseMirror.doc-shape-drawing * {
   cursor: crosshair !important;
 }
 .office-docx-editor .rb-drop-title {
@@ -11000,7 +11360,9 @@
 .office-docx-editor .shape-palette.rb-shape-gallery {
   display: block;
 }
-.office-docx-editor .doc-page .doc-ws-run,.office-docx-editor .doc-page span[data-doc-style]:has(.doc-ws-run),.office-docx-editor .doc-page span[data-doc-style]:has(.doc-ws-run) span {
+.office-docx-editor .doc-page .doc-ws-run,
+.office-docx-editor .doc-page span[data-doc-style]:has(.doc-ws-run),
+.office-docx-editor .doc-page span[data-doc-style]:has(.doc-ws-run) span {
   line-height: 0;
 }
 .office-docx-editor .doc-ea-quotes {
@@ -11090,7 +11452,7 @@
   grid-template-columns: repeat(3, 22px);
   gap: 1px;
 }
-.office-docx-editor .table-tool-group .cell-align-grid>button {
+.office-docx-editor .table-tool-group .cell-align-grid > button {
   min-height: 20px;
   height: 20px;
   padding: 0;
@@ -11098,7 +11460,8 @@
   align-items: center;
   justify-content: center;
 }
-.office-docx-editor .table-tool-group .cell-align-grid>button.active,.office-docx-editor .table-tool-group .table-tool-button.active {
+.office-docx-editor .table-tool-group .cell-align-grid > button.active,
+.office-docx-editor .table-tool-group .table-tool-button.active {
   border-color: var(--border);
   background: var(--active-bg);
 }
@@ -11128,7 +11491,8 @@
   grid-template-columns: 1fr 1fr;
   gap: 6px 14px;
 }
-.office-docx-editor .zoom-dialog .zoom-dialog-radio,.office-docx-editor .zoom-dialog .zoom-dialog-percent {
+.office-docx-editor .zoom-dialog .zoom-dialog-radio,
+.office-docx-editor .zoom-dialog .zoom-dialog-percent {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -11136,7 +11500,8 @@
   color: var(--text);
   margin: 0;
 }
-.office-docx-editor .zoom-dialog-radio input,.office-docx-editor .zoom-dialog-percent input {
+.office-docx-editor .zoom-dialog-radio input,
+.office-docx-editor .zoom-dialog-percent input {
   display: inline-block;
   margin: 0;
   width: auto;
@@ -11156,17 +11521,20 @@
   gap: 6px;
   margin: 4px 0 12px;
 }
-.office-docx-editor .table-dialog-radios label,.office-docx-editor .table-dialog-check {
+.office-docx-editor .table-dialog-radios label,
+.office-docx-editor .table-dialog-check {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 13px;
   color: var(--text);
 }
-.office-docx-editor .table-dialog-radios label.disabled,.office-docx-editor .table-dialog-check.disabled {
+.office-docx-editor .table-dialog-radios label.disabled,
+.office-docx-editor .table-dialog-check.disabled {
   color: var(--text-dim);
 }
-.office-docx-editor .table-dialog-radios input,.office-docx-editor .table-dialog-check input {
+.office-docx-editor .table-dialog-radios input,
+.office-docx-editor .table-dialog-check input {
   margin: 0;
   width: auto;
 }
@@ -11177,14 +11545,14 @@
   gap: 10px 16px;
   margin-bottom: 10px;
 }
-.office-docx-editor .table-properties-inline>label {
+.office-docx-editor .table-properties-inline > label {
   display: flex;
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
   color: var(--text-dim);
 }
-.office-docx-editor .table-properties-inline>label>span {
+.office-docx-editor .table-properties-inline > label > span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -11235,7 +11603,8 @@
   color: var(--text);
 }
 @media screen {
-  .office-docx-editor .show-table-gridlines .doc-table td,.office-docx-editor .show-table-gridlines .doc-table th {
+  .office-docx-editor .show-table-gridlines .doc-table td,
+  .office-docx-editor .show-table-gridlines .doc-table th {
     outline: 1px dashed var(--border-strong);
     outline-offset: -1px;
   }
@@ -11376,7 +11745,7 @@
 .office-docx-editor .rb-field-item:hover {
   background: var(--color-bg-subtle);
 }
-.office-docx-editor .ctx-submenu .ctx-item>span:first-child {
+.office-docx-editor .ctx-submenu .ctx-item > span:first-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -17023,10 +17392,13 @@
   min-height: 0;
   overflow: hidden;
 }
-.office-docx-editor>.app-shell {
+.office-docx-editor > .app-shell {
   height: 100%;
 }
-.office-docx-editor .file-tab-wrap,.office-docx-editor .ribbon-group:has(.ai-entry),.office-docx-editor .ai-dock,.office-docx-editor .ribbon-group:has([data-tip*="Zotero"]) {
+.office-docx-editor .file-tab-wrap,
+.office-docx-editor .ribbon-group:has(.ai-entry),
+.office-docx-editor .ai-dock,
+.office-docx-editor .ribbon-group:has([data-tip*="Zotero"]) {
   display: none;
 }
 .office-docx-editor .ribbon-tabs {
@@ -17039,13 +17411,14 @@
 .office-docx-editor .app-main {
   min-height: 0;
 }
-.office-docx-editor [data-tip^="\65b0\5efa\6807\7b7e"],.office-docx-editor .rb-split-wrap:has([data-tip^="\5207\6362\5230\5176\4ed6\6807\7b7e"]) {
+.office-docx-editor [data-tip^="\65b0\5efa\6807\7b7e"],
+.office-docx-editor .rb-split-wrap:has([data-tip^="\5207\6362\5230\5176\4ed6\6807\7b7e"]) {
   display: none !important;
 }
 .office-docx-editor .autosave-toggle {
   display: none !important;
 }
-.office-docx-editor .ribbon-tabs>.qa-btn:first-of-type {
+.office-docx-editor .ribbon-tabs > .qa-btn:first-of-type {
   display: none;
 }
 .office-docx-editor .office-paste-error {

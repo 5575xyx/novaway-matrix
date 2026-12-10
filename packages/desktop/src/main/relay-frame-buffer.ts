@@ -82,10 +82,7 @@ export class RelayFrameBuffer {
     this.chunks[this.head] = undefined
     this.head += 1
     // Amortize compaction without retaining consumed buffers.
-    if (
-      this.head === this.chunks.length ||
-      (this.head >= 1024 && this.head * 2 >= this.chunks.length)
-    ) {
+    if (this.head === this.chunks.length || (this.head >= 1024 && this.head * 2 >= this.chunks.length)) {
       this.chunks = this.chunks.slice(this.head)
       this.head = 0
     }

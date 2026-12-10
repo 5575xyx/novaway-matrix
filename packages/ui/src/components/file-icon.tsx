@@ -238,14 +238,17 @@ export const FileIcon: Component<FileIconProps> = (props) => {
           <use href={`${sprite}#${name()}`} />
         </mask>
       </defs>
-      <Show when={isOfficeFile()} fallback={
-        <rect
-          width="100%"
-          height="100%"
-          fill={local.mono ? "currentColor" : fileIconColor(local.node.path, local.node.type)}
-          mask={`url(#${id})`}
-        />
-      }>
+      <Show
+        when={isOfficeFile()}
+        fallback={
+          <rect
+            width="100%"
+            height="100%"
+            fill={local.mono ? "currentColor" : fileIconColor(local.node.path, local.node.type)}
+            mask={`url(#${id})`}
+          />
+        }
+      >
         <use href={`${sprite}#${name()}`} width="100%" height="100%" />
       </Show>
     </svg>

@@ -57,29 +57,39 @@ export function DialogMarketplace() {
           esc
         </text>
       </box>
-      <Show when={error()}>
-        {(message) => <text fg={theme.error}>读取操作历史失败：{message()}</text>}
-      </Show>
+      <Show when={error()}>{(message) => <text fg={theme.error}>读取操作历史失败：{message()}</text>}</Show>
       <Show when={operations().length > 0} fallback={<text fg={theme.textMuted}>没有插件市场操作记录</text>}>
         <For each={operations().slice(-12).reverse()}>
           {(operation) => (
             <box gap={0}>
               <box flexDirection="row" gap={1}>
-                <text fg={operation.phase === "failed" ? theme.error : operation.phase === "completed" ? theme.success : theme.warning}>
+                <text
+                  fg={
+                    operation.phase === "failed"
+                      ? theme.error
+                      : operation.phase === "completed"
+                        ? theme.success
+                        : theme.warning
+                  }
+                >
                   {operation.phase === "failed" ? "✗" : operation.phase === "completed" ? "✓" : "●"}
                 </text>
                 <text fg={theme.text}>
                   <b>{operation.operationType}</b> {operation.packageId}
                 </text>
-                <text fg={theme.textMuted}>{operation.phase} {operation.progress}%</text>
+                <text fg={theme.textMuted}>
+                  {operation.phase} {operation.progress}%
+                </text>
               </box>
               <text fg={theme.textMuted} wrapMode="word">
-                install={operation.installationStatus} · activation={operation.activationStatus} · consumer={operation.consumerStatus} · cleanup={operation.cleanupStatus} · dispose={operation.disposeStatus}
+                install={operation.installationStatus} · activation={operation.activationStatus} · consumer=
+                {operation.consumerStatus} · cleanup={operation.cleanupStatus} · dispose={operation.disposeStatus}
                 {operation.requiresRestart ? " · restart required" : ""}
               </text>
               <Show when={operation.errorCode || operation.recoveryHint}>
                 <text fg={theme.error} wrapMode="word">
-                  {operation.errorCode ?? "failed"}{operation.recoveryHint ? ` · ${operation.recoveryHint}` : ""}
+                  {operation.errorCode ?? "failed"}
+                  {operation.recoveryHint ? ` · ${operation.recoveryHint}` : ""}
                 </text>
               </Show>
             </box>

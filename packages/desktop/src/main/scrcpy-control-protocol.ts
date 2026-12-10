@@ -12,7 +12,13 @@ export function encodeScrcpyTap(x: number, y: number, width: number, height: num
   return Buffer.concat([down, up])
 }
 
-export function encodeScrcpyTouchEvent(action: "down" | "move" | "up", x: number, y: number, width: number, height: number): Buffer {
+export function encodeScrcpyTouchEvent(
+  action: "down" | "move" | "up",
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): Buffer {
   const code = action === "down" ? 0 : action === "up" ? 1 : 2
   const bytes = Buffer.alloc(32)
   bytes.writeUInt8(INJECT_TOUCH_EVENT, 0)

@@ -17,7 +17,8 @@
   cursor: pointer;
   transition: all var(--transition-fast);
 }
-.office-pdf-editor .ai-plus-btn:hover,.office-pdf-editor .ai-plus-btn.open {
+.office-pdf-editor .ai-plus-btn:hover,
+.office-pdf-editor .ai-plus-btn.open {
   background: var(--hover);
   color: var(--text);
 }
@@ -480,7 +481,8 @@
   cursor: pointer;
   transition: all var(--transition-fast);
 }
-.office-pdf-editor .ai-model-chip:hover,.office-pdf-editor .ai-model-chip.open {
+.office-pdf-editor .ai-model-chip:hover,
+.office-pdf-editor .ai-model-chip.open {
   background: var(--hover);
   color: var(--text);
 }
@@ -528,7 +530,7 @@
   min-height: 0;
   overflow-y: auto;
 }
-.office-pdf-editor .ai-model-group+.ai-model-group {
+.office-pdf-editor .ai-model-group + .ai-model-group {
   margin-top: 4px;
   padding-top: 4px;
   border-top: 1px solid var(--border-subtle);
@@ -557,7 +559,8 @@
   text-align: left;
   cursor: pointer;
 }
-.office-pdf-editor .ai-model-item:hover,.office-pdf-editor .ai-model-item:focus-visible {
+.office-pdf-editor .ai-model-item:hover,
+.office-pdf-editor .ai-model-item:focus-visible {
   background: var(--hover);
   outline: none;
 }
@@ -639,7 +642,8 @@
   color: var(--icon-muted);
   cursor: pointer;
 }
-.office-pdf-editor .ai-queue-strip .ai-queue-pause:hover,.office-pdf-editor .ai-queue-strip .ai-queue-pause[aria-pressed="true"] {
+.office-pdf-editor .ai-queue-strip .ai-queue-pause:hover,
+.office-pdf-editor .ai-queue-strip .ai-queue-pause[aria-pressed="true"] {
   background: var(--hover);
   color: var(--color-text-primary);
 }
@@ -710,7 +714,8 @@
 .office-pdf-editor .ai-queue-strip .ai-queue-item:focus-visible {
   outline: 1px solid var(--accent);
 }
-.office-pdf-editor .ai-queue-strip .ai-queue-items.ai-queue-dragging,.office-pdf-editor .ai-queue-strip .ai-queue-items.ai-queue-dragging .ai-queue-item {
+.office-pdf-editor .ai-queue-strip .ai-queue-items.ai-queue-dragging,
+.office-pdf-editor .ai-queue-strip .ai-queue-items.ai-queue-dragging .ai-queue-item {
   cursor: grabbing;
   user-select: none;
 }
@@ -759,7 +764,9 @@
 .office-pdf-editor .gcp-section-title:first-child {
   margin-top: 2px;
 }
-.office-pdf-editor .gcp-theme-base,.office-pdf-editor .gcp-theme-shades,.office-pdf-editor .gcp-standard-row {
+.office-pdf-editor .gcp-theme-base,
+.office-pdf-editor .gcp-theme-shades,
+.office-pdf-editor .gcp-standard-row {
   display: grid;
   grid-template-columns: repeat(10, 20px);
   column-gap: 4px;
@@ -782,7 +789,9 @@
   border-radius: 0;
   cursor: pointer;
 }
-.office-pdf-editor .gcp-palette.gcp-palette .gcp-swatch:hover,.office-pdf-editor .gcp-palette.gcp-palette .gcp-swatch:focus-visible,.office-pdf-editor .gcp-palette.gcp-palette .gcp-swatch.selected {
+.office-pdf-editor .gcp-palette.gcp-palette .gcp-swatch:hover,
+.office-pdf-editor .gcp-palette.gcp-palette .gcp-swatch:focus-visible,
+.office-pdf-editor .gcp-palette.gcp-palette .gcp-swatch.selected {
   position: relative;
   z-index: 1;
   outline: 2px solid var(--accent);
@@ -807,7 +816,8 @@
 .office-pdf-editor .gcp-palette.gcp-palette .gcp-more:hover {
   background: var(--hover);
 }
-.office-pdf-editor .gcp-palette.gcp-palette .gcp-more-icon,.office-pdf-editor .gcp-palette.gcp-palette .gcp-more-icon:hover {
+.office-pdf-editor .gcp-palette.gcp-palette .gcp-more-icon,
+.office-pdf-editor .gcp-palette.gcp-palette .gcp-more-icon:hover {
   display: inline-flex;
   min-width: 0;
   width: auto;
@@ -962,7 +972,8 @@
   right: calc(anchor(right) + 4px);
   z-index: 61;
 }
-.office-pdf-editor .ribbon-collapse-btn,.office-pdf-editor .ribbon-expand-btn {
+.office-pdf-editor .ribbon-collapse-btn,
+.office-pdf-editor .ribbon-expand-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -976,7 +987,8 @@
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
-.office-pdf-editor .ribbon-collapse-btn:hover,.office-pdf-editor .ribbon-expand-btn:hover {
+.office-pdf-editor .ribbon-collapse-btn:hover,
+.office-pdf-editor .ribbon-expand-btn:hover {
   background: var(--hover);
   color: var(--text);
 }
@@ -992,7 +1004,8 @@
   font-size: 0.95em;
   line-height: 1.45;
 }
-.office-pdf-editor .ai-md-table th,.office-pdf-editor .ai-md-table td {
+.office-pdf-editor .ai-md-table th,
+.office-pdf-editor .ai-md-table td {
   border: 1px solid var(--border);
   padding: 4px 10px;
   text-align: left;
@@ -1026,7 +1039,8 @@
   font-size: inherit;
   white-space: pre;
 }
-.office-pdf-editor[data-ai-font-size] .ai-chat,.office-pdf-editor[data-ai-font-size] .ai-composer {
+.office-pdf-editor[data-ai-font-size] .ai-chat,
+.office-pdf-editor[data-ai-font-size] .ai-composer {
   zoom: var(--ai-font-zoom, 1);
 }
 .office-pdf-editor[data-ai-panel-side="right"] {
@@ -1043,7 +1057,7 @@
 .office-pdf-editor[data-ai-panel-side="right"] .sheet-body {
   grid-template-columns: minmax(0, 1fr) var(--copilot-width, 360px);
 }
-.office-pdf-editor[data-ai-panel-side="right"] .sheet-body>.copilot {
+.office-pdf-editor[data-ai-panel-side="right"] .sheet-body > .copilot {
   order: 1;
 }
 .office-pdf-editor[data-ai-panel-side="right"] .app-shell.copilot-collapsed .sheet-body {
@@ -1222,7 +1236,9 @@
 .office-pdf-editor:lang(zh-TW) {
   --ui-cjk: "PingFang TC", "Microsoft JhengHei";
 }
-.office-pdf-editor,.office-pdf-editor,.office-pdf-editor {
+.office-pdf-editor,
+.office-pdf-editor,
+.office-pdf-editor {
   height: 100%;
   margin: 0;
 }
@@ -1310,7 +1326,8 @@
   cursor: pointer;
   border-bottom: 2.5px solid transparent;
 }
-.office-pdf-editor .ribbon-tab:hover,.office-pdf-editor .ribbon-tab.active {
+.office-pdf-editor .ribbon-tab:hover,
+.office-pdf-editor .ribbon-tab.active {
   color: var(--accent);
 }
 .office-pdf-editor .ribbon-tab.active:after {
@@ -1401,14 +1418,16 @@
   font-size: 11px;
   font-weight: 500;
 }
-.office-pdf-editor .rb-big.rb-ai>span:not(.rb-big-icon) {
+.office-pdf-editor .rb-big.rb-ai > span:not(.rb-big-icon) {
   margin-top: -1px;
 }
-.office-pdf-editor .rb-big.rb-ai.active,.office-pdf-editor .rb-big.rb-ai:hover:not(:disabled) {
+.office-pdf-editor .rb-big.rb-ai.active,
+.office-pdf-editor .rb-big.rb-ai:hover:not(:disabled) {
   background: none;
   color: var(--color-text-primary);
 }
-.office-pdf-editor .rb-big.rb-ai.active .rb-big-icon,.office-pdf-editor .rb-big.rb-ai:hover:not(:disabled) .rb-big-icon {
+.office-pdf-editor .rb-big.rb-ai.active .rb-big-icon,
+.office-pdf-editor .rb-big.rb-ai:hover:not(:disabled) .rb-big-icon {
   background: none;
 }
 .office-pdf-editor .rb-big.ai-entry {
@@ -1421,7 +1440,8 @@
   background: var(--active-bg);
   color: var(--text);
 }
-.office-pdf-editor .rb-big.ai-entry:hover:not(:disabled) .rb-big-icon,.office-pdf-editor .rb-big.ai-entry.active .rb-big-icon {
+.office-pdf-editor .rb-big.ai-entry:hover:not(:disabled) .rb-big-icon,
+.office-pdf-editor .rb-big.ai-entry.active .rb-big-icon {
   background: transparent;
 }
 .office-pdf-editor .ai-feature-icon {
@@ -1477,7 +1497,7 @@
   padding: 1px 3px;
   margin: 0 -2px;
 }
-.office-pdf-editor .ribbon-compact .rb-big>span:not(.rb-big-icon) {
+.office-pdf-editor .ribbon-compact .rb-big > span:not(.rb-big-icon) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1671,7 +1691,11 @@
   background-size: 100% 2px;
   background-position: 0 46%;
 }
-.office-pdf-editor .pdf-markup-selected,.office-pdf-editor .pdf-markup-selected:hover,.office-pdf-editor .pdf-stamp-selected,.office-pdf-editor .pdf-stamp-selected:hover,.office-pdf-editor .pdf-note-pin-selected {
+.office-pdf-editor .pdf-markup-selected,
+.office-pdf-editor .pdf-markup-selected:hover,
+.office-pdf-editor .pdf-stamp-selected,
+.office-pdf-editor .pdf-stamp-selected:hover,
+.office-pdf-editor .pdf-note-pin-selected {
   outline: 1px solid var(--pdf-select);
   outline-offset: 1px;
 }
@@ -1819,7 +1843,9 @@
   margin: 0;
   accent-color: var(--pdf-select);
 }
-.office-pdf-editor .pdf-form-input.is-required-empty,.office-pdf-editor .pdf-form-input.is-invalid,.office-pdf-editor .pdf-form-select.is-required-empty .gs-dd-btn {
+.office-pdf-editor .pdf-form-input.is-required-empty,
+.office-pdf-editor .pdf-form-input.is-invalid,
+.office-pdf-editor .pdf-form-select.is-required-empty .gs-dd-btn {
   border-color: var(--pdf-error);
 }
 .office-pdf-editor .pdf-form-date-pick {
@@ -1858,11 +1884,15 @@
   white-space: nowrap;
   box-shadow: var(--shadow-menu);
 }
-.office-pdf-editor .pdf-form-checkbox.is-required-empty,.office-pdf-editor .pdf-form-radio.is-required-empty {
+.office-pdf-editor .pdf-form-checkbox.is-required-empty,
+.office-pdf-editor .pdf-form-radio.is-required-empty {
   outline: 1px solid var(--pdf-error);
   outline-offset: 1px;
 }
-.office-pdf-editor .pdf-form-input.is-active:focus-within,.office-pdf-editor .pdf-form-select.is-active:focus-within,.office-pdf-editor .pdf-form-radio.is-active:focus-within,.office-pdf-editor .pdf-form-signature.is-active:focus-within {
+.office-pdf-editor .pdf-form-input.is-active:focus-within,
+.office-pdf-editor .pdf-form-select.is-active:focus-within,
+.office-pdf-editor .pdf-form-radio.is-active:focus-within,
+.office-pdf-editor .pdf-form-signature.is-active:focus-within {
   outline: 2px solid var(--pdf-select);
   outline-offset: 1px;
 }
@@ -1965,7 +1995,8 @@
   top: 0;
   transform-origin: 0 0;
 }
-.office-pdf-editor .pdf-thumb-overlay,.office-pdf-editor .pdf-thumb-overlay * {
+.office-pdf-editor .pdf-thumb-overlay,
+.office-pdf-editor .pdf-thumb-overlay * {
   pointer-events: none !important;
 }
 .office-pdf-editor .pdf-thumb-box canvas {
@@ -2024,7 +2055,8 @@
   pointer-events: none;
   opacity: 0.65;
 }
-.office-pdf-editor .pdf-sign-ghost img,.office-pdf-editor .pdf-sign-ghost svg {
+.office-pdf-editor .pdf-sign-ghost img,
+.office-pdf-editor .pdf-sign-ghost svg {
   display: block;
   width: 100%;
   height: 100%;
@@ -2277,7 +2309,7 @@
   font-size: 13px;
   color: var(--text);
 }
-.office-pdf-editor .pdf-modal-row>span {
+.office-pdf-editor .pdf-modal-row > span {
   flex: none;
   color: var(--text-secondary);
 }
@@ -2285,7 +2317,7 @@
   flex: 1;
   min-width: 0;
 }
-.office-pdf-editor .pdf-print-field>span {
+.office-pdf-editor .pdf-print-field > span {
   flex: 1;
 }
 .office-pdf-editor .pdf-print-field select.pdf-modal-input {
@@ -2514,10 +2546,13 @@
 .office-pdf-editor .pdf-formdesign-field.is-signature {
   border-style: dashed;
 }
-.office-pdf-editor .pdf-formdesign-field:hover,.office-pdf-editor .pdf-formdesign-field.is-selected {
+.office-pdf-editor .pdf-formdesign-field:hover,
+.office-pdf-editor .pdf-formdesign-field.is-selected {
   z-index: 1;
 }
-.office-pdf-editor .pdf-formdesign-field.is-live,.office-pdf-editor .pdf-formdesign-marquee,.office-pdf-editor .pdf-formdesign-guide {
+.office-pdf-editor .pdf-formdesign-field.is-live,
+.office-pdf-editor .pdf-formdesign-marquee,
+.office-pdf-editor .pdf-formdesign-guide {
   z-index: 2;
 }
 .office-pdf-editor .pdf-formdesign-handle {
@@ -2534,7 +2569,8 @@
   top: -4px;
   cursor: nwse-resize;
 }
-.office-pdf-editor .pdf-formdesign-handle.is-n,.office-pdf-editor .pdf-formdesign-handle.is-s {
+.office-pdf-editor .pdf-formdesign-handle.is-n,
+.office-pdf-editor .pdf-formdesign-handle.is-s {
   left: calc(50% - 4px);
   cursor: ns-resize;
 }
@@ -2544,7 +2580,8 @@
 .office-pdf-editor .pdf-formdesign-handle.is-s {
   bottom: -4px;
 }
-.office-pdf-editor .pdf-formdesign-handle.is-e,.office-pdf-editor .pdf-formdesign-handle.is-w {
+.office-pdf-editor .pdf-formdesign-handle.is-e,
+.office-pdf-editor .pdf-formdesign-handle.is-w {
   top: calc(50% - 4px);
   cursor: ew-resize;
 }
@@ -2592,10 +2629,11 @@
   flex-direction: column;
   gap: 3px;
 }
-.office-pdf-editor .pdf-formdesign-props label>span {
+.office-pdf-editor .pdf-formdesign-props label > span {
   color: var(--text-muted);
 }
-.office-pdf-editor .pdf-formdesign-props textarea,.office-pdf-editor .pdf-formdesign-props select {
+.office-pdf-editor .pdf-formdesign-props textarea,
+.office-pdf-editor .pdf-formdesign-props select {
   padding: 4px 6px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -2618,7 +2656,7 @@
   align-items: center;
   gap: 6px;
 }
-.office-pdf-editor .pdf-formdesign-props .pdf-formdesign-check>span {
+.office-pdf-editor .pdf-formdesign-props .pdf-formdesign-check > span {
   color: var(--text);
 }
 .office-pdf-editor .pdf-formdesign-props input:disabled {
@@ -2801,7 +2839,8 @@
   gap: 6px;
   margin-top: 4px;
 }
-.office-pdf-editor .pdf-note-draft-box textarea,.office-pdf-editor .pdf-note-edit-box textarea {
+.office-pdf-editor .pdf-note-draft-box textarea,
+.office-pdf-editor .pdf-note-edit-box textarea {
   resize: none;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -2810,7 +2849,8 @@
   color: var(--text);
   font: inherit;
 }
-.office-pdf-editor .pdf-note-draft-box textarea:focus,.office-pdf-editor .pdf-note-edit-box textarea:focus {
+.office-pdf-editor .pdf-note-draft-box textarea:focus,
+.office-pdf-editor .pdf-note-edit-box textarea:focus {
   outline: none;
   border-color: var(--accent);
 }
@@ -2854,10 +2894,12 @@
   opacity: 0;
   transition: opacity 0.12s;
 }
-.office-pdf-editor .pdf-note-comment:hover .pdf-note-comment-actions,.office-pdf-editor .pdf-note-comment-actions:focus-within {
+.office-pdf-editor .pdf-note-comment:hover .pdf-note-comment-actions,
+.office-pdf-editor .pdf-note-comment-actions:focus-within {
   opacity: 1;
 }
-.office-pdf-editor .pdf-note-comment-del,.office-pdf-editor .pdf-note-comment-edit {
+.office-pdf-editor .pdf-note-comment-del,
+.office-pdf-editor .pdf-note-comment-edit {
   display: inline-flex;
   align-items: center;
   align-self: center;
@@ -2928,7 +2970,8 @@
   color: var(--pdf-textedit-ink);
   cursor: pointer;
 }
-.office-pdf-editor .pdf-textedit-preview:hover,.office-pdf-editor .pdf-textedit-selected {
+.office-pdf-editor .pdf-textedit-preview:hover,
+.office-pdf-editor .pdf-textedit-selected {
   outline: 1px solid var(--pdf-textedit-ring);
 }
 .office-pdf-editor .pdf-textinsert-preview {
@@ -2939,7 +2982,8 @@
   cursor: move;
   touch-action: none;
 }
-.office-pdf-editor .pdf-textinsert-preview:hover,.office-pdf-editor .pdf-textinsert-preview.is-selected {
+.office-pdf-editor .pdf-textinsert-preview:hover,
+.office-pdf-editor .pdf-textinsert-preview.is-selected {
   outline: 1px solid var(--pdf-textedit-ring);
   outline-offset: 1px;
 }
@@ -3188,11 +3232,12 @@
 .office-pdf-editor .pdf-textedit-colorwrap .pdf-color-popover {
   z-index: 8;
 }
-.office-pdf-editor .pdf-color-trigger-compact:hover,.office-pdf-editor .pdf-color-trigger-compact.active {
+.office-pdf-editor .pdf-color-trigger-compact:hover,
+.office-pdf-editor .pdf-color-trigger-compact.active {
   border-color: var(--accent);
   background: var(--hover);
 }
-.office-pdf-editor .pdf-color-trigger-compact>span {
+.office-pdf-editor .pdf-color-trigger-compact > span {
   width: 14px;
   height: 14px;
   border: 1px solid var(--border-strong);
@@ -3214,7 +3259,12 @@
 .office-pdf-editor .pdf-night .pdf-imgedit-under {
   mix-blend-mode: screen;
 }
-.office-pdf-editor .pdf-imgedit-img,.office-pdf-editor .pdf-imgedit-ghostbox,.office-pdf-editor .pdf-imgedit-hit,.office-pdf-editor .pdf-imgedit-handle,.office-pdf-editor .pdf-imgedit-liveghost,.office-pdf-editor .pdf-imgedit-veil {
+.office-pdf-editor .pdf-imgedit-img,
+.office-pdf-editor .pdf-imgedit-ghostbox,
+.office-pdf-editor .pdf-imgedit-hit,
+.office-pdf-editor .pdf-imgedit-handle,
+.office-pdf-editor .pdf-imgedit-liveghost,
+.office-pdf-editor .pdf-imgedit-veil {
   position: absolute;
   box-sizing: border-box;
 }
@@ -3225,17 +3275,27 @@
 .office-pdf-editor .pdf-imgedit-liveghost {
   pointer-events: none;
 }
-.office-pdf-editor .pdf-imgedit-img,.office-pdf-editor .pdf-imgedit-ghostbox,.office-pdf-editor .pdf-imgedit-hit,.office-pdf-editor .pdf-imgedit-handle {
+.office-pdf-editor .pdf-imgedit-img,
+.office-pdf-editor .pdf-imgedit-ghostbox,
+.office-pdf-editor .pdf-imgedit-hit,
+.office-pdf-editor .pdf-imgedit-handle {
   pointer-events: auto;
 }
-.office-pdf-editor .pdf-imgedit-passive .pdf-imgedit-img,.office-pdf-editor .pdf-imgedit-passive .pdf-imgedit-ghostbox,.office-pdf-editor .pdf-imgedit-passive .pdf-imgedit-hit,.office-pdf-editor .pdf-imgedit-passive .pdf-imgedit-handle {
+.office-pdf-editor .pdf-imgedit-passive .pdf-imgedit-img,
+.office-pdf-editor .pdf-imgedit-passive .pdf-imgedit-ghostbox,
+.office-pdf-editor .pdf-imgedit-passive .pdf-imgedit-hit,
+.office-pdf-editor .pdf-imgedit-passive .pdf-imgedit-handle {
   pointer-events: none;
 }
-.office-pdf-editor .pdf-imgedit-img,.office-pdf-editor .pdf-imgedit-ghostbox,.office-pdf-editor .pdf-imgedit-hit {
+.office-pdf-editor .pdf-imgedit-img,
+.office-pdf-editor .pdf-imgedit-ghostbox,
+.office-pdf-editor .pdf-imgedit-hit {
   cursor: move;
   touch-action: none;
 }
-.office-pdf-editor .pdf-imgedit-img:hover,.office-pdf-editor .pdf-imgedit-hit:hover,.office-pdf-editor .pdf-imgedit-selected {
+.office-pdf-editor .pdf-imgedit-img:hover,
+.office-pdf-editor .pdf-imgedit-hit:hover,
+.office-pdf-editor .pdf-imgedit-selected {
   outline: 1.5px solid var(--pdf-textedit-ring);
 }
 .office-pdf-editor .pdf-imgedit-hit:hover {
@@ -3282,12 +3342,13 @@
   font-size: 12.5px;
   color: var(--text);
 }
-.office-pdf-editor .pdf-field>span:first-child {
+.office-pdf-editor .pdf-field > span:first-child {
   flex-shrink: 0;
   min-width: 74px;
   color: var(--text-dim);
 }
-.office-pdf-editor .pdf-field .pdf-modal-input,.office-pdf-editor .pdf-field .pdf-modal-dd {
+.office-pdf-editor .pdf-field .pdf-modal-input,
+.office-pdf-editor .pdf-field .pdf-modal-dd {
   flex: 1;
   min-width: 0;
 }
@@ -3316,7 +3377,7 @@
   grid-template-columns: 1fr 1fr;
   gap: 8px 12px;
 }
-.office-pdf-editor .pdf-field-grid .pdf-field>span:first-child {
+.office-pdf-editor .pdf-field-grid .pdf-field > span:first-child {
   min-width: 56px;
 }
 .office-pdf-editor .pdf-color-field {
@@ -3385,12 +3446,12 @@
   gap: 10px;
   font-size: 12px;
 }
-.office-pdf-editor .pdf-prop-row>span {
+.office-pdf-editor .pdf-prop-row > span {
   min-width: 74px;
   color: var(--text-dim);
   flex-shrink: 0;
 }
-.office-pdf-editor .pdf-prop-row>em {
+.office-pdf-editor .pdf-prop-row > em {
   font-style: normal;
   color: var(--text);
   overflow: hidden;
@@ -3541,7 +3602,8 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
-.office-pdf-editor .pdf-sign-saved-pick img,.office-pdf-editor .pdf-sign-saved-pick svg {
+.office-pdf-editor .pdf-sign-saved-pick img,
+.office-pdf-editor .pdf-sign-saved-pick svg {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
@@ -3624,7 +3686,8 @@
   color: var(--text-dim);
   cursor: pointer;
 }
-.office-pdf-editor .rb-highlight-caret:hover:not(:disabled),.office-pdf-editor .rb-highlight-caret.active {
+.office-pdf-editor .rb-highlight-caret:hover:not(:disabled),
+.office-pdf-editor .rb-highlight-caret.active {
   background: var(--hover);
 }
 .office-pdf-editor .rb-highlight-caret:disabled {
@@ -3739,7 +3802,8 @@
   align-items: flex-start;
   margin-bottom: 12px;
 }
-.office-pdf-editor .ai-msg-assistant .ai-work-group:last-child,.office-pdf-editor .ai-work-group:only-child {
+.office-pdf-editor .ai-msg-assistant .ai-work-group:last-child,
+.office-pdf-editor .ai-work-group:only-child {
   margin-bottom: 0;
 }
 .office-pdf-editor .ai-work-group-summary {
@@ -3890,7 +3954,9 @@
   margin-top: 8px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .office-pdf-editor .ai-step-row,.office-pdf-editor .ai-step-icon.running svg,.office-pdf-editor .ai-work-group-summary.running .ai-work-group-label {
+  .office-pdf-editor .ai-step-row,
+  .office-pdf-editor .ai-step-icon.running svg,
+  .office-pdf-editor .ai-work-group-summary.running .ai-work-group-label {
     animation: none;
   }
 }
@@ -3901,7 +3967,8 @@
   gap: 2px;
   height: 12px;
 }
-.office-pdf-editor .ai-tool-chip-spinner:before,.office-pdf-editor .ai-tool-chip-spinner:after {
+.office-pdf-editor .ai-tool-chip-spinner:before,
+.office-pdf-editor .ai-tool-chip-spinner:after {
   content: "";
   width: 12px;
   height: 12px;
@@ -3937,7 +4004,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .office-pdf-editor .ai-tool-chip-spinner:before,.office-pdf-editor .ai-tool-chip-spinner:after {
+  .office-pdf-editor .ai-tool-chip-spinner:before,
+  .office-pdf-editor .ai-tool-chip-spinner:after {
     animation: none;
     opacity: 0.65;
   }
@@ -3990,7 +4058,8 @@
   display: none;
 }
 @media print {
-  .office-pdf-editor,.office-pdf-editor {
+  .office-pdf-editor,
+  .office-pdf-editor {
     height: auto;
     overflow: visible;
   }
@@ -4006,7 +4075,7 @@
     max-height: 100vh;
     object-fit: contain;
   }
-  .office-pdf-editor .pdf-print-root img+img {
+  .office-pdf-editor .pdf-print-root img + img {
     break-before: page;
   }
 }
@@ -4233,7 +4302,9 @@
   border-color: var(--pdf-error-border);
   color: var(--pdf-error);
 }
-.office-pdf-editor .ai-md p,.office-pdf-editor .ai-md ul,.office-pdf-editor .ai-md ol {
+.office-pdf-editor .ai-md p,
+.office-pdf-editor .ai-md ul,
+.office-pdf-editor .ai-md ol {
   margin: 0 0 16px;
 }
 .office-pdf-editor .ai-md :last-child {
@@ -4250,7 +4321,8 @@
 .office-pdf-editor .ai-md .ai-md-h:first-child {
   margin-top: 0;
 }
-.office-pdf-editor .ai-md ul,.office-pdf-editor .ai-md ol {
+.office-pdf-editor .ai-md ul,
+.office-pdf-editor .ai-md ol {
   margin-bottom: 20px;
   padding-left: 20px;
 }
@@ -4432,7 +4504,8 @@
   border-radius: 50%;
   background: currentColor;
 }
-.office-pdf-editor .ai-scope-hint .ai-scope-label,.office-pdf-editor .ai-scope-hint .ai-scope-clear {
+.office-pdf-editor .ai-scope-hint .ai-scope-label,
+.office-pdf-editor .ai-scope-hint .ai-scope-clear {
   display: inline-flex;
   align-items: center;
   border: none;
@@ -4507,7 +4580,8 @@
   align-items: center;
   width: 12px;
 }
-.office-pdf-editor .ai-typing-dot-grow,.office-pdf-editor .ai-typing-dot-shrink {
+.office-pdf-editor .ai-typing-dot-grow,
+.office-pdf-editor .ai-typing-dot-shrink {
   background: var(--color-brand-secondary);
   border-radius: 50%;
 }
@@ -4543,7 +4617,7 @@
     opacity: 0.45;
   }
 }
-.office-pdf-editor .ai-msg-streaming .ai-md>:last-child:after {
+.office-pdf-editor .ai-msg-streaming .ai-md > :last-child:after {
   content: "";
   display: inline-block;
   width: 6px;
@@ -4565,7 +4639,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .office-pdf-editor .ai-typing-label,.office-pdf-editor .ai-msg-streaming .ai-md>:last-child:after {
+  .office-pdf-editor .ai-typing-label,
+  .office-pdf-editor .ai-msg-streaming .ai-md > :last-child:after {
     animation: none;
   }
 }
@@ -4677,14 +4752,16 @@
 .office-pdf-editor .textLayer[data-main-rotation="270"] {
   transform: rotate(270deg) translate(-100%);
 }
-.office-pdf-editor .textLayer span,.office-pdf-editor .textLayer br {
+.office-pdf-editor .textLayer span,
+.office-pdf-editor .textLayer br {
   color: transparent;
   position: absolute;
   white-space: pre;
   cursor: text;
   transform-origin: 0% 0%;
 }
-.office-pdf-editor .textLayer>:not(.markedContent),.office-pdf-editor .textLayer .markedContent span:not(.markedContent) {
+.office-pdf-editor .textLayer > :not(.markedContent),
+.office-pdf-editor .textLayer .markedContent span:not(.markedContent) {
   z-index: 1;
   --font-height: 0;
   font-size: calc(var(--text-scale-factor) * var(--font-height));
@@ -4827,13 +4904,14 @@
   border-bottom: 1px solid var(--border);
   border-inline-start: 3px solid var(--pdf-ok);
 }
-.office-pdf-editor .pdf-sig-banner.warning,.office-pdf-editor .pdf-sig-banner.untrusted {
+.office-pdf-editor .pdf-sig-banner.warning,
+.office-pdf-editor .pdf-sig-banner.untrusted {
   border-inline-start-color: var(--pdf-sig-warn);
 }
 .office-pdf-editor .pdf-sig-banner.invalid {
   border-inline-start-color: var(--danger);
 }
-.office-pdf-editor .pdf-sig-banner>span {
+.office-pdf-editor .pdf-sig-banner > span {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -4853,7 +4931,8 @@
   border-inline-start: 3px solid var(--pdf-ok);
   border-radius: 8px;
 }
-.office-pdf-editor .pdf-sig-card.warning,.office-pdf-editor .pdf-sig-card.untrusted {
+.office-pdf-editor .pdf-sig-card.warning,
+.office-pdf-editor .pdf-sig-card.untrusted {
   border-inline-start-color: var(--pdf-sig-warn);
 }
 .office-pdf-editor .pdf-sig-card.invalid {
@@ -4865,7 +4944,7 @@
   gap: 8px;
   font-size: 13px;
 }
-.office-pdf-editor .pdf-sig-head>strong {
+.office-pdf-editor .pdf-sig-head > strong {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -4881,7 +4960,8 @@
   color: var(--pdf-ok);
   border: 1px solid var(--pdf-ok);
 }
-.office-pdf-editor .pdf-sig-pill.warning,.office-pdf-editor .pdf-sig-pill.untrusted {
+.office-pdf-editor .pdf-sig-pill.warning,
+.office-pdf-editor .pdf-sig-pill.untrusted {
   color: var(--pdf-sig-warn);
   border-color: var(--pdf-sig-warn);
 }
@@ -4899,11 +4979,11 @@
   font-size: 12px;
   color: var(--text-dim);
 }
-.office-pdf-editor .pdf-sig-chain>summary {
+.office-pdf-editor .pdf-sig-chain > summary {
   cursor: pointer;
   margin-bottom: 6px;
 }
-.office-pdf-editor .pdf-sig-chain .pdf-prop-table+.pdf-prop-table {
+.office-pdf-editor .pdf-sig-chain .pdf-prop-table + .pdf-prop-table {
   margin-top: 6px;
 }
 .office-pdf-editor .pdf-cert-dialog {
@@ -4937,15 +5017,19 @@
   flex-direction: column;
   overflow: hidden;
 }
-.office-pdf-editor>.app {
+.office-pdf-editor > .app {
   min-height: 0;
   height: 100%;
   flex: 1;
 }
-.office-pdf-editor .ai-dock,.office-pdf-editor .ai-entry,.office-pdf-editor .tb-save-ok {
+.office-pdf-editor .ai-dock,
+.office-pdf-editor .ai-entry,
+.office-pdf-editor .tb-save-ok {
   display: none !important;
 }
-.office-pdf-editor .ribbon-tabs>.qa-btn:first-child,.office-pdf-editor .tb-save-pending,.office-pdf-editor .tb-save-error {
+.office-pdf-editor .ribbon-tabs > .qa-btn:first-child,
+.office-pdf-editor .tb-save-pending,
+.office-pdf-editor .tb-save-error {
   display: none;
 }
 .office-pdf-editor .office-unavailable-control {
@@ -4956,7 +5040,7 @@
   outline: 2px solid var(--o-accent);
   outline-offset: 2px;
 }
-.office-pdf-editor .office-unavailable-control>button {
+.office-pdf-editor .office-unavailable-control > button {
   pointer-events: none;
 }
 .office-pdf-editor .office-pdf-reference-action {
@@ -4974,7 +5058,8 @@
   opacity: 0.5;
   cursor: default;
 }
-.office-pdf-editor .pdf-sel-popup button:focus-visible,.office-pdf-editor .office-pdf-reference-menu button:focus-visible {
+.office-pdf-editor .pdf-sel-popup button:focus-visible,
+.office-pdf-editor .office-pdf-reference-menu button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

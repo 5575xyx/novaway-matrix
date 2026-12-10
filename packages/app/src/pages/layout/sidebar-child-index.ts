@@ -7,11 +7,9 @@ export function createSidebarChildIndex(
   roots: Accessor<readonly Session[]>,
   sessionsIn: (directory: string) => readonly Session[] | undefined,
 ) {
-  const directories = createMemo(
-    () => [...new Set(roots().map((root) => pathKey(root.directory)))],
-    [],
-    { equals: (a, b) => a.length === b.length && a.every((dir, index) => dir === b[index]) },
-  )
+  const directories = createMemo(() => [...new Set(roots().map((root) => pathKey(root.directory)))], [], {
+    equals: (a, b) => a.length === b.length && a.every((dir, index) => dir === b[index]),
+  })
   return createMemo(() => indexSidebarChildren(directories(), sessionsIn))
 }
 

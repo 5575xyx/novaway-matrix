@@ -1,10 +1,6 @@
 type ScrollGeometry = Pick<HTMLElement, "clientHeight" | "scrollHeight" | "scrollTop" | "isConnected">
 
-export function measureSessionScroll(
-  target: ScrollGeometry,
-  current: ScrollGeometry | undefined,
-  following: boolean,
-) {
+export function measureSessionScroll(target: ScrollGeometry, current: ScrollGeometry | undefined, following: boolean) {
   if (following || target !== current || !target.isConnected) return
   const height = target.clientHeight
   const max = target.scrollHeight - height

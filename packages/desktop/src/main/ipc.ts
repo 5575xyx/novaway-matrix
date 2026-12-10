@@ -84,7 +84,21 @@ import { cleanupOldFiles } from "./cleanup-old-files"
 import { listListeningPorts } from "./listening-ports"
 import { getLogger } from "./logging"
 import { writeInstallerTheme } from "./installer-theme"
-import { androidEmulatorCancelSdkInstall, androidEmulatorCommand, androidEmulatorCreateAvd, androidEmulatorInstallSdkPackages, androidEmulatorSdkPackageStatus, androidEmulatorSetEnabled, androidEmulatorSetLastUsedDevice, androidEmulatorSetOpeningPreferences, androidEmulatorSetSdkPath, androidEmulatorStart, androidEmulatorStatus, startAndroidEmulatorStream, stopAndroidEmulatorStream } from "./android-emulator"
+import {
+  androidEmulatorCancelSdkInstall,
+  androidEmulatorCommand,
+  androidEmulatorCreateAvd,
+  androidEmulatorInstallSdkPackages,
+  androidEmulatorSdkPackageStatus,
+  androidEmulatorSetEnabled,
+  androidEmulatorSetLastUsedDevice,
+  androidEmulatorSetOpeningPreferences,
+  androidEmulatorSetSdkPath,
+  androidEmulatorStart,
+  androidEmulatorStatus,
+  startAndroidEmulatorStream,
+  stopAndroidEmulatorStream,
+} from "./android-emulator"
 
 const pickerFilters = (ext?: string[]) => {
   if (!ext || ext.length === 0) return undefined
@@ -166,19 +180,47 @@ type Deps = {
 
 export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("android-emulator:status", () => androidEmulatorStatus())
-  ipcMain.handle("android-emulator:sdk-packages", (_event: IpcMainInvokeEvent, root?: string | null) => androidEmulatorSdkPackageStatus(root))
-  ipcMain.handle("android-emulator:sdk-install", (event: IpcMainInvokeEvent, jobId: string, packages: string[], acceptedLicenses: boolean) => androidEmulatorInstallSdkPackages(jobId, packages, acceptedLicenses, event.sender))
-  ipcMain.handle("android-emulator:sdk-install-cancel", (event: IpcMainInvokeEvent, jobId: string) => androidEmulatorCancelSdkInstall(jobId, event.sender))
-  ipcMain.handle("android-emulator:set-enabled", (_event: IpcMainInvokeEvent, enabled: boolean) => androidEmulatorSetEnabled(enabled))
-  ipcMain.handle("android-emulator:set-opening-preferences", (_event: IpcMainInvokeEvent, mode: string, defaultDevice: string) => androidEmulatorSetOpeningPreferences(mode, defaultDevice))
-  ipcMain.handle("android-emulator:set-last-used-device", (_event: IpcMainInvokeEvent, serial: string) => androidEmulatorSetLastUsedDevice(serial))
-  ipcMain.handle("android-emulator:set-sdk-path", (_event: IpcMainInvokeEvent, root: string | null) => androidEmulatorSetSdkPath(root))
+  ipcMain.handle("android-emulator:sdk-packages", (_event: IpcMainInvokeEvent, root?: string | null) =>
+    androidEmulatorSdkPackageStatus(root),
+  )
+  ipcMain.handle(
+    "android-emulator:sdk-install",
+    (event: IpcMainInvokeEvent, jobId: string, packages: string[], acceptedLicenses: boolean) =>
+      androidEmulatorInstallSdkPackages(jobId, packages, acceptedLicenses, event.sender),
+  )
+  ipcMain.handle("android-emulator:sdk-install-cancel", (event: IpcMainInvokeEvent, jobId: string) =>
+    androidEmulatorCancelSdkInstall(jobId, event.sender),
+  )
+  ipcMain.handle("android-emulator:set-enabled", (_event: IpcMainInvokeEvent, enabled: boolean) =>
+    androidEmulatorSetEnabled(enabled),
+  )
+  ipcMain.handle(
+    "android-emulator:set-opening-preferences",
+    (_event: IpcMainInvokeEvent, mode: string, defaultDevice: string) =>
+      androidEmulatorSetOpeningPreferences(mode, defaultDevice),
+  )
+  ipcMain.handle("android-emulator:set-last-used-device", (_event: IpcMainInvokeEvent, serial: string) =>
+    androidEmulatorSetLastUsedDevice(serial),
+  )
+  ipcMain.handle("android-emulator:set-sdk-path", (_event: IpcMainInvokeEvent, root: string | null) =>
+    androidEmulatorSetSdkPath(root),
+  )
   ipcMain.handle("android-emulator:start", (_event: IpcMainInvokeEvent, avd: string) => androidEmulatorStart(avd))
-  ipcMain.handle("android-emulator:create-avd", (_event: IpcMainInvokeEvent, name: string, image: string, device?: string) => androidEmulatorCreateAvd(name, image, device))
-  ipcMain.handle("android-emulator:stream-start", (event: IpcMainInvokeEvent, serial: string) => startAndroidEmulatorStream(serial, event.sender))
-  ipcMain.handle("android-emulator:stream-stop", (event: IpcMainInvokeEvent, streamId: string) => stopAndroidEmulatorStream(streamId, event.sender))
-  ipcMain.handle("android-emulator:command", (_event: IpcMainInvokeEvent, action: string, serial: string, args: string[]) =>
-    androidEmulatorCommand(action, serial, args),
+  ipcMain.handle(
+    "android-emulator:create-avd",
+    (_event: IpcMainInvokeEvent, name: string, image: string, device?: string) =>
+      androidEmulatorCreateAvd(name, image, device),
+  )
+  ipcMain.handle("android-emulator:stream-start", (event: IpcMainInvokeEvent, serial: string) =>
+    startAndroidEmulatorStream(serial, event.sender),
+  )
+  ipcMain.handle("android-emulator:stream-stop", (event: IpcMainInvokeEvent, streamId: string) =>
+    stopAndroidEmulatorStream(streamId, event.sender),
+  )
+  ipcMain.handle(
+    "android-emulator:command",
+    (_event: IpcMainInvokeEvent, action: string, serial: string, args: string[]) =>
+      androidEmulatorCommand(action, serial, args),
   )
   const nativeSpeechRoot = () => path.join(app.getPath("userData"), "speech-models")
   const nativeSpeechSessions = new Map<NativeSpeechModelId, NativeSpeechSession>()
@@ -258,13 +300,11 @@ export function registerIpcHandlers(deps: Deps) {
         return session.feedStream(pcm)
       }),
   )
-  ipcMain.handle(
-    "native-speech:stream-stop",
-    (_event: IpcMainInvokeEvent, id: NativeSpeechModelId) =>
-      enqueueNativeSpeech(id, async () => {
-        const { session } = await loadNativeSpeechSession(id)
-        return session.finalizeStream()
-      }),
+  ipcMain.handle("native-speech:stream-stop", (_event: IpcMainInvokeEvent, id: NativeSpeechModelId) =>
+    enqueueNativeSpeech(id, async () => {
+      const { session } = await loadNativeSpeechSession(id)
+      return session.finalizeStream()
+    }),
   )
   ipcMain.handle("kill-sidecar", () => deps.killSidecar())
   ipcMain.handle("await-initialization", (event: IpcMainInvokeEvent) => {
@@ -638,7 +678,10 @@ export function registerIpcHandlers(deps: Deps) {
     const paths = resourcePaths()
     const locations = await Promise.all(
       resourceIds.map(async (id): Promise<ResourceLocation> => {
-        const summary = await scanResourceDirectory(paths[id], id === "temp" && !deps.managedTempDir && paths[id] === defaults[id])
+        const summary = await scanResourceDirectory(
+          paths[id],
+          id === "temp" && !deps.managedTempDir && paths[id] === defaults[id],
+        )
         const exists = await stat(paths[id])
           .then((info) => info.isDirectory())
           .catch(() => false)
@@ -663,9 +706,10 @@ export function registerIpcHandlers(deps: Deps) {
     root: string,
     cutoff: number,
     novaWayOnly = false,
-  ): Promise<ResourceCleanupResult> => cleanupOldFiles(root, cutoff, {
-    ...(novaWayOnly ? { rootEntryIncludes: "novaway" } : {}),
-  })
+  ): Promise<ResourceCleanupResult> =>
+    cleanupOldFiles(root, cutoff, {
+      ...(novaWayOnly ? { rootEntryIncludes: "novaway" } : {}),
+    })
 
   const defaultCleanupConfig = (): ResourceCleanupConfig => ({
     enabled: false,
@@ -693,7 +737,12 @@ export function registerIpcHandlers(deps: Deps) {
   const runScheduledCleanup = async () => {
     const config = readCleanupConfig()
     const interval = config.interval === "weekly" ? 7 : 1
-    if (resourceReports.busy() || !config.enabled || (config.lastRunAt !== null && Date.now() - config.lastRunAt < interval * 86400000)) return
+    if (
+      resourceReports.busy() ||
+      !config.enabled ||
+      (config.lastRunAt !== null && Date.now() - config.lastRunAt < interval * 86400000)
+    )
+      return
     return resourceReports.mutate(async () => {
       const paths = resourcePaths()
       const defaults = resourceDefaults()
@@ -706,7 +755,10 @@ export function registerIpcHandlers(deps: Deps) {
           ),
         ),
       )
-      resourceStore().set(resourceStoreKey("cleanup"), JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }))
+      resourceStore().set(
+        resourceStoreKey("cleanup"),
+        JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }),
+      )
       return result
     })
   }
@@ -720,7 +772,14 @@ export function registerIpcHandlers(deps: Deps) {
 
   ipcMain.handle("ports:listening", async () => listListeningPorts())
   ipcMain.handle("ports:stop-workspace", async (_event, port: number, pid: number) => {
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) {
+    if (
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535 ||
+      !Number.isInteger(pid) ||
+      pid <= 0 ||
+      pid === process.pid
+    ) {
       throw new Error("Invalid workspace process")
     }
     const listener = (await listListeningPorts()).find((item) => item.port === port && item.pid === pid)
@@ -786,7 +845,10 @@ export function registerIpcHandlers(deps: Deps) {
         }),
         { scannedFiles: 0, eligibleFiles: 0, deletedFiles: 0, deletedBytes: 0, failedFiles: 0, failedDirectories: 0 },
       )
-      resourceStore().set(resourceStoreKey("cleanup"), JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }))
+      resourceStore().set(
+        resourceStoreKey("cleanup"),
+        JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }),
+      )
       return total
     }),
   )

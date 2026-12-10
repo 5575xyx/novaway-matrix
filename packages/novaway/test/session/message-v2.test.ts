@@ -1507,7 +1507,8 @@ describe("session.message-v2.fromError", () => {
         requestBodyValues: { messages: ["not part of the diagnostic"] },
         statusCode: 403,
         responseHeaders: { "content-type": "text/html", "cf-ray": "fixture-ray-LAX" },
-        responseBody: "<!doctype html><html><body>Your request was blocked by this site's web application firewall (WAF).</body></html>",
+        responseBody:
+          "<!doctype html><html><body>Your request was blocked by this site's web application firewall (WAF).</body></html>",
         isRetryable: true,
       }),
       { providerID },

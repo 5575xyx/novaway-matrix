@@ -4,8 +4,19 @@ import { spawn } from "node:child_process"
 import { connect, type Socket } from "node:net"
 import { randomBytes } from "node:crypto"
 import { RelayFrameBuffer } from "./relay-frame-buffer"
-import { pushScrcpyServerArgs, scrcpyForwardArgs, scrcpyRemoveForwardArgs, startScrcpyServerArgs, SCRCPY_DEVICE_JAR_PATH } from "./scrcpy-server-deploy"
-import { parseScrcpyVideoFrames, parseScrcpyVideoMeta, type ScrcpyVideoFrame, type ScrcpyVideoMeta } from "./scrcpy-video-frame-parser"
+import {
+  pushScrcpyServerArgs,
+  scrcpyForwardArgs,
+  scrcpyRemoveForwardArgs,
+  startScrcpyServerArgs,
+  SCRCPY_DEVICE_JAR_PATH,
+} from "./scrcpy-server-deploy"
+import {
+  parseScrcpyVideoFrames,
+  parseScrcpyVideoMeta,
+  type ScrcpyVideoFrame,
+  type ScrcpyVideoMeta,
+} from "./scrcpy-video-frame-parser"
 
 type AndroidSdkPaths = { adb: string }
 type AndroidCommandRunner = (program: string, args: string[]) => Promise<{ stdout: string }>
@@ -41,11 +52,11 @@ export type ScrcpyControlTarget = {
 }
 
 // `am get-config` names the keyboard type (`-qwerty-`, or `-nokeys-` without a hardware keyboard).
-const UHID_KEYBOARD_PROBE = 'test -r /dev/uhid -a -w /dev/uhid && am get-config'
+const UHID_KEYBOARD_PROBE = "test -r /dev/uhid -a -w /dev/uhid && am get-config"
 
 function newScid(): string {
   // scrcpy expects a signed 32-bit scid formatted as eight hex digits.
-  return (randomBytes(4).readUInt32BE(0) & 0x7fffffff).toString(16).padStart(8, '0')
+  return (randomBytes(4).readUInt32BE(0) & 0x7fffffff).toString(16).padStart(8, "0")
 }
 
 export class ScrcpyStreamSession implements ScrcpyControlTarget {
@@ -66,7 +77,7 @@ export class ScrcpyStreamSession implements ScrcpyControlTarget {
     private readonly options: ScrcpyStreamOptions,
     private readonly callbacks: ScrcpyStreamCallbacks,
     private readonly scid: string,
-    private port: number
+    private port: number,
   ) {
     this.ready = new Promise((resolve, reject) => {
       this.resolveReady = resolve
@@ -74,10 +85,7 @@ export class ScrcpyStreamSession implements ScrcpyControlTarget {
     })
   }
 
-  static async start(
-    options: ScrcpyStreamOptions,
-    callbacks: ScrcpyStreamCallbacks
-  ): Promise<ScrcpyStreamSession> {
+  static async start(options: ScrcpyStreamOptions, callbacks: ScrcpyStreamCallbacks): Promise<ScrcpyStreamSession> {
     const scid = newScid()
     const port = options.localPort ?? DYNAMIC_FORWARD_PORT
     const session = new ScrcpyStreamSession(options, callbacks, scid, port)
@@ -101,9 +109,9 @@ export class ScrcpyStreamSession implements ScrcpyControlTarget {
     // since adb shell before Android 7 always exits 0.
     const [push, uhid] = await Promise.all([
       runner(sdk.adb, pushScrcpyServerArgs(serial, localJarPath, SCRCPY_DEVICE_JAR_PATH)),
-      runner(sdk.adb, ['-s', serial, 'shell', UHID_KEYBOARD_PROBE])
+      runner(sdk.adb, ["-s", serial, "shell", UHID_KEYBOARD_PROBE])
         .then((result) => /-qwerty-/.test(result.stdout))
-        .catch(() => false)
+        .catch(() => false),
     ])
     void push
     this.uhidKeyboard = uhid
@@ -111,7 +119,7 @@ export class ScrcpyStreamSession implements ScrcpyControlTarget {
     if (this.port === DYNAMIC_FORWARD_PORT) {
       const allocated = Number.parseInt(forward.stdout.trim(), 10)
       if (!Number.isFinite(allocated) || allocated <= 0) {
-        throw new Error('adb did not return a local scrcpy port')
+        throw new Error("adb did not return a local scrcpy port")
       }
       this.port = allocated
     }
@@ -120,17 +128,21 @@ export class ScrcpyStreamSession implements ScrcpyControlTarget {
   private spawnServer(): void {
     const { sdk, serial, maxSize } = this.options
     // The command runner's timeout is unsuitable for the long-running server.
-    this.server = spawn(sdk.adb, startScrcpyServerArgs(serial, { scid: this.scid, maxSize, maxFps: 30, videoBitRate: 4_000_000 }), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-    let serverLog = ''
+    this.server = spawn(
+      sdk.adb,
+      startScrcpyServerArgs(serial, { scid: this.scid, maxSize, maxFps: 30, videoBitRate: 4_000_000 }),
+      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+    )
+    let serverLog = ""
     const capture = (chunk: Buffer): void => {
       serverLog += chunk.toString()
     }
-    this.server.stdout?.on('data', capture)
-    this.server.stderr?.on('data', capture)
-    this.server.on('error', (error) => this.fail(error.message))
-    this.server.on('exit', (code) => {
+    this.server.stdout?.on("data", capture)
+    this.server.stderr?.on("data", capture)
+    this.server.on("error", (error) => this.fail(error.message))
+    this.server.on("exit", (code) => {
       if (!this.metaSeen) {
-        this.fail('scrcpy server exited before the video stream started')
+        this.fail("scrcpy server exited before the video stream started")
         return
       }
       this.close()
@@ -146,7 +158,7 @@ export class ScrcpyStreamSession implements ScrcpyControlTarget {
     if (this.closed) {
       return
     }
-    const socket = connect(this.port, '127.0.0.1')
+    const socket = connect(this.port, "127.0.0.1")
     // error and close can both fire; settle once to avoid duplicate retry chains.
     let settled = false
     const retry = (): void => {
@@ -156,25 +168,25 @@ export class ScrcpyStreamSession implements ScrcpyControlTarget {
       settled = true
       socket.destroy()
       if (attempt >= 100) {
-        this.fail('scrcpy video stream did not start')
+        this.fail("scrcpy video stream did not start")
         return
       }
       setTimeout(() => this.openVideoSocket(attempt + 1), 100)
     }
-    socket.once('data', (chunk: Buffer) => {
+    socket.once("data", (chunk: Buffer) => {
       if (settled) {
         return
       }
       settled = true
       socket.setTimeout(0)
       this.videoSocket = socket
-      socket.on('data', (next: Buffer) => this.handleVideoChunk(next))
-      socket.on('error', (error) => this.fail(error.message))
+      socket.on("data", (next: Buffer) => this.handleVideoChunk(next))
+      socket.on("error", (error) => this.fail(error.message))
       this.handleVideoChunk(chunk)
       this.openControlSocket()
     })
-    socket.once('error', retry)
-    socket.once('close', retry)
+    socket.once("error", retry)
+    socket.once("close", retry)
     // Retry accepted connections that never deliver the readiness byte.
     socket.setTimeout(2000, retry)
   }
@@ -183,17 +195,17 @@ export class ScrcpyStreamSession implements ScrcpyControlTarget {
     if (this.closed) {
       return
     }
-    const socket = connect(this.port, '127.0.0.1')
+    const socket = connect(this.port, "127.0.0.1")
     // Touch messages are tiny; Nagle would hold them back behind unacknowledged writes.
     socket.setNoDelay(true)
-    socket.on('error', () => {})
-    socket.on('close', () => {
+    socket.on("error", () => {})
+    socket.on("close", () => {
       if (this.controlSocket === socket) {
         this.controlSocket = null
       }
     })
     // Device messages (UHID keyboard LED reports, clipboard) are unused; reading them keeps them from backing up.
-    socket.on('data', () => {})
+    socket.on("data", () => {})
     this.controlSocket = socket
   }
 

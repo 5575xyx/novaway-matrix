@@ -59,9 +59,7 @@ describe("external editor discovery", () => {
       env: {},
       exists: async (path) => path === "E:\\DevelopmentTool\\openidea\\openidea.exe",
       findCommand: async () => undefined,
-      listShortcuts: async () => [
-        { name: "OpenIDEA", target: "E:\\DevelopmentTool\\openidea\\openidea.exe" },
-      ],
+      listShortcuts: async () => [{ name: "OpenIDEA", target: "E:\\DevelopmentTool\\openidea\\openidea.exe" }],
     }
     expect(await discoverGenericEditors(system)).toEqual([
       {
@@ -81,7 +79,13 @@ describe("external editor discovery", () => {
       findCommand: async () => undefined,
       listFiles: async (path) =>
         path === "C:\\Tools"
-          ? ["AcmeEditor.exe", "AcmeEditorUpdater.exe", "ByteCodeGenerator.exe", "UtcDecoderHost.exe", "editorconfig.exe"]
+          ? [
+              "AcmeEditor.exe",
+              "AcmeEditorUpdater.exe",
+              "ByteCodeGenerator.exe",
+              "UtcDecoderHost.exe",
+              "editorconfig.exe",
+            ]
           : [],
     }
     const editors = await discoverGenericEditors(system)
@@ -94,7 +98,6 @@ describe("external editor discovery", () => {
     ])
   })
 })
-
 
 describe("registry App Paths parsing", () => {
   it("reads the default value from Chinese and English reg output", () => {
@@ -168,9 +171,7 @@ describe("office app discovery", () => {
       name: "WPS 文字",
       executable: "wps.exe",
       extensions: ["docx"],
-      versionedPaths: [
-        { roots: ["LOCALAPPDATA"], prefix: "Kingsoft/WPS Office/", relative: "office6/wps.exe" },
-      ],
+      versionedPaths: [{ roots: ["LOCALAPPDATA"], prefix: "Kingsoft/WPS Office/", relative: "office6/wps.exe" }],
     }
     const system: EditorSystem = {
       platform: "win32",
@@ -180,9 +181,7 @@ describe("office app discovery", () => {
       findCommand: async () => undefined,
       queryAppPath: async () => undefined,
       listDir: async (path) =>
-        path === "C:\\Users\\test\\AppData\\Local\\Kingsoft\\WPS Office"
-          ? ["11.8.2.12055", "12.1.0.21915"]
-          : [],
+        path === "C:\\Users\\test\\AppData\\Local\\Kingsoft\\WPS Office" ? ["11.8.2.12055", "12.1.0.21915"] : [],
     }
     expect(await resolveOfficeAppPath(wps, system)).toBe(
       "C:\\Users\\test\\AppData\\Local\\Kingsoft\\WPS Office\\12.1.0.21915\\office6\\wps.exe",
@@ -197,9 +196,7 @@ describe("versioned editor installs", () => {
       name: "OpenIDEA",
       commands: { win32: ["openidea.exe"] },
       fallbackPaths: { win32: ["Programs/OpenIDEA/OpenIDEA.exe"] },
-      versionedPaths: [
-        { roots: ["LOCALAPPDATA"], prefix: "Programs/OpenIDEA", relative: "bin/idea64.exe" },
-      ],
+      versionedPaths: [{ roots: ["LOCALAPPDATA"], prefix: "Programs/OpenIDEA", relative: "bin/idea64.exe" }],
     }
     const system: EditorSystem = {
       platform: "win32",
@@ -209,9 +206,7 @@ describe("versioned editor installs", () => {
       findCommand: async () => undefined,
       queryAppPath: async () => undefined,
       listDir: async (path) =>
-        path === "C:\\Users\\test\\AppData\\Local\\Programs"
-          ? ["OpenIDEA 2024.3", "OpenIDEA 2025.1"]
-          : [],
+        path === "C:\\Users\\test\\AppData\\Local\\Programs" ? ["OpenIDEA 2024.3", "OpenIDEA 2025.1"] : [],
     }
     expect(await resolveEditorPath(openidea, system)).toBe(
       "C:\\Users\\test\\AppData\\Local\\Programs\\OpenIDEA 2025.1\\bin\\idea64.exe",
@@ -233,9 +228,7 @@ describe("versioned editor installs", () => {
       findCommand: async () => undefined,
       queryAppPath: async () => undefined,
     }
-    expect(await resolveEditorPath(zed, system)).toBe(
-      "C:\\Users\\test\\AppData\\Local\\Programs\\Zed\\Zed.exe",
-    )
+    expect(await resolveEditorPath(zed, system)).toBe("C:\\Users\\test\\AppData\\Local\\Programs\\Zed\\Zed.exe")
   })
 
   it("resolves IntelliJ installations managed by JetBrains Toolbox", async () => {
@@ -282,7 +275,9 @@ describe("versioned editor installs", () => {
       exists: async (path) => path === "C:\\Program Files\\JetBrains\\IntelliJ IDEA 2025.2\\bin\\idea64.exe",
       findCommand: async () => undefined,
       listDir: async (path) =>
-        path === "C:\\Program Files\\JetBrains" ? ["IntelliJ IDEA 2024.3", "IntelliJ IDEA 2025.2", "WebStorm 2025.2"] : [],
+        path === "C:\\Program Files\\JetBrains"
+          ? ["IntelliJ IDEA 2024.3", "IntelliJ IDEA 2025.2", "WebStorm 2025.2"]
+          : [],
     }
     expect(await resolveEditorPath(idea, system)).toBe(
       "C:\\Program Files\\JetBrains\\IntelliJ IDEA 2025.2\\bin\\idea64.exe",

@@ -126,7 +126,9 @@ export function createDirectoryEntryMerger(deletedEntry: (path: string) => Works
     }
 
     if (paths.length === 0) {
-      const rows = [...entries].sort((a, b) => (a.type === b.type ? 0 : a.type === "dir" ? -1 : 1) || a.name.localeCompare(b.name))
+      const rows = [...entries].sort(
+        (a, b) => (a.type === b.type ? 0 : a.type === "dir" ? -1 : 1) || a.name.localeCompare(b.name),
+      )
       cache.set(entries, { paths, rows })
       return rows
     }
@@ -535,7 +537,9 @@ export function createWorkspaceFiles(
   })
 
   const changedFiles = createMemo(() => [
-    ...new Set(changes().map((change) => change.file.includes("\\") ? change.file.replaceAll("\\", "/") : change.file)),
+    ...new Set(
+      changes().map((change) => (change.file.includes("\\") ? change.file.replaceAll("\\", "/") : change.file)),
+    ),
   ])
 
   const statusByPath = createMemo(() => {

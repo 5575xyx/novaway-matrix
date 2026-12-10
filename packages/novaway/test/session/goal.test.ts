@@ -102,7 +102,9 @@ describe("GoalService", () => {
         expect(yield* goal.claimRun({ ...worker, now, leaseMs: 60_000 })).toBe(true)
         expect(yield* goal.claimRun({ ...worker, owner: "worker-b", now: now + 59_000 })).toBe(false)
         expect(yield* goal.renewRun({ ...worker, now: now + 20_000, leaseMs: 60_000 })).toBe(true)
-        expect((yield* goal.list(sessionId)).find((item) => item.id === goalId)?.runLeaseUntil?.getTime()).toBe(now + 80_000)
+        expect((yield* goal.list(sessionId)).find((item) => item.id === goalId)?.runLeaseUntil?.getTime()).toBe(
+          now + 80_000,
+        )
         expect(yield* goal.claimRun({ ...worker, owner: "worker-b", now: now + 79_000 })).toBe(false)
         expect(yield* goal.claimRun({ ...worker, owner: "worker-b", now: now + 80_001 })).toBe(true)
       }),

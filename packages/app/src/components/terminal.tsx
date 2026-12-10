@@ -717,7 +717,11 @@ export const Terminal = (props: TerminalProps) => {
       <ContextMenu.Portal>
         <ContextMenu.Content class="novaway-remote-menu z-[200]">
           <div class="novaway-remote-menu__label">{language.t("terminal.title")}</div>
-          <ContextMenu.Item class="novaway-remote-menu__key" disabled={!contextSelection()} onSelect={() => void writeClipboard(contextSelection())}>
+          <ContextMenu.Item
+            class="novaway-remote-menu__key"
+            disabled={!contextSelection()}
+            onSelect={() => void writeClipboard(contextSelection())}
+          >
             <Icon name="copy" size="small" />
             {language.t("terminal.contextMenu.copy")}
           </ContextMenu.Item>

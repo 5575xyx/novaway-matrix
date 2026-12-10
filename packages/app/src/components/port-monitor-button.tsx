@@ -115,7 +115,7 @@ export const PortMonitorPanel: Component = () => {
                 aria-label={stoppable ? language.t("ports.stop" as never) : language.t("ports.stopExternal" as never)}
                 title={stoppable ? language.t("ports.stop" as never) : language.t("ports.stopExternal" as never)}
                 disabled={!stoppable || !item.pid}
-                 onClick={() => setState("pendingStop", item)}
+                onClick={() => setState("pendingStop", item)}
               >
                 <Icon name="stop" size="small" />
               </button>
@@ -135,7 +135,10 @@ export const PortMonitorPanel: Component = () => {
             variant="danger"
             title={language.t("ports.stop" as never)}
             confirmText={language.t("ports.stop" as never)}
-            description={language.t("ports.stopConfirm" as never, { process: port.processName, port: String(port.port) })}
+            description={language.t("ports.stopConfirm" as never, {
+              process: port.processName,
+              port: String(port.port),
+            })}
             onConfirm={() => void stop(port)}
             onClose={() => setState("pendingStop", undefined)}
           />

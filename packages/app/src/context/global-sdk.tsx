@@ -72,18 +72,19 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
     }
 
     // Put a read-only barrier behind events already accepted by the connection.
-    const settle = (signal: AbortSignal) => new Promise<void>((resolve) => {
-      if (signal.aborted || abort.signal.aborted) return resolve()
-      const done = () => {
-        signal.removeEventListener("abort", done)
-        abort.signal.removeEventListener("abort", done)
-        resolve()
-      }
-      signal.addEventListener("abort", done, { once: true })
-      abort.signal.addEventListener("abort", done, { once: true })
-      flush()
-      drainer.push([{ settled: done }])
-    })
+    const settle = (signal: AbortSignal) =>
+      new Promise<void>((resolve) => {
+        if (signal.aborted || abort.signal.aborted) return resolve()
+        const done = () => {
+          signal.removeEventListener("abort", done)
+          abort.signal.removeEventListener("abort", done)
+          resolve()
+        }
+        signal.addEventListener("abort", done, { once: true })
+        abort.signal.addEventListener("abort", done, { once: true })
+        flush()
+        drainer.push([{ settled: done }])
+      })
 
     const schedule = () => {
       if (timer !== undefined) return

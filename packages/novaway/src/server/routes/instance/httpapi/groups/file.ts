@@ -2,7 +2,7 @@ import { File } from "@/file"
 import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
 import { Schema } from "effect"
-import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
+import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
 import {
@@ -71,6 +71,9 @@ export const FileWritePayload = Schema.Struct({
   content: Schema.String,
 })
 
+export const FilePathPayload = Schema.Struct({ path: Schema.String })
+export const FileRenamePayload = Schema.Struct({ path: Schema.String, name: Schema.String })
+
 /**
  * base64 预览通道读不到文件时的公开契约。
  *
@@ -103,6 +106,8 @@ export const FilePaths = {
   list: "/file",
   content: "/file/content",
   write: "/file/write",
+  createDirectory: "/file/directory",
+  rename: "/file/rename",
   status: "/file/status",
 } as const
 
@@ -198,6 +203,41 @@ export const FileApi = HttpApi.make("file")
             identifier: "file.write",
             summary: "Write file",
             description: "Write text content to a file in the project directory.",
+          }),
+        ),
+        HttpApiEndpoint.post("createDirectory", FilePaths.createDirectory, {
+          query: WorkspaceRoutingQuery,
+          payload: FilePathPayload,
+          success: described(Schema.Boolean, "Directory created"),
+          error: [HttpApiError.BadRequest],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "file.createDirectory",
+            summary: "Create directory",
+            description: "Create one directory directly below an existing workspace directory.",
+          }),
+        ),
+        HttpApiEndpoint.post("rename", FilePaths.rename, {
+          query: WorkspaceRoutingQuery,
+          payload: FileRenamePayload,
+          success: described(Schema.String, "New relative path"),
+          error: [HttpApiError.BadRequest],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "file.rename",
+            summary: "Rename file or directory",
+            description: "Rename a workspace file or directory without replacing an existing destination.",
+          }),
+        ),
+        HttpApiEndpoint.delete("remove", FilePaths.list, {
+          query: FileQuery,
+          success: described(Schema.Boolean, "File or directory removed"),
+          error: [HttpApiError.BadRequest],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "file.remove",
+            summary: "Delete file or directory",
+            description: "Permanently delete a workspace file or directory and its descendants.",
           }),
         ),
         HttpApiEndpoint.get("status", FilePaths.status, {

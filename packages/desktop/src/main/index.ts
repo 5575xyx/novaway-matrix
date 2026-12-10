@@ -15,7 +15,13 @@ import contextMenu from "electron-context-menu"
 import type { InitStep, ServerReadyData, SqliteMigrationProgress, WslConfig } from "../preload/types"
 import { checkAppExists, resolveAppPath, wslPath } from "./apps"
 import { installStorage } from "./install-storage"
-import { estimateStorageMigration, hasStorageOverrides, migrationRequest, runStorageMigration, storagePointer } from "./storage-migration"
+import {
+  estimateStorageMigration,
+  hasStorageOverrides,
+  migrationRequest,
+  runStorageMigration,
+  storagePointer,
+} from "./storage-migration"
 import { APP_IDS, CHANNEL, UPDATER_ENABLED } from "./constants"
 import { applyAppearance, appDisplayName, currentAppIcon, onAppearanceChange } from "./appearance"
 import { checkQuarantine, DEFENDER_URIS, exclusionCommand } from "./defender-repair"
@@ -399,9 +405,10 @@ const main = Effect.gen(function* () {
       runStorageMigration({ home: homedir(), desktop: legacyDesktop, env: process.env })
       return false
     } catch (error) {
-      const reason = (error as NodeJS.ErrnoException).code === "ENOSPC"
-        ? `目标磁盘空间不足。请释放空间或选择其他磁盘后重试。\n${error}`
-        : String(error)
+      const reason =
+        (error as NodeJS.ErrnoException).code === "ENOSPC"
+          ? `目标磁盘空间不足。请释放空间或选择其他磁盘后重试。\n${error}`
+          : String(error)
       dialog.showErrorBox("NovaWay 数据迁移失败", `迁移未完成，原数据仍在原目录。\n${reason}`)
       return true
     }
@@ -416,10 +423,8 @@ const main = Effect.gen(function* () {
         appId,
         legacyDesktop,
         env: process.env,
-        onUnavailable: (root) => dialog.showErrorBox(
-          "NovaWay 数据存储",
-          `无法在安装盘写入数据目录：${root}。将继续使用用户目录。`,
-        ),
+        onUnavailable: (root) =>
+          dialog.showErrorBox("NovaWay 数据存储", `无法在安装盘写入数据目录：${root}。将继续使用用户目录。`),
       })
     } catch (error) {
       dialog.showErrorBox("NovaWay 数据存储", `无法打开 NovaWay 数据目录。请检查磁盘和访问权限。\n${error}`)
@@ -430,7 +435,10 @@ const main = Effect.gen(function* () {
     app.quit()
     return
   }
-  app.setPath("userData", storage?.desktop ?? (onboardingTestRoot ? join(onboardingTestRoot, "desktop") : legacyDesktop))
+  app.setPath(
+    "userData",
+    storage?.desktop ?? (onboardingTestRoot ? join(onboardingTestRoot, "desktop") : legacyDesktop),
+  )
   if (storage) {
     app.setPath("sessionData", storage.session)
     app.setPath("temp", storage.env.TEMP)
@@ -547,7 +555,13 @@ const main = Effect.gen(function* () {
     return { token, target, required: Number(space.required), available: Number(space.available) }
   }
   const migrateStorage = async (token: string) => {
-    if (!preparedMigration || preparedMigration.token !== token || isQuitting || existsSync(storagePointer(legacyDesktop))) return false
+    if (
+      !preparedMigration ||
+      preparedMigration.token !== token ||
+      isQuitting ||
+      existsSync(storagePointer(legacyDesktop))
+    )
+      return false
     const target = preparedMigration.target
     preparedMigration = undefined
     if (existsSync(target)) throw new Error(`目标目录已存在，请选择其他位置：${target}`)
@@ -839,9 +853,11 @@ const main = Effect.gen(function* () {
   }
 
   yield* Fiber.await(loadingTask).pipe(
-    Effect.tap((exit) => Effect.sync(() => {
-      if (Exit.isFailure(exit)) logger.error("Sidecar initialization failed", exit.cause)
-    })),
+    Effect.tap((exit) =>
+      Effect.sync(() => {
+        if (Exit.isFailure(exit)) logger.error("Sidecar initialization failed", exit.cause)
+      }),
+    ),
     Effect.timeout("120 seconds"),
     Effect.catch(() => {
       logger.error("Initialization timeout after 120 seconds")

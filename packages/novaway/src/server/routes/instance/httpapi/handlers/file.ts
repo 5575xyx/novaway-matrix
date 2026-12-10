@@ -3,6 +3,7 @@ import { File } from "@/file"
 import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
 import { Effect } from "effect"
+import { HttpApiError } from "effect/unstable/httpapi"
 import { pathToFileURL } from "node:url"
 import path from "node:path"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
@@ -100,6 +101,22 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       return true
     })
 
+    const createDirectory = Effect.fn("FileHttpApi.createDirectory")(function* (ctx: { payload: { path: string } }) {
+      yield* svc.createDirectory(ctx.payload.path).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+      return true
+    })
+
+    const rename = Effect.fn("FileHttpApi.rename")(function* (ctx: { payload: { path: string; name: string } }) {
+      return yield* svc
+        .rename(ctx.payload.path, ctx.payload.name)
+        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+    })
+
+    const remove = Effect.fn("FileHttpApi.remove")(function* (ctx: { query: { path: string } }) {
+      yield* svc.remove(ctx.query.path).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+      return true
+    })
+
     const status = Effect.fn("FileHttpApi.status")(function* () {
       return yield* svc.status()
     })
@@ -117,6 +134,9 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
       .handle("list", list)
       .handle("content", content)
       .handle("write", write)
+      .handle("createDirectory", createDirectory)
+      .handle("rename", rename)
+      .handle("remove", remove)
       .handle("status", status)
   }),
 )

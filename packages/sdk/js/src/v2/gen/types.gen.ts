@@ -79,6 +79,7 @@ export type Event =
   | EventPtyDeleted
   | EventMessageUpdated
   | EventMessageRemoved
+  | EventMessageCleared
   | EventMessagePartUpdated
   | EventMessagePartRemoved
   | EventSessionCreated
@@ -1013,6 +1014,7 @@ export type GlobalEvent = {
     | EventPtyDeleted
     | EventMessageUpdated
     | EventMessageRemoved
+    | EventMessageCleared
     | EventMessagePartUpdated
     | EventMessagePartRemoved
     | EventSessionCreated
@@ -1047,6 +1049,7 @@ export type GlobalEvent = {
     | EventCatalogModelUpdated
     | SyncEventMessageUpdated
     | SyncEventMessageRemoved
+    | SyncEventMessageCleared
     | SyncEventMessagePartUpdated
     | SyncEventMessagePartRemoved
     | SyncEventSessionCreated
@@ -4810,6 +4813,17 @@ export type SyncEventMessageRemoved = {
   }
 }
 
+export type SyncEventMessageCleared = {
+  type: "sync"
+  name: "message.cleared.1"
+  id: string
+  seq: number
+  aggregateID: "sessionID"
+  data: {
+    sessionID: string
+  }
+}
+
 export type SyncEventMessagePartUpdated = {
   type: "sync"
   name: "message.part.updated.1"
@@ -5951,6 +5965,14 @@ export type EventMessageRemoved = {
   properties: {
     sessionID: string
     messageID: string
+  }
+}
+
+export type EventMessageCleared = {
+  id: string
+  type: "message.cleared"
+  properties: {
+    sessionID: string
   }
 }
 
@@ -8938,6 +8960,36 @@ export type FileLspDefinitionTextResponses = {
 
 export type FileLspDefinitionTextResponse = FileLspDefinitionTextResponses[keyof FileLspDefinitionTextResponses]
 
+export type FileRemoveData = {
+  body?: never
+  path?: never
+  query: {
+    directory?: string
+    workspace?: string
+    path: string
+    encoding?: "base64"
+  }
+  url: "/file"
+}
+
+export type FileRemoveErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type FileRemoveError = FileRemoveErrors[keyof FileRemoveErrors]
+
+export type FileRemoveResponses = {
+  /**
+   * File or directory removed
+   */
+  200: boolean
+}
+
+export type FileRemoveResponse = FileRemoveResponses[keyof FileRemoveResponses]
+
 export type FileListData = {
   body?: never
   path?: never
@@ -9010,6 +9062,67 @@ export type FileWriteResponses = {
 }
 
 export type FileWriteResponse = FileWriteResponses[keyof FileWriteResponses]
+
+export type FileCreateDirectoryData = {
+  body?: {
+    path: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/file/directory"
+}
+
+export type FileCreateDirectoryErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type FileCreateDirectoryError = FileCreateDirectoryErrors[keyof FileCreateDirectoryErrors]
+
+export type FileCreateDirectoryResponses = {
+  /**
+   * Directory created
+   */
+  200: boolean
+}
+
+export type FileCreateDirectoryResponse = FileCreateDirectoryResponses[keyof FileCreateDirectoryResponses]
+
+export type FileRenameData = {
+  body?: {
+    path: string
+    name: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/file/rename"
+}
+
+export type FileRenameErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type FileRenameError = FileRenameErrors[keyof FileRenameErrors]
+
+export type FileRenameResponses = {
+  /**
+   * New relative path
+   */
+  200: string
+}
+
+export type FileRenameResponse = FileRenameResponses[keyof FileRenameResponses]
 
 export type FileStatusData = {
   body?: never
@@ -17228,6 +17341,40 @@ export type PermissionRespondResponses = {
 }
 
 export type PermissionRespondResponse = PermissionRespondResponses[keyof PermissionRespondResponses]
+
+export type SessionClearMessagesData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/messages"
+}
+
+export type SessionClearMessagesErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionClearMessagesError = SessionClearMessagesErrors[keyof SessionClearMessagesErrors]
+
+export type SessionClearMessagesResponses = {
+  /**
+   * Successfully cleared session messages
+   */
+  200: boolean
+}
+
+export type SessionClearMessagesResponse = SessionClearMessagesResponses[keyof SessionClearMessagesResponses]
 
 export type PartDeleteData = {
   body?: never

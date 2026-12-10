@@ -4352,10 +4352,7 @@ export default function Layout(props: ParentProps) {
               >
                 <Suspense
                   fallback={
-                    <div
-                      data-component="route-loading"
-                      class="relative grid size-full place-items-center"
-                    >
+                    <div data-component="route-loading" class="relative grid size-full place-items-center">
                       <Show when={showSidebar() && !desktopSidebar()}>
                         <IconButton
                           icon="menu"

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import {
   findRevealRowIndex,
   indexStickyTreeRows,
@@ -76,10 +78,16 @@ test("sticky folders reuse ancestor links across long directory listings", () =>
     const offset = row * 28
     const probe = Math.min(index.nearest.length - 1, Math.floor(offset / 28))
     const ancestorIndexes: number[] = []
-    for (let current = index.nearest[probe]; current >= 0; current = index.parent[current]) ancestorIndexes.push(current)
+    for (let current = index.nearest[probe]; current >= 0; current = index.parent[current])
+      ancestorIndexes.push(current)
     ancestorIndexes.reverse()
     const expected = ancestorIndexes.filter((current, depth) => current * 28 <= offset + depth * 28 + 0.5)
     expect(stickyTreeRows(index, offset, 28)).toEqual(offset <= 0.5 ? [] : expected)
   }
   expect(checks).toBe(rows.length)
+})
+
+test("sticky visual ancestors are hidden from the accessibility tree to avoid duplicate tree items", () => {
+  const source = readFileSync(join(import.meta.dir, "workspace-file-tree.tsx"), "utf8")
+  expect(source).toContain('<div aria-hidden="true" class="pointer-events-none sticky top-0')
 })

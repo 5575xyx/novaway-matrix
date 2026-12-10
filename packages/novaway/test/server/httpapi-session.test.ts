@@ -552,6 +552,39 @@ describe("session HttpApi", () => {
   )
 
   it.instance(
+    "clears all session messages atomically while preserving the session",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-novaway-directory": test.directory }
+        const session = yield* createSession({ title: "clear messages" })
+        const first = yield* createTextMessage(session.id, "first")
+        const second = yield* createTextMessage(session.id, "second")
+
+        expect(
+          yield* requestJson<boolean>(pathFor(SessionPaths.clearMessages, { sessionID: session.id }), {
+            method: "DELETE",
+            headers,
+          }),
+        ).toBe(true)
+
+        expect(
+          yield* requestJson<Session.Info>(pathFor(SessionPaths.get, { sessionID: session.id }), { headers }),
+        ).toMatchObject({
+          id: session.id,
+          title: "clear messages",
+        })
+        expect(
+          yield* requestJson<MessageV2.WithParts[]>(pathFor(SessionPaths.messages, { sessionID: session.id }), {
+            headers,
+          }),
+        ).toEqual([])
+        expect(first.info.id).not.toBe(second.info.id)
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
     "serves message mutation routes",
     () =>
       Effect.gen(function* () {

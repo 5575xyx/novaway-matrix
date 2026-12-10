@@ -43,10 +43,25 @@ async function waitForServer() {
 }
 
 function startServer() {
-  const env: Record<string, string | undefined> = { ...process.env, NOVAWAY_DB: database, NOVAWAY_DISABLE_AUTOPROVISION: "1" }
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    NOVAWAY_DB: database,
+    NOVAWAY_DISABLE_AUTOPROVISION: "1",
+  }
   delete env.NOVAWAY_SERVER_PASSWORD
   child = Bun.spawn(
-    [process.execPath, "--env-file=../../.env.local", "run", "--conditions=browser", "./src/index.ts", "serve", "--hostname", "127.0.0.1", "--port", String(port)],
+    [
+      process.execPath,
+      "--env-file=../../.env.local",
+      "run",
+      "--conditions=browser",
+      "./src/index.ts",
+      "serve",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      String(port),
+    ],
     { cwd: root, env, stdout: "inherit", stderr: "inherit" },
   )
   return child
@@ -94,7 +109,10 @@ describe("Super-Agent backend restart recovery", () => {
 
     const updatedGraph = {
       ...created.graph,
-      nodes: (created.graph.nodes as Array<Record<string, unknown>>).map((node) => ({ ...node, title: "Persisted after restart" })),
+      nodes: (created.graph.nodes as Array<Record<string, unknown>>).map((node) => ({
+        ...node,
+        title: "Persisted after restart",
+      })),
     }
     const updateResponse = await request(`/super-agent/runs/${created.id}/graph`, {
       method: "PUT",
@@ -104,7 +122,9 @@ describe("Super-Agent backend restart recovery", () => {
     expect(updateResponse.status).toBe(200)
     const createdEvents = await request(`/super-agent/runs/${created.id}/events`)
     expect(createdEvents.status).toBe(200)
-    expect(((await createdEvents.json()) as Array<{ type: string }>).some((event) => event.type === "run_created")).toBe(true)
+    expect(
+      ((await createdEvents.json()) as Array<{ type: string }>).some((event) => event.type === "run_created"),
+    ).toBe(true)
 
     const sessionResponse = await request("/session", {
       method: "POST",
@@ -148,7 +168,9 @@ describe("Super-Agent backend restart recovery", () => {
 
     const mutations = await request(`/super-agent/runs/${created.id}/task-mutations`)
     expect(mutations.status).toBe(200)
-    expect(((await mutations.json()) as Array<{ graphVersion: number }>).some((item) => item.graphVersion === 2)).toBe(true)
+    expect(((await mutations.json()) as Array<{ graphVersion: number }>).some((item) => item.graphVersion === 2)).toBe(
+      true,
+    )
     const events = await request(`/super-agent/runs/${created.id}/events`)
     expect(events.status).toBe(200)
 

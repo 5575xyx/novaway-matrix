@@ -321,8 +321,8 @@ export namespace Timeline {
 
     const assistantPartRefs = visibleAssistantMessages(assistantMessages).flatMap((message) =>
       getMessageParts(message.id)
-            .filter((part) => renderable(part, showReasoning))
-            .map((part) => ({ messageID: message.id, messageIndex: assistantMessages.indexOf(message), part })),
+        .filter((part) => renderable(part, showReasoning))
+        .map((part) => ({ messageID: message.id, messageIndex: assistantMessages.indexOf(message), part })),
     )
     const assistantItems =
       interrupted && !compaction
@@ -1054,9 +1054,7 @@ export namespace TodoGrouping {
   }
 
   export function group(rows: TimelineRow.TimelineRow[], options: GroupOptions): TimelineRow.TimelineRow[] {
-    const userMessageIDs = new Set(
-      rows.flatMap((row) => ("userMessageID" in row ? [row.userMessageID] : [])),
-    )
+    const userMessageIDs = new Set(rows.flatMap((row) => ("userMessageID" in row ? [row.userMessageID] : [])))
     if (userMessageIDs.size <= 1) return groupTurn(rows, options, userMessageIDs.values().next().value)
 
     const turns: Array<{ userMessageID?: string; rows: TimelineRow.TimelineRow[] }> = []

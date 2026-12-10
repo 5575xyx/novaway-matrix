@@ -646,6 +646,8 @@ export interface Interface {
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, NotFound>
   readonly updateMessage: <T extends MessageV2.Info>(msg: T) => Effect.Effect<T>
   readonly removeMessage: (input: { sessionID: SessionID; messageID: MessageID }) => Effect.Effect<MessageID>
+  /** Atomically clear all messages and parts from a session, preserving the session itself. */
+  readonly clearMessages: (sessionID: SessionID) => Effect.Effect<void, NotFound>
   readonly removePart: (input: { sessionID: SessionID; messageID: MessageID; partID: PartID }) => Effect.Effect<PartID>
   readonly getPart: (input: {
     sessionID: SessionID
@@ -1249,6 +1251,11 @@ const rawLayer: Layer.Layer<
       return input.messageID
     })
 
+    const clearMessages = Effect.fn("Session.clearMessages")(function* (sessionID: SessionID) {
+      yield* get(sessionID)
+      yield* sync.run(MessageV2.Event.Cleared, { sessionID })
+    })
+
     const removePart = Effect.fn("Session.removePart")(function* (input: {
       sessionID: SessionID
       messageID: MessageID
@@ -1315,6 +1322,7 @@ const rawLayer: Layer.Layer<
       remove,
       updateMessage,
       removeMessage,
+      clearMessages,
       removePart,
       updatePart,
       getPart,

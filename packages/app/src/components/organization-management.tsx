@@ -366,7 +366,8 @@ export function OrganizationManagement(props: {
   }
   let departmentDialog!: HTMLDialogElement
   const openDepartment = (item?: Department, trigger?: HTMLElement) => {
-    departmentDialogTrigger = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined)
+    departmentDialogTrigger =
+      trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined)
     set({
       departmentEditorID: item?.id ?? "",
       departmentName: item?.name ?? "",
@@ -921,14 +922,25 @@ export function OrganizationManagement(props: {
                   ref={departmentNavigation}
                   aria-label={t("organization.department")}
                   on:keydown={(event) => {
-                    if (!(event.target instanceof HTMLButtonElement) || !event.target.hasAttribute("data-department-row")) return
-                    const rows = Array.from(departmentNavigation?.querySelectorAll<HTMLButtonElement>("button[data-department-row]") ?? [])
+                    if (
+                      !(event.target instanceof HTMLButtonElement) ||
+                      !event.target.hasAttribute("data-department-row")
+                    )
+                      return
+                    const rows = Array.from(
+                      departmentNavigation?.querySelectorAll<HTMLButtonElement>("button[data-department-row]") ?? [],
+                    )
                     const index = rows.indexOf(event.target)
                     const target =
-                      event.key === "ArrowDown" ? rows[index + 1] :
-                      event.key === "ArrowUp" ? rows[index - 1] :
-                      event.key === "Home" ? rows[0] :
-                      event.key === "End" ? rows.at(-1) : undefined
+                      event.key === "ArrowDown"
+                        ? rows[index + 1]
+                        : event.key === "ArrowUp"
+                          ? rows[index - 1]
+                          : event.key === "Home"
+                            ? rows[0]
+                            : event.key === "End"
+                              ? rows.at(-1)
+                              : undefined
                     if (target) {
                       event.preventDefault()
                       target.focus()
@@ -944,7 +956,11 @@ export function OrganizationManagement(props: {
                     }
                     if (event.key === "ArrowRight" && isExpanded) {
                       const child = departmentTree().find((item) => item.ancestors.at(-1) === entry.item.id)
-                      departmentNavigation?.querySelector<HTMLButtonElement>(`button[data-department-row="${CSS.escape(child?.item.id ?? "")}"]`)?.focus()
+                      departmentNavigation
+                        ?.querySelector<HTMLButtonElement>(
+                          `button[data-department-row="${CSS.escape(child?.item.id ?? "")}"]`,
+                        )
+                        ?.focus()
                       return
                     }
                     if (event.key === "ArrowLeft" && entry.hasChildren && isExpanded) {
@@ -952,7 +968,11 @@ export function OrganizationManagement(props: {
                       return
                     }
                     if (event.key === "ArrowLeft" && entry.ancestors.length) {
-                      departmentNavigation?.querySelector<HTMLButtonElement>(`button[data-department-row="${CSS.escape(entry.ancestors.at(-1)!)}"]`)?.focus()
+                      departmentNavigation
+                        ?.querySelector<HTMLButtonElement>(
+                          `button[data-department-row="${CSS.escape(entry.ancestors.at(-1)!)}"]`,
+                        )
+                        ?.focus()
                     }
                   }}
                   class="grid max-h-[min(24rem,45vh)] content-start gap-0.5 overflow-y-auto overscroll-contain pr-1 [scrollbar-gutter:stable]"

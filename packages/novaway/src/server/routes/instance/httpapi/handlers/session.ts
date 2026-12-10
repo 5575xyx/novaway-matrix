@@ -799,6 +799,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return true
     })
 
+    const clearMessages = Effect.fn("SessionHttpApi.clearMessages")(function* (ctx: {
+      params: { sessionID: SessionID }
+    }) {
+      yield* requireProjectSession(ctx.params.sessionID)
+      yield* SessionError.mapBusy(runState.assertNotBusy(ctx.params.sessionID))
+      yield* SessionError.mapStorageNotFound(session.clearMessages(ctx.params.sessionID))
+      return true
+    })
+
     const deleteMessage = Effect.fn("SessionHttpApi.deleteMessage")(function* (ctx: {
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
@@ -872,6 +881,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("unrevert", unrevert)
       .handle("permissionRespond", permissionRespond)
       .handle("deleteMessage", deleteMessage)
+      .handle("clearMessages", clearMessages)
       .handle("deletePart", deletePart)
       .handle("updatePart", updatePart)
   }),

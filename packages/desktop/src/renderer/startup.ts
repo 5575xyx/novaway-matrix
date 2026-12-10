@@ -72,8 +72,18 @@ document.addEventListener("novaway-startup-progress", (event) => {
   if (!progress) return
   if (progress.phase === "status") {
     const labels = zh
-      ? { app: "正在加载应用…", workspace: "正在准备工作区…", "session-list": "正在读取工作区会话列表…", history: "正在加载会话历史…" }
-      : { app: "Loading the app…", workspace: "Preparing workspaces…", "session-list": "Reading workspace session lists…", history: "Loading session histories…" }
+      ? {
+          app: "正在加载应用…",
+          workspace: "正在准备工作区…",
+          "session-list": "正在读取工作区会话列表…",
+          history: "正在加载会话历史…",
+        }
+      : {
+          app: "Loading the app…",
+          workspace: "Preparing workspaces…",
+          "session-list": "Reading workspace session lists…",
+          history: "Loading session histories…",
+        }
     const text = labels[progress.status]
     detail.textContent = text
     track.setAttribute("aria-valuetext", text)

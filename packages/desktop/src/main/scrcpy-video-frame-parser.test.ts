@@ -13,8 +13,8 @@ function frame(meta: bigint, data: number[]): Buffer {
   return Buffer.concat([header, Buffer.from(data)])
 }
 
-describe('parseScrcpyVideoFrames', () => {
-  it('extracts config and key frames with their flags and data', () => {
+describe("parseScrcpyVideoFrames", () => {
+  it("extracts config and key frames with their flags and data", () => {
     const stream = Buffer.concat([frame(CONFIG, [0, 0, 0, 1]), frame(KEY | 123n, [1, 2, 3])])
     const pending = new RelayFrameBuffer()
     pending.append(stream)
@@ -27,7 +27,7 @@ describe('parseScrcpyVideoFrames', () => {
     expect([...frames[1].data]).toEqual([1, 2, 3])
   })
 
-  it('buffers a partial frame across chunks', () => {
+  it("buffers a partial frame across chunks", () => {
     const full = frame(5n, [9, 9, 9, 9])
     const pending = new RelayFrameBuffer()
     pending.append(full.subarray(0, 14))
@@ -40,7 +40,7 @@ describe('parseScrcpyVideoFrames', () => {
     expect(pending.length).toBe(0)
   })
 
-  it('does not retain a consumed large packet behind a one-byte pending suffix', () => {
+  it("does not retain a consumed large packet behind a one-byte pending suffix", () => {
     const first = Buffer.alloc(4 * 1024 * 1024 + 12, 7)
     first.writeBigUInt64BE(123n, 0)
     first.writeUInt32BE(first.length - 12, 8)
@@ -61,12 +61,12 @@ describe('parseScrcpyVideoFrames', () => {
     chunk.fill(0xff)
     pending.append(second.subarray(1))
     expect(parseScrcpyVideoFrames(pending)).toEqual([
-      { config: false, keyFrame: true, pts: 456n, data: Buffer.from([1, 2, 3]) }
+      { config: false, keyFrame: true, pts: 456n, data: Buffer.from([1, 2, 3]) },
     ])
     expect(pending.length).toBe(0)
   })
 
-  it('throws on a desynced frame size instead of buffering toward OOM', () => {
+  it("throws on a desynced frame size instead of buffering toward OOM", () => {
     const header = Buffer.alloc(12)
     header.writeUInt32BE(64 * 1024 * 1024, 8)
     const pending = new RelayFrameBuffer()

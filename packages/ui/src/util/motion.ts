@@ -36,11 +36,7 @@ type MotionRuntime = {
     options?: Record<string, unknown>,
   ) => AnimationPlaybackControls
   motionValue: <T>(initial: T) => MotionValue<T>
-  attachSpring: <T>(
-    value: MotionValue<T>,
-    source: T | MotionValue<T>,
-    options?: SpringOptions,
-  ) => () => void
+  attachSpring: <T>(value: MotionValue<T>, source: T | MotionValue<T>, options?: SpringOptions) => () => void
 }
 
 import * as Motion from "motion"

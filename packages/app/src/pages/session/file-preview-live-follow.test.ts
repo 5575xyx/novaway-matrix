@@ -12,6 +12,6 @@ describe("live file diff preview", () => {
   test("the live diff is built from the preserved baseline and incrementally revealed contents", () => {
     expect(source).toContain("const after = typedContents()")
     expect(source).toContain("before,\n        after,")
-    expect(source).toContain("const [followDiffStyle, setFollowDiffStyle] = createSignal<SessionDiffStyle>(\"unified\")")
+    expect(source).toContain('const [followDiffStyle, setFollowDiffStyle] = createSignal<SessionDiffStyle>("unified")')
   })
 })

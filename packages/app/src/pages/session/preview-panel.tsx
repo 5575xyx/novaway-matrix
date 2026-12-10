@@ -271,99 +271,99 @@ ${url()}
       </div>
 
       <ContextMenu>
-      <ContextMenu.Trigger as="div" class="relative min-h-0 flex-1" data-preview-context-trigger>
-      <div class="relative h-full min-h-0">
-        {/* keyed Show 的 children 在 untrack 中执行，故把刷新序号与 URL 一起作为 when 值：任一变化都生成新对象，从而重新挂载 iframe */}
-        <Show
-          when={useExternalWebview() && embedUrl() ? { target: embedUrl(), reload: store.reload } : undefined}
-          keyed
-        >
-          {(frame) => (
-            <webview
-              ref={setWebviewRef}
-              src={frame.target}
-              title={frame.target}
-              class="absolute inset-0 h-full w-full border-0"
-              partition="persist:novaway-browser"
-              allowpopups
-              useragent={BROWSER_WEBVIEW_USER_AGENT}
-              webpreferences="contextIsolation=yes,sandbox=yes"
-            />
-          )}
-        </Show>
-        <Show
-          when={!useExternalWebview() && embedUrl() ? { target: embedUrl(), reload: store.reload } : undefined}
-          keyed
-        >
-          {(frame) => (
-            <iframe
-              src={frame.target}
-              title={frame.target}
-              class="absolute inset-0 h-full w-full border-0"
-              sandbox={IFRAME_SANDBOX}
-              allow={IFRAME_ALLOW}
-              referrerPolicy="no-referrer-when-downgrade"
-              onLoad={finishLoading}
-              ref={(element) => inspection.setFrame(element)}
-            />
-          )}
-        </Show>
-        {/* 加载遮罩：iframe 首帧到达前压住那片纯白，加载完淡出。 */}
-        <Show when={embedUrl() && !frameLoaded()}>
-          <div
-            data-slot="preview-loading"
-            class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel/92 backdrop-blur-[1px] transition-opacity duration-200"
-          >
-            <Spinner class="size-6 text-interactive-base" />
-            <div class="text-12-regular text-foreground-subtle">{language.t("preview.loading")}</div>
-            <div class="max-w-[80%] truncate text-11-regular text-foreground-subtlest">{url()}</div>
-            <Show when={slowHint()}>
-              <div class="mt-1 max-w-[80%] text-center text-11-regular leading-relaxed text-foreground-subtlest">
-                {language.t("preview.loading.slow")}
+        <ContextMenu.Trigger as="div" class="relative min-h-0 flex-1" data-preview-context-trigger>
+          <div class="relative h-full min-h-0">
+            {/* keyed Show 的 children 在 untrack 中执行，故把刷新序号与 URL 一起作为 when 值：任一变化都生成新对象，从而重新挂载 iframe */}
+            <Show
+              when={useExternalWebview() && embedUrl() ? { target: embedUrl(), reload: store.reload } : undefined}
+              keyed
+            >
+              {(frame) => (
+                <webview
+                  ref={setWebviewRef}
+                  src={frame.target}
+                  title={frame.target}
+                  class="absolute inset-0 h-full w-full border-0"
+                  partition="persist:novaway-browser"
+                  allowpopups
+                  useragent={BROWSER_WEBVIEW_USER_AGENT}
+                  webpreferences="contextIsolation=yes,sandbox=yes"
+                />
+              )}
+            </Show>
+            <Show
+              when={!useExternalWebview() && embedUrl() ? { target: embedUrl(), reload: store.reload } : undefined}
+              keyed
+            >
+              {(frame) => (
+                <iframe
+                  src={frame.target}
+                  title={frame.target}
+                  class="absolute inset-0 h-full w-full border-0"
+                  sandbox={IFRAME_SANDBOX}
+                  allow={IFRAME_ALLOW}
+                  referrerPolicy="no-referrer-when-downgrade"
+                  onLoad={finishLoading}
+                  ref={(element) => inspection.setFrame(element)}
+                />
+              )}
+            </Show>
+            {/* 加载遮罩：iframe 首帧到达前压住那片纯白，加载完淡出。 */}
+            <Show when={embedUrl() && !frameLoaded()}>
+              <div
+                data-slot="preview-loading"
+                class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel/92 backdrop-blur-[1px] transition-opacity duration-200"
+              >
+                <Spinner class="size-6 text-interactive-base" />
+                <div class="text-12-regular text-foreground-subtle">{language.t("preview.loading")}</div>
+                <div class="max-w-[80%] truncate text-11-regular text-foreground-subtlest">{url()}</div>
+                <Show when={slowHint()}>
+                  <div class="mt-1 max-w-[80%] text-center text-11-regular leading-relaxed text-foreground-subtlest">
+                    {language.t("preview.loading.slow")}
+                  </div>
+                </Show>
               </div>
             </Show>
-          </div>
-        </Show>
-        <Show when={!url()}>
-          <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
-            <div class="flex size-10 items-center justify-center rounded-xl border border-border bg-panel">
-              <Icon name="browser" size="large" class="text-foreground-subtlest" />
-            </div>
-            <div class="text-14-medium text-foreground">{language.t("preview.title")}</div>
-            <div class="max-w-80 text-12-regular leading-relaxed text-foreground-subtle">
-              {language.t("preview.empty.description")}
-            </div>
-            <div class="max-w-80 text-11-regular leading-relaxed text-foreground-subtlest">
-              {language.t("preview.empty.hint")}
-            </div>
-          </div>
-        </Show>
-        {/* 选中元素后先写一句评论，再决定要不要挂到对话上。
+            <Show when={!url()}>
+              <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+                <div class="flex size-10 items-center justify-center rounded-xl border border-border bg-panel">
+                  <Icon name="browser" size="large" class="text-foreground-subtlest" />
+                </div>
+                <div class="text-14-medium text-foreground">{language.t("preview.title")}</div>
+                <div class="max-w-80 text-12-regular leading-relaxed text-foreground-subtle">
+                  {language.t("preview.empty.description")}
+                </div>
+                <div class="max-w-80 text-11-regular leading-relaxed text-foreground-subtlest">
+                  {language.t("preview.empty.hint")}
+                </div>
+              </div>
+            </Show>
+            {/* 选中元素后先写一句评论，再决定要不要挂到对话上。
             以前点完立刻加进输入框，用户只能事后补「我是说那个蓝色按钮」。 */}
-        <Show when={inspection.pending()} keyed>
-          {(element) => (
-            <PickCommentCard
-              element={element}
-              onAdd={(comment) => inspection.commit(comment)}
-              onCancel={() => inspection.cancel()}
-            />
-          )}
-        </Show>
-      </div>
-      </ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        <ContextMenu.Content class="novaway-remote-menu z-[200]">
-          <div class="novaway-remote-menu__label">{language.t("session.contextMenu.panel")}</div>
-          <ContextMenu.Item class="novaway-remote-menu__key" disabled={!url()} onSelect={refresh}>
-            <Icon name="refresh" size="small" />
-            {language.t("preview.refresh")}
-          </ContextMenu.Item>
-          <ContextMenu.Item class="novaway-remote-menu__key" disabled={!url()} onSelect={copyUrl}>
-            <Icon name="copy" size="small" />
-            {language.t("session.contextMenu.copyPreviewUrl")}
-          </ContextMenu.Item>
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
+            <Show when={inspection.pending()} keyed>
+              {(element) => (
+                <PickCommentCard
+                  element={element}
+                  onAdd={(comment) => inspection.commit(comment)}
+                  onCancel={() => inspection.cancel()}
+                />
+              )}
+            </Show>
+          </div>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content class="novaway-remote-menu z-[200]">
+            <div class="novaway-remote-menu__label">{language.t("session.contextMenu.panel")}</div>
+            <ContextMenu.Item class="novaway-remote-menu__key" disabled={!url()} onSelect={refresh}>
+              <Icon name="refresh" size="small" />
+              {language.t("preview.refresh")}
+            </ContextMenu.Item>
+            <ContextMenu.Item class="novaway-remote-menu__key" disabled={!url()} onSelect={copyUrl}>
+              <Icon name="copy" size="small" />
+              {language.t("session.contextMenu.copyPreviewUrl")}
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
       </ContextMenu>
     </div>
   )

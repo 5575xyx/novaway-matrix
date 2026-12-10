@@ -647,7 +647,10 @@ export function GenericTool(props: {
       attachments={props.attachments}
     >
       <Show when={details()}>
-        <pre data-component="generic-tool-details" class="max-h-64 overflow-auto whitespace-pre-wrap break-words p-2 text-11-regular text-foreground-subtle">
+        <pre
+          data-component="generic-tool-details"
+          class="max-h-64 overflow-auto whitespace-pre-wrap break-words p-2 text-11-regular text-foreground-subtle"
+        >
           {details()}
         </pre>
       </Show>

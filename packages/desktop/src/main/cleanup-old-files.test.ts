@@ -10,7 +10,9 @@ async function fixture() {
   roots.push(root)
   return root
 }
-afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))) })
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
 
 test("removes eligible files, retains new files, and prunes empty old directories", async () => {
   const root = await fixture()

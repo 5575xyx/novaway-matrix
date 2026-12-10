@@ -35,7 +35,10 @@ export function parsePowerShellListeningPorts(output: string): ListeningPort[] {
   return deduplicate(result)
 }
 
-export function parseNetstatListeningPorts(output: string, processNames: ReadonlyMap<number, string> = new Map()): ListeningPort[] {
+export function parseNetstatListeningPorts(
+  output: string,
+  processNames: ReadonlyMap<number, string> = new Map(),
+): ListeningPort[] {
   const result: ListeningPort[] = []
   for (const line of output.split(/\r?\n/)) {
     const fields = line.trim().split(/\s+/)

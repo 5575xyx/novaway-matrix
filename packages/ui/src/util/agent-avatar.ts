@@ -55,18 +55,20 @@ const portrait = (seed: number) => {
   const mouth = (seed >>> 19) % 3
   const accessory = (seed >>> 22) % 6
   const mouthPath = mouth === 0 ? "M27 43q5 4 10 0" : mouth === 1 ? "M28 44h8" : "M27 43q5 2 10 0"
-  const headAccessory = accessory === 0
-    ? `<path d="M16 28c-4 2-4 9 0 11M48 28c4 2 4 9 0 11" fill="none" stroke="#5a5264" stroke-width="3" stroke-linecap="round"/><path d="M16 29c0-9 7-15 16-15s16 6 16 15" fill="none" stroke="#5a5264" stroke-width="3" stroke-linecap="round"/>`
-    : accessory === 1
-      ? `<path d="M18 18c3-5 8-8 14-8s11 3 14 8" fill="none" stroke="#f0c36b" stroke-width="2.5" stroke-linecap="round"/>`
-      : ""
-  const faceAccessory = accessory === 2
-    ? `<path d="M23 43q9 9 18 0v8q-9 6-18 0z" fill="${hairColor}" opacity=".92"/>`
-    : accessory === 3
-      ? `<path d="M25 40q7 5 14 0v5q-7 5-14 0z" fill="${hairColor}" opacity=".82"/>`
-      : accessory === 4
-        ? `<circle cx="17" cy="37" r="1.5" fill="#f5c85f"/><circle cx="47" cy="37" r="1.5" fill="#f5c85f"/>`
+  const headAccessory =
+    accessory === 0
+      ? `<path d="M16 28c-4 2-4 9 0 11M48 28c4 2 4 9 0 11" fill="none" stroke="#5a5264" stroke-width="3" stroke-linecap="round"/><path d="M16 29c0-9 7-15 16-15s16 6 16 15" fill="none" stroke="#5a5264" stroke-width="3" stroke-linecap="round"/>`
+      : accessory === 1
+        ? `<path d="M18 18c3-5 8-8 14-8s11 3 14 8" fill="none" stroke="#f0c36b" stroke-width="2.5" stroke-linecap="round"/>`
         : ""
+  const faceAccessory =
+    accessory === 2
+      ? `<path d="M23 43q9 9 18 0v8q-9 6-18 0z" fill="${hairColor}" opacity=".92"/>`
+      : accessory === 3
+        ? `<path d="M25 40q7 5 14 0v5q-7 5-14 0z" fill="${hairColor}" opacity=".82"/>`
+        : accessory === 4
+          ? `<circle cx="17" cy="37" r="1.5" fill="#f5c85f"/><circle cx="47" cy="37" r="1.5" fill="#f5c85f"/>`
+          : ""
   return `<path d="M27 45v8h10v-8" fill="${skin}"/><path d="M10 64c2-11 10-17 22-17s20 6 22 17z" fill="${shirt}"/><path d="M24 49l8 7 8-7" fill="none" stroke="rgba(255,255,255,.25)" stroke-width="2"/><ellipse cx="32" cy="30" rx="15" ry="18" fill="${skin}"/><ellipse cx="17" cy="32" rx="2.5" ry="4" fill="${skin}"/><ellipse cx="47" cy="32" rx="2.5" ry="4" fill="${skin}"/>${hair((seed >>> 4) % 6, hairColor)}${headAccessory}<path d="M21 24q3-6 8-8" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2" stroke-linecap="round"/><circle cx="23" cy="38" r="2.5" fill="rgba(190,78,83,.12)"/><circle cx="41" cy="38" r="2.5" fill="rgba(190,78,83,.12)"/><path d="M22 ${30 + eyeOffset}h3M39 ${30 - eyeOffset}h3" stroke="rgba(35,25,35,.72)" stroke-width="2" stroke-linecap="round"/><circle cx="25" cy="34" r="1.5" fill="#292235"/><circle cx="40" cy="34" r="1.5" fill="#292235"/><path d="M32 34v5" stroke="rgba(126,73,57,.45)" stroke-width="1.5" stroke-linecap="round"/><path d="${mouthPath}" fill="none" stroke="rgba(100,43,48,.8)" stroke-width="1.8" stroke-linecap="round"/>${glasses ? `<path d="M19 31h10l1 2-1 4H20l-1-4zM35 31h10l-1 6h-9l-1-4zM30 33h5" fill="none" stroke="#3d3444" stroke-width="1.5"/>` : ""}${faceAccessory}`
 }
 

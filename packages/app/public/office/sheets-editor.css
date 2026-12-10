@@ -64,7 +64,7 @@
 .office-sheets-editor .hover\:univer-ring-offset-white:hover {
   --univer-tw-ring-offset-color: var(--univer-white);
 }
-.office-sheets-editor .dark\:\!univer-border-\[rgba\(255\,255\,255\,0\.06\)\]:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-border-\[rgba\(255\,255\,255\,0\.06\)\]:where(.univer-dark, .univer-dark *) {
   border-color: #ffffff0f !important;
 }
 .office-sheets-editor .\[\&\:hover_a\]\:univer-inline-block:hover a {
@@ -79,13 +79,16 @@
 .office-sheets-editor .hover\:univer-text-red-500:hover {
   color: var(--univer-red-500);
 }
-.office-sheets-editor .disabled\:univer-divide-opacity-30:disabled>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .disabled\:univer-divide-opacity-30:disabled > :not([hidden]) ~ :not([hidden]) {
   --univer-tw-divide-opacity: 0.3;
 }
 .office-sheets-editor .disabled\:univer-text-gray-800:disabled {
   color: var(--univer-gray-800);
 }
-.office-sheets-editor *,.office-sheets-editor :before,.office-sheets-editor :after,.office-sheets-editor ::backdrop {
+.office-sheets-editor *,
+.office-sheets-editor :before,
+.office-sheets-editor :after,
+.office-sheets-editor ::backdrop {
   --univer-tw-border-spacing-x: 0;
   --univer-tw-border-spacing-y: 0;
   --univer-tw-translate-x: 0;
@@ -308,7 +311,8 @@
 .office-sheets-editor .univer-origin-\[--radix-hover-card-content-transform-origin\] {
   transform-origin: var(--radix-hover-card-content-transform-origin);
 }
-.office-sheets-editor .-univer-translate-y-1\/2,.office-sheets-editor .univer--translate-y-1\/2 {
+.office-sheets-editor .-univer-translate-y-1\/2,
+.office-sheets-editor .univer--translate-y-1\/2 {
   --univer-tw-translate-y: -50%;
   transform: translate(var(--univer-tw-translate-x), -50%) rotate(var(--univer-tw-rotate)) skew(var(--univer-tw-skew-x))
     skewY(var(--univer-tw-skew-y)) scaleX(var(--univer-tw-scale-x)) scaleY(var(--univer-tw-scale-y));
@@ -388,7 +392,7 @@
 .office-sheets-editor .univer-gap-5 {
   gap: 1.25rem;
 }
-.office-sheets-editor .univer-space-y-1\.5>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .univer-space-y-1\.5 > :not([hidden]) ~ :not([hidden]) {
   --univer-tw-space-y-reverse: 0;
   margin-top: calc(0.375rem * (1 - var(--univer-tw-space-y-reverse)));
   margin-top: 0.375rem;
@@ -396,7 +400,7 @@
   margin-bottom: 0;
   margin-bottom: calc(0.375rem * var(--univer-tw-space-y-reverse));
 }
-.office-sheets-editor .univer-divide-x>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .univer-divide-x > :not([hidden]) ~ :not([hidden]) {
   --univer-tw-divide-x-reverse: 0;
   border-right-width: 0;
   border-right-width: calc(1px * var(--univer-tw-divide-x-reverse));
@@ -404,7 +408,7 @@
   border-left-width: 1px;
   border-left-width: calc(1px * calc(1 - var(--univer-tw-divide-x-reverse)));
 }
-.office-sheets-editor .univer-divide-y-0>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .univer-divide-y-0 > :not([hidden]) ~ :not([hidden]) {
   --univer-tw-divide-y-reverse: 0;
   border-top-width: calc(0px * (1 - var(--univer-tw-divide-y-reverse)));
   border-top-width: 0;
@@ -807,7 +811,8 @@
   animation-name: exit;
   animation-duration: 0.15s;
 }
-.office-sheets-editor .univer-fade-in,.office-sheets-editor .univer-fade-in-0 {
+.office-sheets-editor .univer-fade-in,
+.office-sheets-editor .univer-fade-in-0 {
   --univer-tw-enter-opacity: 0;
 }
 .office-sheets-editor .univer-fade-out {
@@ -1023,7 +1028,7 @@
   .office-sheets-editor .sm\:\!univer-justify-end {
     justify-content: flex-end !important;
   }
-  .office-sheets-editor .sm\:\!univer-space-x-2>:not([hidden])~:not([hidden]) {
+  .office-sheets-editor .sm\:\!univer-space-x-2 > :not([hidden]) ~ :not([hidden]) {
     --univer-tw-space-x-reverse: 0 !important;
     margin-right: 0 !important;
     margin-right: calc(0.5rem * var(--univer-tw-space-x-reverse)) !important;
@@ -1043,127 +1048,129 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-.office-sheets-editor .rtl\:univer-left-px:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-left-px:where([dir="rtl"], [dir="rtl"] *) {
   left: 1px;
 }
-.office-sheets-editor .rtl\:univer-right-auto:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-right-auto:where([dir="rtl"], [dir="rtl"] *) {
   right: auto;
 }
-.office-sheets-editor .rtl\:univer-rounded-l-md:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-rounded-l-md:where([dir="rtl"], [dir="rtl"] *) {
   border-top-left-radius: 0.375rem;
   border-bottom-left-radius: 0.375rem;
 }
-.office-sheets-editor .rtl\:univer-rounded-r-none:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-rounded-r-none:where([dir="rtl"], [dir="rtl"] *) {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
-.office-sheets-editor .rtl\:univer-border-l-0:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-border-l-0:where([dir="rtl"], [dir="rtl"] *) {
   border-left-width: 0;
 }
-.office-sheets-editor .rtl\:univer-border-r:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-border-r:where([dir="rtl"], [dir="rtl"] *) {
   border-right-width: 1px;
 }
-.office-sheets-editor .dark\:\!univer-border-gray-500:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-border-gray-500:where(.univer-dark, .univer-dark *) {
   border-color: var(--univer-gray-500) !important;
 }
-.office-sheets-editor .dark\:\!univer-border-primary-700:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-border-primary-700:where(.univer-dark, .univer-dark *) {
   border-color: var(--univer-primary-700) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-gray-100:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-gray-100:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-100) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-primary-600:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-primary-600:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-primary-600) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-gray-900:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-900:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-900) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-primary-500:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-primary-500:where(.univer-dark, .univer-dark *) {
   color: var(--univer-primary-500) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-sky-400:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-sky-400:where(.univer-dark, .univer-dark *) {
   --univer-tw-text-opacity: 1 !important;
   color: rgba(56, 189, 248, var(--univer-tw-text-opacity, 1)) !important;
 }
-.office-sheets-editor .dark\:\!univer-ring-primary-600:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-ring-primary-600:where(.univer-dark, .univer-dark *) {
   --univer-tw-ring-color: var(--univer-primary-600) !important;
 }
-.office-sheets-editor .dark\:\!univer-ring-primary-900:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-ring-primary-900:where(.univer-dark, .univer-dark *) {
   --univer-tw-ring-color: var(--univer-primary-900) !important;
 }
-.office-sheets-editor .dark\:\!univer-ring-offset-gray-600:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-ring-offset-gray-600:where(.univer-dark, .univer-dark *) {
   --univer-tw-ring-offset-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:\!univer-scrollbar-track-gray-900:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-scrollbar-track-gray-900:where(.univer-dark, .univer-dark *) {
   --scrollbar-track: var(--univer-gray-900) !important;
 }
-.office-sheets-editor .dark\:\!univer-scrollbar-thumb-gray-700:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-scrollbar-thumb-gray-700:where(.univer-dark, .univer-dark *) {
   --scrollbar-thumb: var(--univer-gray-700) !important;
 }
-.office-sheets-editor .dark\:before\:\!univer-bg-gray-600:where(.univer-dark,.univer-dark *):before {
+.office-sheets-editor .dark\:before\:\!univer-bg-gray-600:where(.univer-dark, .univer-dark *):before {
   content: var(--univer-tw-content);
   background-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:data-\[state\=open\]\:\!univer-bg-gray-600[data-state="open"]:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor
+  .dark\:data-\[state\=open\]\:\!univer-bg-gray-600[data-state="open"]:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:hover\:\!univer-text-white:hover:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:hover\:\!univer-text-white:hover:where(.univer-dark, .univer-dark *) {
   color: var(--univer-white) !important;
 }
-.office-sheets-editor .dark\:focus\:\!univer-border-primary-500:focus:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:focus\:\!univer-border-primary-500:focus:where(.univer-dark, .univer-dark *) {
   border-color: var(--univer-primary-500) !important;
 }
-.office-sheets-editor .dark\:focus\:\!univer-bg-gray-600:focus:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:focus\:\!univer-bg-gray-600:focus:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:focus\:\!univer-ring-primary-900:focus:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:focus\:\!univer-ring-primary-900:focus:where(.univer-dark, .univer-dark *) {
   --univer-tw-ring-color: var(--univer-primary-900) !important;
 }
-.office-sheets-editor .dark\:focus-visible\:\!univer-border-gray-600:focus-visible:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:focus-visible\:\!univer-border-gray-600:focus-visible:where(.univer-dark, .univer-dark *) {
   border-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:active\:\!univer-bg-gray-700:active:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:active\:\!univer-bg-gray-700:active:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-700) !important;
 }
 .office-sheets-editor .\[\&\:\:-webkit-calendar-picker-indicator\]\:univer-hidden::-webkit-calendar-picker-indicator {
   display: none;
 }
-.office-sheets-editor .\[\&\:\:-webkit-calendar-picker-indicator\]\:univer-appearance-none::-webkit-calendar-picker-indicator {
+.office-sheets-editor
+  .\[\&\:\:-webkit-calendar-picker-indicator\]\:univer-appearance-none::-webkit-calendar-picker-indicator {
   -webkit-appearance: none;
   appearance: none;
 }
-.office-sheets-editor .\[\&\>input\]\:univer-w-11>input {
+.office-sheets-editor .\[\&\>input\]\:univer-w-11 > input {
   width: 2.75rem;
 }
-.office-sheets-editor .\[\&\>input\]\:univer-border-gray-200>input {
+.office-sheets-editor .\[\&\>input\]\:univer-border-gray-200 > input {
   border-color: var(--univer-gray-200);
 }
-.office-sheets-editor .\[\&\>input\]\:focus\:univer-border-primary-500:focus>input {
+.office-sheets-editor .\[\&\>input\]\:focus\:univer-border-primary-500:focus > input {
   border-color: var(--univer-primary-500);
 }
-.office-sheets-editor .dark\:\[\&\>input\]\:\!univer-border-gray-600>input:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\[\&\>input\]\:\!univer-border-gray-600 > input:where(.univer-dark, .univer-dark *) {
   border-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:\[\&\>input\]\:\!univer-text-white>input:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\[\&\>input\]\:\!univer-text-white > input:where(.univer-dark, .univer-dark *) {
   color: var(--univer-white) !important;
 }
-.office-sheets-editor .\[\&\>svg\]\:univer-block>svg {
+.office-sheets-editor .\[\&\>svg\]\:univer-block > svg {
   display: block;
 }
-.office-sheets-editor .\[\&\>svg\]\:univer-size-4>svg {
+.office-sheets-editor .\[\&\>svg\]\:univer-size-4 > svg {
   width: 1rem;
   height: 1rem;
 }
-.office-sheets-editor .\[\&\>ul\:not\(\:last-child\)\]\:univer-border-0>ul:not(:last-child) {
+.office-sheets-editor .\[\&\>ul\:not\(\:last-child\)\]\:univer-border-0 > ul:not(:last-child) {
   border-width: 0;
 }
-.office-sheets-editor .\[\&\>ul\:not\(\:last-child\)\]\:univer-border-r>ul:not(:last-child) {
+.office-sheets-editor .\[\&\>ul\:not\(\:last-child\)\]\:univer-border-r > ul:not(:last-child) {
   border-right-width: 1px;
 }
-.office-sheets-editor .\[\&\>ul\:not\(\:last-child\)\]\:univer-border-solid>ul:not(:last-child) {
+.office-sheets-editor .\[\&\>ul\:not\(\:last-child\)\]\:univer-border-solid > ul:not(:last-child) {
   border-style: solid;
 }
-.office-sheets-editor .\[\&\>ul\:not\(\:last-child\)\]\:univer-border-r-gray-200>ul:not(:last-child) {
+.office-sheets-editor .\[\&\>ul\:not\(\:last-child\)\]\:univer-border-r-gray-200 > ul:not(:last-child) {
   border-right-color: var(--univer-gray-200);
 }
 .office-sheets-editor .\[\&_\[data-description\]\]\:univer-text-sm [data-description] {
@@ -1176,10 +1183,10 @@
 .office-sheets-editor .\[\&_\[data-description\]\]\:univer-text-gray-600 [data-description] {
   color: var(--univer-gray-600);
 }
-.office-sheets-editor .\[\&_\[data-icon\]\>svg\]\:univer-relative [data-icon]>svg {
+.office-sheets-editor .\[\&_\[data-icon\]\>svg\]\:univer-relative [data-icon] > svg {
   position: relative;
 }
-.office-sheets-editor .\[\&_\[data-icon\]\>svg\]\:univer-top-1 [data-icon]>svg {
+.office-sheets-editor .\[\&_\[data-icon\]\>svg\]\:univer-top-1 [data-icon] > svg {
   top: 0.25rem;
 }
 .office-sheets-editor .\[\&_\[data-icon\]\]\:univer-self-baseline [data-icon] {
@@ -1221,7 +1228,9 @@
 .office-sheets-editor .\[\&_\[data-sonner-toast\]\]\:univer-border-gray-200 [data-sonner-toast] {
   border-color: var(--univer-gray-200);
 }
-.office-sheets-editor .\[\&_\[data-sonner-toast\]\]\:univer-shadow-\[0_16px_40px_-20px_rgba\(15\,23\,42\,0\.55\)\] [data-sonner-toast] {
+.office-sheets-editor
+  .\[\&_\[data-sonner-toast\]\]\:univer-shadow-\[0_16px_40px_-20px_rgba\(15\,23\,42\,0\.55\)\]
+  [data-sonner-toast] {
   --univer-tw-shadow: 0 16px 40px -20px #0f172a8c;
   --univer-tw-shadow-colored: 0 16px 40px -20px var(--univer-tw-shadow-color);
   box-shadow:
@@ -1250,7 +1259,9 @@
     var(--univer-tw-backdrop-invert) var(--univer-tw-backdrop-opacity) var(--univer-tw-backdrop-saturate)
     var(--univer-tw-backdrop-sepia);
 }
-.office-sheets-editor .dark\:\[\&_\[data-sonner-toast\]\]\:\!univer-border-gray-600 [data-sonner-toast]:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor
+  .dark\:\[\&_\[data-sonner-toast\]\]\:\!univer-border-gray-600
+  [data-sonner-toast]:where(.univer-dark, .univer-dark *) {
   border-color: var(--univer-gray-600) !important;
 }
 .office-sheets-editor .\[\&_\[data-title\]\]\:univer-text-sm [data-title] {
@@ -1260,7 +1271,9 @@
 .office-sheets-editor .\[\&_\[data-title\]\]\:univer-text-gray-900 [data-title] {
   color: var(--univer-gray-900);
 }
-.office-sheets-editor .\[\&_\[data-u-comp\=form-layout\]\]\:univer-max-w-\[calc\(50\%-8px\)\] [data-u-comp="form-layout"] {
+.office-sheets-editor
+  .\[\&_\[data-u-comp\=form-layout\]\]\:univer-max-w-\[calc\(50\%-8px\)\]
+  [data-u-comp="form-layout"] {
   max-width: calc(50% - 8px);
 }
 .office-sheets-editor .\[\&_\[data-u-comp\=form-layout\]\]\:univer-shrink [data-u-comp="form-layout"] {
@@ -1275,7 +1288,12 @@
 .office-sheets-editor .\[\&_\[data-u-comp\=input\]\]\:univer-border-red-500 [data-u-comp="input"] {
   border-color: var(--univer-red-500);
 }
-.office-sheets-editor .\[\&_\[data-u-comp\=pager-left-arrow\]\:hover\]\:\!univer-bg-gray-600 [data-u-comp="pager-left-arrow"]:hover,.office-sheets-editor .\[\&_\[data-u-comp\=pager-right-arrow\]\:hover\]\:\!univer-bg-gray-600 [data-u-comp="pager-right-arrow"]:hover {
+.office-sheets-editor
+  .\[\&_\[data-u-comp\=pager-left-arrow\]\:hover\]\:\!univer-bg-gray-600
+  [data-u-comp="pager-left-arrow"]:hover,
+.office-sheets-editor
+  .\[\&_\[data-u-comp\=pager-right-arrow\]\:hover\]\:\!univer-bg-gray-600
+  [data-u-comp="pager-right-arrow"]:hover {
   background-color: var(--univer-gray-600) !important;
 }
 .office-sheets-editor .\[\&_\[data-u-comp\=select\]\]\:univer-w-full [data-u-comp="select"] {
@@ -1935,131 +1953,131 @@
     display: block !important;
   }
 }
-.office-sheets-editor .rtl\:univer-pl-1\.5:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-pl-1\.5:where([dir="rtl"], [dir="rtl"] *) {
   padding-left: 0.375rem;
 }
-.office-sheets-editor .rtl\:univer-pr-0:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-pr-0:where([dir="rtl"], [dir="rtl"] *) {
   padding-right: 0;
 }
-.office-sheets-editor .rtl\:univer-pr-2:where([dir="rtl"],[dir="rtl"] *) {
+.office-sheets-editor .rtl\:univer-pr-2:where([dir="rtl"], [dir="rtl"] *) {
   padding-right: 0.5rem;
 }
-.office-sheets-editor .dark\:\!univer-bg-gray-200:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-gray-200:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-200) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-primary-400:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-primary-400:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-primary-400) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-gray-500:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-500:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-500) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-gray-600:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-600:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-gray-800:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-800:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-800) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-primary-100:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-primary-100:where(.univer-dark, .univer-dark *) {
   color: var(--univer-primary-100) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-primary-300:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-primary-300:where(.univer-dark, .univer-dark *) {
   color: var(--univer-primary-300) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-primary-400:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-primary-400:where(.univer-dark, .univer-dark *) {
   color: var(--univer-primary-400) !important;
 }
-.office-sheets-editor .dark\:hover\:\!univer-bg-gray-900:hover:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:hover\:\!univer-bg-gray-900:hover:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-900) !important;
 }
-.office-sheets-editor .dark\:hover\:\!univer-bg-transparent:hover:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:hover\:\!univer-bg-transparent:hover:where(.univer-dark, .univer-dark *) {
   background-color: #0000 !important;
 }
-.office-sheets-editor .dark\:active\:\!univer-bg-gray-600:active:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:active\:\!univer-bg-gray-600:active:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:disabled\:\!univer-text-gray-600:disabled:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:disabled\:\!univer-text-gray-600:disabled:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-600) !important;
 }
 .office-sheets-editor .\[\&\:\:-webkit-scrollbar\]\:univer-hidden::-webkit-scrollbar {
   display: none;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-m-0>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-m-0 > * {
   margin: 0;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-inline-flex>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-inline-flex > * {
   display: inline-flex;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-h-6>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-h-6 > * {
   height: 1.5rem;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-min-h-7>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-min-h-7 > * {
   min-height: 1.75rem;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-min-w-7>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-min-w-7 > * {
   min-width: 1.75rem;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-appearance-none>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-appearance-none > * {
   -webkit-appearance: none;
   appearance: none;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-items-center>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-items-center > * {
   align-items: center;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-justify-center>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-justify-center > * {
   justify-content: center;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-rounded>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-rounded > * {
   border-radius: 0.25rem;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-rounded-md>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-rounded-md > * {
   border-radius: 0.375rem;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-border-0>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-border-0 > * {
   border-width: 0;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-px-1>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-px-1 > * {
   padding-left: 0.25rem;
   padding-right: 0.25rem;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-px-1\.5>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-px-1\.5 > * {
   padding-left: 0.375rem;
   padding-right: 0.375rem;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-leading-none>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-leading-none > * {
   line-height: 1;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-outline-none>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-outline-none > * {
   outline-offset: 2px;
   outline: 2px solid #0000;
 }
-.office-sheets-editor .\[\&\>\*\]\:univer-transition-colors>* {
+.office-sheets-editor .\[\&\>\*\]\:univer-transition-colors > * {
   transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
   transition-duration: 0.15s;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
-.office-sheets-editor .hover\:\[\&\>\*\]\:univer-bg-gray-100>:hover {
+.office-sheets-editor .hover\:\[\&\>\*\]\:univer-bg-gray-100 > :hover {
   background-color: var(--univer-gray-100);
 }
-.office-sheets-editor .\[\&\>span\]\:univer-truncate>span {
+.office-sheets-editor .\[\&\>span\]\:univer-truncate > span {
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
 }
-.office-sheets-editor .\[\&\>span\]\:univer-text-sm>span {
+.office-sheets-editor .\[\&\>span\]\:univer-text-sm > span {
   font-size: 0.875rem;
   line-height: 1.25rem;
 }
-.office-sheets-editor .\[\&\>span\]\:univer-font-medium>span {
+.office-sheets-editor .\[\&\>span\]\:univer-font-medium > span {
   font-weight: 500;
 }
-.office-sheets-editor .\[\&\>svg\]\:univer-shrink-0>svg {
+.office-sheets-editor .\[\&\>svg\]\:univer-shrink-0 > svg {
   flex-shrink: 0;
 }
-.office-sheets-editor .\[\&\>svg\]\:univer-text-lg>svg {
+.office-sheets-editor .\[\&\>svg\]\:univer-text-lg > svg {
   font-size: 1.125rem;
   line-height: 1.75rem;
 }
-.office-sheets-editor .\[\&\>svg\]\:univer-text-gray-700>svg {
+.office-sheets-editor .\[\&\>svg\]\:univer-text-gray-700 > svg {
   color: var(--univer-gray-700);
 }
 .office-sheets-editor .\[\&_\*\]\:univer-box-border * {
@@ -2075,42 +2093,64 @@
 .office-sheets-editor .\[\&_\.univer-toolbar-button-selector-main\]\:\!univer-h-8 .univer-toolbar-button-selector-main {
   height: 2rem !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-main\]\:\!univer-rounded-none .univer-toolbar-button-selector-main {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-main\]\:\!univer-rounded-none
+  .univer-toolbar-button-selector-main {
   border-radius: 0 !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-main\]\:\!univer-rounded-l-md .univer-toolbar-button-selector-main {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-main\]\:\!univer-rounded-l-md
+  .univer-toolbar-button-selector-main {
   border-top-left-radius: 0.375rem !important;
   border-bottom-left-radius: 0.375rem !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-main\]\:\!univer-px-1\.5 .univer-toolbar-button-selector-main {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-main\]\:\!univer-px-1\.5
+  .univer-toolbar-button-selector-main {
   padding-left: 0.375rem !important;
   padding-right: 0.375rem !important;
 }
 .office-sheets-editor .\[\&_\.univer-toolbar-button-selector-root\]\:\!univer-h-8 .univer-toolbar-button-selector-root {
   height: 2rem !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-root\]\:univer-overflow-hidden .univer-toolbar-button-selector-root {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-root\]\:univer-overflow-hidden
+  .univer-toolbar-button-selector-root {
   overflow: hidden;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-root\]\:\!univer-rounded-md .univer-toolbar-button-selector-root {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-root\]\:\!univer-rounded-md
+  .univer-toolbar-button-selector-root {
   border-radius: 0.375rem !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-root\]\:\!univer-pr-0 .univer-toolbar-button-selector-root {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-root\]\:\!univer-pr-0
+  .univer-toolbar-button-selector-root {
   padding-right: 0 !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-static .univer-toolbar-button-selector-trigger {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-static
+  .univer-toolbar-button-selector-trigger {
   position: static !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-h-8 .univer-toolbar-button-selector-trigger {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-h-8
+  .univer-toolbar-button-selector-trigger {
   height: 2rem !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-w-6 .univer-toolbar-button-selector-trigger {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-w-6
+  .univer-toolbar-button-selector-trigger {
   width: 1.5rem !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-rounded-none .univer-toolbar-button-selector-trigger {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-rounded-none
+  .univer-toolbar-button-selector-trigger {
   border-radius: 0 !important;
 }
-.office-sheets-editor .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-rounded-r-md .univer-toolbar-button-selector-trigger {
+.office-sheets-editor
+  .\[\&_\.univer-toolbar-button-selector-trigger\]\:\!univer-rounded-r-md
+  .univer-toolbar-button-selector-trigger {
   border-top-right-radius: 0.375rem !important;
   border-bottom-right-radius: 0.375rem !important;
 }
@@ -2413,7 +2453,8 @@
   font-size: 1.125rem;
   line-height: 1.75rem;
 }
-.office-sheets-editor .univer-font-\[500\],.office-sheets-editor .univer-font-medium {
+.office-sheets-editor .univer-font-\[500\],
+.office-sheets-editor .univer-font-medium {
   font-weight: 500;
 }
 .office-sheets-editor .univer-font-normal {
@@ -2484,19 +2525,19 @@
 .office-sheets-editor .active\:univer-cursor-grabbing:active {
   cursor: grabbing;
 }
-.office-sheets-editor .dark\:\!univer-border-gray-600:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-border-gray-600:where(.univer-dark, .univer-dark *) {
   border-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-gray-500:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-gray-500:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-500) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-primary-900:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-primary-900:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-primary-900) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-gray-100:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-100:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-100) !important;
 }
-.office-sheets-editor .univer-group:hover .dark\:group-hover\:\!univer-bg-gray-300:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .univer-group:hover .dark\:group-hover\:\!univer-bg-gray-300:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-300) !important;
 }
 .office-sheets-editor .univer-pointer-events-none {
@@ -2735,7 +2776,8 @@
 .office-sheets-editor .univer-max-w-lg {
   max-width: 32rem;
 }
-.office-sheets-editor .univer-flex-shrink-0,.office-sheets-editor .univer-shrink-0 {
+.office-sheets-editor .univer-flex-shrink-0,
+.office-sheets-editor .univer-shrink-0 {
   flex-shrink: 0;
 }
 .office-sheets-editor .univer-flex-grow {
@@ -2793,7 +2835,7 @@
   -moz-column-gap: 0.5rem;
   column-gap: 0.5rem;
 }
-.office-sheets-editor .univer-space-y-2>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .univer-space-y-2 > :not([hidden]) ~ :not([hidden]) {
   --univer-tw-space-y-reverse: 0;
   margin-top: calc(0.5rem * (1 - var(--univer-tw-space-y-reverse)));
   margin-top: 0.5rem;
@@ -2801,7 +2843,7 @@
   margin-bottom: 0;
   margin-bottom: calc(0.5rem * var(--univer-tw-space-y-reverse));
 }
-.office-sheets-editor .univer-divide-x-0>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .univer-divide-x-0 > :not([hidden]) ~ :not([hidden]) {
   --univer-tw-divide-x-reverse: 0;
   border-right-width: 0;
   border-right-width: calc(0px * var(--univer-tw-divide-x-reverse));
@@ -2809,7 +2851,7 @@
   border-left-width: 0;
   border-left-width: calc(0px * calc(1 - var(--univer-tw-divide-x-reverse)));
 }
-.office-sheets-editor .univer-divide-y>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .univer-divide-y > :not([hidden]) ~ :not([hidden]) {
   --univer-tw-divide-y-reverse: 0;
   border-top-width: calc(1px * (1 - var(--univer-tw-divide-y-reverse)));
   border-top-width: 1px;
@@ -2817,10 +2859,10 @@
   border-bottom-width: 0;
   border-bottom-width: calc(1px * var(--univer-tw-divide-y-reverse));
 }
-.office-sheets-editor .univer-divide-solid>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .univer-divide-solid > :not([hidden]) ~ :not([hidden]) {
   border-style: solid;
 }
-.office-sheets-editor .univer-divide-gray-200>:not([hidden])~:not([hidden]) {
+.office-sheets-editor .univer-divide-gray-200 > :not([hidden]) ~ :not([hidden]) {
   border-color: var(--univer-gray-200);
 }
 .office-sheets-editor .univer-justify-self-center {
@@ -3153,61 +3195,64 @@
 .office-sheets-editor .active\:univer-bg-gray-100:active {
   background-color: var(--univer-gray-100);
 }
-.office-sheets-editor .dark\:\!univer-divide-gray-600:where(.univer-dark,.univer-dark *)>:not([hidden])~:not([hidden]) {
+.office-sheets-editor
+  .dark\:\!univer-divide-gray-600:where(.univer-dark, .univer-dark *)
+  > :not([hidden])
+  ~ :not([hidden]) {
   border-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:\!univer-border-gray-700:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-border-gray-700:where(.univer-dark, .univer-dark *) {
   border-color: var(--univer-gray-700) !important;
 }
-.office-sheets-editor .dark\:\!univer-border-r-gray-700:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-border-r-gray-700:where(.univer-dark, .univer-dark *) {
   border-right-color: var(--univer-gray-700) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-black:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-black:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-black) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-blue-400:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-blue-400:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-blue-400) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-gray-700:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-gray-700:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-700) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-gray-800:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-gray-800:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-800) !important;
 }
-.office-sheets-editor .dark\:\!univer-from-gray-800:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-from-gray-800:where(.univer-dark, .univer-dark *) {
   --univer-tw-gradient-from: var(--univer-gray-800) var(--univer-tw-gradient-from-position) !important;
   --univer-tw-gradient-to: #fff0 var(--univer-tw-gradient-to-position) !important;
   --univer-tw-gradient-stops: var(--univer-tw-gradient-from), var(--univer-tw-gradient-to) !important;
 }
-.office-sheets-editor .dark\:\!univer-to-gray-900:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-to-gray-900:where(.univer-dark, .univer-dark *) {
   --univer-tw-gradient-to: var(--univer-gray-900) var(--univer-tw-gradient-to-position) !important;
 }
-.office-sheets-editor .dark\:\!univer-fill-white:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-fill-white:where(.univer-dark, .univer-dark *) {
   fill: var(--univer-white) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-blue-400:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-blue-400:where(.univer-dark, .univer-dark *) {
   color: var(--univer-blue-400) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-gray-700:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-700:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-700) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-green-400:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-green-400:where(.univer-dark, .univer-dark *) {
   color: var(--univer-green-400) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-red-400:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-red-400:where(.univer-dark, .univer-dark *) {
   color: var(--univer-red-400) !important;
 }
-.office-sheets-editor .dark\:hover\:\!univer-bg-gray-800:hover:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:hover\:\!univer-bg-gray-800:hover:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-800) !important;
 }
-.office-sheets-editor .\[\&\>div\:first-child\]\:univer-px-2\.5>div:first-child {
+.office-sheets-editor .\[\&\>div\:first-child\]\:univer-px-2\.5 > div:first-child {
   padding-left: 0.625rem;
   padding-right: 0.625rem;
 }
-.office-sheets-editor .\[\&\>div\]\:univer-h-5>div {
+.office-sheets-editor .\[\&\>div\]\:univer-h-5 > div {
   height: 1.25rem;
 }
-.office-sheets-editor .\[\&\>div\]\:univer-ring-transparent>div {
+.office-sheets-editor .\[\&\>div\]\:univer-ring-transparent > div {
   --univer-tw-ring-color: transparent;
 }
 .office-sheets-editor .\[\&_canvas\]\:univer-absolute canvas {
@@ -3501,19 +3546,19 @@
 .office-sheets-editor .hover\:univer-bg-gray-300:hover {
   background-color: var(--univer-gray-300);
 }
-.office-sheets-editor .dark\:\!univer-bg-gray-600:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-gray-600:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-600) !important;
 }
-.office-sheets-editor .dark\:\!univer-bg-gray-900:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-bg-gray-900:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-900) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-gray-300:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-300:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-300) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-white:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-white:where(.univer-dark, .univer-dark *) {
   color: var(--univer-white) !important;
 }
-.office-sheets-editor .dark\:hover\:\!univer-bg-gray-600:hover:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:hover\:\!univer-bg-gray-600:hover:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-600) !important;
 }
 .office-sheets-editor .univer-mb-5 {
@@ -3620,7 +3665,8 @@
 .office-sheets-editor .univer-pb-5 {
   padding-bottom: 1.25rem;
 }
-.office-sheets-editor .univer-text-sm,.office-sheets-editor .univer-text-sm\/5 {
+.office-sheets-editor .univer-text-sm,
+.office-sheets-editor .univer-text-sm\/5 {
   font-size: 0.875rem;
   line-height: 1.25rem;
 }
@@ -3643,12 +3689,12 @@
 .office-sheets-editor .hover\:univer-bg-gray-100:hover {
   background-color: var(--univer-gray-100);
 }
-.office-sheets-editor .dark\:\!univer-text-gray-200:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-200:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-200) !important;
 }
-.office-sheets-editor .dark\:\!univer-text-gray-400:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:\!univer-text-gray-400:where(.univer-dark, .univer-dark *) {
   color: var(--univer-gray-400) !important;
 }
-.office-sheets-editor .dark\:hover\:\!univer-bg-gray-700:hover:where(.univer-dark,.univer-dark *) {
+.office-sheets-editor .dark\:hover\:\!univer-bg-gray-700:hover:where(.univer-dark, .univer-dark *) {
   background-color: var(--univer-gray-700) !important;
 }

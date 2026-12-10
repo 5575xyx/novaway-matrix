@@ -18,7 +18,9 @@ export async function ensureScrcpyServerJar(): Promise<string> {
     if ((await stat(destination)).size >= MIN_VALID_BYTES) return destination
   } catch {}
   if (!downloadInFlight) {
-    downloadInFlight = download(destination).finally(() => { downloadInFlight = undefined })
+    downloadInFlight = download(destination).finally(() => {
+      downloadInFlight = undefined
+    })
   }
   return downloadInFlight
 }

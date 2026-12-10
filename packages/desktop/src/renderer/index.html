@@ -27,7 +27,9 @@
         gap: 18px;
         background: var(--background-weak, var(--startup-bg));
         color: var(--foreground, var(--startup-fg));
-        font: 500 14px/1.5 system-ui, sans-serif;
+        font:
+          500 14px/1.5 system-ui,
+          sans-serif;
       }
       :root[data-color-scheme="dark"] #startup-splash {
         --startup-bg: #1a2332;
@@ -92,10 +94,14 @@
         text-align: right;
       }
       @keyframes startup-spin {
-        to { transform: rotate(1turn); }
+        to {
+          transform: rotate(1turn);
+        }
       }
       @media (prefers-reduced-motion: reduce) {
-        #startup-splash .startup-mark::after { animation: none; }
+        #startup-splash .startup-mark::after {
+          animation: none;
+        }
       }
     </style>
   </head>
@@ -107,7 +113,15 @@
       <span aria-hidden="true">NovaWay</span>
       <span class="startup-detail" id="startup-detail" aria-live="polite">Loading the app…</span>
       <div class="startup-meter">
-        <div class="startup-track" id="startup-track" role="progressbar" aria-label="Startup progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div
+          class="startup-track"
+          id="startup-track"
+          role="progressbar"
+          aria-label="Startup progress"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
           <span class="startup-fill" id="startup-fill"></span>
         </div>
         <span class="startup-percent" id="startup-percent">0%</span>

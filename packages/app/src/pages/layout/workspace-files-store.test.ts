@@ -87,9 +87,7 @@ test("unchanged file statuses survive fresh Git snapshots without invalidating t
 })
 
 test("changed-only search preserves rank and matches only exact files and ancestor folders", () => {
-  const changed = indexChangedSearchPaths(
-    Array.from({ length: 5_000 }, (_, index) => `src\\nested\\file-${index}.ts`),
-  )
+  const changed = indexChangedSearchPaths(Array.from({ length: 5_000 }, (_, index) => `src\\nested\\file-${index}.ts`))
   const entries = searchEntries(
     ["src/nested/file-4999.ts", "src/nested/file-5000.ts"],
     ["src", "src/nested", "src/nest", "src-backup"],
@@ -112,7 +110,13 @@ test("deleted paths are indexed only under their direct parent directory", () =>
         ["src/current.ts", "modified"],
       ]),
     ),
-  ).toEqual(new Map([["", ["README.md"]], ["src", ["src/old.ts"]], ["src/nested", ["src/nested/deeper.ts"]]]))
+  ).toEqual(
+    new Map([
+      ["", ["README.md"]],
+      ["src", ["src/old.ts"]],
+      ["src/nested", ["src/nested/deeper.ts"]],
+    ]),
+  )
 })
 
 test("directory rows reuse sorting across unrelated updates and refresh when their contents change", () => {
@@ -129,14 +133,12 @@ test("directory rows reuse sorting across unrelated updates and refresh when the
   expect(merge(searchEntries(["src/new.ts"], []), []).map((entry) => entry.path)).toEqual(["src/new.ts"])
 })
 
-
 test("workspace search ranking ignores duplicate and unknown ranked paths without dropping results", () => {
   expect(searchEntries(["a.ts", "b.ts"], [], ["a.ts", "a.ts", "missing.ts"])).toEqual([
     { path: "a.ts", name: "a.ts", type: "file" },
     { path: "b.ts", name: "b.ts", type: "file" },
   ])
 })
-
 
 test("stable workspace entries update changed metadata while reusing unchanged rows", () => {
   const entry = createWorkspaceEntryCache()
@@ -152,13 +154,11 @@ test("stable workspace entries update changed metadata while reusing unchanged r
   expect(entry("file", "src/oldest.ts", "oldest.ts")).not.toBe(oldest)
 })
 
-
 test("workspace search ranking normalizes Windows paths before candidate lookup", () => {
   expect(searchEntries(["src\\index.ts"], [], ["src\\index.ts"])).toEqual([
     { path: "src/index.ts", name: "index.ts", type: "file" },
   ])
 })
-
 
 test("directory status labels use stable priority and cache by counts identity", () => {
   const counts = { untracked: 3, deleted: 1, modified: 2 } as const

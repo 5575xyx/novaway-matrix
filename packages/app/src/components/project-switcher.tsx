@@ -274,10 +274,13 @@ export const ProjectSwitcherChip: Component = () => {
             {language.t("project.switch.tooltip")}
           </ContextMenu.Item>
           <Show when={currentDir()}>
-            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => {
-              const directory = currentDir()
-              if (directory) navigate(`/${base64Encode(directory)}/session`)
-            }}>
+            <ContextMenu.Item
+              class="novaway-remote-menu__key"
+              onSelect={() => {
+                const directory = currentDir()
+                if (directory) navigate(`/${base64Encode(directory)}/session`)
+              }}
+            >
               <Icon name="plus" size="small" />
               {language.t("session.contextMenu.newTask")}
             </ContextMenu.Item>

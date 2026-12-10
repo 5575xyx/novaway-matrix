@@ -5,6 +5,7 @@ import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { ContextMenu } from "@novaway/ui/context-menu"
 import { useDialog } from "@novaway/ui/context/dialog"
+import { ConfirmDialog } from "@/components/dialog-confirm"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { showToast } from "@novaway/ui/toast"
 import { writeClipboard } from "@novaway/ui/util/clipboard"
@@ -36,6 +37,7 @@ import { normalizePreviewUrl } from "@/utils/preview-url"
 import { usePreview } from "@/context/preview"
 import { isHtmlPath } from "@/utils/preview-sources"
 import { useSideChat } from "@/pages/session/use-side-chat"
+import { DialogFileName } from "./dialog-file-name"
 
 /** 每层 12px 缩进对应的竖直引导线（hierarchy guides）。 */
 const HIERARCHY_GUIDE_BACKGROUND = "repeating-linear-gradient(to right, transparent 0 11px, var(--border) 11px 12px)"
@@ -115,9 +117,7 @@ export function WorkspaceFileTree(props: {
   let scrollElement: HTMLDivElement | undefined
   let pendingFocusIndex: number | undefined
   let lastRootError: string | undefined
-  let refreshTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
-    if (refreshTimer) clearTimeout(refreshTimer)
     if (scrollFrame) cancelAnimationFrame(scrollFrame)
   })
   let virtualizer: import("virtua/solid").VirtualizerHandle | undefined
@@ -151,14 +151,20 @@ export function WorkspaceFileTree(props: {
         if (terminal) setTerminalApp(terminal)
       })
     }
-    void platform.getInstalledEditors?.().catch(() => []).then((editors) => {
-      if (disposed) return
-      setInstalledEditors(editors)
-      setEditorsAvailable(true)
-    })
-    void platform.getOfficeApps?.().catch(() => []).then((apps) => {
-      if (!disposed) setOfficeApps(apps)
-    })
+    void platform
+      .getInstalledEditors?.()
+      .catch(() => [])
+      .then((editors) => {
+        if (disposed) return
+        setInstalledEditors(editors)
+        setEditorsAvailable(true)
+      })
+    void platform
+      .getOfficeApps?.()
+      .catch(() => [])
+      .then((apps) => {
+        if (!disposed) setOfficeApps(apps)
+      })
   })
 
   /** 让目标路径在树里可见：展开父链、选中、等行出现后滚动定位。 */
@@ -186,6 +192,14 @@ export function WorkspaceFileTree(props: {
     setChangedOnly(false)
     setSelectedPath(undefined)
     setPendingRevealPath()
+  })
+
+  createEffect(() => {
+    const rows = visibleRows()
+    const selected = selectedPath()
+    if (!selected || !rows.length) return
+    if (rows.some((row) => row.entry.path === selected || row.compactedPaths?.includes(selected))) return
+    setSelectedPath(undefined)
   })
 
   createEffect(() => {
@@ -263,8 +277,10 @@ export function WorkspaceFileTree(props: {
               previous.entries.every((entry, index) => {
                 const next: WorkspaceEntry = results[index]
                 return (
-                  entry.path === next.path && entry.name === next.name &&
-                  entry.type === next.type && entry.ignored === next.ignored
+                  entry.path === next.path &&
+                  entry.name === next.name &&
+                  entry.type === next.type &&
+                  entry.ignored === next.ignored
                 )
               })
             ) {
@@ -556,13 +572,80 @@ export function WorkspaceFileTree(props: {
       .catch(() => {})
   }
 
+  const createDirectoryIn = (parent: string) => {
+    const base = parent.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/$/, "")
+    dialog.show(() => (
+      <DialogFileName
+        title={language.t("fileTree.folder.title")}
+        label={language.t("fileTree.folder.name")}
+        submitText={language.t("common.create")}
+        onSubmit={async (name) => {
+          const target = [base, name].filter(Boolean).join("/")
+          await sdk().file.createDirectory({ path: target })
+          await refreshAll()
+          setSelectedPath(target)
+          revealPath(target, true)
+        }}
+      />
+    ))
+  }
+
+  const renameEntry = (entry: WorkspaceEntry) => {
+    dialog.show(() => (
+      <DialogFileName
+        title={language.t("fileTree.rename.title")}
+        label={language.t("fileTree.rename.name")}
+        initial={entry.name}
+        submitText={language.t("common.save")}
+        onSubmit={async (name) => {
+          const response = await sdk().file.rename({ path: entry.path, name })
+          await refreshAll()
+          setSelectedPath(response.data ?? entry.path)
+          revealPath(response.data ?? entry.path, entry.type === "dir")
+        }}
+      />
+    ))
+  }
+
+  const removeEntry = (entry: WorkspaceEntry) => {
+    dialog.show(() => (
+      <ConfirmDialog
+        open
+        variant="danger"
+        title={language.t("fileTree.delete.title")}
+        description={language.t("fileTree.delete.confirm", {
+          name: entry.name,
+          type: entry.type === "dir" ? language.t("sidebar.tree.directory") : language.t("sidebar.tree.file"),
+        })}
+        confirmText={language.t("common.delete")}
+        onConfirm={() => {
+          void sdk()
+            .file.remove({ path: entry.path })
+            .then(async () => {
+              if (selectedPath() === entry.path || selectedPath()?.startsWith(`${entry.path}/`))
+                setSelectedPath(undefined)
+              await refreshAll()
+            })
+            .catch((cause: unknown) => {
+              const message = cause instanceof Error ? cause.message : String(cause)
+              showToast({ variant: "error", title: language.t("common.requestFailed"), description: message })
+            })
+        }}
+        onClose={dialog.close}
+      />
+    ))
+  }
+
   const refreshAll = () => {
+    if (refreshing()) return
     setRefreshing(true)
-    files.refresh()
-    files.reloadDirs()
-    if (query().trim()) setSearchNonce((value) => value + 1)
-    if (refreshTimer) clearTimeout(refreshTimer)
-    refreshTimer = setTimeout(() => setRefreshing(false), 600)
+    try {
+      void files.refresh()?.finally(() => setRefreshing(false))
+      files.reloadDirs()
+      if (query().trim()) setSearchNonce((value) => value + 1)
+    } catch {
+      setRefreshing(false)
+    }
   }
 
   const copyText = (value: string) => {
@@ -865,13 +948,20 @@ export function WorkspaceFileTree(props: {
         <ContextMenu.Portal>
           <ContextMenu.Content class="novaway-remote-menu z-[200]">
             <Show when={p.entry.type === "dir" && !isDeleted()}>
-            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => createFileInDirectory(absolutePath(p.entry))}>
-              <Icon name="plus" size="small" />
-              {language.t("sidePane.newFile")}
-            </ContextMenu.Item>
-            <ContextMenu.Separator class="novaway-remote-menu__separator" />
-          </Show>
-          <ContextMenu.Item
+              <ContextMenu.Item
+                class="novaway-remote-menu__key"
+                onSelect={() => createFileInDirectory(absolutePath(p.entry))}
+              >
+                <Icon name="plus" size="small" />
+                {language.t("sidePane.newFile")}
+              </ContextMenu.Item>
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => createDirectoryIn(p.entry.path)}>
+                <Icon name="folder-add-left" size="small" />
+                {language.t("session.contextMenu.newFolder")}
+              </ContextMenu.Item>
+              <ContextMenu.Separator class="novaway-remote-menu__separator" />
+            </Show>
+            <ContextMenu.Item
               class="novaway-remote-menu__key"
               disabled={isDeleted()}
               onSelect={() => {
@@ -904,20 +994,14 @@ export function WorkspaceFileTree(props: {
                       )}
                     </For>
                     <Show when={p.entry.type === "file" && !!platform.openPath}>
-                      <ContextMenu.Item
-                        class="novaway-remote-menu__key"
-                        onSelect={() => openDefaultApp(p.entry)}
-                      >
+                      <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => openDefaultApp(p.entry)}>
                         <Icon name="lu-arrow-up-right" size="small" />
                         {language.t("session.filePreview.openDefaultApp")}
                       </ContextMenu.Item>
                     </Show>
                     <Show when={p.entry.type === "file"}>
                       <ContextMenu.Separator class="h-px bg-border my-1" />
-                      <ContextMenu.Item
-                        class="novaway-remote-menu__key"
-                        onSelect={() => openParentInTerminal(p.entry)}
-                      >
+                      <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => openParentInTerminal(p.entry)}>
                         <Show when={systemAppIcons()[terminalApp()]} fallback={<Icon name="terminal" size="small" />}>
                           <img
                             src={systemAppIcons()[terminalApp()]}
@@ -938,19 +1022,13 @@ export function WorkspaceFileTree(props: {
               </ContextMenu.Sub>
             </Show>
             <Show when={p.entry.type === "file" && isHtmlPath(p.entry.path) && !isDeleted()}>
-              <ContextMenu.Item
-                class="novaway-remote-menu__key"
-                onSelect={() => openInBrowser(p.entry)}
-              >
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => openInBrowser(p.entry)}>
                 <Icon name="open-file" size="small" />
                 {language.t("session.filePreview.previewInBrowser")}
               </ContextMenu.Item>
             </Show>
             <ContextMenu.Separator class="h-px bg-border my-1" />
-            <ContextMenu.Item
-              class="novaway-remote-menu__key"
-              onSelect={() => revealInExplorer(p.entry)}
-            >
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => revealInExplorer(p.entry)}>
               <Show when={systemAppIcons()["explorer.exe"]} fallback={<Icon name="folder" size="small" />}>
                 <img
                   src={systemAppIcons()["explorer.exe"]}
@@ -962,10 +1040,7 @@ export function WorkspaceFileTree(props: {
               {language.t("session.filePreview.revealInExplorer")}
             </ContextMenu.Item>
             <Show when={p.entry.type === "dir"}>
-              <ContextMenu.Item
-                class="novaway-remote-menu__key"
-                onSelect={() => openInTerminal(p.entry)}
-              >
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => openInTerminal(p.entry)}>
                 <Show when={systemAppIcons()[terminalApp()]} fallback={<Icon name="terminal" size="small" />}>
                   <img
                     src={systemAppIcons()[terminalApp()]}
@@ -977,26 +1052,29 @@ export function WorkspaceFileTree(props: {
                 {language.t("sidebar.tree.openTerminal")}
               </ContextMenu.Item>
             </Show>
-            <ContextMenu.Item
-              class="novaway-remote-menu__key"
-              onSelect={() => copyText(absolutePath(p.entry))}
-            >
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => copyText(absolutePath(p.entry))}>
               <Icon name="copy" size="small" />
               {language.t("session.filePreview.copyAbsolutePath")}
             </ContextMenu.Item>
-            <ContextMenu.Item
-              class="novaway-remote-menu__key"
-              onSelect={() => copyText(p.entry.path)}
-            >
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => copyText(p.entry.path)}>
               <Icon name="copy" size="small" />
               {language.t("session.filePreview.copyRelativePath")}
             </ContextMenu.Item>
             <Show when={!isDeleted()}>
               <ContextMenu.Separator class="h-px bg-border my-1" />
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => renameEntry(p.entry)}>
+                <Icon name="edit" size="small" />
+                {language.t("session.contextMenu.renameFile")}
+              </ContextMenu.Item>
               <ContextMenu.Item
-                class="novaway-remote-menu__key"
-                onSelect={() => addToSideChat(p.entry)}
+                class="novaway-remote-menu__key text-text-critical-base"
+                onSelect={() => removeEntry(p.entry)}
               >
+                <Icon name="trash" size="small" />
+                {language.t("session.contextMenu.deleteFile")}
+              </ContextMenu.Item>
+              <ContextMenu.Separator class="h-px bg-border my-1" />
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => addToSideChat(p.entry)}>
                 <Icon name="speech-bubble" size="small" />
                 {language.t("session.selection.addToTask")}
               </ContextMenu.Item>
@@ -1077,7 +1155,11 @@ export function WorkspaceFileTree(props: {
     <div class="flex size-full min-h-0 flex-col">
       <div class="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
         <ContextMenu>
-          <ContextMenu.Trigger as="span" class="min-w-0 flex-1 truncate text-ui-caption font-medium text-foreground" title={props.directory}>
+          <ContextMenu.Trigger
+            as="span"
+            class="min-w-0 flex-1 truncate text-ui-caption font-medium text-foreground"
+            title={props.directory}
+          >
             {workspaceName()}
           </ContextMenu.Trigger>
           <ContextMenu.Portal>
@@ -1213,11 +1295,11 @@ export function WorkspaceFileTree(props: {
               scrollFrame = 0
               const element = scrollMetricsElement
               if (!element) return
-              setScrollOffset((previous) => Math.abs(previous - queuedScrollTop) < 1 ? previous : queuedScrollTop)
+              setScrollOffset((previous) => (Math.abs(previous - queuedScrollTop) < 1 ? previous : queuedScrollTop))
               const hasOverflow = element.scrollHeight > element.clientHeight + 1
-              setHasOverflow((previous) => previous === hasOverflow ? previous : hasOverflow)
+              setHasOverflow((previous) => (previous === hasOverflow ? previous : hasOverflow))
               const atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 1
-              setAtBottom((previous) => previous === atBottom ? previous : atBottom)
+              setAtBottom((previous) => (previous === atBottom ? previous : atBottom))
             })
           }}
           ref={(element: HTMLDivElement) => {
@@ -1245,7 +1327,7 @@ export function WorkspaceFileTree(props: {
             <Virtualizer
               data={visibleRows()}
               bufferSize={420}
-              scrollRef={scrollElement!}
+              scrollRef={scrollElement}
               ref={(handle) => (virtualizer = handle)}
               onScroll={(offset) => setScrollOffset(offset)}
             >
@@ -1255,7 +1337,7 @@ export function WorkspaceFileTree(props: {
             </Virtualizer>
           </Show>
           <Show when={stickyRows().length > 0}>
-            <div class="pointer-events-none sticky top-0 z-10 h-0 overflow-visible px-1">
+            <div aria-hidden="true" class="pointer-events-none sticky top-0 z-10 h-0 overflow-visible px-1">
               <div class="pointer-events-auto overflow-hidden rounded-lg border border-border bg-background shadow-sm">
                 <For each={stickyRows()}>
                   {(index) => {
@@ -1282,16 +1364,23 @@ export function WorkspaceFileTree(props: {
               <Icon name="plus" size="small" />
               {language.t("sidePane.newFile")}
             </ContextMenu.Item>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => createDirectoryIn("")}>
+              <Icon name="folder-add-left" size="small" />
+              {language.t("session.contextMenu.newFolder")}
+            </ContextMenu.Item>
             <ContextMenu.Separator class="novaway-remote-menu__separator" />
             <ContextMenu.Item class="novaway-remote-menu__key" onSelect={refreshAll}>
               <Icon name="refresh" size="small" />
               {language.t("git.refresh")}
             </ContextMenu.Item>
-            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => {
-              for (const directory of Object.keys(files.openDirs()).sort((a, b) => a.length - b.length)) {
-                if (files.openDirs()[directory]) files.toggleDir(directory)
-              }
-            }}>
+            <ContextMenu.Item
+              class="novaway-remote-menu__key"
+              onSelect={() => {
+                for (const directory of Object.keys(files.openDirs()).sort((a, b) => a.length - b.length)) {
+                  if (files.openDirs()[directory]) files.toggleDir(directory)
+                }
+              }}
+            >
               <Icon name="arrow-up" size="small" />
               {language.t("session.contextMenu.collapseFolders")}
             </ContextMenu.Item>

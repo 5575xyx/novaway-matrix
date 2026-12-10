@@ -20,7 +20,11 @@ import { NEW_FILE_FORMATS, withExtension, type NewFileFormat } from "./new-file-
  * 创建完由调用方打开成右侧标签，用户看到的就是一个可以直接编辑的视图。
  */
 
-export function DialogNewFile(props: { onCreate: (path: string) => void; onOpenExternal: (paths: string[]) => void; directory?: string }) {
+export function DialogNewFile(props: {
+  onCreate: (path: string) => void
+  onOpenExternal: (paths: string[]) => void
+  directory?: string
+}) {
   const dialog = useDialog()
   const sdk = useSDK()
   const file = useFile()

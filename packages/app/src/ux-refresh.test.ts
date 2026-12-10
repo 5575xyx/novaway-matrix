@@ -232,7 +232,6 @@ describe("the desktop session pane owns its own top bar", () => {
   })
 })
 
-
 describe("reduced motion preference", () => {
   test("limits animation, transition, and smooth-scroll motion globally", () => {
     const appCss = read("index.css")

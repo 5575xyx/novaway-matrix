@@ -2987,7 +2987,6 @@
   color: var(--icon-critical-base) !important;
 }
 
-
 /* Respect the OS reduced-motion preference for every UI animation, including
    components that do not yet have a component-specific override. */
 @media (prefers-reduced-motion: reduce) {

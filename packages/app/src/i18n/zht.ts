@@ -3,6 +3,18 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "fileTree.rename.title": "重新命名",
+  "session.contextMenu.deleteFile": "刪除",
+  "fileTree.delete.title": "刪除此項目？",
+  "fileTree.delete.confirm": "確定要刪除{{type}}「{{name}}」嗎？此操作無法復原。",
+  "session.contextMenu.renameFile": "重新命名",
+  "fileTree.rename.name": "新名稱",
+  "common.create": "建立",
+  "fileTree.folder.title": "新增資料夾",
+  "fileTree.folder.name": "資料夾名稱",
+  "session.contextMenu.newFolder": "新增資料夾",
+  "fileTree.name.invalid": "請輸入有效名稱，不能包含斜線。",
+
   "session.contextMenu.collapseGroup": "摺疊群組",
   "session.contextMenu.expandGroup": "展開群組",
   "session.contextMenu.workspace": "工作區",
@@ -32,6 +44,11 @@ export const dict = {
   "session.contextMenu.deliverables": "產出物",
   "session.contextMenu.askSideChat": "在輔助對話中提問",
   "session.contextMenu.collapseTools": "摺疊所有工具輸出",
+  "session.contextMenu.clearMessages.title": "清除工作階段訊息",
+  "session.contextMenu.clearMessages.confirm":
+    "此操作會永久刪除本工作階段的所有訊息及其內容，但會保留任務本身和已產生的檔案變更。",
+  "session.contextMenu.clearMessages.action": "清除訊息",
+  "session.contextMenu.clearMessages.success": "工作階段訊息已清除",
   "session.contextMenu.copyConversation": "複製全部對話",
   "session.contextMenu.returnToLatest": "回到最新訊息",
 

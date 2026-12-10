@@ -1,76 +1,439 @@
 <!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NovaWay · 弹窗设计原型</title>
-<style>
-*{box-sizing:border-box}body{margin:0;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#242822;background:#edeee8}button,input{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid #779452;outline-offset:3px}main{max-width:1160px;margin:auto;padding:36px 28px}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #d5d8cb;padding-bottom:15px}.code{font:11px ui-monospace,monospace;letter-spacing:.14em;color:#555d4e}.layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:28px;margin-top:28px}h1{font-size:35px;line-height:1.18;letter-spacing:-.04em;margin:12px 0}p{margin:0;color:var(--muted,#565d50)}nav{display:grid;gap:6px;margin:28px 0 20px}nav button,.theme{border:1px solid transparent;background:transparent;color:inherit;border-radius:9px;padding:8px 12px;text-align:left}nav button[aria-pressed=true]{background:#dce4d1;border-color:#cad6be}.theme{border-color:#cdd2c4}.stage{--paper:#fcfcf8;--panel:#f2f4ed;--edge:#dce0d5;--ink:#242822;--muted:#565d50;--accent:#344a2b;--on:#fff;--tint:#e7eedf;--danger:#a12f33;--danger-btn:#a12f33;--danger-on:#fff;--warn:#faecea;position:relative;display:grid;place-items:center;min-height:540px;padding:48px 22px 38px;border-radius:18px;overflow:hidden;color:var(--ink);background:linear-gradient(90deg,#e7e9e0 20%,#fafaf6 20%);isolation:isolate}.stage.dark{--paper:#242821;--panel:#2c3228;--edge:#41483a;--ink:#eef1e9;--muted:#bec7b6;--accent:#c5dcb0;--on:#20291a;--tint:#36442e;--danger:#ffc1bd;--danger-btn:#ffb4ae;--danger-on:#421414;--warn:#432e2d;background:linear-gradient(90deg,#262c24 20%,#343b30 20%)}.shell,.veil{position:absolute;inset:0;z-index:-1}.shell{padding:20px;opacity:.7}.ghost{margin:60px 0 0 23%;width:60%;padding:16px;border:1px solid #88917b;border-radius:14px}.veil{background:#12190f55;backdrop-filter:blur(2px)}.caption{position:absolute;bottom:10px;color:white;text-shadow:0 1px 3px #222;font-size:11px}.dialog{width:min(100%,460px);max-height:74dvh;display:flex;flex-direction:column;border:1px solid var(--edge);border-radius:17px;background:var(--paper);box-shadow:0 26px 55px #11190e45;overflow:hidden}.dialog.wide{width:min(100%,520px)}.head{position:relative;padding:22px 24px 14px}.badge{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--tint);color:var(--accent);font-size:20px}.danger .badge{background:var(--warn);color:var(--danger)}h2{margin:9px 0 4px;font-size:22px;line-height:1.3;letter-spacing:-.025em}.close{position:absolute;top:15px;right:15px;border:0;background:none;color:var(--muted);font-size:22px;width:34px;height:34px;border-radius:8px}.close:hover{background:var(--panel)}.body{min-height:0;overflow:auto;padding:2px 24px 18px}.detail,.option,input{width:100%;border:1px solid var(--edge);border-radius:10px;background:var(--panel);color:var(--ink);padding:10px 12px}.detail span,.option small{display:block;color:var(--muted);font-size:12px}.danger .detail{background:var(--warn);color:var(--danger)}.option{display:block;text-align:left;margin-top:6px}.option[aria-pressed=true]{border-color:var(--accent);background:var(--tint)}.foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 24px;border-top:1px solid var(--edge);flex-shrink:0}.foot button,.reopen{border:1px solid var(--edge);border-radius:9px;padding:7px 14px;background:var(--paper);color:var(--ink);font-weight:600}.foot .primary{border-color:transparent;background:var(--accent);color:var(--on)}.danger .foot .primary{background:var(--danger-btn);color:var(--danger-on)}.foot button:disabled{opacity:.45;cursor:not-allowed}.result{text-align:center;color:white;text-shadow:0 1px 3px #222}.result button{margin-top:10px;text-shadow:none}[hidden]{display:none!important}@media(max-width:680px){main{padding:18px 14px}.layout{grid-template-columns:1fr;gap:14px;margin-top:15px}h1{font-size:27px}nav{display:flex;flex-wrap:wrap;margin:12px 0}nav button{padding:6px 8px}.stage{min-height:430px;padding:28px 12px}.head,.body,.foot{padding-left:16px;padding-right:16px}}
-</style>
-<main>
-<header><strong>NovaWay</strong><span class="code">DIALOG STUDY / 01</span></header>
-<div class="layout">
-<aside><span class="code">交互设计 · 评审稿</span><h1>弹窗，<br>只突出当前决定</h1><p>低饱和中性色托底，普通操作用苔绿，危险操作才用红色。短内容不撑高，长内容只滚动正文。</p>
-<nav aria-label="弹窗场景"><button data-mode="confirm" aria-pressed="true">01　普通确认</button><button data-mode="danger" aria-pressed="false">02　危险操作</button><button data-mode="select" aria-pressed="false">03　模型选择</button></nav>
-<button class="theme" aria-pressed="false">切换深色预览</button></aside>
-<section class="stage" aria-label="弹窗预览"><div class="shell" aria-hidden="true"><strong>NovaWay</strong><div class="ghost">工作区 / 会话<br>今天想一起完成什么？</div></div><div class="veil"></div>
-<section class="dialog" role="region" aria-labelledby="title"><div class="head"><div class="badge" aria-hidden="true">↗</div><button class="close" aria-label="关闭预览">×</button><h2 id="title">归档会话</h2><p class="description">归档后，会话将从最近列表移除，你可以随时恢复。</p></div><div class="body"><div class="detail"><strong>界面设计讨论</strong><span>当前工作区 · 1 个会话</span></div></div><div class="foot"><button class="cancel">取消</button><button class="primary">归档会话</button></div></section>
-<div class="result" hidden><div role="status"></div><button class="reopen">重新打开</button></div><span class="caption">交互原型 · 不会修改项目数据</span></section>
-</div>
-</main>
-<script>
-const $ = (selector) => document.querySelector(selector)
-const tabs = [...document.querySelectorAll('[data-mode]')]
-const models = ['Claude Sonnet', 'GPT', 'DeepSeek']
-const cases = {
-  confirm: ['↗', '归档会话', '归档后，会话将从最近列表移除，你可以随时恢复。', '<div class="detail"><strong>界面设计讨论</strong><span>当前工作区 · 1 个会话</span></div>', '归档会话'],
-  danger: ['!', '删除会话', '会永久删除此会话及其消息，无法撤销。', '<div class="detail"><strong>界面设计讨论</strong><span>请确认这是你要删除的会话。</span></div>', '永久删除'],
-  select: ['◇', '选择模型', '为当前会话选择一个模型。', '<input type="search" aria-label="搜索模型" placeholder="搜索模型"><div class="options"></div>', '使用模型'],
-}
-let mode = 'confirm'
-let selected = ''
-function list(query) {
-  const visible = models.filter(model => model.toLowerCase().includes(query.trim().toLowerCase()))
-  $('.options').innerHTML = visible.map(model => `<button class="option" aria-pressed="${selected === model}">${model}</button>`).join('') || '<p>没有匹配的模型。</p>'
-}
-function open(next) {
-  mode = next
-  selected = ''
-  const data = cases[mode]
-  tabs.forEach(tab => tab.setAttribute('aria-pressed', String(tab.dataset.mode === mode)))
-  $('.dialog').className = 'dialog' + (mode === 'danger' ? ' danger' : mode === 'select' ? ' wide' : '')
-  $('.badge').textContent = data[0]
-  $('#title').textContent = data[1]
-  $('.description').textContent = data[2]
-  $('.body').innerHTML = data[3]
-  $('.primary').textContent = data[4]
-  $('.primary').disabled = mode === 'select'
-  $('.result').hidden = true
-  $('.dialog').hidden = false
-  if (mode === 'select') list('')
-}
-function close(message) {
-  $('.dialog').hidden = true
-  $('.result').hidden = false
-  $('[role=status]').textContent = message
-  $('.reopen').focus()
-}
-tabs.forEach(tab => tab.onclick = () => open(tab.dataset.mode))
-$('.theme').onclick = () => {
-  const dark = $('.stage').classList.toggle('dark')
-  $('.theme').setAttribute('aria-pressed', String(dark))
-  $('.theme').textContent = dark ? '切换浅色预览' : '切换深色预览'
-}
-$('.body').oninput = event => list(event.target.value)
-$('.body').onclick = event => {
-  const option = event.target.closest('.option')
-  if (!option) return
-  selected = option.textContent
-  $('.options').querySelectorAll('.option').forEach(item => item.setAttribute('aria-pressed', String(item === option)))
-  $('.primary').disabled = false
-}
-$('.primary').onclick = () => close('仅演示：' + (mode === 'select' ? '已选择 ' + selected : cases[mode][4]))
-$('.reopen').onclick = () => { open(mode); $('.close').focus() }
-$('.close').onclick = $('.cancel').onclick = () => close('已关闭示例')
-$('.dialog').onkeydown = event => { if (event.key === 'Escape') close('已关闭示例') }
-</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NovaWay · 弹窗设计原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font:
+        14px/1.6 system-ui,
+        "Microsoft YaHei",
+        sans-serif;
+      color: #242822;
+      background: #edeee8;
+    }
+    button,
+    input {
+      font: inherit;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid #779452;
+      outline-offset: 3px;
+    }
+    main {
+      max-width: 1160px;
+      margin: auto;
+      padding: 36px 28px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #d5d8cb;
+      padding-bottom: 15px;
+    }
+    .code {
+      font:
+        11px ui-monospace,
+        monospace;
+      letter-spacing: 0.14em;
+      color: #555d4e;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr);
+      gap: 28px;
+      margin-top: 28px;
+    }
+    h1 {
+      font-size: 35px;
+      line-height: 1.18;
+      letter-spacing: -0.04em;
+      margin: 12px 0;
+    }
+    p {
+      margin: 0;
+      color: var(--muted, #565d50);
+    }
+    nav {
+      display: grid;
+      gap: 6px;
+      margin: 28px 0 20px;
+    }
+    nav button,
+    .theme {
+      border: 1px solid transparent;
+      background: transparent;
+      color: inherit;
+      border-radius: 9px;
+      padding: 8px 12px;
+      text-align: left;
+    }
+    nav button[aria-pressed="true"] {
+      background: #dce4d1;
+      border-color: #cad6be;
+    }
+    .theme {
+      border-color: #cdd2c4;
+    }
+    .stage {
+      --paper: #fcfcf8;
+      --panel: #f2f4ed;
+      --edge: #dce0d5;
+      --ink: #242822;
+      --muted: #565d50;
+      --accent: #344a2b;
+      --on: #fff;
+      --tint: #e7eedf;
+      --danger: #a12f33;
+      --danger-btn: #a12f33;
+      --danger-on: #fff;
+      --warn: #faecea;
+      position: relative;
+      display: grid;
+      place-items: center;
+      min-height: 540px;
+      padding: 48px 22px 38px;
+      border-radius: 18px;
+      overflow: hidden;
+      color: var(--ink);
+      background: linear-gradient(90deg, #e7e9e0 20%, #fafaf6 20%);
+      isolation: isolate;
+    }
+    .stage.dark {
+      --paper: #242821;
+      --panel: #2c3228;
+      --edge: #41483a;
+      --ink: #eef1e9;
+      --muted: #bec7b6;
+      --accent: #c5dcb0;
+      --on: #20291a;
+      --tint: #36442e;
+      --danger: #ffc1bd;
+      --danger-btn: #ffb4ae;
+      --danger-on: #421414;
+      --warn: #432e2d;
+      background: linear-gradient(90deg, #262c24 20%, #343b30 20%);
+    }
+    .shell,
+    .veil {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+    }
+    .shell {
+      padding: 20px;
+      opacity: 0.7;
+    }
+    .ghost {
+      margin: 60px 0 0 23%;
+      width: 60%;
+      padding: 16px;
+      border: 1px solid #88917b;
+      border-radius: 14px;
+    }
+    .veil {
+      background: #12190f55;
+      backdrop-filter: blur(2px);
+    }
+    .caption {
+      position: absolute;
+      bottom: 10px;
+      color: white;
+      text-shadow: 0 1px 3px #222;
+      font-size: 11px;
+    }
+    .dialog {
+      width: min(100%, 460px);
+      max-height: 74dvh;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--edge);
+      border-radius: 17px;
+      background: var(--paper);
+      box-shadow: 0 26px 55px #11190e45;
+      overflow: hidden;
+    }
+    .dialog.wide {
+      width: min(100%, 520px);
+    }
+    .head {
+      position: relative;
+      padding: 22px 24px 14px;
+    }
+    .badge {
+      display: inline-grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--tint);
+      color: var(--accent);
+      font-size: 20px;
+    }
+    .danger .badge {
+      background: var(--warn);
+      color: var(--danger);
+    }
+    h2 {
+      margin: 9px 0 4px;
+      font-size: 22px;
+      line-height: 1.3;
+      letter-spacing: -0.025em;
+    }
+    .close {
+      position: absolute;
+      top: 15px;
+      right: 15px;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      font-size: 22px;
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+    }
+    .close:hover {
+      background: var(--panel);
+    }
+    .body {
+      min-height: 0;
+      overflow: auto;
+      padding: 2px 24px 18px;
+    }
+    .detail,
+    .option,
+    input {
+      width: 100%;
+      border: 1px solid var(--edge);
+      border-radius: 10px;
+      background: var(--panel);
+      color: var(--ink);
+      padding: 10px 12px;
+    }
+    .detail span,
+    .option small {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .danger .detail {
+      background: var(--warn);
+      color: var(--danger);
+    }
+    .option {
+      display: block;
+      text-align: left;
+      margin-top: 6px;
+    }
+    .option[aria-pressed="true"] {
+      border-color: var(--accent);
+      background: var(--tint);
+    }
+    .foot {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 12px 24px;
+      border-top: 1px solid var(--edge);
+      flex-shrink: 0;
+    }
+    .foot button,
+    .reopen {
+      border: 1px solid var(--edge);
+      border-radius: 9px;
+      padding: 7px 14px;
+      background: var(--paper);
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .foot .primary {
+      border-color: transparent;
+      background: var(--accent);
+      color: var(--on);
+    }
+    .danger .foot .primary {
+      background: var(--danger-btn);
+      color: var(--danger-on);
+    }
+    .foot button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .result {
+      text-align: center;
+      color: white;
+      text-shadow: 0 1px 3px #222;
+    }
+    .result button {
+      margin-top: 10px;
+      text-shadow: none;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 680px) {
+      main {
+        padding: 18px 14px;
+      }
+      .layout {
+        grid-template-columns: 1fr;
+        gap: 14px;
+        margin-top: 15px;
+      }
+      h1 {
+        font-size: 27px;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        margin: 12px 0;
+      }
+      nav button {
+        padding: 6px 8px;
+      }
+      .stage {
+        min-height: 430px;
+        padding: 28px 12px;
+      }
+      .head,
+      .body,
+      .foot {
+        padding-left: 16px;
+        padding-right: 16px;
+      }
+    }
+  </style>
+  <main>
+    <header><strong>NovaWay</strong><span class="code">DIALOG STUDY / 01</span></header>
+    <div class="layout">
+      <aside>
+        <span class="code">交互设计 · 评审稿</span>
+        <h1>弹窗，<br />只突出当前决定</h1>
+        <p>低饱和中性色托底，普通操作用苔绿，危险操作才用红色。短内容不撑高，长内容只滚动正文。</p>
+        <nav aria-label="弹窗场景">
+          <button data-mode="confirm" aria-pressed="true">01　普通确认</button
+          ><button data-mode="danger" aria-pressed="false">02　危险操作</button
+          ><button data-mode="select" aria-pressed="false">03　模型选择</button>
+        </nav>
+        <button class="theme" aria-pressed="false">切换深色预览</button>
+      </aside>
+      <section class="stage" aria-label="弹窗预览">
+        <div class="shell" aria-hidden="true">
+          <strong>NovaWay</strong>
+          <div class="ghost">工作区 / 会话<br />今天想一起完成什么？</div>
+        </div>
+        <div class="veil"></div>
+        <section class="dialog" role="region" aria-labelledby="title">
+          <div class="head">
+            <div class="badge" aria-hidden="true">↗</div>
+            <button class="close" aria-label="关闭预览">×</button>
+            <h2 id="title">归档会话</h2>
+            <p class="description">归档后，会话将从最近列表移除，你可以随时恢复。</p>
+          </div>
+          <div class="body">
+            <div class="detail"><strong>界面设计讨论</strong><span>当前工作区 · 1 个会话</span></div>
+          </div>
+          <div class="foot"><button class="cancel">取消</button><button class="primary">归档会话</button></div>
+        </section>
+        <div class="result" hidden>
+          <div role="status"></div>
+          <button class="reopen">重新打开</button>
+        </div>
+        <span class="caption">交互原型 · 不会修改项目数据</span>
+      </section>
+    </div>
+  </main>
+  <script>
+    const $ = (selector) => document.querySelector(selector)
+    const tabs = [...document.querySelectorAll("[data-mode]")]
+    const models = ["Claude Sonnet", "GPT", "DeepSeek"]
+    const cases = {
+      confirm: [
+        "↗",
+        "归档会话",
+        "归档后，会话将从最近列表移除，你可以随时恢复。",
+        '<div class="detail"><strong>界面设计讨论</strong><span>当前工作区 · 1 个会话</span></div>',
+        "归档会话",
+      ],
+      danger: [
+        "!",
+        "删除会话",
+        "会永久删除此会话及其消息，无法撤销。",
+        '<div class="detail"><strong>界面设计讨论</strong><span>请确认这是你要删除的会话。</span></div>',
+        "永久删除",
+      ],
+      select: [
+        "◇",
+        "选择模型",
+        "为当前会话选择一个模型。",
+        '<input type="search" aria-label="搜索模型" placeholder="搜索模型"><div class="options"></div>',
+        "使用模型",
+      ],
+    }
+    let mode = "confirm"
+    let selected = ""
+    function list(query) {
+      const visible = models.filter((model) => model.toLowerCase().includes(query.trim().toLowerCase()))
+      $(".options").innerHTML =
+        visible
+          .map((model) => `<button class="option" aria-pressed="${selected === model}">${model}</button>`)
+          .join("") || "<p>没有匹配的模型。</p>"
+    }
+    function open(next) {
+      mode = next
+      selected = ""
+      const data = cases[mode]
+      tabs.forEach((tab) => tab.setAttribute("aria-pressed", String(tab.dataset.mode === mode)))
+      $(".dialog").className = "dialog" + (mode === "danger" ? " danger" : mode === "select" ? " wide" : "")
+      $(".badge").textContent = data[0]
+      $("#title").textContent = data[1]
+      $(".description").textContent = data[2]
+      $(".body").innerHTML = data[3]
+      $(".primary").textContent = data[4]
+      $(".primary").disabled = mode === "select"
+      $(".result").hidden = true
+      $(".dialog").hidden = false
+      if (mode === "select") list("")
+    }
+    function close(message) {
+      $(".dialog").hidden = true
+      $(".result").hidden = false
+      $("[role=status]").textContent = message
+      $(".reopen").focus()
+    }
+    tabs.forEach((tab) => (tab.onclick = () => open(tab.dataset.mode)))
+    $(".theme").onclick = () => {
+      const dark = $(".stage").classList.toggle("dark")
+      $(".theme").setAttribute("aria-pressed", String(dark))
+      $(".theme").textContent = dark ? "切换浅色预览" : "切换深色预览"
+    }
+    $(".body").oninput = (event) => list(event.target.value)
+    $(".body").onclick = (event) => {
+      const option = event.target.closest(".option")
+      if (!option) return
+      selected = option.textContent
+      $(".options")
+        .querySelectorAll(".option")
+        .forEach((item) => item.setAttribute("aria-pressed", String(item === option)))
+      $(".primary").disabled = false
+    }
+    $(".primary").onclick = () => close("仅演示：" + (mode === "select" ? "已选择 " + selected : cases[mode][4]))
+    $(".reopen").onclick = () => {
+      open(mode)
+      $(".close").focus()
+    }
+    $(".close").onclick = $(".cancel").onclick = () => close("已关闭示例")
+    $(".dialog").onkeydown = (event) => {
+      if (event.key === "Escape") close("已关闭示例")
+    }
+  </script>
 </html>

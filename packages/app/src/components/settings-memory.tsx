@@ -460,8 +460,7 @@ export const SettingsMemory: Component<{ embedded?: boolean; directory?: string 
             </Button>
           </>
         }
-      >
-      </Dialog>
+      ></Dialog>
     ))
   }
 

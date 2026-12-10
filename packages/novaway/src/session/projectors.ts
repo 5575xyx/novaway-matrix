@@ -161,6 +161,13 @@ export default [
       .where(and(eq(MessageTable.id, data.messageID), eq(MessageTable.session_id, data.sessionID)))
       .run()
   }),
+  SyncEvent.project(MessageV2.Event.Cleared, (db, data) => {
+    for (const row of db.select().from(PartTable).where(eq(PartTable.session_id, data.sessionID)).all()) {
+      const previous = usage(row.data)
+      if (previous) applyUsage(db, data.sessionID, previous, -1)
+    }
+    db.delete(MessageTable).where(eq(MessageTable.session_id, data.sessionID)).run()
+  }),
 
   SyncEvent.project(MessageV2.Event.PartRemoved, (db, data) => {
     const row = db

@@ -326,8 +326,18 @@ describe("durable Goal end-to-end lifecycle", () => {
     })
     expect(first.status).toBe(200)
     const launched = (await first.json()) as {
-      goal: { id: string; status: string; successCriteria?: string[]; executionConfig?: { mode?: string; superAgentRunId?: string } }
-      run: { id: string; status: string; goal: { acceptanceCriteria: Array<{ id: string; text: string; required: boolean }> }; budget: { toolCalls: number } }
+      goal: {
+        id: string
+        status: string
+        successCriteria?: string[]
+        executionConfig?: { mode?: string; superAgentRunId?: string }
+      }
+      run: {
+        id: string
+        status: string
+        goal: { acceptanceCriteria: Array<{ id: string; text: string; required: boolean }> }
+        budget: { toolCalls: number }
+      }
     }
     expect(launched.run.status).toBe("running")
     expect(launched.goal.successCriteria).toEqual(["the durable run is linked"])

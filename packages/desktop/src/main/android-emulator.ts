@@ -7,30 +7,66 @@ import { access, mkdir, readdir, stat } from "node:fs/promises"
 import { ensureScrcpyServerJar } from "./scrcpy-server-download"
 import { ScrcpyStreamSession } from "./scrcpy-stream-session"
 import { getSetting, getStore } from "./store"
-import { isAllowedAndroidSdkPackage, parseAvailableAndroidSdkPackages, parseInstalledAndroidSdkPackages } from "./android-sdk-packages"
+import {
+  isAllowedAndroidSdkPackage,
+  parseAvailableAndroidSdkPackages,
+  parseInstalledAndroidSdkPackages,
+} from "./android-sdk-packages"
 import { encodeScrcpyKey, encodeScrcpyTap, encodeScrcpyText, encodeScrcpyTouchEvent } from "./scrcpy-control-protocol"
 
 const execFileAsync = promisify(execFile)
-const streams = new Map<string, { id: string; owner: { isDestroyed(): boolean; send(channel: string, payload: unknown): void; once(event: string, listener: () => void): unknown }; session: ScrcpyStreamSession; cleanup: () => void }>()
+const streams = new Map<
+  string,
+  {
+    id: string
+    owner: {
+      isDestroyed(): boolean
+      send(channel: string, payload: unknown): void
+      once(event: string, listener: () => void): unknown
+    }
+    session: ScrcpyStreamSession
+    cleanup: () => void
+  }
+>()
 const liveTouchStarts = new Map<string, { x: number; y: number; at: number }>()
 const sdkInstallJobs = new Map<string, SdkInstallJob>()
 const env = process.env
-const binary = (root: string, name: string) => path.join(root, "platform-tools", process.platform === "win32" ? `${name}.exe` : name)
-const emulatorBinary = (root: string) => path.join(root, "emulator", process.platform === "win32" ? "emulator.exe" : "emulator")
+const binary = (root: string, name: string) =>
+  path.join(root, "platform-tools", process.platform === "win32" ? `${name}.exe` : name)
+const emulatorBinary = (root: string) =>
+  path.join(root, "emulator", process.platform === "win32" ? "emulator.exe" : "emulator")
 
 async function findSdk() {
   const configured = getSetting("android.sdkPath")
   const configuredRoot = typeof configured === "string" ? configured : null
-  const candidates = [configuredRoot, env.ANDROID_SDK_ROOT, env.ANDROID_HOME, path.join(os.homedir(), "AppData", "Local", "Android", "Sdk"), path.join(os.homedir(), "Android", "Sdk"), path.join(os.homedir(), "Library", "Android", "sdk")].filter((x): x is string => !!x)
+  const candidates = [
+    configuredRoot,
+    env.ANDROID_SDK_ROOT,
+    env.ANDROID_HOME,
+    path.join(os.homedir(), "AppData", "Local", "Android", "Sdk"),
+    path.join(os.homedir(), "Android", "Sdk"),
+    path.join(os.homedir(), "Library", "Android", "sdk"),
+  ].filter((x): x is string => !!x)
   for (const root of [...new Set(candidates)]) {
-    try { await access(binary(root, "adb")); return root } catch {}
+    try {
+      await access(binary(root, "adb"))
+      return root
+    } catch {}
   }
   return null
 }
 async function findSdkManager(preferredRoot?: string) {
   const configured = getSetting("android.sdkPath")
   const configuredRoot = typeof configured === "string" ? configured : null
-  const roots = [preferredRoot, configuredRoot, env.ANDROID_SDK_ROOT, env.ANDROID_HOME, path.join(os.homedir(), "AppData", "Local", "Android", "Sdk"), path.join(os.homedir(), "Android", "Sdk"), path.join(os.homedir(), "Library", "Android", "sdk")].filter((root): root is string => !!root)
+  const roots = [
+    preferredRoot,
+    configuredRoot,
+    env.ANDROID_SDK_ROOT,
+    env.ANDROID_HOME,
+    path.join(os.homedir(), "AppData", "Local", "Android", "Sdk"),
+    path.join(os.homedir(), "Android", "Sdk"),
+    path.join(os.homedir(), "Library", "Android", "sdk"),
+  ].filter((root): root is string => !!root)
   const executableName = process.platform === "win32" ? "sdkmanager.bat" : "sdkmanager"
   for (const root of [...new Set(roots.map((item) => path.resolve(item)))]) {
     const toolRoots: string[] = []
@@ -38,12 +74,21 @@ async function findSdkManager(preferredRoot?: string) {
     try {
       const versions = await readdir(commandLineTools)
       if (versions.includes("latest")) toolRoots.push(path.join(commandLineTools, "latest", "bin"))
-      toolRoots.push(...versions.filter((version) => version !== "latest").sort().reverse().map((version) => path.join(commandLineTools, version, "bin")))
+      toolRoots.push(
+        ...versions
+          .filter((version) => version !== "latest")
+          .sort()
+          .reverse()
+          .map((version) => path.join(commandLineTools, version, "bin")),
+      )
     } catch {}
     toolRoots.push(path.join(root, "tools", "bin"))
     for (const binDir of toolRoots) {
       const executable = path.join(binDir, executableName)
-      try { await access(executable); return { root, executable } } catch {}
+      try {
+        await access(executable)
+        return { root, executable }
+      } catch {}
     }
   }
   return null
@@ -59,14 +104,23 @@ async function findJavaHome() {
     candidates.push(path.join(programFiles, "Android", "Android Studio", "jre"))
   } else if (process.platform === "darwin") {
     candidates.push("/Applications/Android Studio.app/Contents/jbr/Contents/Home")
-    candidates.push(path.join(os.homedir(), "Applications", "Android Studio.app", "Contents", "jbr", "Contents", "Home"))
+    candidates.push(
+      path.join(os.homedir(), "Applications", "Android Studio.app", "Contents", "jbr", "Contents", "Home"),
+    )
   } else {
-    candidates.push("/opt/android-studio/jbr", "/usr/local/android-studio/jbr", path.join(os.homedir(), "android-studio", "jbr"))
+    candidates.push(
+      "/opt/android-studio/jbr",
+      "/usr/local/android-studio/jbr",
+      path.join(os.homedir(), "android-studio", "jbr"),
+    )
   }
   const javaName = process.platform === "win32" ? "java.exe" : "java"
   for (const candidate of candidates.filter((item): item is string => !!item)) {
     const java = path.join(candidate, "bin", javaName)
-    try { await access(java); return path.resolve(candidate) } catch {}
+    try {
+      await access(java)
+      return path.resolve(candidate)
+    } catch {}
   }
   return undefined
 }
@@ -76,7 +130,12 @@ async function findAvdManager() {
   if (!sdkManager) return null
   const executableName = process.platform === "win32" ? "avdmanager.bat" : "avdmanager"
   const executable = path.join(path.dirname(sdkManager.executable), executableName)
-  try { await access(executable); return { root: sdkManager.root, executable } } catch { return null }
+  try {
+    await access(executable)
+    return { root: sdkManager.root, executable }
+  } catch {
+    return null
+  }
 }
 
 async function run(file: string, args: string[], timeout = 15000) {
@@ -97,7 +156,9 @@ export async function androidEmulatorSetSdkPath(root: string | null) {
   try {
     const info = await stat(resolved)
     if (!info.isDirectory()) throw new Error("not a directory")
-  } catch { throw new Error("所选目录不存在或不是文件夹，请选择或先创建 Android SDK 根目录。") }
+  } catch {
+    throw new Error("所选目录不存在或不是文件夹，请选择或先创建 Android SDK 根目录。")
+  }
   getStore().set("android.sdkPath", resolved)
   return androidEmulatorStatus()
 }
@@ -125,21 +186,51 @@ export async function androidEmulatorStatus() {
   const configuredRoot = getSetting("android.sdkPath")
   const savedSdkRoot = typeof configuredRoot === "string" ? configuredRoot : null
   const sdkRoot = savedSdkRoot ?? sdk ?? sdkManager?.root ?? null
-  if (!sdk) return { enabled, ...preferences, available: false, sdk: null, sdkRoot, sdkManagerAvailable: Boolean(sdkManager), devices: [], avds: [], error: "找不到 Android SDK Platform-Tools。请通过 Android Studio SDK Manager 安装，或安装后选择 SDK 根目录。" }
+  if (!sdk)
+    return {
+      enabled,
+      ...preferences,
+      available: false,
+      sdk: null,
+      sdkRoot,
+      sdkManagerAvailable: Boolean(sdkManager),
+      devices: [],
+      avds: [],
+      error: "找不到 Android SDK Platform-Tools。请通过 Android Studio SDK Manager 安装，或安装后选择 SDK 根目录。",
+    }
   const adb = binary(sdk, "adb")
-  const emulatorAvailable = await access(emulatorBinary(sdk)).then(() => true).catch(() => false)
+  const emulatorAvailable = await access(emulatorBinary(sdk))
+    .then(() => true)
+    .catch(() => false)
   let devices: Array<{ id: string; state: string; details: string }> = []
   let avds: string[] = []
   let error: string | null = null
   try {
     const output = await run(adb, ["devices", "-l"])
-    devices = output.split(/\r?\n/).slice(1).filter(Boolean).map((line) => {
-      const [id, state, ...rest] = line.trim().split(/\s+/)
-      return { id, state, details: rest.join(" ") }
-    })
+    devices = output
+      .split(/\r?\n/)
+      .slice(1)
+      .filter(Boolean)
+      .map((line) => {
+        const [id, state, ...rest] = line.trim().split(/\s+/)
+        return { id, state, details: rest.join(" ") }
+      })
     avds = (await run(emulatorBinary(sdk), ["-list-avds"])).split(/\r?\n/).filter(Boolean)
-  } catch (e) { error = String(e) }
-  return { enabled, ...preferences, available: true, emulatorAvailable, sdk, sdkRoot, sdkManagerAvailable: Boolean(sdkManager), devices, avds, error }
+  } catch (e) {
+    error = String(e)
+  }
+  return {
+    enabled,
+    ...preferences,
+    available: true,
+    emulatorAvailable,
+    sdk,
+    sdkRoot,
+    sdkManagerAvailable: Boolean(sdkManager),
+    devices,
+    avds,
+    error,
+  }
 }
 
 type SdkManagerOwner = { isDestroyed(): boolean; send(channel: string, payload: unknown): void }
@@ -149,7 +240,10 @@ type SdkInstallJob = { child?: ChildProcess; owner: SdkManagerOwner; cancelled: 
 async function terminateSdkManager(child: ChildProcess) {
   if (process.platform === "win32" && child.pid) {
     const { spawn } = await import("node:child_process")
-    const killer = spawn("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" })
+    const killer = spawn("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], {
+      windowsHide: true,
+      stdio: "ignore",
+    })
     killer.on("error", () => child.kill())
     killer.unref()
   } else {
@@ -160,7 +254,14 @@ async function terminateSdkManager(child: ChildProcess) {
 async function runSdkManager(
   manager: { root: string; executable: string },
   args: string[],
-  options: { input?: string; timeoutMs?: number; onLine?: SdkManagerProgress; jobId?: string; owner?: SdkManagerOwner; sdkRoot?: string } = {},
+  options: {
+    input?: string
+    timeoutMs?: number
+    onLine?: SdkManagerProgress
+    jobId?: string
+    owner?: SdkManagerOwner
+    sdkRoot?: string
+  } = {},
 ) {
   const { spawn } = await import("node:child_process")
   const isWindowsBatch = process.platform === "win32" && manager.executable.toLowerCase().endsWith(".bat")
@@ -183,11 +284,19 @@ async function runSdkManager(
   if (options.jobId) {
     const job = sdkInstallJobs.get(options.jobId)
     if (job?.cancelled) throw new Error("Android SDK installation was cancelled")
-    if (job && options.owner && job.owner !== options.owner) throw new Error("SDK install job belongs to another window")
+    if (job && options.owner && job.owner !== options.owner)
+      throw new Error("SDK install job belongs to another window")
   }
   const javaHome = await findJavaHome()
-  const childEnv = javaHome ? { ...env, JAVA_HOME: javaHome, PATH: `${path.join(javaHome, "bin")}${path.delimiter}${env.PATH ?? ""}` } : env
-  const child = spawn(command, commandArgs, { env: childEnv, windowsHide: true, windowsVerbatimArguments: isWindowsBatch, stdio: ["pipe", "pipe", "pipe"] })
+  const childEnv = javaHome
+    ? { ...env, JAVA_HOME: javaHome, PATH: `${path.join(javaHome, "bin")}${path.delimiter}${env.PATH ?? ""}` }
+    : env
+  const child = spawn(command, commandArgs, {
+    env: childEnv,
+    windowsHide: true,
+    windowsVerbatimArguments: isWindowsBatch,
+    stdio: ["pipe", "pipe", "pipe"],
+  })
   if (options.jobId && options.owner) {
     const job = sdkInstallJobs.get(options.jobId) ?? { owner: options.owner, cancelled: false }
     job.child = child
@@ -216,14 +325,22 @@ async function runSdkManager(
   child.stderr?.on("data", sendLines)
   child.stdin?.end(options.input)
   let timer: NodeJS.Timeout | undefined
-  if (options.timeoutMs) timer = setTimeout(() => { void terminateSdkManager(child) }, options.timeoutMs)
+  if (options.timeoutMs)
+    timer = setTimeout(() => {
+      void terminateSdkManager(child)
+    }, options.timeoutMs)
   try {
     return await new Promise<string>((resolve, reject) => {
       child.once("error", reject)
       child.once("close", (code, signal) => {
         reportLine(pending)
         if (code === 0) resolve(output.trim())
-        else reject(new Error(`sdkmanager failed${signal ? ` (${signal})` : ` (exit ${code})`}${output.trim() ? `: ${output.trim().slice(-4000)}` : ""}`))
+        else
+          reject(
+            new Error(
+              `sdkmanager failed${signal ? ` (${signal})` : ` (exit ${code})`}${output.trim() ? `: ${output.trim().slice(-4000)}` : ""}`,
+            ),
+          )
       })
     })
   } finally {
@@ -239,7 +356,14 @@ export async function androidEmulatorSdkPackageStatus(root?: string | null, quer
   const requestedRoot = typeof root === "string" && root.trim() ? path.resolve(root.trim()) : undefined
   const manager = await findSdkManager(requestedRoot)
   const recommendedAbi = process.arch === "arm64" ? "arm64-v8a" : "x86_64"
-  if (!manager) return { sdkRoot: requestedRoot ?? null, sdkManagerAvailable: false, installedPackages: [] as string[], availablePackages: [] as string[], recommendedAbi }
+  if (!manager)
+    return {
+      sdkRoot: requestedRoot ?? null,
+      sdkManagerAvailable: false,
+      installedPackages: [] as string[],
+      availablePackages: [] as string[],
+      recommendedAbi,
+    }
   const targetRoot = requestedRoot ?? manager.root
   const errors: string[] = []
   let installedPackages: string[] = []
@@ -247,12 +371,16 @@ export async function androidEmulatorSdkPackageStatus(root?: string | null, quer
   try {
     const output = await runSdkManager(manager, ["--list_installed"], { timeoutMs: 120_000, sdkRoot: targetRoot })
     installedPackages = parseInstalledAndroidSdkPackages(output)
-  } catch (error) { errors.push(String(error)) }
+  } catch (error) {
+    errors.push(String(error))
+  }
   if (queryAvailable) {
     try {
       const output = await runSdkManager(manager, ["--list"], { timeoutMs: 120_000, sdkRoot: targetRoot })
       availablePackages = parseAvailableAndroidSdkPackages(output)
-    } catch (error) { errors.push(String(error)) }
+    } catch (error) {
+      errors.push(String(error))
+    }
   }
   return {
     sdkRoot: targetRoot,
@@ -273,7 +401,12 @@ export async function androidEmulatorInstallSdkPackages(
   if (!/^[\w-]{1,100}$/.test(jobId)) throw new Error("Invalid SDK install job id")
   if (sdkInstallJobs.size > 0) throw new Error("Another Android SDK installation is already running")
   if (!acceptedLicenses) throw new Error("请先确认并接受 Android SDK 许可协议。")
-  if (!Array.isArray(packages) || packages.length === 0 || packages.length > 8 || packages.some((item) => !isAllowedAndroidSdkPackage(item))) {
+  if (
+    !Array.isArray(packages) ||
+    packages.length === 0 ||
+    packages.length > 8 ||
+    packages.some((item) => !isAllowedAndroidSdkPackage(item))
+  ) {
     throw new Error("包含不支持的 Android SDK package。")
   }
   if (owner.isDestroyed()) throw new Error("Settings window has closed")
@@ -282,12 +415,21 @@ export async function androidEmulatorInstallSdkPackages(
   try {
     const manager = await findSdkManager()
     if (job.cancelled) throw new Error("Android SDK installation was cancelled")
-    if (!manager) throw new Error("没有找到 Android SDK Command-line Tools/sdkmanager。请先安装 Android Studio 并在 SDK Manager 中安装 Command-line Tools。")
+    if (!manager)
+      throw new Error(
+        "没有找到 Android SDK Command-line Tools/sdkmanager。请先安装 Android Studio 并在 SDK Manager 中安装 Command-line Tools。",
+      )
     const configuredRoot = getSetting("android.sdkPath")
-    const targetRoot = typeof configuredRoot === "string" && configuredRoot.trim() ? path.resolve(configuredRoot) : manager.root
+    const targetRoot =
+      typeof configuredRoot === "string" && configuredRoot.trim() ? path.resolve(configuredRoot) : manager.root
     await mkdir(targetRoot, { recursive: true })
     getStore().set("android.sdkPath", targetRoot)
-    if (!owner.isDestroyed()) owner.send("android-emulator:sdk-install-progress", { jobId, line: "正在验证 Android SDK 许可…", stage: "licenses" })
+    if (!owner.isDestroyed())
+      owner.send("android-emulator:sdk-install-progress", {
+        jobId,
+        line: "正在验证 Android SDK 许可…",
+        stage: "licenses",
+      })
     await runSdkManager(manager, ["--licenses"], {
       input: "y\n".repeat(64),
       timeoutMs: 120_000,
@@ -296,7 +438,12 @@ export async function androidEmulatorInstallSdkPackages(
       sdkRoot: targetRoot,
     })
     if (job.cancelled) throw new Error("Android SDK installation was cancelled")
-    if (!owner.isDestroyed()) owner.send("android-emulator:sdk-install-progress", { jobId, line: "许可已确认，开始下载所选组件…", stage: "install" })
+    if (!owner.isDestroyed())
+      owner.send("android-emulator:sdk-install-progress", {
+        jobId,
+        line: "许可已确认，开始下载所选组件…",
+        stage: "install",
+      })
     await runSdkManager(manager, ["--install", ...packages], {
       timeoutMs: 60 * 60 * 1000,
       jobId,
@@ -306,7 +453,8 @@ export async function androidEmulatorInstallSdkPackages(
     if (job.cancelled) throw new Error("Android SDK installation was cancelled")
     const status = await androidEmulatorStatus()
     if (job.cancelled) throw new Error("Android SDK installation was cancelled")
-    if (!owner.isDestroyed()) owner.send("android-emulator:sdk-install-progress", { jobId, line: "SDK 组件安装完成。", stage: "done" })
+    if (!owner.isDestroyed())
+      owner.send("android-emulator:sdk-install-progress", { jobId, line: "SDK 组件安装完成。", stage: "done" })
     return status
   } finally {
     if (sdkInstallJobs.get(jobId) === job) sdkInstallJobs.delete(jobId)
@@ -322,21 +470,37 @@ export function androidEmulatorCancelSdkInstall(jobId: string, owner: SdkManager
 }
 
 export async function androidEmulatorCreateAvd(name: string, image: string, device = "pixel_2") {
-  if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name)) throw new Error("AVD 名称仅允许字母、数字、点、下划线和连字符，长度不超过 40。")
+  if (typeof name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name))
+    throw new Error("AVD 名称仅允许字母、数字、点、下划线和连字符，长度不超过 40。")
   if (typeof device !== "string" || !/^pixel_[0-9]+$/.test(device)) throw new Error("不支持的 Android 虚拟设备型号。")
-  if (typeof image !== "string" || !/^system-images;android-\d{2,3};(google_apis|google_apis_playstore);(x86_64|arm64-v8a)$/.test(image)) throw new Error("不支持的 Android 系统镜像。")
+  if (
+    typeof image !== "string" ||
+    !/^system-images;android-\d{2,3};(google_apis|google_apis_playstore);(x86_64|arm64-v8a)$/.test(image)
+  )
+    throw new Error("不支持的 Android 系统镜像。")
   const rootSetting = getSetting("android.sdkPath")
   const sdkRoot = typeof rootSetting === "string" && rootSetting.trim() ? path.resolve(rootSetting) : undefined
   const packageStatus = await androidEmulatorSdkPackageStatus(sdkRoot, false)
   if (!packageStatus.sdkManagerAvailable) throw new Error("找不到 Android SDK Command-line Tools。")
-  if (!packageStatus.installedPackages.includes("platform-tools") || !packageStatus.installedPackages.includes("emulator")) {
+  if (
+    !packageStatus.installedPackages.includes("platform-tools") ||
+    !packageStatus.installedPackages.includes("emulator")
+  ) {
     throw new Error("创建并启动 AVD 前，请先在目标 SDK 中安装 Platform-Tools 和 Android Emulator。")
   }
   if (!packageStatus.installedPackages.includes(image)) throw new Error("请先安装所选系统镜像，再创建虚拟设备。")
   const avdManager = await findAvdManager()
-  if (!avdManager) throw new Error("找不到 avdmanager。请在 Android Studio SDK Manager 中安装 Android SDK Command-line Tools。")
-  const existingAvds = (await runSdkManager(avdManager, ["list", "avd", "--compact"], { timeoutMs: 30_000, sdkRoot: sdkRoot ?? avdManager.root }))
-    .split(/\r?\n/).map((item) => item.trim()).filter(Boolean)
+  if (!avdManager)
+    throw new Error("找不到 avdmanager。请在 Android Studio SDK Manager 中安装 Android SDK Command-line Tools。")
+  const existingAvds = (
+    await runSdkManager(avdManager, ["list", "avd", "--compact"], {
+      timeoutMs: 30_000,
+      sdkRoot: sdkRoot ?? avdManager.root,
+    })
+  )
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean)
   if (existingAvds.includes(name)) throw new Error(`名为 ${name} 的 AVD 已存在。`)
   await runSdkManager(avdManager, ["create", "avd", "--name", name, "--package", image, "--device", device], {
     input: "no\n",
@@ -364,37 +528,59 @@ export async function androidEmulatorStart(avd: string) {
   const sdk = await findSdk()
   if (!sdk) throw new Error("Android SDK not found")
   const adb = binary(sdk, "adb")
-  const before = (await run(adb, ["devices"])).split(/\r?\n/).slice(1).map((line) => line.trim().split(/\s+/)[0]).filter((id) => /^emulator-\d+$/.test(id))
+  const before = (await run(adb, ["devices"]))
+    .split(/\r?\n/)
+    .slice(1)
+    .map((line) => line.trim().split(/\s+/)[0])
+    .filter((id) => /^emulator-\d+$/.test(id))
   let existingTarget: string | undefined
   for (const serial of before) {
     try {
       const name = (await run(adb, ["-s", serial, "emu", "avd", "name"], 5000)).split(/\r?\n/)[0].trim()
       if (name === avd) {
         existingTarget = serial
-        if ((await run(adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"], 5000)).trim() === "1") return { started: true, serial }
+        if ((await run(adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"], 5000)).trim() === "1")
+          return { started: true, serial }
       }
     } catch {}
   }
   const { spawn } = await import("node:child_process")
   let child: import("node:child_process").ChildProcess | undefined
-  if (!existingTarget) child = spawn(emulatorBinary(sdk), ["-avd", avd], { detached: true, stdio: "ignore", windowsHide: true })
+  if (!existingTarget)
+    child = spawn(emulatorBinary(sdk), ["-avd", avd], { detached: true, stdio: "ignore", windowsHide: true })
   let launchError: Error | undefined
-  child?.once("error", (error) => { launchError = error })
+  child?.once("error", (error) => {
+    launchError = error
+  })
   child?.unref()
   const deadline = Date.now() + 180_000
   while (Date.now() < deadline) {
     if (launchError) throw launchError
     const lines = (await run(adb, ["devices"])).split(/\r?\n/).slice(1)
-    const serial = lines.map((line) => line.trim().split(/\s+/)).find(([id, state]) => /^emulator-\d+$/.test(id) && state === "device" && (id === existingTarget || !before.includes(id)))?.[0]
+    const serial = lines
+      .map((line) => line.trim().split(/\s+/))
+      .find(
+        ([id, state]) =>
+          /^emulator-\d+$/.test(id) && state === "device" && (id === existingTarget || !before.includes(id)),
+      )?.[0]
     if (serial) {
-      try { if ((await run(adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"], 5000)).trim() === "1") return { started: true, serial } }
-      catch {}
+      try {
+        if ((await run(adb, ["-s", serial, "shell", "getprop", "sys.boot_completed"], 5000)).trim() === "1")
+          return { started: true, serial }
+      } catch {}
     }
     await new Promise((resolve) => setTimeout(resolve, 2000))
   }
   throw new Error(`AVD ${avd} did not finish booting within 180 seconds`)
 }
-export async function startAndroidEmulatorStream(serial: string, owner: { isDestroyed(): boolean; send(channel: string, payload: unknown): void; once(event: string, listener: () => void): unknown }) {
+export async function startAndroidEmulatorStream(
+  serial: string,
+  owner: {
+    isDestroyed(): boolean
+    send(channel: string, payload: unknown): void
+    once(event: string, listener: () => void): unknown
+  },
+) {
   if (getSetting("android.mobileEmulatorEnabled") === false) throw new Error("手机模拟器已在设置中关闭。")
   const device = safeSerial(serial)
   const sdk = await findSdk()
@@ -408,21 +594,34 @@ export async function startAndroidEmulatorStream(serial: string, owner: { isDest
   }
   const id = `${device}:${Date.now()}:${Math.random().toString(36).slice(2)}`
   let session: ScrcpyStreamSession | undefined
-  session = await ScrcpyStreamSession.start({ runner: runCommand, sdk: { adb: binary(sdk, "adb") }, serial: device, localJarPath: jar, maxSize: 1280 }, {
-    onMeta: (meta) => { if (!owner.isDestroyed()) owner.send("android-emulator:video-meta", { streamId: id, meta }) },
-    onFrame: (frame) => {
-      if (owner.isDestroyed()) return
-      const bytes = new Uint8Array(frame.data.length)
-      bytes.set(frame.data)
-      owner.send("android-emulator:video-frame", { streamId: id, config: frame.config, keyFrame: frame.keyFrame, pts: frame.pts.toString(), bytes: bytes.buffer })
+  session = await ScrcpyStreamSession.start(
+    { runner: runCommand, sdk: { adb: binary(sdk, "adb") }, serial: device, localJarPath: jar, maxSize: 1280 },
+    {
+      onMeta: (meta) => {
+        if (!owner.isDestroyed()) owner.send("android-emulator:video-meta", { streamId: id, meta })
+      },
+      onFrame: (frame) => {
+        if (owner.isDestroyed()) return
+        const bytes = new Uint8Array(frame.data.length)
+        bytes.set(frame.data)
+        owner.send("android-emulator:video-frame", {
+          streamId: id,
+          config: frame.config,
+          keyFrame: frame.keyFrame,
+          pts: frame.pts.toString(),
+          bytes: bytes.buffer,
+        })
+      },
+      onError: (message) => {
+        if (!owner.isDestroyed()) owner.send("android-emulator:video-error", { streamId: id, message })
+      },
+      onClose: () => {
+        liveTouchStarts.delete(device)
+        if (streams.get(device)?.id === id) streams.delete(device)
+        if (!owner.isDestroyed()) owner.send("android-emulator:video-stopped", { streamId: id })
+      },
     },
-    onError: (message) => { if (!owner.isDestroyed()) owner.send("android-emulator:video-error", { streamId: id, message }) },
-    onClose: () => {
-      liveTouchStarts.delete(device)
-      if (streams.get(device)?.id === id) streams.delete(device)
-      if (!owner.isDestroyed()) owner.send("android-emulator:video-stopped", { streamId: id })
-    },
-  })
+  )
   const cleanup = () => {
     const current = streams.get(device)
     if (current?.id !== id) return
@@ -451,7 +650,12 @@ export async function androidEmulatorCommand(action: string, serial: string, arg
   const device = safeSerial(serial)
   const adb = binary(sdk, "adb")
   if (action === "screenshot") {
-    const result = await execFileAsync(adb, ["-s", device, "exec-out", "screencap", "-p"], { timeout: 15000, encoding: "buffer", maxBuffer: 16 * 1024 * 1024, windowsHide: true })
+    const result = await execFileAsync(adb, ["-s", device, "exec-out", "screencap", "-p"], {
+      timeout: 15000,
+      encoding: "buffer",
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+    })
     return `data:image/png;base64,${Buffer.from(result.stdout).toString("base64")}`
   }
   if (action === "touch") {
@@ -459,27 +663,49 @@ export async function androidEmulatorCommand(action: string, serial: string, arg
     if (!(phase === "down" || phase === "move" || phase === "up")) throw new Error("Invalid touch phase")
     const x = Number(rawX)
     const y = Number(rawY)
-    if (![x, y].every((point) => Number.isInteger(point) && point >= 0 && point <= 10000)) throw new Error("Invalid touch coordinates")
+    if (![x, y].every((point) => Number.isInteger(point) && point >= 0 && point <= 10000))
+      throw new Error("Invalid touch coordinates")
     const start = liveTouchStarts.get(device)
     const activeStream = streams.get(device)?.session
     const size = activeStream?.videoSize()
-    if (activeStream && size && activeStream.sendControl(encodeScrcpyTouchEvent(phase, x, y, size.width, size.height))) {
+    if (
+      activeStream &&
+      size &&
+      activeStream.sendControl(encodeScrcpyTouchEvent(phase, x, y, size.width, size.height))
+    ) {
       if (phase === "down") liveTouchStarts.set(device, { x, y, at: Date.now() })
       if (phase === "up") liveTouchStarts.delete(device)
       return true
     }
-    if (phase === "down") { liveTouchStarts.set(device, { x, y, at: Date.now() }); return true }
+    if (phase === "down") {
+      liveTouchStarts.set(device, { x, y, at: Date.now() })
+      return true
+    }
     if (phase === "move") return true
     liveTouchStarts.delete(device)
     if (!start) return false
     const duration = Math.min(1500, Math.max(80, Date.now() - start.at || 300))
-    if (Math.hypot(x - start.x, y - start.y) < 8) await run(adb, ["-s", device, "shell", "input", "tap", String(x), String(y)])
-    else await run(adb, ["-s", device, "shell", "input", "swipe", String(start.x), String(start.y), String(x), String(y), String(duration)])
+    if (Math.hypot(x - start.x, y - start.y) < 8)
+      await run(adb, ["-s", device, "shell", "input", "tap", String(x), String(y)])
+    else
+      await run(adb, [
+        "-s",
+        device,
+        "shell",
+        "input",
+        "swipe",
+        String(start.x),
+        String(start.y),
+        String(x),
+        String(y),
+        String(duration),
+      ])
     return true
   }
   if (action === "gesture") {
     const [x1, y1, x2, y2, rawDuration] = args.map(Number)
-    if (![x1, y1, x2, y2].every((point) => Number.isInteger(point) && point >= 0 && point <= 10000)) throw new Error("Invalid gesture coordinates")
+    if (![x1, y1, x2, y2].every((point) => Number.isInteger(point) && point >= 0 && point <= 10000))
+      throw new Error("Invalid gesture coordinates")
     const duration = Number.isFinite(rawDuration) ? Math.min(1500, Math.max(80, Math.round(rawDuration))) : 300
     const activeStream = streams.get(device)?.session
     const size = activeStream?.videoSize()
@@ -488,18 +714,30 @@ export async function androidEmulatorCommand(action: string, serial: string, arg
       const steps = Math.min(24, Math.max(4, Math.round(duration / 24)))
       for (let step = 1; step <= steps; step++) {
         await new Promise((resolve) => setTimeout(resolve, duration / steps))
-        const x = Math.round(x1 + (x2 - x1) * step / steps)
-        const y = Math.round(y1 + (y2 - y1) * step / steps)
+        const x = Math.round(x1 + ((x2 - x1) * step) / steps)
+        const y = Math.round(y1 + ((y2 - y1) * step) / steps)
         activeStream.sendControl(encodeScrcpyTouchEvent(step === steps ? "up" : "move", x, y, size.width, size.height))
       }
       return true
     }
-    await run(adb, ["-s", device, "shell", "input", "swipe", String(x1), String(y1), String(x2), String(y2), String(duration)])
+    await run(adb, [
+      "-s",
+      device,
+      "shell",
+      "input",
+      "swipe",
+      String(x1),
+      String(y1),
+      String(x2),
+      String(y2),
+      String(duration),
+    ])
     return true
   }
   if (action === "tap") {
     const [x, y] = args.map(Number)
-    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 10000 || y > 10000) throw new Error("Invalid coordinates")
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 10000 || y > 10000)
+      throw new Error("Invalid coordinates")
     const activeStream = streams.get(device)?.session
     const size = activeStream?.videoSize()
     if (activeStream && size && activeStream.sendControl(encodeScrcpyTap(x, y, size.width, size.height))) return true
@@ -533,8 +771,10 @@ export async function androidEmulatorCommand(action: string, serial: string, arg
   if (action === "permission") {
     const [operation, packageId, permission] = args
     if (operation !== "grant" && operation !== "revoke") throw new Error("Permission operation must be grant or revoke")
-    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageId ?? "")) throw new Error("Invalid Android application id")
-    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(permission ?? "")) throw new Error("Invalid Android permission name")
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageId ?? ""))
+      throw new Error("Invalid Android application id")
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(permission ?? ""))
+      throw new Error("Invalid Android permission name")
     await run(adb, ["-s", device, "shell", "pm", operation, packageId, permission], 30000)
     return true
   }
@@ -549,7 +789,8 @@ export async function androidEmulatorCommand(action: string, serial: string, arg
   }
   if (action === "launch") {
     const packageId = args[0] ?? ""
-    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageId)) throw new Error("Enter a valid Android application id")
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageId))
+      throw new Error("Enter a valid Android application id")
     await run(adb, ["-s", device, "shell", "monkey", "-p", packageId, "1"], 30000)
     return true
   }

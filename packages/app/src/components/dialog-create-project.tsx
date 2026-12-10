@@ -127,7 +127,6 @@ export function DialogCreateProject(props: DialogCreateProjectProps) {
             <span class="text-12-regular text-critical-base">{pathError()}</span>
           </Show>
         </div>
-
       </div>
     </Dialog>
   )

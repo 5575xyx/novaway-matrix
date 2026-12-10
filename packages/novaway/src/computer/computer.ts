@@ -208,22 +208,32 @@ const MOUSE_FLAGS: Record<MouseButton, { down: number; up: number }> = {
 
 async function windowsBackgroundClick(windowHandle: string | undefined, element: ComputerElement) {
   const nl = String.fromCharCode(10)
-  const output = await powershell([
-    "Add-Type -AssemblyName UIAutomationClient",
-    "Add-Type -AssemblyName UIAutomationTypes",
-    "$handle = [IntPtr]::new(" + Number(windowHandle ?? 0) + ")",
-    "$root = [Windows.Automation.AutomationElement]::FromHandle($handle)",
-    "if (-not $root) { Write-Output 'NOVA_BG_UNSUPPORTED'; return }",
-    "$condition = [Windows.Automation.Condition]::TrueCondition",
-    "$items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)",
-    "$target = $null",
-    "foreach ($item in $items) { try { $c = $item.Current; if ($c.Name -eq " + psQuote(element.name) + " -and $c.ControlType.ProgrammaticName -eq " + psQuote("ControlType." + element.role) + " -and [math]::Abs($c.BoundingRectangle.X - " + Math.round(element.x) + ") -lt 8 -and [math]::Abs($c.BoundingRectangle.Y - " + Math.round(element.y) + ") -lt 8) { $target = $item; break } } catch {} }",
-    "if (-not $target) { Write-Output 'NOVA_BG_UNSUPPORTED'; return }",
-    "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
-    "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $pattern.Select(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
-    "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
-    "Write-Output 'NOVA_BG_UNSUPPORTED'",
-  ].join(nl))
+  const output = await powershell(
+    [
+      "Add-Type -AssemblyName UIAutomationClient",
+      "Add-Type -AssemblyName UIAutomationTypes",
+      "$handle = [IntPtr]::new(" + Number(windowHandle ?? 0) + ")",
+      "$root = [Windows.Automation.AutomationElement]::FromHandle($handle)",
+      "if (-not $root) { Write-Output 'NOVA_BG_UNSUPPORTED'; return }",
+      "$condition = [Windows.Automation.Condition]::TrueCondition",
+      "$items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)",
+      "$target = $null",
+      "foreach ($item in $items) { try { $c = $item.Current; if ($c.Name -eq " +
+        psQuote(element.name) +
+        " -and $c.ControlType.ProgrammaticName -eq " +
+        psQuote("ControlType." + element.role) +
+        " -and [math]::Abs($c.BoundingRectangle.X - " +
+        Math.round(element.x) +
+        ") -lt 8 -and [math]::Abs($c.BoundingRectangle.Y - " +
+        Math.round(element.y) +
+        ") -lt 8) { $target = $item; break } } catch {} }",
+      "if (-not $target) { Write-Output 'NOVA_BG_UNSUPPORTED'; return }",
+      "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
+      "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $pattern.Select(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
+      "try { $pattern = $null; if ($target.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle(); Write-Output 'NOVA_BG_OK'; return } } catch {}",
+      "Write-Output 'NOVA_BG_UNSUPPORTED'",
+    ].join(nl),
+  )
   if (output.includes("NOVA_BG_OK")) return { mode: "background" as const }
   return undefined
 }
@@ -555,21 +565,36 @@ export async function typeElement(window: string, ref: string, text: string) {
   const live = liveSnapshot?.elements.find((candidate) =>
     element.automationId && candidate.automationId
       ? candidate.automationId === element.automationId && candidate.role === element.role
-      : candidate.role === element.role && candidate.name === element.name &&
-        Math.abs(candidate.x - element.x) < 8 && Math.abs(candidate.y - element.y) < 8,
+      : candidate.role === element.role &&
+        candidate.name === element.name &&
+        Math.abs(candidate.x - element.x) < 8 &&
+        Math.abs(candidate.y - element.y) < 8,
   )
-  if (!liveSnapshot || !live || !live.enabled) throw new Error(`Element ${ref} changed or is disabled; take computer_snapshot again`)
+  if (!liveSnapshot || !live || !live.enabled)
+    throw new Error(`Element ${ref} changed or is disabled; take computer_snapshot again`)
   const encodedText = Buffer.from(text, "utf8").toString("base64")
-  const output = await powershell([
-    "Add-Type -AssemblyName UIAutomationClient",
-    "Add-Type -AssemblyName UIAutomationTypes",
-    "$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new(" + Number(liveSnapshot.window.id) + "))",
-    "$items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)",
-    "$target = $null",
-    "foreach ($item in $items) { try { $c = $item.Current; if ($c.Name -eq " + psQuote(live.name) + " -and $c.ControlType.ProgrammaticName -eq " + psQuote("ControlType." + live.role) + " -and [math]::Abs($c.BoundingRectangle.X - " + Math.round(live.x) + ") -lt 8 -and [math]::Abs($c.BoundingRectangle.Y - " + Math.round(live.y) + ") -lt 8) { $target = $item; break } } catch {} }",
-    "$value = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psQuote(encodedText) + "))",
-    "$pattern = $null; if ($target -and $target.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and -not $pattern.Current.IsReadOnly) { $pattern.SetValue($value); Write-Output 'NOVA_BG_OK' } else { Write-Output 'NOVA_BG_UNSUPPORTED' }",
-  ].join(String.fromCharCode(10)))
+  const output = await powershell(
+    [
+      "Add-Type -AssemblyName UIAutomationClient",
+      "Add-Type -AssemblyName UIAutomationTypes",
+      "$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new(" +
+        Number(liveSnapshot.window.id) +
+        "))",
+      "$items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)",
+      "$target = $null",
+      "foreach ($item in $items) { try { $c = $item.Current; if ($c.Name -eq " +
+        psQuote(live.name) +
+        " -and $c.ControlType.ProgrammaticName -eq " +
+        psQuote("ControlType." + live.role) +
+        " -and [math]::Abs($c.BoundingRectangle.X - " +
+        Math.round(live.x) +
+        ") -lt 8 -and [math]::Abs($c.BoundingRectangle.Y - " +
+        Math.round(live.y) +
+        ") -lt 8) { $target = $item; break } } catch {} }",
+      "$value = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psQuote(encodedText) + "))",
+      "$pattern = $null; if ($target -and $target.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and -not $pattern.Current.IsReadOnly) { $pattern.SetValue($value); Write-Output 'NOVA_BG_OK' } else { Write-Output 'NOVA_BG_UNSUPPORTED' }",
+    ].join(String.fromCharCode(10)),
+  )
   if (output.includes("NOVA_BG_OK")) return { mode: "background" as const }
   return { mode: "foreground" as const, reason: "This control does not support background text entry." }
 }

@@ -90,9 +90,17 @@ const definitions: EditorDefinition[] = [
       ],
     },
     versionedPaths: [
-      { roots: ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"], prefix: "Programs/OpenIDEA", relative: "bin/idea64.exe" },
+      {
+        roots: ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"],
+        prefix: "Programs/OpenIDEA",
+        relative: "bin/idea64.exe",
+      },
       { roots: ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"], prefix: "OpenIDEA", relative: "bin/idea64.exe" },
-      { roots: ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"], prefix: "JetBrains/OpenIDEA", relative: "bin/idea64.exe" },
+      {
+        roots: ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"],
+        prefix: "JetBrains/OpenIDEA",
+        relative: "bin/idea64.exe",
+      },
       { roots: ["LOCALAPPDATA"], prefix: "JetBrains/Installations/OpenIDEA", relative: "bin/idea64.exe" },
     ],
   },
@@ -348,10 +356,10 @@ export async function listWindowsShortcuts(): Promise<Array<{ name: string; targ
   if (process.platform !== "win32") return []
   const script = [
     '$roots=@("$env:USERPROFILE\\Desktop","$env:PUBLIC\\Desktop","$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs","$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs")',
-    '$shell=New-Object -ComObject WScript.Shell',
-    '$items=@()',
+    "$shell=New-Object -ComObject WScript.Shell",
+    "$items=@()",
     'foreach($root in $roots){ if(!(Test-Path -LiteralPath $root)){continue}; Get-ChildItem -LiteralPath $root -Filter "*.lnk" -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $s=$shell.CreateShortcut($_.FullName); if($s.TargetPath){ $items += [pscustomobject]@{name=$_.BaseName;target=$s.TargetPath} } } }',
-    '$items | ConvertTo-Json -Compress',
+    "$items | ConvertTo-Json -Compress",
   ].join(";")
   return new Promise((resolve) => {
     execFile(
@@ -361,7 +369,9 @@ export async function listWindowsShortcuts(): Promise<Array<{ name: string; targ
       (error, stdout) => {
         if (error) return resolve([])
         try {
-          const parsed = JSON.parse(stdout.trim() || "[]") as { name?: unknown; target?: unknown } | Array<{ name?: unknown; target?: unknown }>
+          const parsed = JSON.parse(stdout.trim() || "[]") as
+            | { name?: unknown; target?: unknown }
+            | Array<{ name?: unknown; target?: unknown }>
           const list = Array.isArray(parsed) ? parsed : [parsed]
           resolve(
             list.filter(
@@ -429,13 +439,12 @@ function dynamicEditorId(path: string) {
 
 function dynamicEditorName(path: string) {
   const name = win32.basename(path).replace(/\.(?:exe|cmd|bat|appimage|app)$/i, "")
-  return name
-    .replace(/[-_]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
+  return name.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim()
 }
 
-export async function discoverGenericEditors(current: EditorSystem): Promise<Array<{ id: string; name: string; path: string }>> {
+export async function discoverGenericEditors(
+  current: EditorSystem,
+): Promise<Array<{ id: string; name: string; path: string }>> {
   const candidates = new Set<string>()
   const candidateNames = new Map<string, string>()
   const addFiles = async (directory: string | undefined) => {
@@ -668,9 +677,10 @@ export async function getFileIconDataUrl(path: string): Promise<string | null> {
 
   // 动态引入：本模块会被 bun:test 直接加载，electron 只能在主进程运行时取。
   const { app } = await import("electron")
-  const icon = app && typeof app.getFileIcon === "function"
-    ? await app.getFileIcon(path, { size: "normal" }).catch(() => undefined)
-    : undefined
+  const icon =
+    app && typeof app.getFileIcon === "function"
+      ? await app.getFileIcon(path, { size: "normal" }).catch(() => undefined)
+      : undefined
   const url = icon && !icon.isEmpty() ? icon.toDataURL() : null
   iconCache.set(path, url)
   return url
@@ -691,7 +701,12 @@ export async function getInstalledEditors(): Promise<InstalledEditor[]> {
     if (!executable) continue
     knownPaths.add(executable.toLowerCase())
     for (const name of editor.commands[system.platform] ?? []) {
-      knownExecutableNames.add(win32.basename(name).replace(/\.(?:exe|cmd|bat)$/i, "").toLowerCase())
+      knownExecutableNames.add(
+        win32
+          .basename(name)
+          .replace(/\.(?:exe|cmd|bat)$/i, "")
+          .toLowerCase(),
+      )
     }
     const icon = await getFileIconDataUrl(executable)
     installed.push({ id: editor.id, name: editor.name, ...(icon ? { icon } : {}) })

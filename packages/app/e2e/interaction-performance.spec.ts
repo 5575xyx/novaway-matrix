@@ -548,9 +548,12 @@ test("reconnect verifies only task status and does not overwrite newer status ev
     if (request.url().startsWith(mock) && request.method() === "POST") requests.push(request.url())
   })
   const pushStatus = (type: "busy" | "idle") =>
-    page.evaluate(({ sessionID, type }) => {
-      window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type } } })
-    }, { sessionID, type })
+    page.evaluate(
+      ({ sessionID, type }) => {
+        window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type } } })
+      },
+      { sessionID, type },
+    )
   const banner = page.locator('[data-slot="session-connection-status"]')
   try {
     await pushStatus("busy")
@@ -576,9 +579,12 @@ test("reconnect restores persisted missed output only when the current task is i
   await openFixture(page, true)
   await expect(page.getByText("An answer in progress", { exact: true })).toBeInViewport({ timeout: 40_000 })
   const pushStatus = (type: "busy" | "idle") =>
-    page.evaluate(({ sessionID, type }) => {
-      window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type } } })
-    }, { sessionID, type })
+    page.evaluate(
+      ({ sessionID, type }) => {
+        window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type } } })
+      },
+      { sessionID, type },
+    )
   const response = Promise.withResolvers<void>()
   const requested = Promise.withResolvers<void>()
   let reads = 0
@@ -588,11 +594,17 @@ test("reconnect restores persisted missed output only when the current task is i
     await response.promise
     await route.fulfill({
       headers: { "access-control-allow-origin": "*" },
-      json: messages.map((message) => message.info.id !== lastAssistant ? message : {
-        ...message,
-        info: { ...message.info, time: { ...message.info.time, completed: Date.now() } },
-        parts: message.parts.map((part) => part.id !== textPart ? part : { ...part, text: "Recovered offline reply." }),
-      }),
+      json: messages.map((message) =>
+        message.info.id !== lastAssistant
+          ? message
+          : {
+              ...message,
+              info: { ...message.info, time: { ...message.info.time, completed: Date.now() } },
+              parts: message.parts.map((part) =>
+                part.id !== textPart ? part : { ...part, text: "Recovered offline reply." },
+              ),
+            },
+      ),
     })
   })
   const banner = page.locator('[data-slot="session-connection-status"]')
@@ -670,24 +682,41 @@ test("rich streamed code keeps stable blocks while the tail updates", async ({ p
     ["```js", `const StableBlock${index} = ${index}`, "```", ""].join("\n"),
   ).join("\n")
   const original = "```js\nconst LiveStart = 1\n"
-  const history = messages.map((message) => message.info.id !== lastAssistant ? message : {
-    ...message,
-    parts: message.parts.map((part) => part.id !== textPart ? part : { ...part, text: `${prefix}\n${original}` }),
-  })
+  const history = messages.map((message) =>
+    message.info.id !== lastAssistant
+      ? message
+      : {
+          ...message,
+          parts: message.parts.map((part) =>
+            part.id !== textPart ? part : { ...part, text: `${prefix}\n${original}` },
+          ),
+        },
+  )
   await openFixture(page, true, undefined, history)
   const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
   await expect(viewport.locator("pre").filter({ hasText: "StableBlock" })).toHaveCount(stableCount, { timeout: 40_000 })
   await expect(viewport.locator("pre").filter({ hasText: "LiveStart" })).toBeVisible()
   const stableBlock = await viewport.locator("pre").filter({ hasText: "StableBlock0" }).elementHandle()
-  await page.evaluate(() => { document.documentElement.dataset.richStableDecorations = "0" })
+  await page.evaluate(() => {
+    document.documentElement.dataset.richStableDecorations = "0"
+  })
   for (let index = 0; index < 6; index++) {
     const marker = `LiveSample${index}`
-    await page.evaluate(({ sessionID, lastAssistant, textPart, marker }) => {
-      window.interactionFixture!.push({
-        type: "message.part.delta",
-        properties: { sessionID, messageID: lastAssistant, partID: textPart, field: "text", delta: `const ${marker} = 1\n` },
-      })
-    }, { sessionID, lastAssistant, textPart, marker })
+    await page.evaluate(
+      ({ sessionID, lastAssistant, textPart, marker }) => {
+        window.interactionFixture!.push({
+          type: "message.part.delta",
+          properties: {
+            sessionID,
+            messageID: lastAssistant,
+            partID: textPart,
+            field: "text",
+            delta: `const ${marker} = 1\n`,
+          },
+        })
+      },
+      { sessionID, lastAssistant, textPart, marker },
+    )
     await expect(viewport.locator("pre").filter({ hasText: marker })).toBeAttached()
   }
   const value = await page.locator("html").getAttribute("data-rich-stable-decorations")
@@ -697,19 +726,25 @@ test("rich streamed code keeps stable blocks while the tail updates", async ({ p
   await expect(viewport.locator("pre").filter({ hasText: "StableBlock" })).toHaveCount(stableCount)
 
   const assistant = history.find((message) => message.info.id === lastAssistant)!.info
-  await page.evaluate(({ sessionID, assistant, textPart }) => {
-    window.interactionFixture!.push({
-      type: "message.part.delta",
-      properties: {
-        sessionID, messageID: assistant.id, partID: textPart, field: "text",
-        delta: "```\n\n**Final rich reply**\n\n<span data-safety-probe onclick=\"void 0\">Safe markup</span>",
-      },
-    })
-    window.interactionFixture!.push({
-      type: "message.updated",
-      properties: { sessionID, info: { ...assistant, time: { ...assistant.time, completed: Date.now() } } },
-    })
-  }, { sessionID, assistant, textPart })
+  await page.evaluate(
+    ({ sessionID, assistant, textPart }) => {
+      window.interactionFixture!.push({
+        type: "message.part.delta",
+        properties: {
+          sessionID,
+          messageID: assistant.id,
+          partID: textPart,
+          field: "text",
+          delta: '```\n\n**Final rich reply**\n\n<span data-safety-probe onclick="void 0">Safe markup</span>',
+        },
+      })
+      window.interactionFixture!.push({
+        type: "message.updated",
+        properties: { sessionID, info: { ...assistant, time: { ...assistant.time, completed: Date.now() } } },
+      })
+    },
+    { sessionID, assistant, textPart },
+  )
   await expect(viewport.locator("strong").filter({ hasText: "Final rich reply" })).toBeAttached()
   const probe = viewport.locator("[data-safety-probe]")
   await expect(probe).toHaveText("Safe markup")
@@ -725,7 +760,7 @@ test("blank virtual viewport degrades to bounded, navigable history", async ({ p
   await expect(latest).toBeInViewport({ timeout: 40_000 })
 
   const fault = await page.addStyleTag({
-    content: '[data-timeline-row]:not([data-fallback-row] [data-timeline-row]) { visibility: hidden !important; }',
+    content: "[data-timeline-row]:not([data-fallback-row] [data-timeline-row]) { visibility: hidden !important; }",
   })
   await page.setViewportSize({ width: 1500, height: 850 })
   const recovery = viewport.locator('[data-slot="timeline-recovery-window"]')

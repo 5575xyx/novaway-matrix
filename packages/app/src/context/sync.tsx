@@ -535,8 +535,12 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           const [store, setStore] = globalSync.child(directory, { bootstrap: false })
           const key = keyFor(directory, sessionID)
           const canApply = () =>
-            !signal.aborted && sdk.directory === directory && tracked(directory, sessionID) &&
-            !store.session_working(sessionID) && !meta.loading[key] && !inflight.has(key)
+            !signal.aborted &&
+            sdk.directory === directory &&
+            tracked(directory, sessionID) &&
+            !store.session_working(sessionID) &&
+            !meta.loading[key] &&
+            !inflight.has(key)
           await globalSDK.event.settle(signal)
           if (!canApply()) return false
 

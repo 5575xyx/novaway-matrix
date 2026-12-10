@@ -103,22 +103,14 @@ describe("TodoGrouping.group malformed parallel todos", () => {
     })
 
     const grouped = TodoGrouping.group(
-      [
-        firstUser,
-        assistantRow(ref("p_first"), "msg_user_1"),
-        secondUser,
-        assistantRow(ref("p_second"), "msg_user_2"),
-      ],
+      [firstUser, assistantRow(ref("p_first"), "msg_user_1"), secondUser, assistantRow(ref("p_second"), "msg_user_2")],
       { getPart },
     )
     const cards = grouped.filter((row): row is TimelineRow.TodoOverview => row._tag === "TodoOverview")
 
     expect(cards).toHaveLength(2)
     expect(cards.map((card) => card.userMessageID)).toEqual(["msg_user_1", "msg_user_2"])
-    expect(cards.map((card) => card.todos.map((todo) => todo.content))).toEqual([
-      ["前一轮任务"],
-      ["当前轮任务"],
-    ])
+    expect(cards.map((card) => card.todos.map((todo) => todo.content))).toEqual([["前一轮任务"], ["当前轮任务"]])
     expect(cards.map((card) => card.anchorPartID)).toEqual(["p_first", "p_second"])
   })
 

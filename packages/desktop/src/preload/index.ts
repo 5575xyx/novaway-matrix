@@ -5,22 +5,46 @@ import type { ElectronAPI, InitStep, SqliteMigrationProgress } from "./types"
 const api: ElectronAPI = {
   androidEmulatorStatus: () => ipcRenderer.invoke("android-emulator:status"),
   androidEmulatorSdkPackageStatus: (root) => ipcRenderer.invoke("android-emulator:sdk-packages", root),
-  androidEmulatorInstallSdkPackages: (jobId, packages, acceptedLicenses) => ipcRenderer.invoke("android-emulator:sdk-install", jobId, packages, acceptedLicenses),
+  androidEmulatorInstallSdkPackages: (jobId, packages, acceptedLicenses) =>
+    ipcRenderer.invoke("android-emulator:sdk-install", jobId, packages, acceptedLicenses),
   androidEmulatorCancelSdkInstall: (jobId) => ipcRenderer.invoke("android-emulator:sdk-install-cancel", jobId),
-  onAndroidEmulatorSdkInstallProgress: (callback) => { const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event); ipcRenderer.on("android-emulator:sdk-install-progress", handler); return () => ipcRenderer.removeListener("android-emulator:sdk-install-progress", handler) },
+  onAndroidEmulatorSdkInstallProgress: (callback) => {
+    const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event)
+    ipcRenderer.on("android-emulator:sdk-install-progress", handler)
+    return () => ipcRenderer.removeListener("android-emulator:sdk-install-progress", handler)
+  },
   androidEmulatorSetEnabled: (enabled) => ipcRenderer.invoke("android-emulator:set-enabled", enabled),
-  androidEmulatorSetOpeningPreferences: (mode, defaultDevice) => ipcRenderer.invoke("android-emulator:set-opening-preferences", mode, defaultDevice),
+  androidEmulatorSetOpeningPreferences: (mode, defaultDevice) =>
+    ipcRenderer.invoke("android-emulator:set-opening-preferences", mode, defaultDevice),
   androidEmulatorSetLastUsedDevice: (serial) => ipcRenderer.invoke("android-emulator:set-last-used-device", serial),
   androidEmulatorSetSdkPath: (root) => ipcRenderer.invoke("android-emulator:set-sdk-path", root),
   androidEmulatorStart: (avd) => ipcRenderer.invoke("android-emulator:start", avd),
-  androidEmulatorCreateAvd: (name, image, device) => ipcRenderer.invoke("android-emulator:create-avd", name, image, device),
+  androidEmulatorCreateAvd: (name, image, device) =>
+    ipcRenderer.invoke("android-emulator:create-avd", name, image, device),
   androidEmulatorStreamStart: (serial) => ipcRenderer.invoke("android-emulator:stream-start", serial),
   androidEmulatorStreamStop: (streamId) => ipcRenderer.invoke("android-emulator:stream-stop", streamId),
-  onAndroidEmulatorVideoMeta: (callback) => { const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event); ipcRenderer.on("android-emulator:video-meta", handler); return () => ipcRenderer.removeListener("android-emulator:video-meta", handler) },
-  onAndroidEmulatorVideoFrame: (callback) => { const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event); ipcRenderer.on("android-emulator:video-frame", handler); return () => ipcRenderer.removeListener("android-emulator:video-frame", handler) },
-  onAndroidEmulatorVideoError: (callback) => { const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event); ipcRenderer.on("android-emulator:video-error", handler); return () => ipcRenderer.removeListener("android-emulator:video-error", handler) },
-  onAndroidEmulatorVideoStopped: (callback) => { const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event); ipcRenderer.on("android-emulator:video-stopped", handler); return () => ipcRenderer.removeListener("android-emulator:video-stopped", handler) },
-  androidEmulatorCommand: (action, serial, args = []) => ipcRenderer.invoke("android-emulator:command", action, serial, args),
+  onAndroidEmulatorVideoMeta: (callback) => {
+    const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event)
+    ipcRenderer.on("android-emulator:video-meta", handler)
+    return () => ipcRenderer.removeListener("android-emulator:video-meta", handler)
+  },
+  onAndroidEmulatorVideoFrame: (callback) => {
+    const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event)
+    ipcRenderer.on("android-emulator:video-frame", handler)
+    return () => ipcRenderer.removeListener("android-emulator:video-frame", handler)
+  },
+  onAndroidEmulatorVideoError: (callback) => {
+    const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event)
+    ipcRenderer.on("android-emulator:video-error", handler)
+    return () => ipcRenderer.removeListener("android-emulator:video-error", handler)
+  },
+  onAndroidEmulatorVideoStopped: (callback) => {
+    const handler = (_: unknown, event: Parameters<typeof callback>[0]) => callback(event)
+    ipcRenderer.on("android-emulator:video-stopped", handler)
+    return () => ipcRenderer.removeListener("android-emulator:video-stopped", handler)
+  },
+  androidEmulatorCommand: (action, serial, args = []) =>
+    ipcRenderer.invoke("android-emulator:command", action, serial, args),
   killSidecar: () => ipcRenderer.invoke("kill-sidecar"),
   installCli: () => ipcRenderer.invoke("install-cli"),
   awaitInitialization: (onStep) => {
@@ -76,7 +100,15 @@ const api: ElectronAPI = {
   deleteAppIcon: (id) => ipcRenderer.invoke("app-appearance:delete-icon", id),
   getAppIconData: (id, mode) => ipcRenderer.invoke("app-appearance:icon-data", id, mode),
   generateAppIconFromImage: (source, label, frame, mode, targetId, themed) =>
-    ipcRenderer.invoke("app-appearance:generate-image-icon", { url: source.url, base64: source.base64 }, label, frame, mode, targetId, themed),
+    ipcRenderer.invoke(
+      "app-appearance:generate-image-icon",
+      { url: source.url, base64: source.base64 },
+      label,
+      frame,
+      mode,
+      targetId,
+      themed,
+    ),
   openAppIconDir: () => ipcRenderer.invoke("app-appearance:open-icon-dir"),
   onAppAppearanceChange: (cb) => {
     const handler = (_: unknown, state: import("./types").AppAppearanceState) => cb(state)

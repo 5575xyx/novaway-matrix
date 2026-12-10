@@ -128,7 +128,6 @@ export function normalizeNativeSpeechLanguage(model: NativeSpeechModel, language
   return language?.trim()
 }
 
-
 export function getNativeSpeechModel(id: NativeSpeechModelId) {
   const model = NATIVE_SPEECH_MODELS.find((item) => item.id === id)
   if (!model) throw new Error(`未知语音模型: ${id}`)
@@ -185,8 +184,7 @@ export async function downloadNativeSpeechModel(
       lastError = cause instanceof Error ? cause.message : String(cause)
     }
   }
-  if (!response?.body)
-    throw new Error(`语音模型下载失败：${lastError}。可设置 NOVAWAY_HF_ENDPOINT 使用镜像。`)
+  if (!response?.body) throw new Error(`语音模型下载失败：${lastError}。可设置 NOVAWAY_HF_ENDPOINT 使用镜像。`)
   const total = Number(response.headers.get("content-length")) || model.sizeBytes
   let received = 0
   const body = response.body as unknown as AsyncIterable<Uint8Array>
@@ -209,7 +207,6 @@ export async function downloadNativeSpeechModel(
   await rename(partial, destination)
   return destination
 }
-
 
 export type NativeSpeechBackend = Awaited<ReturnType<typeof TranscribeCpp.getAvailableBackendsAsync>>[number]
 

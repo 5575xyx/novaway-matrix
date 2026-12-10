@@ -23,18 +23,9 @@ function TodoStatusMarker(props: { status: Todo["status"] }) {
     return STATUS_STYLE.pending
   }
   return (
-    <span
-      data-component="todo-status"
-      data-status={style().label}
-      class="grid size-4 shrink-0 place-items-center"
-    >
+    <span data-component="todo-status" data-status={style().label} class="grid size-4 shrink-0 place-items-center">
       <Show when={style().label === "done"}>
-        <svg
-          viewBox="0 0 12 12"
-          class="size-2.5 text-text-success-base"
-          fill="none"
-          aria-hidden="true"
-        >
+        <svg viewBox="0 0 12 12" class="size-2.5 text-text-success-base" fill="none" aria-hidden="true">
           <path
             d="M2.5 6.2L4.8 8.5L9.5 3.8"
             stroke="currentColor"

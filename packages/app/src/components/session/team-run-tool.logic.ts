@@ -176,12 +176,7 @@ export function teamRunIsTerminal(value: unknown) {
   return ["done", "partial", "failed", "exceeded", "cancelled"].includes(normalizeTeamRunState(value))
 }
 
-export function teamRunPollDelay(
-  state: unknown,
-  hasDetail: boolean,
-  consecutiveFailures: number,
-  isVisible = true,
-) {
+export function teamRunPollDelay(state: unknown, hasDetail: boolean, consecutiveFailures: number, isVisible = true) {
   if (hasDetail && teamRunIsTerminal(state)) return undefined
   if (consecutiveFailures > 0) {
     const retry = Math.min(30_000, 5_000 * 2 ** Math.min(consecutiveFailures - 1, 3))

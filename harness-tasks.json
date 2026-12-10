@@ -1,8 +1,27 @@
 {
   "version": 2,
   "tasks": [
-    { "id": "timeline-recovery", "priority": "P0", "status": "completed", "checkpoint": "Keyed restoration and 48-row fallback verified by unit tests and three Chromium tests on fresh isolated Windows production web build." },
-    { "id": "task-reconnect", "priority": "P0", "status": "completed", "checkpoint": "Isolated Windows production Chromium passed stale status race, idle-gated missed-output recovery, and stop HTTP acknowledgement versus idle.", "depends_on": ["timeline-recovery"], "validation": "Distinguish reconnecting, reconciling, running and stop confirmation; verify offline/reconnect without replay." },
-    { "id": "rich-output", "priority": "P1", "status": "completed", "checkpoint": "Production Chromium verified stable code block decoration 72 to 0 over six tail updates, node retention, final rendering and sanitization. All eight integrated browser cases passed; App 1351 and UI 108 unit tests passed.", "depends_on": ["task-reconnect"], "validation": "Measure rich output interaction, optimize demonstrated work, verify final rendering and sanitization." }
+    {
+      "id": "timeline-recovery",
+      "priority": "P0",
+      "status": "completed",
+      "checkpoint": "Keyed restoration and 48-row fallback verified by unit tests and three Chromium tests on fresh isolated Windows production web build."
+    },
+    {
+      "id": "task-reconnect",
+      "priority": "P0",
+      "status": "completed",
+      "checkpoint": "Isolated Windows production Chromium passed stale status race, idle-gated missed-output recovery, and stop HTTP acknowledgement versus idle.",
+      "depends_on": ["timeline-recovery"],
+      "validation": "Distinguish reconnecting, reconciling, running and stop confirmation; verify offline/reconnect without replay."
+    },
+    {
+      "id": "rich-output",
+      "priority": "P1",
+      "status": "completed",
+      "checkpoint": "Production Chromium verified stable code block decoration 72 to 0 over six tail updates, node retention, final rendering and sanitization. All eight integrated browser cases passed; App 1351 and UI 108 unit tests passed.",
+      "depends_on": ["task-reconnect"],
+      "validation": "Measure rich output interaction, optimize demonstrated work, verify final rendering and sanitization."
+    }
   ]
 }

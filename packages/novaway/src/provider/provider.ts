@@ -1695,7 +1695,8 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
                   (item.inputModalities ?? directoryModel?.modalities?.input ?? profile.input) as BuiltinModality[],
                 )
                 const outputs = new Set<BuiltinModality>(
-                  (item.outputModalities ?? directoryModel?.modalities?.output ??
+                  (item.outputModalities ??
+                    directoryModel?.modalities?.output ??
                     (profile.kind === "text" ? ["text"] : [profile.kind])) as BuiltinModality[],
                 )
                 models[item.id] = {

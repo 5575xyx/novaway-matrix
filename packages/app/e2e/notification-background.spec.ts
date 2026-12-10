@@ -43,9 +43,7 @@ test("后台任务状态变化在离开任务页面后持久化通知并按状�
     const url = new URL(request.url())
     if (url.pathname === "/run" && request.method() === "GET") {
       listCalls += 1
-      const runs = states.map((item) =>
-        runView(`run-notification-${item}`, terminal ? item : "running", directory),
-      )
+      const runs = states.map((item) => runView(`run-notification-${item}`, terminal ? item : "running", directory))
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(runs) })
     }
     return route.continue()

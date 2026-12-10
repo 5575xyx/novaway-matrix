@@ -39,7 +39,8 @@ export function plainParagraphText(text: string): string | undefined {
     / {2,}\r?\n/.test(content) ||
     /&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]+);/i.test(content) ||
     automaticLink.test(content)
-  ) return undefined
+  )
+    return undefined
   return content
 }
 
@@ -136,18 +137,10 @@ const paragraphMarkup = (text: string) => (text ? `<p>${escapeHTML(text)}</p>\n`
 const plainAppendHazard = /[`*_~\[\]!<>|#\\&@.:\/]/
 
 export function canAppendPlainTail(text: string) {
-  return (
-    !plainAppendHazard.test(text) &&
-    !/[\r\n]/.test(text) &&
-    !/\s$/.test(text) &&
-    !/^[-+]/.test(text)
-  )
+  return !plainAppendHazard.test(text) && !/[\r\n]/.test(text) && !/\s$/.test(text) && !/^[-+]/.test(text)
 }
 
-export function plainStreamingRender(
-  text: string,
-  previous?: PlainStreamingRender,
-): PlainStreamingRender | undefined {
+export function plainStreamingRender(text: string, previous?: PlainStreamingRender): PlainStreamingRender | undefined {
   if (
     previous &&
     text.length >= previous.sourceText.length &&
@@ -157,11 +150,7 @@ export function plainStreamingRender(
     const addition = text.slice(previous.sourceText.length)
     if (!/(?:\r?\n[ \t]*\r?\n+)/.test(addition)) {
       const tailText = previous.tailText + addition
-      if (
-        previous.tailAppendSafe &&
-        canAppendPlainTail(addition) &&
-        !markdownSyntax.test(addition)
-      ) {
+      if (previous.tailAppendSafe && canAppendPlainTail(addition) && !markdownSyntax.test(addition)) {
         const tailHtml = previous.tailHtml + escapeHTML(addition)
         return {
           html: previous.stableHtml + (tailText ? `<p>${tailHtml}</p>\n` : ""),

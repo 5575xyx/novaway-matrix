@@ -3,11 +3,24 @@ import { reuseKeyedRows } from "./message-timeline.reuse"
 
 type Row = { id: string; text: string }
 const reconcile = (before: Row[], next: Row[]) =>
-  reuseKeyedRows(before, next, (row) => row.id, (a, b) => a.text === b.text)
+  reuseKeyedRows(
+    before,
+    next,
+    (row) => row.id,
+    (a, b) => a.text === b.text,
+  )
 
 test("reuses the list only when every row and the length are unchanged", () => {
-  const before = [{ id: "a", text: "a" }, { id: "b", text: "b" }]
-  expect(reconcile(before, before.map((row) => ({ ...row })))).toBe(before)
+  const before = [
+    { id: "a", text: "a" },
+    { id: "b", text: "b" },
+  ]
+  expect(
+    reconcile(
+      before,
+      before.map((row) => ({ ...row })),
+    ),
+  ).toBe(before)
   const shortened = reconcile(before, [{ ...before[0]! }])
   expect(shortened).toHaveLength(1)
   expect(shortened[0]).toBe(before[0])
@@ -16,7 +29,10 @@ test("reuses the list only when every row and the length are unchanged", () => {
 })
 
 test("preserves unchanged rows by key but retains changed content at the same position", () => {
-  const before = [{ id: "a", text: "a" }, { id: "b", text: "b" }]
+  const before = [
+    { id: "a", text: "a" },
+    { id: "b", text: "b" },
+  ]
   const edit = { id: "b", text: "new text" }
   const updated = reconcile(before, [{ ...before[0]! }, edit])
   expect(updated[0]).toBe(before[0])

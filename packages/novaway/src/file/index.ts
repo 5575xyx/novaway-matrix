@@ -427,12 +427,20 @@ interface State {
   cache: Entry
 }
 
+export class OperationError extends Schema.TaggedErrorClass<OperationError>()("OperationError", {
+  code: Schema.Literals(["invalid_path", "not_found", "already_exists", "operation_failed"]),
+  path: Schema.String,
+}) {}
+
 export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly status: () => Effect.Effect<Info[]>
   readonly read: (file: string, options?: { encoding?: "base64" }) => Effect.Effect<Content, ReadError>
   readonly readMediaRange: (file: string, offset: number, length: number) => Effect.Effect<MediaRange, ReadError>
   readonly write: (file: string, content: string) => Effect.Effect<void>
+  readonly createDirectory: (directory: string) => Effect.Effect<void, OperationError>
+  readonly rename: (file: string, name: string) => Effect.Effect<string, OperationError>
+  readonly remove: (file: string) => Effect.Effect<void, OperationError>
   readonly list: (dir?: string) => Effect.Effect<Node[]>
   readonly search: (input: {
     query: string
@@ -808,6 +816,102 @@ export const layer = Layer.effect(
       yield* appFs.writeWithDirs(full, encodeFileText(content, existing)).pipe(Effect.orDie)
     })
 
+    const mutationPath = (input: string, ctx: InstanceContext) => {
+      if (!input || path.isAbsolute(input) || input.includes("\0")) return undefined
+      const normalized = path.resolve(ctx.directory, input)
+      if (!containsPath(normalized, ctx) || normalized === path.resolve(ctx.directory)) return undefined
+      if (normalized.split(path.sep).includes(".git")) return undefined
+      return normalized
+    }
+
+    const mutationParent = Effect.fnUntraced(function* (target: string, ctx: InstanceContext, input: string) {
+      const parent = path.dirname(target)
+      const root = yield* appFs
+        .realPath(ctx.directory)
+        .pipe(Effect.mapError(() => new OperationError({ code: "operation_failed", path: input })))
+      const realParent = yield* appFs
+        .realPath(parent)
+        .pipe(Effect.mapError(() => new OperationError({ code: "not_found", path: input })))
+      if (!AppFileSystem.contains(root, realParent))
+        return yield* new OperationError({ code: "invalid_path", path: input })
+      return parent
+    })
+
+    const createDirectory = Effect.fn("File.createDirectory")(function* (directory: string) {
+      const ctx = yield* InstanceState.context
+      const target = mutationPath(directory, ctx)
+      if (!target) return yield* new OperationError({ code: "invalid_path", path: directory })
+      yield* mutationParent(target, ctx, directory)
+      if (!(yield* appFs.isDir(path.dirname(target))))
+        return yield* new OperationError({ code: "not_found", path: directory })
+      if (
+        yield* appFs
+          .exists(target)
+          .pipe(Effect.mapError(() => new OperationError({ code: "operation_failed", path: directory })))
+      )
+        return yield* new OperationError({ code: "already_exists", path: directory })
+      yield* appFs
+        .makeDirectory(target)
+        .pipe(Effect.mapError(() => new OperationError({ code: "operation_failed", path: directory })))
+      yield* scan().pipe(Effect.orDie)
+      return yield* Effect.void
+    })
+
+    const rename = Effect.fn("File.rename")(function* (file: string, name: string) {
+      const ctx = yield* InstanceState.context
+      const source = mutationPath(file, ctx)
+      const nextName = name.trim()
+      if (
+        !source ||
+        !nextName ||
+        nextName === "." ||
+        nextName === ".." ||
+        nextName.includes("/") ||
+        nextName.includes("\\") ||
+        nextName.includes("\0")
+      )
+        return yield* new OperationError({ code: "invalid_path", path: file })
+      yield* mutationParent(source, ctx, file)
+      if (
+        !(yield* appFs
+          .exists(source)
+          .pipe(Effect.mapError(() => new OperationError({ code: "operation_failed", path: file }))))
+      )
+        return yield* new OperationError({ code: "not_found", path: file })
+      const target = path.join(path.dirname(source), nextName)
+      if (!AppFileSystem.contains(path.resolve(ctx.directory), target) || target.split(path.sep).includes(".git"))
+        return yield* new OperationError({ code: "invalid_path", path: file })
+      if (
+        yield* appFs
+          .exists(target)
+          .pipe(Effect.mapError(() => new OperationError({ code: "operation_failed", path: nextName })))
+      )
+        return yield* new OperationError({ code: "already_exists", path: nextName })
+      yield* appFs
+        .rename(source, target)
+        .pipe(Effect.mapError(() => new OperationError({ code: "operation_failed", path: file })))
+      yield* scan().pipe(Effect.orDie)
+      return path.relative(ctx.directory, target)
+    })
+
+    const remove = Effect.fn("File.remove")(function* (file: string) {
+      const ctx = yield* InstanceState.context
+      const target = mutationPath(file, ctx)
+      if (!target) return yield* new OperationError({ code: "invalid_path", path: file })
+      yield* mutationParent(target, ctx, file)
+      if (
+        !(yield* appFs
+          .exists(target)
+          .pipe(Effect.mapError(() => new OperationError({ code: "operation_failed", path: file }))))
+      )
+        return yield* new OperationError({ code: "not_found", path: file })
+      yield* appFs
+        .remove(target, { recursive: true })
+        .pipe(Effect.mapError(() => new OperationError({ code: "operation_failed", path: file })))
+      yield* scan().pipe(Effect.orDie)
+      return yield* Effect.void
+    })
+
     const list = Effect.fn("File.list")(function* (dir?: string) {
       const ctx = yield* InstanceState.context
       const exclude = [".git", ".DS_Store"]
@@ -893,7 +997,7 @@ export const layer = Layer.effect(
     })
 
     log.info("init")
-    return Service.of({ init, status, read, readMediaRange, write, list, search })
+    return Service.of({ init, status, read, readMediaRange, write, createDirectory, rename, remove, list, search })
   }),
 )
 

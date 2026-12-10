@@ -655,7 +655,7 @@ export function Markdown(
     () => {
       if (!local.text) return emptyPaint
       const plain = plainRender()
-      return plain ? { html: plain.html } : parsed.latest ?? parsed() ?? emptyPaint
+      return plain ? { html: plain.html } : (parsed.latest ?? parsed() ?? emptyPaint)
     },
     emptyPaint,
     { equals: (a, b) => a.html === b.html && a.head === b.head && a.tail === b.tail },
@@ -674,12 +674,14 @@ export function Markdown(
   let previousPlainParagraphCount = 0
   let previousPlainPrefix = ""
   let previousPlainTail = ""
-  let previousCodeTail: {
-    head: string
-    element: Element
-    labels: CopyLabels
-    onFileOpen: typeof local.onFileOpen
-  } | undefined
+  let previousCodeTail:
+    | {
+        head: string
+        element: Element
+        labels: CopyLabels
+        onFileOpen: typeof local.onFileOpen
+      }
+    | undefined
 
   createEffect(() => {
     const container = root()
@@ -707,11 +709,7 @@ export function Markdown(
     ) {
       const paragraph = container.lastElementChild as HTMLParagraphElement
       const textNode = paragraph.firstChild
-      if (
-        plain.tailText.length >= 8_192 &&
-        textNode instanceof Text &&
-        plain.tailText.startsWith(previousPlainTail)
-      ) {
+      if (plain.tailText.length >= 8_192 && textNode instanceof Text && plain.tailText.startsWith(previousPlainTail)) {
         textNode.appendData(plain.tailText.slice(previousPlainTail.length))
       } else {
         paragraph.textContent = plain.tailText
@@ -751,7 +749,8 @@ export function Markdown(
       if (
         pre instanceof HTMLPreElement &&
         Array.from(temp.childNodes).every((node) => node === pre || (node instanceof Text && !node.data.trim()))
-      ) standaloneTail = pre
+      )
+        standaloneTail = pre
       if (
         standaloneTail &&
         previousCodeTail?.head === paint.head &&
@@ -774,9 +773,10 @@ export function Markdown(
     decorate(temp, labels, openImagePreview, onFileOpen)
     morphdom(container, temp, { ...morphOptions, childrenOnly: true })
     const element = container.lastElementChild
-    previousCodeTail = tailIsLast && paint.head !== undefined && element?.getAttribute("data-component") === "markdown-code"
-      ? { head: paint.head, element, labels, onFileOpen }
-      : undefined
+    previousCodeTail =
+      tailIsLast && paint.head !== undefined && element?.getAttribute("data-component") === "markdown-code"
+        ? { head: paint.head, element, labels, onFileOpen }
+        : undefined
     previousPlainParagraphCount = plain?.paragraphCount ?? 0
     previousPlainTail = plain?.tailText ?? ""
     const lastParagraphStart = plain ? content.lastIndexOf("<p>") : -1

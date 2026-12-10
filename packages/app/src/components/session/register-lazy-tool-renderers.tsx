@@ -6,9 +6,7 @@ import { Dynamic } from "solid-js/web"
 const KnowledgeTool = lazy(() =>
   import("./knowledge-tool").then((module) => ({ default: module.KnowledgeToolComponent })),
 )
-const TeamRunTool = lazy(() =>
-  import("./team-run-tool").then((module) => ({ default: module.TeamRunToolComponent })),
-)
+const TeamRunTool = lazy(() => import("./team-run-tool").then((module) => ({ default: module.TeamRunToolComponent })))
 const ReviewDocumentCard = lazy(() =>
   import("./review-document-card").then((module) => ({ default: module.ReviewDocumentCard })),
 )

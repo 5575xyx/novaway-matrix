@@ -1,4 +1,16 @@
 export const dict = {
+  "fileTree.rename.title": "Rename",
+  "session.contextMenu.deleteFile": "Delete",
+  "fileTree.delete.title": "Delete item?",
+  "fileTree.delete.confirm": "Delete {{type}} “{{name}}”? This cannot be undone.",
+  "session.contextMenu.renameFile": "Rename",
+  "fileTree.rename.name": "New name",
+  "common.create": "Create",
+  "fileTree.folder.title": "Create folder",
+  "fileTree.folder.name": "Folder name",
+  "session.contextMenu.newFolder": "New folder",
+  "fileTree.name.invalid": "Enter a valid name without slashes.",
+
   "session.contextMenu.collapseGroup": "Collapse group",
   "session.contextMenu.expandGroup": "Expand group",
   "session.contextMenu.workspace": "Workspace",
@@ -2759,6 +2771,11 @@ export const dict = {
   "session.contextMenu.deliverables": "Deliverables",
   "session.contextMenu.askSideChat": "Ask in side chat",
   "session.contextMenu.collapseTools": "Collapse all tool output",
+  "session.contextMenu.clearMessages.title": "Clear conversation messages",
+  "session.contextMenu.clearMessages.confirm":
+    "This permanently removes all messages and their parts from this session. The session itself and file changes are preserved.",
+  "session.contextMenu.clearMessages.action": "Clear messages",
+  "session.contextMenu.clearMessages.success": "Conversation messages cleared",
   "session.contextMenu.copyConversation": "Copy entire conversation",
   "session.contextMenu.returnToLatest": "Return to latest",
   "session.selection.askSideChat": "Ask in side conversation",

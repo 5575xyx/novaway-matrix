@@ -94,15 +94,23 @@ for (const asset of assets) {
   // These callbacks are outside the mount function. Its minified local names
   // are not in scope here; resolve the editor element, never the app root.
   const editor = `document.querySelector(".${asset.scope}")?`
-  js = js.replace(/document\.documentElement\.(lang|dir) = (\w+\(\w+\))/g,
-    (_, attribute, value) => `${editor}.setAttribute("${attribute}", ${value})`)
-  js = js.replaceAll('document.documentElement.classList.toggle("genoffice-popover-open",',
-    `${editor}.classList.toggle("genoffice-popover-open",`)
-  js = js.replace(/document\.body\.classList\.(add|remove)\("(show-curtain|docs-crop-active)"\)/g,
-    (_, method, state) => `${editor}.classList.${method}("${state}")`)
+  js = js.replace(
+    /document\.documentElement\.(lang|dir) = (\w+\(\w+\))/g,
+    (_, attribute, value) => `${editor}.setAttribute("${attribute}", ${value})`,
+  )
+  js = js.replaceAll(
+    'document.documentElement.classList.toggle("genoffice-popover-open",',
+    `${editor}.classList.toggle("genoffice-popover-open",`,
+  )
+  js = js.replace(
+    /document\.body\.classList\.(add|remove)\("(show-curtain|docs-crop-active)"\)/g,
+    (_, method, state) => `${editor}.classList.${method}("${state}")`,
+  )
   if (asset.scope === "office-docx-editor") {
-    js = js.replace('let t = document.documentElement.getAttribute("data-theme")',
-      'let t = document.documentElement.getAttribute("data-color-scheme")')
+    js = js.replace(
+      'let t = document.documentElement.getAttribute("data-theme")',
+      'let t = document.documentElement.getAttribute("data-color-scheme")',
+    )
   }
   await writeFile(jsPath, js)
 }

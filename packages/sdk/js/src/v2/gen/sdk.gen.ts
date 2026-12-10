@@ -177,6 +177,8 @@ import type {
   ExtensionReloadResponses,
   ExtensionToggleErrors,
   ExtensionToggleResponses,
+  FileCreateDirectoryErrors,
+  FileCreateDirectoryResponses,
   FileListResponses,
   FileLspDefinitionResponses,
   FileLspDefinitionTextResponses,
@@ -188,6 +190,10 @@ import type {
   FilePartSource,
   FileReadErrors,
   FileReadResponses,
+  FileRemoveErrors,
+  FileRemoveResponses,
+  FileRenameErrors,
+  FileRenameResponses,
   FileStatusResponses,
   FileWriteResponses,
   FindFilesResponses,
@@ -631,6 +637,8 @@ import type {
   SessionBackgroundResponses,
   SessionChildrenErrors,
   SessionChildrenResponses,
+  SessionClearMessagesErrors,
+  SessionClearMessagesResponses,
   SessionCommandErrors,
   SessionCommandResponses,
   SessionCreateErrors,
@@ -3541,6 +3549,40 @@ export class File extends HeyApiClient {
   }
 
   /**
+   * Delete file or directory
+   *
+   * Permanently delete a workspace file or directory and its descendants.
+   */
+  public remove<ThrowOnError extends boolean = false>(
+    parameters: {
+      directory?: string
+      workspace?: string
+      path: string
+      encoding?: "base64"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "path" },
+            { in: "query", key: "encoding" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<FileRemoveResponses, FileRemoveErrors, ThrowOnError>({
+      url: "/file",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
    * List files
    *
    * List files and directories in a specified path.
@@ -3637,6 +3679,84 @@ export class File extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<FileWriteResponses, unknown, ThrowOnError>({
       url: "/file/write",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Create directory
+   *
+   * Create one directory directly below an existing workspace directory.
+   */
+  public createDirectory<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      path?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "path" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<FileCreateDirectoryResponses, FileCreateDirectoryErrors, ThrowOnError>(
+      {
+        url: "/file/directory",
+        ...options,
+        ...params,
+        headers: {
+          "Content-Type": "application/json",
+          ...options?.headers,
+          ...params.headers,
+        },
+      },
+    )
+  }
+
+  /**
+   * Rename file or directory
+   *
+   * Rename a workspace file or directory without replacing an existing destination.
+   */
+  public rename<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      path?: string
+      name?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "path" },
+            { in: "body", key: "name" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<FileRenameResponses, FileRenameErrors, ThrowOnError>({
+      url: "/file/rename",
       ...options,
       ...params,
       headers: {
@@ -12107,6 +12227,42 @@ export class Session3 extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<SessionUnrevertResponses, SessionUnrevertErrors, ThrowOnError>({
       url: "/session/{sessionID}/unrevert",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Clear session messages
+   *
+   * Atomically delete all messages and parts from a session while preserving the session itself.
+   */
+  public clearMessages<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).delete<
+      SessionClearMessagesResponses,
+      SessionClearMessagesErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/messages",
       ...options,
       ...params,
     })

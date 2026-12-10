@@ -28,47 +28,56 @@ export async function cleanupOldFiles(
 
     const batchSize = 32
     for (let start = 0; start < entries.length; start += batchSize) {
-      await Promise.all(entries.slice(start, start + batchSize).map(async (entry) => {
-        if (options.rootEntryIncludes && directory === root && !entry.name.toLowerCase().includes(options.rootEntryIncludes.toLowerCase())) return
-        if (entry.isSymbolicLink()) return
+      await Promise.all(
+        entries.slice(start, start + batchSize).map(async (entry) => {
+          if (
+            options.rootEntryIncludes &&
+            directory === root &&
+            !entry.name.toLowerCase().includes(options.rootEntryIncludes.toLowerCase())
+          )
+            return
+          if (entry.isSymbolicLink()) return
 
-        const entryPath = path.join(directory, entry.name)
-        if (entry.isDirectory()) {
-          const before = await stat(entryPath).catch(() => undefined)
-          if (!before?.isDirectory()) {
-            if (before === undefined) result.failedDirectories++
+          const entryPath = path.join(directory, entry.name)
+          if (entry.isDirectory()) {
+            const before = await stat(entryPath).catch(() => undefined)
+            if (!before?.isDirectory()) {
+              if (before === undefined) result.failedDirectories++
+              return
+            }
+            await visit(entryPath)
+            if (before.mtimeMs >= cutoff) return
+            const remaining = await readdir(entryPath).catch(() => undefined)
+            if (remaining === undefined) {
+              result.failedDirectories++
+              return
+            }
+            if (remaining.length !== 0) return
+            await rm(entryPath, { recursive: true, force: true }).catch(() => {
+              result.failedDirectories++
+            })
             return
           }
-          await visit(entryPath)
-          if (before.mtimeMs >= cutoff) return
-          const remaining = await readdir(entryPath).catch(() => undefined)
-          if (remaining === undefined) {
-            result.failedDirectories++
+          if (!entry.isFile()) return
+
+          const info = await stat(entryPath).catch(() => undefined)
+          if (!info?.isFile()) {
+            if (info === undefined) result.failedFiles++
             return
           }
-          if (remaining.length !== 0) return
-          await rm(entryPath, { recursive: true, force: true }).catch(() => { result.failedDirectories++ })
-          return
-        }
-        if (!entry.isFile()) return
-
-        const info = await stat(entryPath).catch(() => undefined)
-        if (!info?.isFile()) {
-          if (info === undefined) result.failedFiles++
-          return
-        }
-        result.scannedFiles++
-        if (info.mtimeMs >= cutoff) return
-        result.eligibleFiles++
-        try {
-          await rm(entryPath, { force: true })
-          result.deletedFiles++
-          result.deletedBytes += info.size
-        } catch {
-          // Files may be held open by running processes or protected by OS permissions.
-          result.failedFiles++
-        }
-      }))
+          result.scannedFiles++
+          if (info.mtimeMs >= cutoff) return
+          result.eligibleFiles++
+          try {
+            await rm(entryPath, { force: true })
+            result.deletedFiles++
+            result.deletedBytes += info.size
+          } catch {
+            // Files may be held open by running processes or protected by OS permissions.
+            result.failedFiles++
+          }
+        }),
+      )
     }
   }
 

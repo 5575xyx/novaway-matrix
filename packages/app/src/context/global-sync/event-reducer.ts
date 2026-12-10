@@ -344,6 +344,23 @@ export function applyDirectoryEvent(input: {
       )
       break
     }
+    case "message.cleared": {
+      const props = event.properties as { sessionID: string }
+      input.setStore(
+        produce((draft) => {
+          const messages = draft.message[props.sessionID] ?? []
+          for (const message of messages) {
+            for (const part of draft.part[message.id] ?? []) {
+              delete draft.part_text_accum_delta[part.id]
+              delete draft.part_text_accum_chunks[part.id]
+            }
+            delete draft.part[message.id]
+          }
+          delete draft.message[props.sessionID]
+        }),
+      )
+      break
+    }
     case "message.removed": {
       const props = event.properties as { sessionID: string; messageID: string }
       clearPendingTextForMessage(input.setStore, props.messageID)

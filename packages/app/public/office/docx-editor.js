@@ -178629,7 +178629,10 @@ function $Ee({ initial: t, children: e }) {
     (0, cw.useEffect)(
       () =>
         window.desktop.onLanguageChanged((o) => {
-          ;(jQ(o), (document.querySelector(".office-docx-editor")?.setAttribute("lang", kRe(o))), (document.querySelector(".office-docx-editor")?.setAttribute("dir", TRe(o))), r(o))
+          ;(jQ(o),
+            document.querySelector(".office-docx-editor")?.setAttribute("lang", kRe(o)),
+            document.querySelector(".office-docx-editor")?.setAttribute("dir", TRe(o)),
+            r(o))
         }),
       [],
     ),
@@ -202548,7 +202551,8 @@ function T4t(t) {
 }
 var Nte = 0
 function FNe(t) {
-  ;((Nte = Math.max(0, Nte + t)), document.querySelector(".office-docx-editor")?.classList.toggle("genoffice-popover-open", Nte > 0))
+  ;((Nte = Math.max(0, Nte + t)),
+    document.querySelector(".office-docx-editor")?.classList.toggle("genoffice-popover-open", Nte > 0))
 }
 function LNe(t, e) {
   let n = e?.inside,
@@ -267518,7 +267522,10 @@ function fst({ dataUrl: t, onApply: e, onCancel: n }) {
       d($Qt(x.naturalWidth, x.naturalHeight, v, k))
     }, [])
   ;((0, ua.useEffect)(
-    () => (document.querySelector(".office-docx-editor")?.classList.add("docs-crop-active"), () => document.querySelector(".office-docx-editor")?.classList.remove("docs-crop-active")),
+    () => (
+      document.querySelector(".office-docx-editor")?.classList.add("docs-crop-active"),
+      () => document.querySelector(".office-docx-editor")?.classList.remove("docs-crop-active")
+    ),
     [],
   ),
     (0, ua.useEffect)(() => (window.addEventListener("resize", m), () => window.removeEventListener("resize", m)), [m]),
@@ -282101,9 +282108,7 @@ async function Obr(t) {
           f.clear(),
           n.classList.remove("office-docx-editor"),
           (window.desktop = S),
-          x
-            ? n.setAttribute("data-theme", x)
-            : n.removeAttribute("data-theme"),
+          x ? n.setAttribute("data-theme", x) : n.removeAttribute("data-theme"),
           e.signal.removeEventListener("abort", q))
       }
     }

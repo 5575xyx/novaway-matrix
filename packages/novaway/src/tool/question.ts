@@ -23,8 +23,12 @@ function implementationApproved(questions: ReadonlyArray<Question.Info>, answers
     .replace(/[。.!！]+$/u, "")
     .replace(/\s*(?:\(recommended\)|[（(]推荐[）)])$/iu, "")
   return (
-    /^(?:开始(?:实现|实施|开发|编码|写代码)|直接(?:实现|实施|写代码|写入(?:工作区)?)|start (?:implementation|coding)|go ahead and implement)$/iu.test(answer) &&
-    /(?:(?:是否|现在|要不要|可以|能否|同意|允许|请确认)[，,\s]*(?:我|我们)?(?:现在|直接)?(?:开始(?:实现|实施|开发|编码|写代码)|(?:实现|实施|写入(?:工作区)?)(?=[吗么?？。]|$))|(?:你希望|你想)?(?:如何|怎么)(?:让我|我们|我)?(?:实现|实施|写入|产出.{0,12}文件)|(?:shall|should|may|can) (?:i|we) (?:start |begin |go ahead and )?(?:implement|cod(?:e|ing)|writ))/iu.test(prompt)
+    /^(?:开始(?:实现|实施|开发|编码|写代码)|直接(?:实现|实施|写代码|写入(?:工作区)?)|start (?:implementation|coding)|go ahead and implement)$/iu.test(
+      answer,
+    ) &&
+    /(?:(?:是否|现在|要不要|可以|能否|同意|允许|请确认)[，,\s]*(?:我|我们)?(?:现在|直接)?(?:开始(?:实现|实施|开发|编码|写代码)|(?:实现|实施|写入(?:工作区)?)(?=[吗么?？。]|$))|(?:你希望|你想)?(?:如何|怎么)(?:让我|我们|我)?(?:实现|实施|写入|产出.{0,12}文件)|(?:shall|should|may|can) (?:i|we) (?:start |begin |go ahead and )?(?:implement|cod(?:e|ing)|writ))/iu.test(
+      prompt,
+    )
   )
 }
 

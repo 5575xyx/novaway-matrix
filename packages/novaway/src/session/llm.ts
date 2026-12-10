@@ -584,8 +584,7 @@ const live: Layer.Layer<
               statusCode: failure.type === "api_error" ? failure.statusCode : undefined,
               isRetryable: failure.type === "api_error" ? failure.isRetryable : false,
               gatewayRequestID: failure.type === "api_error" ? failure.metadata?.requestID : undefined,
-              endpoint:
-                (failure.type === "api_error" && failure.metadata?.url) || safeEndpoint(event.error.url),
+              endpoint: (failure.type === "api_error" && failure.metadata?.url) || safeEndpoint(event.error.url),
             }
             if (failure.type === "api_error" && failure.metadata?.kind === "gateway_firewall") {
               // The SDK error carries the entire request and the block page (which can include the client IP).
