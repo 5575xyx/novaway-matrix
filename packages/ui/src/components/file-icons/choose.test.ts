@@ -4,14 +4,16 @@ import { chooseIconName } from "./choose"
 test("common formats resolve to real symbols in the shared sprite", async () => {
   const sprite = await Bun.file(new URL("./sprite.svg", import.meta.url)).text()
   const formats = {
-    js: "Javascript",
+    js: "SourceCode",
     ts: "Typescript",
     sql: "Database",
     sh: "Console",
     css: "Css",
     html: "Html",
     csv: "Table",
-    xlsx: "Table",
+    xlsx: "Excel",
+    xlsm: "Excel",
+    pdf: "Pdf",
     docx: "Word",
     pptx: "Powerpoint",
     md: "Markdown",
@@ -34,10 +36,42 @@ test("shared language icons have distinct original fills", async () => {
     const name = chooseIconName(path, "file", false)
     return sprite.split(`id="${name}"`)[1]?.split("</symbol>")[0] ?? ""
   }
-  expect(artwork("main.mjs")).toContain("#ffca28")
+  expect(artwork("main.mjs")).toContain("#64748b")
   expect(artwork("main.cts")).toContain("#3178c6")
   expect(artwork("main.py")).toContain("#306998")
   expect(artwork("main.py")).toContain("#ffd43b")
   expect(artwork("main.go")).toContain("#00ACD7")
-  expect(artwork("style.css")).toContain("#7e57c2")
+  expect(artwork("style.css")).toContain('fill="#639"')
+})
+
+
+test("Microsoft document symbols keep their upstream shapes and colors", async () => {
+  const sprite = await Bun.file(new URL("./sprite.svg", import.meta.url)).text()
+  for (const [extension, fill] of Object.entries({ docx: "#185ABD", xlsx: "#107C41", pptx: "#C43E1C", pdf: "#D65532" })) {
+    const name = chooseIconName(`file.${extension}`, "file", false)
+    const symbol = sprite.split(`viewBox="0 0 48 48" id="${name}">`)[1]?.split("</symbol>")[0]
+    expect(symbol).toContain(fill)
+  }
+})
+
+
+test("verified project marks resolve for primary extensions and aliases", async () => {
+  const sprite = await Bun.file(new URL("./sprite.svg", import.meta.url)).text()
+  for (const [extension, name] of Object.entries({
+    html: "Html", htm: "Html", css: "Css", rs: "Rust", php: "Php", svelte: "Svelte", rb: "Ruby",
+    java: "Java", lua: "Lua", scala: "Scala", graphql: "Graphql", ex: "Elixir", jl: "Julia",
+    r: "R", sass: "Sass", zig: "Zig", erl: "Erlang", jsx: "React", tsx: "React",
+    cpp: "Cpp", hpp: "Cpp", cs: "Csharp", hs: "Haskell", less: "Less", ps1: "Powershell", psm1: "Powershell",
+    vue: "Vue", kt: "Kotlin", kts: "Kotlin", swift: "Swift", dart: "Dart",
+  } as const)) {
+    expect(chooseIconName(`file.${extension}`, "file", false)).toBe(name)
+    expect(sprite.includes(`id="${name}">`), name).toBe(true)
+  }
+})
+
+
+test("JavaScript and C use the neutral source icon instead of unverified brand marks", () => {
+  for (const extension of ["js", "mjs", "cjs", "js.map", "c", "h"]) {
+    expect(chooseIconName(`file.${extension}`, "file", false)).toBe("SourceCode")
+  }
 })
