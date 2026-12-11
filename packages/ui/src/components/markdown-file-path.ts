@@ -1,3 +1,5 @@
+import { chooseIconName } from "./file-icons/choose"
+
 /**
  * 正文行内 code 里「哪个算文件、哪个算目录」的判定。
  *
@@ -9,7 +11,7 @@
 export const urlPattern = /^https?:\/\/[^\s<>()`"']+$/
 
 const filePathPattern =
-  /^(?:[A-Za-z]:[\\/]|~[\\/]|\/[\\/]?|\.{1,2}[\\/])?(?:[\w@.$-]+[\\/])*[\w@.$-]+(?:\.[A-Za-z0-9]{1,12})?$/
+  /^(?:[A-Za-z]:[\\/]|~[\\/]|\/[\\/]?|\.{1,2}[\\/])?(?:[\p{L}\p{N}_@.$-]+[\\/])*[\p{L}\p{N}_@.$-]+$/u
 
 // 裸文件名没有目录信号时，只接受常见的真实文件扩展名。
 // 否则 `example.com`、`v1.2`、`foo.bar` 这类普通文本会被误画成可点击文件。
@@ -88,7 +90,7 @@ export function filePath(text: string) {
   const extension = raw.match(/\.([A-Za-z0-9]{1,12})$/)?.[1]?.toLowerCase()
   if (!extension) return
   const hasDirectorySignal = /[\\/]/.test(raw) || raw.startsWith("~")
-  if (!hasDirectorySignal && !COMMON_FILE_EXTENSIONS.has(extension)) return
+  if (!hasDirectorySignal && !COMMON_FILE_EXTENSIONS.has(extension) && chooseIconName(raw, "file", false) === "Document") return
   if (!filePathPattern.test(raw)) return
   return raw
 }
@@ -108,4 +110,18 @@ export function dirPath(text: string) {
   if (urlPattern.test(raw) || raw.includes("://") || raw.startsWith("data:")) return
   if (!dirPathPattern.test(raw)) return
   return raw
+}
+
+// Plain prose is more ambiguous than inline code: only decorate known filename types.
+export function fileReferences(text: string) {
+  if (!text.includes(".")) return []
+  const tokens = text.matchAll(/[^\s`"'\u201c\u201d\u2018\u2019()[\]{}<>,\uff0c\u3002\uff01\uff1f\uff1b\uff1a\u3001]+/gu)
+  return Array.from(tokens).flatMap((match) => {
+    const token = match[0]
+    const path = filePath(token)
+    if (!path) return []
+    const extension = path.split(".").pop()?.toLowerCase() ?? ""
+    if (!COMMON_FILE_EXTENSIONS.has(extension) && chooseIconName(path, "file", false) === "Document") return []
+    return [{ path, start: match.index, end: match.index + path.length }]
+  })
 }

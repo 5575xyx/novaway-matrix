@@ -273,6 +273,7 @@ test("deduplicates pending stop requests, reports failures, and allows a manual 
   const gate = Promise.withResolvers<void>()
   onStopRequest = () => gate.promise
   const submit = createPromptSubmit({
+    sessionID: () => "running",
     info: () => undefined,
     imageAttachments: () => [],
     commentCount: () => 0,
@@ -292,7 +293,7 @@ test("deduplicates pending stop requests, reports failures, and allows a manual 
     onSubmit: () => undefined,
   })
 
-  const first = submit.abort("running")
+  const first = submit.abort()
   await submit.abort("running")
   expect(stopRequests).toEqual(["running"])
   gate.reject(new Error("connection lost"))

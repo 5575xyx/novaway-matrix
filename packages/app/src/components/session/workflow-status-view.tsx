@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { createEffect, createSignal, Show, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useParams } from "@solidjs/router"
@@ -70,7 +71,7 @@ function displayValue(value: string | undefined): string {
 }
 export function WorkflowStatus() {
   const sdk = useSDK()
-  const params = useParams()
+  const params = useSessionIdentity(useParams)
   const [state, setState] = createStore<{ value?: WorkflowState }>({})
   const [editing, setEditing] = createSignal(false)
   const [saving, setSaving] = createSignal(false)

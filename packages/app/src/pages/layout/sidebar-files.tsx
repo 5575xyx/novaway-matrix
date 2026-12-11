@@ -131,25 +131,31 @@ export function SidebarFiles(props: { directory: string; sessionKey: () => strin
           <For each={files.changedEntries()}>
             {(entry) => {
               const status = () => files.statusByPath().get(entry.path)
+              const description = () => {
+                const current = status()
+                if (current) return language.t(`git.status.${current}`)
+              }
+              const color = () => {
+                const current = status()
+                if (current) return files.statusColor(current)
+              }
               return (
                 <button
                   type="button"
                   data-action="sidebar-change-open"
                   data-path={entry.path}
                   class="flex w-full items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left text-ui-caption text-foreground transition-colors hover:bg-hover"
-                  title={entry.path}
+                  title={[entry.path, description()].filter(Boolean).join("\n")}
+                  aria-label={[entry.name, description()].filter(Boolean).join(", ")}
                   onClick={() => openFile(entry.path, "diff")}
                 >
                   <FileIcon
                     node={{ path: entry.path, type: "file" }}
                     class="size-4 shrink-0 text-foreground-subtlest"
                   />
-                  <span class="min-w-0 flex-1 truncate">{entry.name}</span>
-                  <Show when={status()}>
-                    <span class="shrink-0 text-ui-xs font-semibold" style={files.statusColor(status()!)}>
-                      {files.statusLabel(status()!)}
-                    </span>
-                  </Show>
+                  <span class="min-w-0 flex-1 truncate" style={color()}>
+                    {entry.name}
+                  </span>
                 </button>
               )
             }}

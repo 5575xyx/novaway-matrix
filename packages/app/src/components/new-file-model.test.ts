@@ -38,3 +38,13 @@ describe("新建文件", () => {
     }
   })
 })
+
+
+test("common code formats are offered as text presets and HTML is discoverable by name", () => {
+  for (const extension of ["html", "java", "c", "h", "cpp", "hpp", "cs", "kt", "swift", "php", "rb", "tsx", "vue", "ps1"]) {
+    const format = NEW_FILE_FORMATS.find((item) => item.extension === extension)
+    expect(format).toBeDefined()
+    expect(format?.binary).toBeUndefined()
+  }
+  expect(NEW_FILE_FORMATS.find((item) => item.extension === "html")?.label).toBe("HTML")
+})

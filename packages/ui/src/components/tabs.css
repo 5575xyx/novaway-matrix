@@ -232,37 +232,6 @@
         color: var(--foreground);
         background-color: var(--hover);
       }
-
-      /*
-        File tabs: use monochrome icon by default.
-        Full-color icon is shown on hover/selected.
-      */
-      [data-slot="tabs-trigger"] {
-        .tab-fileicon-color,
-        .tab-fileicon-mono {
-          pointer-events: none;
-        }
-
-        .tab-fileicon-color {
-          display: none;
-        }
-
-        .tab-fileicon-mono {
-          display: block;
-          color: currentColor;
-        }
-
-        &[data-selected],
-        &:hover {
-          .tab-fileicon-color {
-            display: block;
-          }
-
-          .tab-fileicon-mono {
-            display: none;
-          }
-        }
-      }
     }
   }
 

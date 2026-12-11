@@ -1,3 +1,4 @@
+import { FileReferenceText } from "@novaway/ui/file-reference-text"
 import { createMemo, For, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useGlobalSync } from "@/context/global-sync"
@@ -101,7 +102,7 @@ export function useTodoSection(): () => StatusPanelSection | null {
                       "text-interactive-base font-medium": todo.status === "in_progress",
                     }}
                   >
-                    {todo.content}
+                    <FileReferenceText text={todo.content} />
                   </span>
                 </div>
               )

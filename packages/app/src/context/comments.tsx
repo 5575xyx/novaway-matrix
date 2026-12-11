@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { batch, createMemo, createRoot, onCleanup } from "solid-js"
 import { createStore, reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import { createSimpleContext } from "@novaway/ui/context"
@@ -200,7 +201,7 @@ export const { use: useComments, provider: CommentsProvider } = createSimpleCont
   name: "Comments",
   gate: false,
   init: () => {
-    const params = useParams()
+    const params = useSessionIdentity(useParams)
     const sdk = useSDK()
     const cache = createScopedCache(
       (key) => {

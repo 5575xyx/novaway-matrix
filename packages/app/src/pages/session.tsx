@@ -1,3 +1,10 @@
+import { PaneDropPreview } from "./session/pane-drop-preview"
+import { dockPaneTab, splitAxis, type SplitEdge } from "./session/pane-layout"
+import { Portal } from "solid-js/web"
+import { chatGroups, chatTabGroup, measureChatPanes, openSplitChat } from "./session/chat-pane-layout"
+import { CHAT_SESSION_DRAG, chatDropCandidates } from "./session/chat-drop"
+import { pathKey } from "@/utils/path-key"
+import { ChatCompanion, ChatGroupStrip } from "./session/chat-companion"
 import { captureSessionStatusSnapshot } from "@/context/global-sync/session-status-snapshot"
 import { OfficeAgentProvider } from "./session/office-agent-context"
 import { createFrameCoalescer } from "@novaway/ui/util/frame-coalesce"
@@ -38,6 +45,7 @@ import { showToast } from "@novaway/ui/toast"
 import { checksum } from "@novaway/core/util/encode"
 import { useLocation, useSearchParams } from "@solidjs/router"
 import { NewSessionView } from "@/components/session"
+import { WorkspaceTitlebar } from "@/components/session/workspace-titlebar"
 import { WorkspaceHeader } from "@/components/session/workspace-header"
 import { useComments } from "@/context/comments"
 import { getSessionPrefetch, SESSION_PREFETCH_TTL } from "@/context/global-sync/session-prefetch"
@@ -340,7 +348,7 @@ function createSessionHistoryLoader(input: SessionHistoryWindowInput) {
   }
 }
 
-export default function Page() {
+export default function Page(props: { embedded?: boolean } = {}) {
   const globalSync = useGlobalSync()
   const globalSDK = useGlobalSDK()
   const layout = useLayout()
@@ -368,6 +376,130 @@ export default function Page() {
   }>()
   const location = useLocation()
   const { params, sessionKey, tabs, view } = useSessionLayout()
+  const chatPanes = layout.chatCompanion.layout
+  if (!props.embedded)
+    createEffect(
+      on(
+        () => [params.id, layout.chatCompanion.workspaceKey(), layout.chatCompanion.ready()],
+        () => {
+          if (params.id) layout.chatCompanion.visit(params.id)
+        },
+      ),
+    )
+  const groups = createMemo(() => {
+    const current = chatPanes()
+    return !props.embedded && params.id && current ? chatGroups(current) : []
+  })
+  const activeChat = (group: string | undefined) => (group ? chatPanes()?.groups[group]?.active : undefined)
+  // Keep the route-backed composer mounted even when its group is no longer first in the tree.
+  const routeGroup = createMemo(() => {
+    const current = chatPanes()
+    if (!groups().length || !current || !params.id) return groups()[0]
+    return chatTabGroup(current, params.id) ?? groups()[0]
+  })
+  const routeViewVisible = () => props.embedded || !groups().length || activeChat(routeGroup()) === params.id
+  const ownsChatFocus = () => {
+    const focused = layout.chatCompanion.focused()
+    return routeViewVisible() && ((!groups().length && !props.embedded) || focused === params.id)
+  }
+  const [chatArea, setChatArea] = createSignal<HTMLDivElement>()
+  const [chatSize, setChatSize] = createSignal({ width: 0, height: 0 })
+  createResizeObserver(chatArea, (rect) => setChatSize({ width: rect.width, height: rect.height }))
+  const geometry = createMemo(() => {
+    const root = chatPanes()?.root
+    if (props.embedded || !groups().length || root?.kind !== "split" || !chatSize().width) return
+    return measureChatPanes(root, chatSize().width, chatSize().height)
+  })
+  const paneStyle = (id?: string) => {
+    const box = id ? geometry()?.groups[id] : undefined
+    return box ? { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` } : undefined
+  }
+  const topChatGroups = createMemo(() => groups().slice(1).filter((id) => geometry()?.groups[id]?.y === 0))
+  const [companionTabsTarget, setCompanionTabsTarget] = createSignal<HTMLDivElement>()
+  const [sidePaneTabsTarget, setSidePaneTabsTarget] = createSignal<HTMLDivElement>()
+  const [chatDrop, setChatDrop] = createSignal<{
+    group: string
+    direction: SplitEdge | "center"
+    title: string | undefined
+    createsGroup: boolean
+    redistributeSpan?: number
+    box: { x: number; y: number; width: number; height: number }
+  }>()
+  let draggedChat: string | undefined
+  const readDraggedChat = (transfer: DataTransfer | null) => {
+    const source = new URLSearchParams(transfer?.getData(CHAT_SESSION_DRAG))
+    const id = source.get("id")
+    if (id && source.get("directory") === pathKey(sdk.directory) && sync.session.get(id)) return id
+  }
+  const dropTarget = (event: DragEvent, id: string | undefined) => {
+    const current = chatPanes()
+    if (!id || !current || !event.dataTransfer?.types.includes(CHAT_SESSION_DRAG)) return
+    const pane = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-chat-group-body]") : null
+    const group = pane?.dataset.chatGroupBody
+    if (!pane || !group || !groups().includes(group)) return
+    const rect = pane.getBoundingClientRect()
+    const size = chatSize()
+    const candidates = chatDropCandidates(rect, event.clientX, event.clientY)
+    const title = sync.session.get(id)?.title
+    for (const candidate of candidates) {
+      const direction = candidate.edge
+      const redistributeSpan = candidate.fitsLocally ? undefined : splitAxis(direction) === "right" ? size.width : size.height
+      const next = openSplitChat(current, id, direction, group, redistributeSpan)
+      if (next === current) continue
+      const destination = chatTabGroup(next, id)
+      if (!destination) continue
+      const box = measureChatPanes(next.root, size.width, size.height).groups[destination]
+      return { group, direction, box, redistributeSpan, title, createsGroup: chatGroups(next).length > groups().length }
+    }
+    if (candidates.length || event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return
+    if (!dockPaneTab(current, id, group, true)) return
+    const box = measureChatPanes(current.root, size.width, size.height).groups[group]
+    return { group, direction: "center" as const, box, title, createsGroup: false }
+  }
+  const menuChatSplit = (id: string, group: string, direction: SplitEdge) => {
+    const current = chatPanes()
+    if (!current) return
+    const box = geometry()?.groups[group] ?? (current.root.kind === "group" && current.root.id === group ? chatSize() : undefined)
+    if (!box?.width || !box.height) return
+    const horizontal = splitAxis(direction) === "right"
+    const local = horizontal ? box.width >= 640 : box.height >= 360
+    const span = local ? undefined : horizontal ? chatSize().width : chatSize().height
+    if (openSplitChat(current, id, direction, group, span) === current) return
+    return () => layout.chatCompanion.set(id, direction, group, span)
+  }
+  const onChatDragOver = (event: DragEvent) => {
+    const target = dropTarget(event, draggedChat)
+    setChatDrop(target)
+    if (!target) return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy"
+  }
+  const onChatDrop = (event: DragEvent) => {
+    setChatDrop(undefined)
+    draggedChat = undefined
+    const id = readDraggedChat(event.dataTransfer)
+    if (!id) return
+    const target = dropTarget(event, id)
+    if (!target) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (target.direction === "center") {
+      const current = chatPanes()
+      const action = current && dockPaneTab(current, id, target.group, true)
+      if (action) layout.chatCompanion.update(action)
+      return
+    }
+    layout.chatCompanion.set(id, target.direction, target.group, target.redistributeSpan)
+  }
+  onMount(() => {
+    if (props.embedded) return
+    // Drag payloads are readable during dragstart/drop, but hidden during native dragover.
+    makeEventListener(window, "dragstart", (event) => { draggedChat = readDraggedChat(event.dataTransfer) })
+    makeEventListener(window, "dragend", () => {
+      draggedChat = undefined
+      setChatDrop(undefined)
+    })
+  })
   const [autoSubmitKey, setAutoSubmitKey] = createSignal<string>()
 
   createEffect(() => {
@@ -447,6 +579,7 @@ export default function Page() {
   )
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
+  const sidePaneOpen = () => isDesktop() && layout.sidePane.opened()
   const size = createSizing()
 
   function normalizeTab(tab: string) {
@@ -492,19 +625,20 @@ export default function Page() {
   const desktopReviewOpen = createMemo(
     () => isDesktop() && view().reviewPanel.opened() && (activeFileTab() !== undefined || activeTab() === "context"),
   )
-  const sidePaneShowsReview = createMemo(
-    () => isDesktop() && layout.sidePane.opened() && layout.sidePane.activeTab() === "review",
-  )
-  const paneShowsTerminal = createMemo(
-    () => isDesktop() && layout.sidePane.opened() && layout.sidePane.activeTab() === "terminal",
+  const sidePaneShows = (id: string) =>
+    isDesktop() &&
+    layout.sidePane.opened() &&
+    (layout.sidePane.activeTab() === id || layout.sidePane.secondary()?.tab === id)
+  const sidePaneShowsReview = createMemo(() => sidePaneShows("review"))
+  const paneShowsTerminal = createMemo(() => sidePaneShows("terminal"))
+  const paneOwnsTerminal = createMemo(
+    () => isDesktop() && layout.sidePane.opened() && layout.sidePane.tabs().includes("terminal"),
   )
   const [terminalRequested, setTerminalRequested] = createSignal(view().terminal.opened() || paneShowsTerminal())
   createEffect(() => {
     if (view().terminal.opened() || paneShowsTerminal()) setTerminalRequested(true)
   })
-  const sidePaneShowsPreview = createMemo(
-    () => isDesktop() && layout.sidePane.opened() && layout.sidePane.activeTab() === "preview",
-  )
+  const sidePaneShowsPreview = createMemo(() => sidePaneShows("preview"))
   const officeReservedWidth = createMemo(() => 0)
   const centered = createMemo(() => isDesktop() && !desktopReviewOpen())
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
@@ -1491,6 +1625,7 @@ export default function Page() {
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
+    if (!ownsChatFocus()) return
     const path = event.composedPath()
     const target = path.find((item): item is HTMLElement => item instanceof HTMLElement)
     const activeElement = deepActiveElement()
@@ -1602,6 +1737,8 @@ export default function Page() {
   }
 
   useSessionCommands({
+    registrationKey: props.embedded ? `session.embedded.${params.id}` : "session",
+    isFocused: ownsChatFocus,
     navigateMessageByOffset,
     setActiveMessage,
     focusInput,
@@ -2536,7 +2673,44 @@ export default function Page() {
           setStyle: setFileDiffStyle,
         }}
       >
-        <div class="relative size-full overflow-hidden flex flex-col p-1 gap-1">
+        <div
+          class="relative size-full min-h-0 overflow-hidden flex flex-col gap-1"
+          classList={{ "p-1": !props.embedded }}
+          style={{
+            "--workspace-side-pane-width": sidePaneOpen() ? `min(${layout.sidePane.width()}px, 60vw)` : "0px",
+          }}
+        >
+          <Show when={!props.embedded}>
+            <WorkspaceTitlebar
+              companionOffset={geometry()?.groups[topChatGroups()[0]]?.x}
+              companionTabsRef={setCompanionTabsTarget}
+              sidePaneAvailable={isDesktop()}
+              sidePaneOpen={sidePaneOpen()}
+              sidePaneTabsRef={setSidePaneTabsTarget}
+            >
+              <Show when={groups()[0]}>{(group) => <ChatGroupStrip split={menuChatSplit} group={group()} />}</Show>
+            </WorkspaceTitlebar>
+          </Show>
+          <Show when={companionTabsTarget()}>
+            {(target) => (
+              <Portal mount={target()}>
+                <div class="flex min-w-0">
+                  <For each={topChatGroups()}>
+                    {(group, index) => (
+                      <div
+                        class="min-w-0"
+                        classList={{ "shrink-0": index() < topChatGroups().length - 1 }}
+                        style={{ width: `${geometry()?.groups[group]?.width ?? 0}px` }}
+                      >
+                        <ChatGroupStrip split={menuChatSplit} group={group} />
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Portal>
+            )}
+
+          </Show>
           <div class="flex-1 min-h-0 flex flex-col md:flex-row gap-1">
             <Show when={!isDesktop() && !!params.id}>
               <Tabs value={store.mobileTab} class="h-auto">
@@ -2563,233 +2737,374 @@ export default function Page() {
               </Tabs>
             </Show>
 
-            {/* Session panel */}
             <div
-              class="@container relative flex-1 min-h-0 flex flex-col rounded-[var(--workspace-panel-radius)] border border-border bg-panel overflow-hidden"
-              data-component="conv-frame"
+              class="relative flex min-h-0 min-w-0 flex-1"
+              ref={setChatArea}
+              data-component={props.embedded ? undefined : "chat-pane-layout"}
+              data-chat-axis={geometry()?.dividers[0]?.direction}
+              onDragOver={onChatDragOver}
+              onDragLeave={(event) => {
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+                  setChatDrop(undefined)
+              }}
+              onDrop={onChatDrop}
             >
-              <WorkspaceHeader />
-              <div class="relative flex-1 min-h-0 overflow-hidden flex flex-col md:flex-row">
-                {/* 消息列不再为状态面板留白:面板是纯悬浮浮层,
-                      聊天区保持全宽 —— 主要内容是聊天,不能被右侧卡片挤压。 */}
-                <div class="flex-1 min-w-0 min-h-0 flex flex-col">
-                  <PluginSurfaceSlots
-                    directory={sdk.directory}
-                    slot="session.panel"
-                    class="flex shrink-0 flex-wrap gap-2 border-b border-border p-2"
-                  />
-                  <PluginSurfaceSlots
-                    directory={sdk.directory}
-                    slot="notification.item"
-                    class="flex shrink-0 flex-wrap gap-2 px-2 pt-2"
-                  />
+              <div
+                class="flex min-h-0 min-w-0 flex-1 flex-col"
+                data-chat-slot="primary"
+                classList={{ absolute: !!geometry() }}
+                data-chat-group-body={routeGroup()}
+                on:pointerdown={{ capture: true, handleEvent: () => layout.chatCompanion.focusGroup(routeGroup()) }}
+                on:focusin={{ capture: true, handleEvent: () => layout.chatCompanion.focusGroup(routeGroup()) }}
+                style={paneStyle(routeGroup())}
+              >
+                <Show when={routeGroup() && geometry()?.groups[routeGroup()!]?.y && !props.embedded}>
+                  <ChatGroupStrip split={menuChatSplit} group={routeGroup()!} />
+                </Show>
+                <Show
+                  when={routeViewVisible()}
+                  fallback={
+                    <Show when={activeChat(routeGroup())} keyed>
+                      {(id) => (
+                        <ChatCompanion id={id} dir={params.dir}>
+                          <Suspense fallback={<MessageTimelineSkeleton />}>
+                            <Page embedded />
+                          </Suspense>
+                        </ChatCompanion>
+                      )}
+                    </Show>
+                  }
+                >
+                  {/* Session panel */}
                   <div
-                    ref={(el) => {
-                      contentStageRef = el
-                    }}
-                    class="flex-1 min-h-0 overflow-hidden"
+                    class="@container relative flex-1 min-h-0 flex flex-col rounded-[var(--workspace-panel-radius)] border border-border bg-panel overflow-hidden"
+                    classList={{ "rounded-tr-none": !props.embedded && sidePaneOpen() && !geometry() }}
+                    data-component="conv-frame"
+                    data-chat-session={params.id}
                   >
-                    <div class="h-full">
-                      {/* Mobile changes view */}
-                      <Show when={params.id && mobileChanges()}>
-                        <div class="relative h-full overflow-hidden">
-                          {reviewContent({
-                            diffStyle: "unified",
-                            classes: {
-                              root: "pb-8",
-                              header: "px-4",
-                              container: "px-4",
-                            },
-                            loadingClass: "px-4 py-4 text-foreground-subtle",
-                            emptyClass:
-                              "h-full pb-64 -mt-4 flex flex-col items-center justify-center text-center gap-6",
-                          })}
-                        </div>
-                      </Show>
+                    <WorkspaceHeader embedded={props.embedded} />
+                    <div class="relative flex-1 min-h-0 overflow-hidden flex flex-col md:flex-row">
+                      {/* 消息列不再为状态面板留白:面板是纯悬浮浮层,
+                      聊天区保持全宽 —— 主要内容是聊天,不能被右侧卡片挤压。 */}
+                      <div class="flex-1 min-w-0 min-h-0 flex flex-col">
+                        <PluginSurfaceSlots
+                          directory={sdk.directory}
+                          slot="session.panel"
+                          class="flex shrink-0 flex-wrap gap-2 border-b border-border p-2"
+                        />
+                        <PluginSurfaceSlots
+                          directory={sdk.directory}
+                          slot="notification.item"
+                          class="flex shrink-0 flex-wrap gap-2 px-2 pt-2"
+                        />
+                        <div
+                          ref={(el) => {
+                            contentStageRef = el
+                          }}
+                          class="flex-1 min-h-0 overflow-hidden"
+                        >
+                          <div class="h-full">
+                            {/* Mobile changes view */}
+                            <Show when={params.id && mobileChanges()}>
+                              <div class="relative h-full overflow-hidden">
+                                {reviewContent({
+                                  diffStyle: "unified",
+                                  classes: {
+                                    root: "pb-8",
+                                    header: "px-4",
+                                    container: "px-4",
+                                  },
+                                  loadingClass: "px-4 py-4 text-foreground-subtle",
+                                  emptyClass:
+                                    "h-full pb-64 -mt-4 flex flex-col items-center justify-center text-center gap-6",
+                                })}
+                              </div>
+                            </Show>
 
-                      {/* Session view (message timeline) */}
-                      <Show when={params.id && !mobileChanges()}>
-                        <div class="relative h-full">
-                          <Show when={recoveryState()}>
-                            {(state) => (
-                              <div
-                                role="status"
-                                data-slot="session-connection-status"
-                                class="absolute top-3 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-border bg-surface-base px-3 py-1.5 text-12-medium text-foreground shadow-sm"
-                              >
-                                {language.t(`session.connection.${state()}`)}
-                                <Show when={state() === "failed" || state() === "outputFailed"}>
-                                  <Button
-                                    size="small"
-                                    variant="ghost"
-                                    onClick={() => setRecoveryAttempt((value) => value + 1)}
-                                  >
-                                    {language.t("session.connection.retry")}
-                                  </Button>
+                            {/* Session view (message timeline) */}
+                            <Show when={params.id && !mobileChanges()}>
+                              <div class="relative h-full">
+                                <Show when={recoveryState()}>
+                                  {(state) => (
+                                    <div
+                                      role="status"
+                                      data-slot="session-connection-status"
+                                      class="absolute top-3 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-border bg-surface-base px-3 py-1.5 text-12-medium text-foreground shadow-sm"
+                                    >
+                                      {language.t(`session.connection.${state()}`)}
+                                      <Show when={state() === "failed" || state() === "outputFailed"}>
+                                        <Button
+                                          size="small"
+                                          variant="ghost"
+                                          onClick={() => setRecoveryAttempt((value) => value + 1)}
+                                        >
+                                          {language.t("session.connection.retry")}
+                                        </Button>
+                                      </Show>
+                                    </div>
+                                  )}
+                                </Show>
+                                <Show
+                                  when={timelineReady()}
+                                  fallback={
+                                    <Show
+                                      when={
+                                        params.id && globalSync.messageLoadFailed(sdk.directory, params.id)
+                                          ? params.id
+                                          : undefined
+                                      }
+                                      fallback={<MessageTimelineSkeleton />}
+                                    >
+                                      {(id) => (
+                                        <div class="grid size-full place-items-center" role="alert">
+                                          <Button
+                                            variant="ghost"
+                                            onClick={() =>
+                                              void sync.session.sync(id(), { force: true }).catch(() => undefined)
+                                            }
+                                          >
+                                            {language.t("session.history.retry")}
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </Show>
+                                  }
+                                >
+                                  <MessageTimeline
+                                    actions={actions}
+                                    onReviewTurn={(messageID, files) => {
+                                      setStore({
+                                        changes: "turn",
+                                        reviewMessageID: messageID,
+                                        reviewSessionID: params.id,
+                                      })
+                                      view().review.setOpen(files)
+                                      if (isDesktop()) openReviewPanel()
+                                      else setStore("mobileTab", "changes")
+                                    }}
+                                    scroll={ui.scroll}
+                                    onResumeScroll={resumeScroll}
+                                    setScrollRef={setScrollRef}
+                                    onScheduleScrollState={scheduleScrollState}
+                                    onAutoScrollHandleScroll={autoScroll.handleScroll}
+                                    onMarkScrollGesture={markScrollGesture}
+                                    hasScrollGesture={hasScrollGesture}
+                                    onUserScroll={markUserScroll}
+                                    onHistoryScroll={historyLoader.onScrollerScroll}
+                                    onAutoScrollInteraction={autoScroll.handleInteraction}
+                                    shouldAnchorBottom={() =>
+                                      !location.hash &&
+                                      !store.messageId &&
+                                      !ui.pendingMessage &&
+                                      !autoScroll.userScrolled()
+                                    }
+                                    centered={centered()}
+                                    setContentRef={(el) => {
+                                      content = el
+                                      autoScroll.contentRef(el)
+
+                                      const root = scroller
+                                      if (root) scheduleScrollState(root)
+                                    }}
+                                    historyShift={historyLoader.shift()}
+                                    userMessages={historyLoader.userMessages()}
+                                    anchor={anchor}
+                                    onSuggestionSelect={submitSuggestion}
+                                    setRevealMessage={(fn) => {
+                                      revealMessage = fn
+                                    }}
+                                  />
                                 </Show>
                               </div>
-                            )}
-                          </Show>
-                          <Show
-                            when={timelineReady()}
-                            fallback={
-                              <Show
-                                when={
-                                  params.id && globalSync.messageLoadFailed(sdk.directory, params.id)
-                                    ? params.id
-                                    : undefined
-                                }
-                                fallback={<MessageTimelineSkeleton />}
-                              >
-                                {(id) => (
-                                  <div class="grid size-full place-items-center" role="alert">
-                                    <Button
-                                      variant="ghost"
-                                      onClick={() =>
-                                        void sync.session.sync(id(), { force: true }).catch(() => undefined)
-                                      }
-                                    >
-                                      {language.t("session.history.retry")}
-                                    </Button>
-                                  </div>
-                                )}
-                              </Show>
+                            </Show>
+
+                            {/* New session view (centered) */}
+                            <Show when={!params.id}>
+                              <div class="h-full">
+                                <PluginSurfaceSlots
+                                  directory={sdk.directory}
+                                  slot="home.card"
+                                  class="flex flex-wrap gap-2 p-3"
+                                />
+                                <NewSessionView
+                                  worktree={newSessionWorktree()}
+                                  centered={centered()}
+                                  inputRef={(el) => {
+                                    inputRef = el
+                                  }}
+                                  autoSubmitKey={autoSubmitKey()}
+                                  onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
+                                  onNewSessionWorktreeSelect={(directory) => setStore("newSessionWorktree", directory)}
+                                  onSubmit={() => {
+                                    comments.clear()
+                                    resumeScroll()
+                                  }}
+                                />
+                              </div>
+                            </Show>
+                          </div>
+                        </div>
+
+                        <Show when={params.id}>
+                          <div
+                            ref={(el) => {
+                              composerHostRef = el
+                              // 元素一进 DOM 就尝试落位（此时才有真实高度）。
+                              // `playComposerDrop` 自带"每个会话只播一次"的闸门，重复调用无副作用。
+                              playComposerDrop()
+                            }}
+                            data-composer-drop={composerDropFrom() !== null ? "run" : undefined}
+                            data-composer-drop-from={
+                              composerDropFrom() !== null ? Math.round(composerDropFrom()!) : undefined
                             }
                           >
-                            <MessageTimeline
-                              actions={actions}
-                              onReviewTurn={(messageID, files) => {
-                                setStore({ changes: "turn", reviewMessageID: messageID, reviewSessionID: params.id })
-                                view().review.setOpen(files)
-                                if (isDesktop()) openReviewPanel()
-                                else setStore("mobileTab", "changes")
-                              }}
-                              scroll={ui.scroll}
-                              onResumeScroll={resumeScroll}
-                              setScrollRef={setScrollRef}
-                              onScheduleScrollState={scheduleScrollState}
-                              onAutoScrollHandleScroll={autoScroll.handleScroll}
-                              onMarkScrollGesture={markScrollGesture}
-                              hasScrollGesture={hasScrollGesture}
-                              onUserScroll={markUserScroll}
-                              onHistoryScroll={historyLoader.onScrollerScroll}
-                              onAutoScrollInteraction={autoScroll.handleInteraction}
-                              shouldAnchorBottom={() =>
-                                !location.hash && !store.messageId && !ui.pendingMessage && !autoScroll.userScrolled()
-                              }
-                              centered={centered()}
-                              setContentRef={(el) => {
-                                content = el
-                                autoScroll.contentRef(el)
-
-                                const root = scroller
-                                if (root) scheduleScrollState(root)
-                              }}
-                              historyShift={historyLoader.shift()}
-                              userMessages={historyLoader.userMessages()}
-                              anchor={anchor}
-                              onSuggestionSelect={submitSuggestion}
-                              setRevealMessage={(fn) => {
-                                revealMessage = fn
-                              }}
-                            />
-                          </Show>
-                        </div>
-                      </Show>
-
-                      {/* New session view (centered) */}
-                      <Show when={!params.id}>
-                        <div class="h-full">
-                          <PluginSurfaceSlots
-                            directory={sdk.directory}
-                            slot="home.card"
-                            class="flex flex-wrap gap-2 p-3"
-                          />
-                          <NewSessionView
-                            worktree={newSessionWorktree()}
-                            centered={centered()}
-                            inputRef={(el) => {
-                              inputRef = el
-                            }}
-                            autoSubmitKey={autoSubmitKey()}
-                            onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
-                            onNewSessionWorktreeSelect={(directory) => setStore("newSessionWorktree", directory)}
-                            onSubmit={() => {
-                              comments.clear()
-                              resumeScroll()
-                            }}
-                          />
-                        </div>
-                      </Show>
-                    </div>
-                  </div>
-
-                  <Show when={params.id}>
-                    <div
-                      ref={(el) => {
-                        composerHostRef = el
-                        // 元素一进 DOM 就尝试落位（此时才有真实高度）。
-                        // `playComposerDrop` 自带"每个会话只播一次"的闸门，重复调用无副作用。
-                        playComposerDrop()
-                      }}
-                      data-composer-drop={composerDropFrom() !== null ? "run" : undefined}
-                      data-composer-drop-from={
-                        composerDropFrom() !== null ? Math.round(composerDropFrom()!) : undefined
-                      }
-                    >
-                      {/* 办公模式不再给会话套第二套版式：办公模式就是普通会话，
+                            {/* 办公模式不再给会话套第二套版式：办公模式就是普通会话，
                             只改问候语和输入框占位。传 "embed" 那一层外壳已经移除。 */}
-                      {composerRegion({
-                        centered: centered(),
-                        setPromptDockRef: (el) => {
-                          promptDock = el
-                        },
-                      })}
-                      <PluginSurfaceSlots
-                        directory={sdk.directory}
-                        slot="composer.action"
-                        class="flex shrink-0 gap-2 px-3 pb-2"
-                      />
-                    </div>
-                  </Show>
-                </div>
+                            {composerRegion({
+                              centered: centered(),
+                              setPromptDockRef: (el) => {
+                                promptDock = el
+                              },
+                            })}
+                            <PluginSurfaceSlots
+                              directory={sdk.directory}
+                              slot="composer.action"
+                              class="flex shrink-0 gap-2 px-3 pb-2"
+                            />
+                          </div>
+                        </Show>
+                      </div>
 
-                {/* Status Panel — conv-frame 已是 @container，形态由容器宽度裁决。
+                      {/* Status Panel — conv-frame 已是 @container，形态由容器宽度裁决。
                     面板里挂着 TanStack 查询，区块一旦重建就会新建查询资源并挂起；
                     没有这层边界时，挂起会被会话页外层的 Suspense 接住，整页闪成空白。
                     这里就地兜住：面板自己的异步只影响面板，不影响消息区。 */}
-                <Show when={!globalChatOnly()}>
-                  <Suspense fallback={null}>
-                    <SessionStatusPanel sections={statusSections()} />
-                    <PluginSurfaceSlots
-                      directory={sdk.directory}
-                      slot="statusbar.item"
-                      class="flex flex-wrap gap-2 p-2"
-                    />
-                  </Suspense>
-                </Show>
+                      <Show when={!props.embedded && !globalChatOnly()}>
+                        <Suspense fallback={null}>
+                          <SessionStatusPanel sections={statusSections()} />
+                          <PluginSurfaceSlots
+                            directory={sdk.directory}
+                            slot="statusbar.item"
+                            class="flex flex-wrap gap-2 p-2"
+                          />
+                        </Suspense>
+                      </Show>
 
-                {/* 对话问题导航(Turn Navigator):必须挂在这一层 ——
+                      {/* 对话问题导航(Turn Navigator):必须挂在这一层 ——
                       这层的边界包含状态面板预留区,条区才能落进聊天列与状态卡片的空隙;
                       放进时间线里会被 overflow-hidden 祖先裁掉。 */}
-                <TurnNavigator
-                  sessionID={() => params.id}
-                  userMessages={historyLoader.userMessages()}
-                  scrollRoot={scrollerEl}
-                  hasScrollGesture={hasScrollGesture}
-                  onJumpToMessage={(message, behavior) => {
-                    autoScroll.pause()
-                    scrollToMessage(message, behavior)
-                  }}
-                  onRevert={(message) => revertToTurn(message.id)}
-                />
+                      <TurnNavigator
+                        sessionID={() => params.id}
+                        userMessages={historyLoader.userMessages()}
+                        scrollRoot={scrollerEl}
+                        hasScrollGesture={hasScrollGesture}
+                        onJumpToMessage={(message, behavior) => {
+                          autoScroll.pause()
+                          scrollToMessage(message, behavior)
+                        }}
+                        onRevert={(message) => revertToTurn(message.id)}
+                      />
+                    </div>
+                  </div>
+                </Show>
               </div>
+
+              <For each={groups().filter((group) => group !== routeGroup())}>
+                {(group) => (
+                  <div
+                    data-chat-slot="secondary"
+                    data-chat-group-body={group}
+                    on:pointerdown={{ capture: true, handleEvent: () => layout.chatCompanion.focusGroup(group) }}
+                    on:focusin={{ capture: true, handleEvent: () => layout.chatCompanion.focusGroup(group) }}
+                    class="absolute flex min-h-0 min-w-0 flex-col overflow-hidden"
+                    style={paneStyle(group)}
+                  >
+                    <Show when={(geometry()?.groups[group]?.y ?? 0) > 0}>
+                      <ChatGroupStrip split={menuChatSplit} group={group} />
+                    </Show>
+                    <Show when={activeChat(group)} keyed>
+                      {(id) => (
+                        <ChatCompanion id={id} dir={params.dir}>
+                          <Suspense fallback={<MessageTimelineSkeleton />}>
+                            <Page embedded />
+                          </Suspense>
+                        </ChatCompanion>
+                      )}
+                    </Show>
+                  </div>
+                )}
+              </For>
+              <For each={geometry()?.dividers.map((divider) => divider.path.join("/"))}>
+                {(key) => {
+                  const divider = () => geometry()!.dividers.find((item) => item.path.join("/") === key)!
+                  const vertical = () => divider().direction === "right"
+                  let drag: { pointer: number; origin: number; ratio: number; span: number } | undefined
+                  const applyRatio = createFrameCoalescer<number>((ratio) => {
+                    layout.chatCompanion.update({ type: "resize", path: divider().path, ratio })
+                  })
+                  onCleanup(applyRatio.cancel)
+                  const move = (event: PointerEvent) => {
+                    if (!drag || drag.pointer !== event.pointerId) return
+                    const point = vertical() ? event.clientX : event.clientY
+                    applyRatio.push(drag.ratio + (point - drag.origin) / drag.span)
+                  }
+                  const cancel = (event: PointerEvent) => {
+                    if (drag?.pointer !== event.pointerId) return
+                    drag = undefined
+                    applyRatio.cancel()
+                  }
+                  return (
+                    <div
+                      role="separator"
+                      data-component="chat-pane-divider"
+                      data-top-edge={vertical() && divider().y === 0 ? "true" : undefined}
+                      tabIndex={0}
+                      aria-label={language.t("sidePane.split.resize")}
+                      aria-orientation={vertical() ? "vertical" : "horizontal"}
+                      aria-valuemin={15}
+                      aria-valuemax={85}
+                      aria-valuenow={Math.round(divider().ratio * 100)}
+                      class="absolute touch-none rounded focus-visible:outline focus-visible:outline-interactive-base"
+                      classList={{ "cursor-col-resize": vertical(), "cursor-row-resize": !vertical() }}
+                      style={{ left: `${divider().x}px`, top: `${divider().y}px`, width: `${divider().width}px`, height: `${divider().height}px` }}
+                      onPointerDown={(event) => {
+                        if (event.button !== 0 || drag || divider().span <= 0) return
+                        drag = { pointer: event.pointerId, origin: vertical() ? event.clientX : event.clientY,
+                          ratio: divider().ratio, span: divider().span }
+                        event.currentTarget.setPointerCapture(event.pointerId)
+                      }}
+                      onPointerMove={move}
+                      onPointerUp={(event) => {
+                        if (drag?.pointer !== event.pointerId) return
+                        move(event)
+                        applyRatio.flush()
+                        drag = undefined
+                      }}
+                      onPointerCancel={cancel}
+                      onLostPointerCapture={cancel}
+                      onKeyDown={(event) => {
+                        const increase = vertical() ? "ArrowRight" : "ArrowDown"
+                        const decrease = vertical() ? "ArrowLeft" : "ArrowUp"
+                        if (event.key !== increase && event.key !== decrease) return
+                        event.preventDefault()
+                        layout.chatCompanion.update({ type: "resize", path: divider().path, ratio: divider().ratio + (event.key === increase ? 0.05 : -0.05) })
+                      }}
+                    />
+                  )
+                }}
+              </For>
+              <Show when={chatDrop()}>
+                {(drop) => (
+                  <PaneDropPreview area="chat" edge={drop().direction} box={drop().box} title={drop().title} createsGroup={drop().createsGroup} />
+                )}
+              </Show>
             </div>
 
             {/* 面板常驻、关闭时宽度归 0（见 SessionSidePanel 的说明）：只有常驻才能在
                   展开/收起时过渡宽度，只是条件从 opened() 换成 desktop。 */}
-            <Show when={isDesktop()}>
+            <Show when={!props.embedded && isDesktop()}>
               <SessionSidePanel
+                tabsTarget={sidePaneTabsTarget}
                 workspaceAvailable={sdk.directory !== "global-chat"}
                 canReview={canReview}
                 diffs={reviewDiffs}
@@ -2807,7 +3122,7 @@ export default function Page() {
             </Show>
           </div>
 
-          <Show when={!globalChatOnly() && !paneShowsTerminal() && terminalRequested()}>
+          <Show when={!props.embedded && !globalChatOnly() && !paneOwnsTerminal() && terminalRequested()}>
             <Suspense
               fallback={
                 <Show when={view().terminal.opened()}>

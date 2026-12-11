@@ -22,6 +22,8 @@ import { UserMessage } from "@novaway/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 
 export type SessionCommandContext = {
+  registrationKey?: string
+  isFocused?: () => boolean
   navigateMessageByOffset: (offset: number) => void
   setActiveMessage: (message: UserMessage | undefined) => void
   focusInput: () => void
@@ -75,7 +77,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const closableTab = tabState.closableTab
   /** 分屏的目标 = 主窗格正在展示的内容（`preview` 宿主展开成具体文件标签）。 */
   const splitTarget = () => {
-    const active = layout.sidePane.activeTab()
+    const active = layout.sidePane.focusedTab()
     if (active !== "preview") return active
     return activeFileTab()
   }
@@ -539,7 +541,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       id: "sidePane.split.close",
       title: language.t("sidePane.split.close"),
       keybind: "mod+alt+w",
-      disabled: !layout.sidePane.secondary(),
+      disabled: !layout.sidePane.secondary() && layout.sidePane.tools().root.kind !== "split",
       onSelect: () => layout.sidePane.closeSecondary(),
     }),
   ]
@@ -614,18 +616,21 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     }),
   ]
 
-  command.register("session", () => [
-    ...(globalChatOnly()
-      ? sessionCmds().filter((item) => ["session.new", "message.previous", "message.next"].includes(item.id))
-      : sessionCmds()),
-    ...(globalChatOnly() ? [] : shareCmds()),
-    ...(globalChatOnly() ? [] : fileCmds()),
-    ...(globalChatOnly() ? [] : contextCmds()),
-    ...(globalChatOnly() ? viewCmds().filter((item) => item.id === "input.focus") : viewCmds()),
-    ...(globalChatOnly() ? [] : terminalCmds()),
-    ...messageCmds(),
-    ...modelCmds(),
-    ...(globalChatOnly() ? [] : mcpCmds()),
-    ...(globalChatOnly() ? [] : permissionsCmds()),
-  ])
+  command.register(actions.registrationKey ?? "session", () => {
+    if (actions.isFocused?.() === false) return []
+    return [
+      ...(globalChatOnly()
+        ? sessionCmds().filter((item) => ["session.new", "message.previous", "message.next"].includes(item.id))
+        : sessionCmds()),
+      ...(globalChatOnly() ? [] : shareCmds()),
+      ...(globalChatOnly() ? [] : fileCmds()),
+      ...(globalChatOnly() ? [] : contextCmds()),
+      ...(globalChatOnly() ? viewCmds().filter((item) => item.id === "input.focus") : viewCmds()),
+      ...(globalChatOnly() ? [] : terminalCmds()),
+      ...messageCmds(),
+      ...modelCmds(),
+      ...(globalChatOnly() ? [] : mcpCmds()),
+      ...(globalChatOnly() ? [] : permissionsCmds()),
+    ]
+  })
 }

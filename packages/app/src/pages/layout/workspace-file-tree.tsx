@@ -703,17 +703,18 @@ export function WorkspaceFileTree(props: {
       return counts ? DIRECTORY_STATUS_PRIORITY.find((candidate) => (counts[candidate] ?? 0) > 0) : undefined
     })
     const displayStatus = createMemo(() => status() ?? directoryDisplayStatus())
+    const filenameColor = () => {
+      if (!changedOnly()) return
+      const current = displayStatus()
+      if (current && !p.entry.ignored) return files.statusColor(current)
+    }
     const statusDescription = createMemo(() => {
       if (p.entry.type === "dir") {
         const counts = directoryStatuses()
-        if (counts) return files.directoryStatusLabel(counts)
+        if (counts) return files.directoryStatusLabel(counts, (status) => language.t(`git.status.${status}`))
       }
       const current = displayStatus()
-      return current ? files.statusLabel(current) : ""
-    })
-    const directoryStatusColor = createMemo(() => {
-      const display = directoryDisplayStatus()
-      return display ? files.statusColor(display) : undefined
+      return current ? language.t(`git.status.${current}`) : ""
     })
     const isOpen = createMemo(() => (p.compactedPaths ?? [p.entry.path]).some((path) => !!files.openDirs()[path]))
     const isDeleted = createMemo(() => p.entry.type === "file" && status() === "deleted")
@@ -773,8 +774,8 @@ export function WorkspaceFileTree(props: {
             tabIndex={p.sticky ? -1 : selectedPath() === p.entry.path || (!selectedPath() && p.index === 0) ? 0 : -1}
             aria-expanded={p.entry.type === "dir" ? isOpen() : undefined}
             aria-level={p.depth + 1}
-            aria-label={`${p.entry.name}${displayStatus() ? `, ${files.statusLabel(displayStatus()!)}` : ""}`}
-            title={p.compactedPaths?.join("/") ?? p.entry.path}
+            aria-label={[p.entry.name, statusDescription()].filter(Boolean).join(", ")}
+            title={[p.compactedPaths?.join("/") ?? p.entry.path, statusDescription()].filter(Boolean).join("\n")}
             onKeyDown={(event) => {
               if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
                 event.preventDefault()
@@ -890,6 +891,7 @@ export function WorkspaceFileTree(props: {
                 "flex-1 truncate text-left": true,
                 "text-foreground-subtlest": p.entry.ignored,
               }}
+              style={filenameColor()}
             >
               <Show when={displayParts().length > 1} fallback={displayName().name}>
                 <For each={displayParts()}>
@@ -904,29 +906,6 @@ export function WorkspaceFileTree(props: {
                 </For>
               </Show>
             </span>
-            <Show when={displayStatus() && !p.entry.ignored && rowState() !== "loading"}>
-              {/* 目录给聚合状态点，文件才显示具体字母；两者共用同一个 tooltip。 */}
-              <Show
-                when={p.entry.type === "dir"}
-                fallback={
-                  <span
-                    class="shrink-0 text-ui-xs font-semibold"
-                    style={files.statusColor(displayStatus()!)}
-                    title={statusDescription()}
-                    aria-label={statusDescription()}
-                  >
-                    {files.statusLabel(displayStatus()!)}
-                  </span>
-                }
-              >
-                <span
-                  class="size-1.5 shrink-0 rounded-full"
-                  style={{ "background-color": directoryStatusColor()?.color }}
-                  title={statusDescription()}
-                  aria-label={statusDescription()}
-                />
-              </Show>
-            </Show>
             <Show when={rowState() === "loading"}>
               <Icon
                 name="lu-loader"
@@ -1203,15 +1182,11 @@ export function WorkspaceFileTree(props: {
           </DropdownMenu.Portal>
         </DropdownMenu>
         <IconButton
-          icon={changedOnly() ? "review-active" : "review"}
+          icon="filter"
           size="small"
           variant="ghost"
           data-action="workspace-file-changed-only"
           aria-pressed={changedOnly()}
-          classList={{
-            "text-interactive-base": changedOnly(),
-            "text-foreground-subtlest": !changedOnly(),
-          }}
           title={language.t(changedOnly() ? "sidebar.tree.showAll" : "sidebar.tree.changedOnly")}
           aria-label={language.t(changedOnly() ? "sidebar.tree.showAll" : "sidebar.tree.changedOnly")}
           onClick={() => setChangedOnly(!changedOnly())}

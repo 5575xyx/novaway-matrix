@@ -1,0 +1,82 @@
+const { app, BrowserWindow, ipcMain, session } = require("electron")
+const { createServer } = require("node:http")
+const { readFile, stat } = require("node:fs/promises")
+const { resolve, extname, sep } = require("node:path")
+
+app.setPath("userData", process.env.PANE_ELECTRON_PROFILE)
+const root = process.env.PANE_ELECTRON_RENDERER
+const directory = "/pane-electron-workspace"
+const time = { created: Date.now(), updated: Date.now() }
+const project = { id: "pane-electron", worktree: directory, sandboxes: [], time }
+const task = { id: "ses_pane_electron", title: "Pane Electron fixture", directory, projectID: project.id, scope: "project", slug: "ses_pane_electron", version: "test", time }
+const api = new Map([
+  ["/global/health", { healthy: true, version: "test" }],
+  ["/project", [project]], ["/project/current", project],
+  ["/session", [task]], [`/session/${task.id}`, task],
+  ["/path", { home: "/", config: "/", state: "/", worktree: directory, directory }],
+  ["/provider", { all: [], connected: [], default: {} }],
+  ["/config", {}], ["/global/config", {}], ["/session/status", {}],
+  ["/api/fs/find", { data: [] }], ["/vcs", {}], [`/session/${task.id}/team`, { members: [], tasks: [] }],
+])
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2", ".wasm": "application/wasm" }
+
+app.whenReady().then(async () => {
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url, "http://localhost").pathname
+    if (path === "/global/event") {
+      res.writeHead(200, { "Content-Type": "text/event-stream" })
+      res.write('data: {"payload":{"type":"server.connected","properties":{}}}\n\n')
+      return
+    }
+    const file = resolve(root, `.${path === "/" ? "/index.html" : path}`)
+    if (file.startsWith(root + sep) && (await stat(file).catch(() => undefined))?.isFile()) {
+      res.writeHead(200, { "Content-Type": mime[extname(file)] ?? "application/octet-stream" })
+      res.end(await readFile(file))
+      return
+    }
+    res.writeHead(path === "/git" ? 404 : 200, { "Content-Type": "application/json" })
+    res.end(JSON.stringify(path === "/git" ? { message: "Not a git repository" } : api.get(path) ?? []))
+  })
+  await new Promise((ready) => server.listen(0, "127.0.0.1", ready))
+  const url = `http://127.0.0.1:${server.address().port}`
+  // Only the isolated guest partition is intercepted; the test never contacts an external site.
+  const guestSession = session.fromPartition("persist:novaway-browser")
+  guestSession.protocol.handle("https", (request) => {
+    if (new URL(request.url).hostname !== "pane-fixture.invalid") return new Response(null, { status: 404 })
+    return new Response('<title>Native guest</title><input aria-label="Draft" />', {
+      headers: { "Content-Type": "text/html" },
+    })
+  })
+  const store = new Map([
+    ["novaway.global.dat:server", JSON.stringify({ projects: { local: [{ worktree: directory, expanded: true }] } })],
+  ])
+  const win = new BrowserWindow({
+    width: 1600, height: 950, show: false, frame: false, titleBarStyle: "hidden",
+    webPreferences: {
+      preload: resolve(root, "preload.cjs"), contextIsolation: true, nodeIntegration: false,
+      webviewTag: true, backgroundThrottling: false,
+    },
+  })
+  const handlers = {
+    "await-initialization": () => ({ url }),
+    "consume-initial-deep-links": () => [], "consume-initial-open-files": () => [],
+    "get-default-server-url": () => null, "get-wsl-config": () => ({ enabled: false }),
+    "get-display-backend": () => null, "get-window-config": () => ({}),
+    "app-appearance:get": () => ({}), "app-appearance:set-mode": () => undefined,
+    "set-titlebar": () => undefined, "set-background-color": () => undefined,
+    "update:auto-enabled": () => undefined, "check-app-exists": () => false,
+    "android-emulator:status": () => ({ enabled: false }),
+    "store-get": (name, key) => store.get(`${name}:${key}`) ?? null,
+    "store-set": (name, key, value) => { store.set(`${name}:${key}`, value) },
+    "store-delete": (name, key) => { store.delete(`${name}:${key}`) },
+    "window:is-maximized": () => win.isMaximized(),
+    "window:toggle-maximize": () => win.isMaximized() ? win.unmaximize() : win.maximize(),
+    "window:minimize": () => win.minimize(), "window:close": () => win.close(),
+  }
+  for (const [channel, handler] of Object.entries(handlers)) ipcMain.handle(channel, (_, ...args) => handler(...args))
+  for (const event of ["maximize", "unmaximize"])
+    win.on(event, () => win.webContents.send("window-maximized-change", win.isMaximized()))
+  await win.loadURL(url)
+  win.showInactive()
+})
+app.on("window-all-closed", () => app.quit())

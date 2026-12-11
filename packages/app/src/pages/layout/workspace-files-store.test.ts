@@ -160,10 +160,8 @@ test("workspace search ranking normalizes Windows paths before candidate lookup"
   ])
 })
 
-test("directory status labels use stable priority and cache by counts identity", () => {
+test("directory status descriptions use full labels and stable priority", () => {
   const counts = { untracked: 3, deleted: 1, modified: 2 } as const
-  const label = directoryStatusLabel(counts)
-  expect(label).toBe("M 2, D 1, U 3")
-  expect(directoryStatusLabel(counts)).toBe(label)
-  expect(directoryStatusLabel({})).toBe("")
+  expect(directoryStatusLabel(counts, (status) => status)).toBe("modified 2, deleted 1, untracked 3")
+  expect(directoryStatusLabel({}, (status) => status)).toBe("")
 })

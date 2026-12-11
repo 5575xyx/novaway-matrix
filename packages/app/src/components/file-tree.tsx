@@ -44,22 +44,10 @@ type Filter = {
 import { dirsToExpand, shouldListRoot, shouldListExpanded } from "./file-tree-model"
 export { dirsToExpand, shouldListRoot, shouldListExpanded }
 
-const kindLabel = (kind: Kind) => {
-  if (kind === "add") return "A"
-  if (kind === "del") return "D"
-  return "M"
-}
-
 const kindTextColor = (kind: Kind) => {
   if (kind === "add") return "color: var(--diff-added)"
   if (kind === "del") return "color: var(--diff-removed)"
   return "color: var(--git-modified)"
-}
-
-const kindDotColor = (kind: Kind) => {
-  if (kind === "add") return "background-color: var(--diff-added)"
-  if (kind === "del") return "background-color: var(--diff-removed)"
-  return "background-color: var(--git-modified)"
 }
 
 const visibleKind = (node: FileNode, kinds?: ReadonlyMap<string, Kind>, marks?: Set<string>) => {
@@ -126,12 +114,18 @@ const FileTreeNode = (
     "onRevealInOS",
     "onOpenInTerminal",
   ])
-  const kind = () => visibleKind(local.node, local.kinds, local.marks)
-  const active = () => !!kind() && !local.node.ignored
+  const language = useLanguage()
+  const kind = () => (local.node.ignored ? undefined : visibleKind(local.node, local.kinds, local.marks))
   const color = () => {
     const value = kind()
+    if (value) return kindTextColor(value)
+  }
+  const description = () => {
+    const value = kind()
     if (!value) return
-    return kindTextColor(value)
+    return language.t(
+      value === "add" ? "git.status.added" : value === "del" ? "git.status.deleted" : "git.status.modified",
+    )
   }
 
   return (
@@ -147,6 +141,8 @@ const FileTreeNode = (
             [local.nodeClass ?? ""]: !!local.nodeClass,
           }}
           style={`padding-left: ${Math.max(0, 8 + local.level * 12 - (local.node.type === "file" ? 24 : 4))}px`}
+          aria-label={[local.node.name, description()].filter(Boolean).join(", ")}
+          title={[local.node.path, description()].filter(Boolean).join("\n")}
           draggable={local.draggable}
           onDragStart={(event: DragEvent) => {
             if (!local.draggable) return
@@ -162,24 +158,12 @@ const FileTreeNode = (
             classList={{
               "flex-1 min-w-0 text-12-medium whitespace-nowrap truncate": true,
               "text-foreground-subtlest": local.node.ignored,
-              "text-foreground-subtle": !local.node.ignored && !active(),
+              "text-foreground-subtle": !local.node.ignored && !kind(),
             }}
-            style={active() ? color() : undefined}
+            style={color()}
           >
             {local.node.name}
           </span>
-          {(() => {
-            const value = kind()
-            if (!value) return null
-            if (local.node.type === "file") {
-              return (
-                <span class="shrink-0 w-4 text-center text-12-medium" style={kindTextColor(value)}>
-                  {kindLabel(value)}
-                </span>
-              )
-            }
-            return <div class="shrink-0 size-1.5 mr-1.5 rounded-full" style={kindDotColor(value)} />
-          })()}
         </Dynamic>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
@@ -477,8 +461,6 @@ export default function FileTree(props: {
         {(node) => {
           const expanded = () => file.tree.state(node.path)?.expanded ?? false
           const deep = () => deeps().get(node.path) ?? -1
-          const kind = () => visibleKind(node, kinds(), marks())
-          const active = () => !!kind() && !node.ignored
 
           return (
             <Switch>
@@ -564,37 +546,7 @@ export default function FileTree(props: {
                   onOpenInTerminal={openInTerminal}
                 >
                   <div class="w-4 shrink-0" />
-                  <Switch>
-                    <Match when={node.ignored}>
-                      <FileIcon
-                        node={node}
-                        class="size-4 filetree-icon filetree-icon--mono"
-                        style="color: var(--foreground-subtlest)"
-                        mono
-                      />
-                    </Match>
-                    <Match when={active()}>
-                      <FileIcon
-                        node={node}
-                        class="size-4 filetree-icon filetree-icon--mono"
-                        style={kindTextColor(kind()!)}
-                        mono
-                      />
-                    </Match>
-                    <Match when={!node.ignored}>
-                      <span class="filetree-iconpair size-4">
-                        <FileIcon
-                          node={node}
-                          class="size-4 filetree-icon filetree-icon--color opacity-0 group-hover/filetree:opacity-100"
-                        />
-                        <FileIcon
-                          node={node}
-                          class="size-4 filetree-icon filetree-icon--mono group-hover/filetree:opacity-0"
-                          mono
-                        />
-                      </span>
-                    </Match>
-                  </Switch>
+                  <FileIcon node={node} class="size-4 shrink-0" />
                 </FileTreeNode>
               </Match>
             </Switch>

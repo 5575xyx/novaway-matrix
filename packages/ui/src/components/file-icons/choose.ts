@@ -142,6 +142,8 @@ const ICON_MAPS: IconMaps = {
     "js.map": "JavascriptMap",
     "d.ts": "TypescriptDef",
     ts: "Typescript",
+    mts: "Typescript",
+    cts: "Typescript",
     tsx: "React_ts",
     js: "Javascript",
     jsx: "React",
@@ -156,9 +158,13 @@ const ICON_MAPS: IconMaps = {
     sass: "Sass",
     less: "Less",
     styl: "Stylus",
+    vue: "Vue",
+    svelte: "Svelte",
 
     // Data formats
     json: "Json",
+    jsonc: "Json",
+    json5: "Json",
     xml: "Xml",
     yml: "Yaml",
     yaml: "Yaml",
@@ -168,6 +174,7 @@ const ICON_MAPS: IconMaps = {
     // Documentation
     md: "Markdown",
     mdx: "Mdx",
+    markdown: "Markdown",
     tex: "Tex",
 
     // Programming languages
@@ -178,6 +185,7 @@ const ICON_MAPS: IconMaps = {
     go: "Go",
     java: "Java",
     kt: "Kotlin",
+    kts: "Kotlin",
     scala: "Scala",
     php: "Php",
     rb: "Ruby",
@@ -220,6 +228,9 @@ const ICON_MAPS: IconMaps = {
     zsh: "Console",
     fish: "Console",
     ps1: "Powershell",
+    psm1: "Powershell",
+    bat: "Console",
+    cmd: "Console",
 
     // Config/build files
     cfg: "Settings",
@@ -234,15 +245,26 @@ const ICON_MAPS: IconMaps = {
     jpeg: "Image",
     gif: "Image",
     webp: "Image",
+    avif: "Image",
+    heic: "Image",
+    tif: "Image",
+    tiff: "Image",
     bmp: "Image",
     ico: "Favicon",
     mp4: "Video",
     mov: "Video",
     avi: "Video",
     webm: "Video",
+    mkv: "Video",
     mp3: "Audio",
     wav: "Audio",
     flac: "Audio",
+    ogg: "Audio",
+    m4a: "Audio",
+    ttf: "Font",
+    otf: "Font",
+    woff: "Font",
+    woff2: "Font",
 
     // Archive files
     zip: "Zip",
@@ -257,13 +279,18 @@ const ICON_MAPS: IconMaps = {
     docx: "Word",
     ppt: "Powerpoint",
     pptx: "Powerpoint",
-    xls: "Document",
-    xlsx: "Document",
+    xls: "Table",
+    xlsx: "Table",
+    xlsm: "Table",
+    ods: "Table",
+    csv: "Table",
+    tsv: "Table",
 
     // Database files
     sql: "Database",
     db: "Database",
     sqlite: "Database",
+    sqlite3: "Database",
 
     // Other
     env: "Tune",
@@ -536,18 +563,17 @@ export function chooseIconName(path: string, type: "directory" | "file", expande
 
   if (type === "directory") {
     for (const cand of folderNameVariants(baseLower)) {
+      if (!Object.hasOwn(ICON_MAPS.folderNames, cand)) continue
       const icon = ICON_MAPS.folderNames[cand]
-      if (icon) return expanded ? toOpenVariant(icon) : icon
+      return expanded ? toOpenVariant(icon) : icon
     }
     return expanded ? ICON_MAPS.defaults.folderOpen : ICON_MAPS.defaults.folder
   }
 
-  const byName = ICON_MAPS.fileNames[baseLower]
-  if (byName) return byName
+  if (Object.hasOwn(ICON_MAPS.fileNames, baseLower)) return ICON_MAPS.fileNames[baseLower]
 
   for (const ext of dottedSuffixesDesc(baseLower)) {
-    const icon = ICON_MAPS.fileExtensions[ext]
-    if (icon) return icon
+    if (Object.hasOwn(ICON_MAPS.fileExtensions, ext)) return ICON_MAPS.fileExtensions[ext]
   }
 
   return ICON_MAPS.defaults.file

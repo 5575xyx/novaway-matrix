@@ -45,6 +45,8 @@ import { Accordion } from "./accordion"
 import { StickyAccordionHeader } from "./sticky-accordion-header"
 import { Collapsible } from "./collapsible"
 import { FileIcon } from "./file-icon"
+import { FileReferenceText } from "./file-reference-text"
+import { fileReferences } from "./markdown-file-path"
 import { Icon } from "./icon"
 import { Checkbox } from "./checkbox"
 import { DiffChanges } from "./diff-changes"
@@ -401,7 +403,12 @@ function ChunkedPlainMarkdown(props: MarkdownProps & { chunks: () => TextChunks 
       }
       const paragraph = element.lastElementChild
       const textNode = paragraph?.firstChild
-      if (!(paragraph instanceof HTMLParagraphElement) || !(textNode instanceof Text)) {
+      if (!(paragraph instanceof HTMLParagraphElement) || !(textNode instanceof Text) || textNode !== paragraph.lastChild) {
+        setFallback(true)
+        return
+      }
+      const boundary = textNode.data.slice(-300).match(/\S+$/)?.[0] ?? ""
+      if (fileReferences(boundary + chunk).length) {
         setFallback(true)
         return
       }
@@ -1008,6 +1015,7 @@ function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>) {
       return {
         title: i18n.t("ui.tool.read"),
         subtitle: filePath ? getFilename(filePath) : "",
+        filePath,
         args,
       }
     }
@@ -1314,7 +1322,12 @@ export function ContextToolGroup(props: { parts: ToolPart[]; busy?: boolean }) {
                               <TextShimmer text={trigger().title} active={running()} />
                             </span>
                             <Show when={!running() && trigger().subtitle}>
-                              <span data-slot="basic-tool-tool-subtitle">{trigger().subtitle}</span>
+                              <span data-slot="basic-tool-tool-subtitle" data-file-reference="">
+                                <Show when={trigger().filePath}>
+                                  {(path) => <FileIcon node={{ path: path(), type: "file" }} />}
+                                </Show>
+                                {trigger().subtitle}
+                              </span>
                             </Show>
                             <Show when={!running() && trigger().args?.length}>
                               <For each={trigger().args}>
@@ -2143,6 +2156,7 @@ ToolRegistry.register({
           trigger={{
             title: i18n.t("ui.tool.read"),
             subtitle: props.input.filePath ? getFilename(props.input.filePath) : "",
+            subtitleFilePath: props.input.filePath,
             args,
           }}
         />
@@ -2634,7 +2648,8 @@ ToolRegistry.register({
                   </span>
                   <Show when={filename()}>
                     {/* 文件名会被省略，悬停看全路径。 */}
-                    <span data-slot="message-part-title-filename" title={path()}>
+                    <span data-slot="message-part-title-filename" title={path()} data-file-reference="">
+                      <FileIcon node={{ path: path(), type: "file" }} />
                       {filename()}
                     </span>
                   </Show>
@@ -2731,7 +2746,8 @@ ToolRegistry.register({
                   </span>
                   <Show when={filename()}>
                     {/* 文件名会被省略，悬停看全路径。 */}
-                    <span data-slot="message-part-title-filename" title={path()}>
+                    <span data-slot="message-part-title-filename" title={path()} data-file-reference="">
+                      <FileIcon node={{ path: path(), type: "file" }} />
                       {filename()}
                     </span>
                   </Show>
@@ -3073,7 +3089,7 @@ ToolRegistry.register({
                     data-slot="message-part-todo-content"
                     data-completed={todo.status === "completed" ? "completed" : undefined}
                   >
-                    {todo.content}
+                    <FileReferenceText text={todo.content} />
                   </span>
                 </Checkbox>
               )}

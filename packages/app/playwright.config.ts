@@ -9,6 +9,9 @@ const port = Number(process.env.PLAYWRIGHT_PORT ?? 3210)
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${port}`
 const serverHost = process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"
 const serverPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+// This suite intercepts the SDK, events and PTY endpoints itself. It doesn't need a local API process.
+const interactionFixturesOnly = process.env.PLAYWRIGHT_INTERACTION_FIXTURES_ONLY === "1"
+const officeFixturesOnly = process.env.OFFICE_IN_PROCESS_API === "1" && !!process.env.OFFICE_PRODUCTION_DIST
 const productionPreview = process.env.PLAYWRIGHT_PRODUCTION === "1"
 const testHome = resolve(
   process.env.PLAYWRIGHT_TEST_HOME ?? fileURLToPath(new URL("./e2e/.artifacts/novaway-home", import.meta.url)),
@@ -26,6 +29,11 @@ if (process.env.PLAYWRIGHT_JUNIT_OUTPUT) {
 
 export default defineConfig({
   testDir: "./e2e",
+  testMatch: officeFixturesOnly
+    ? ["**/office.spec.ts", "**/office-file-panel.spec.ts", "**/office-legacy-file-panel.spec.ts"]
+    : interactionFixturesOnly
+      ? "**/interaction-performance.spec.ts"
+      : undefined,
   outputDir: "./e2e/test-results",
   timeout: 60_000,
   expect: {
@@ -36,29 +44,35 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   workers,
   reporter,
-  webServer: [
-    {
-      command: `bun run --cwd ../novaway --conditions=browser ./src/index.ts serve --hostname ${serverHost} --port ${serverPort}`,
-      url: `http://${serverHost}:${serverPort}/global/health`,
-      reuseExistingServer: reuse,
-      timeout: 120_000,
-      env: {
-        NOVAWAY_DB: ":memory:",
-        NOVAWAY_TEST_HOME: testHome,
-      },
-    },
-    {
-      command,
-      url: baseURL,
-      reuseExistingServer: reuse,
-      timeout: productionPreview ? 300_000 : 120_000,
-      env: {
-        VITE_NOVAWAY_SERVER_HOST: serverHost,
-        VITE_NOVAWAY_SERVER_PORT: serverPort,
-        VITE_NOVAWAY_SERVER_URL: `http://${serverHost}:${serverPort}`,
-      },
-    },
-  ],
+  webServer: officeFixturesOnly
+    ? []
+    : [
+        ...(interactionFixturesOnly
+          ? []
+          : [
+                {
+                  command: `bun run --cwd ../novaway --conditions=browser ./src/index.ts serve --hostname ${serverHost} --port ${serverPort}`,
+                  url: `http://${serverHost}:${serverPort}/global/health`,
+                  reuseExistingServer: reuse,
+                  timeout: 120_000,
+                  env: {
+                    NOVAWAY_DB: ":memory:",
+                    NOVAWAY_TEST_HOME: testHome,
+                  },
+                },
+              ]),
+        {
+          command,
+          url: baseURL,
+          reuseExistingServer: reuse,
+          timeout: productionPreview ? 300_000 : 120_000,
+          env: {
+            VITE_NOVAWAY_SERVER_HOST: serverHost,
+            VITE_NOVAWAY_SERVER_PORT: serverPort,
+            VITE_NOVAWAY_SERVER_URL: `http://${serverHost}:${serverPort}`,
+          },
+        },
+      ],
   use: {
     baseURL,
     trace: "on-first-retry",

@@ -1,6 +1,7 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
-import { useLayout, sidePaneSideChatTabId, type SidePaneSessionTab } from "@/context/layout"
+import { useLayout, sidePaneSideChatTabId, type SidePaneSessionTab, type SidePaneGroup } from "@/context/layout"
 import { useSDK } from "@/context/sdk"
 import { useLocal } from "@/context/local"
 import { showToast } from "@novaway/ui/toast"
@@ -28,7 +29,7 @@ export function useSideChat() {
   const local = useLocal()
   // 辅助对话是**当前主任务的子会话**：parentID 指向主线会话，
   // 这样它会挂在侧栏对应任务的下一级，跟随主线归档/删除。
-  const params = useParams()
+  const params = useSessionIdentity(useParams)
 
   /**
    * 打开一条新的辅助对话。同一父会话下可以有多个（用序号区分）。
@@ -46,6 +47,7 @@ export function useSideChat() {
     /** 选中内容：作为引用卡片带进输入框，发送时随消息一起给模型。 */
     quote?: SideChatQuote
     parentID?: string
+    group?: SidePaneGroup
   }) => {
     if (opening) return undefined
     opening = true
@@ -56,7 +58,13 @@ export function useSideChat() {
     }
   }
 
-  const createSideChat = async (seed?: { text?: string; draft?: string; quote?: SideChatQuote; parentID?: string }) => {
+  const createSideChat = async (seed?: {
+    text?: string
+    draft?: string
+    quote?: SideChatQuote
+    parentID?: string
+    group?: SidePaneGroup
+  }) => {
     const parentID = seed?.parentID ?? params.id ?? ""
     const existing = Object.values(layout.sidePane.dynamicTabs()).filter(
       (tab) => tab.kind === "sideChat" && tab.parentID === parentID,
@@ -97,7 +105,7 @@ export function useSideChat() {
       // 「未命名任务」出现在主任务下面会让人不知道那是哪条辅助对话。
       void sdk.client.session.update({ sessionID: created.id, title: tab.title }).catch(() => undefined)
       if (seed?.draft || seed?.quote) setSideChatSeed(created.id, { draft: seed.draft, quote: seed.quote })
-      layout.sidePane.openSession(tab)
+      layout.sidePane.openSession(tab, seed?.group)
       return tab
     } catch (err) {
       showToast({

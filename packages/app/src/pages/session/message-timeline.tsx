@@ -39,6 +39,7 @@ import {
 } from "@novaway/ui/message-part"
 import { DiffChanges } from "@novaway/ui/diff-changes"
 import { FileIcon } from "@novaway/ui/file-icon"
+import { FileReferenceText } from "@novaway/ui/file-reference-text"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { ImagePreview } from "@novaway/ui/image-preview"
@@ -588,7 +589,10 @@ export function TimelineDiffSummaryRow(props: {
                   <Show when={diff.file.includes("/")}>
                     <span data-slot="session-turn-diff-directory">{`‪${getDirectory(diff.file)}‬`}</span>
                   </Show>
-                  <span data-slot="session-turn-diff-filename">{getFilename(diff.file)}</span>
+                  <span data-slot="session-turn-diff-filename" data-file-reference="">
+                    <FileIcon node={{ path: diff.file, type: "file" }} />
+                    {getFilename(diff.file)}
+                  </span>
                 </span>
                 <div data-slot="session-turn-diff-meta">
                   <span data-slot="session-turn-diff-changes">
@@ -732,7 +736,10 @@ function TimelinePreviewCardRow(props: { targets: PreviewTarget[] }) {
                 <Show
                   when={target.kind === "server"}
                   fallback={
-                    <FileIcon node={{ path: target.title, type: "file" }} style={{ width: "24px", height: "24px" }} />
+                    <FileIcon
+                      node={{ path: target.path ?? target.title, type: "file" }}
+                      style={{ width: "24px", height: "24px" }}
+                    />
                   }
                 >
                   <Icon name="globe" size="medium" />
@@ -3153,7 +3160,7 @@ export function MessageTimeline(props: {
             "text-foreground": props.status === "pending",
           }}
         >
-          {props.content}
+          <FileReferenceText text={props.content} />
         </span>
         <Show when={duration()}>
           {(value) => (

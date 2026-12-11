@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: 100;
-  background-color: color-mix(in oklab, #12190f 34%, transparent);
+  background-color: rgb(0 0 0 / 34%);
   backdrop-filter: blur(2px);
   /* 遮罩本身也淡入，否则弹窗还没出来背景先"跳"一下。 */
   animation: overlayShow var(--transition-overlay-ms, 180ms) ease-out;
@@ -14,19 +14,20 @@
 
 :is([data-component="dialog"], dialog[data-nested-dialog]) {
   --dialog-padding: clamp(16px, 4vw, 24px);
-  --dialog-paper: light-dark(#fcfcf8, #242821);
-  --dialog-edge: light-dark(#dce0d5, #41483a);
-  --dialog-shadow: 0 26px 55px color-mix(in oklab, #11190e 27%, transparent);
+  --dialog-paper: var(--surface-raised-stronger-non-alpha, var(--background));
+  --dialog-edge: var(--popover-border, var(--border));
+  --dialog-shadow: var(--shadow-lg);
 }
 
 dialog[data-nested-dialog] {
   border: 1px solid var(--dialog-edge);
   border-radius: 17px;
   background: var(--dialog-paper);
+  color: var(--foreground);
   box-shadow: var(--dialog-shadow);
 
   &::backdrop {
-    background-color: color-mix(in oklab, #12190f 34%, transparent);
+    background-color: rgb(0 0 0 / 34%);
     backdrop-filter: blur(2px);
   }
 }
@@ -142,19 +143,6 @@ dialog[data-nested-dialog] {
   &[data-size="x-large"] {
     --dialog-width: 960px;
     --dialog-height: 600px;
-  }
-}
-
-:is([data-component="dialog"], dialog[data-nested-dialog]) {
-  [data-component="button"][data-variant="primary"] {
-    --surface-interactive-base: light-dark(#344a2b, #c5dcb0);
-    --surface-interactive-hover: light-dark(#415b35, #d3e7c2);
-    --text-on-interactive-base: light-dark(#fff, #20291a);
-  }
-
-  [data-component="button"][data-variant="destructive"] {
-    --surface-critical-base: light-dark(#a12f33, #ffb4ae);
-    --text-on-critical-base: light-dark(#fff, #421414);
   }
 }
 

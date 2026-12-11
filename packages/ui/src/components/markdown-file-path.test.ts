@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { dirPath, filePath } from "./markdown-file-path"
+import { dirPath, filePath, fileReferences } from "./markdown-file-path"
 
 describe("filePath - 可点链接的判定", () => {
   test("带扩展名的路径才算文件", () => {
@@ -68,4 +68,16 @@ describe("dirPath - 只挂图标的目录判定", () => {
       expect(asFile && asDir, sample).toBe(false)
     }
   })
+})
+
+
+test("finds file references without consuming surrounding text or punctuation", () => {
+  const text = "Create test-todo.md, then edit `src/app.tsx` and \u6d4b\u8bd5.xlsx\u3002"
+  const refs = fileReferences(text)
+  expect(refs.map((ref) => ref.path)).toEqual(["test-todo.md", "src/app.tsx", "\u6d4b\u8bd5.xlsx"])
+  expect(refs.map((ref) => text.slice(ref.start, ref.end))).toEqual(refs.map((ref) => ref.path))
+})
+
+test("does not decorate URLs, arbitrary dotted words, or version numbers", () => {
+  expect(fileReferences("https://example.com/app.js example.com foo.bar v1.2 path/to/x.unknown")).toEqual([])
 })

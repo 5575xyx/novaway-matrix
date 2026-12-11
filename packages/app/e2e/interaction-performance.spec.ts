@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 
 test.describe.configure({ timeout: 120_000 })
 
@@ -25,6 +25,23 @@ const task = (id: string, title: string, parentID?: string) => ({
 })
 const rootTask = task(sessionID, "Performance task")
 const childTask = task(childID, "Child performance task", sessionID)
+const companionTask = task("ses_perf_companion", "Parallel task")
+const nestedTask = task("ses_perf_nested", "Nested task")
+const splitModel = {
+  id: "test",
+  providerID: "test",
+  name: "Split fixture model",
+  api: { id: "test", url: "", npm: "" },
+  capabilities: {
+    temperature: true,
+    reasoning: false,
+    attachment: true,
+    toolcall: true,
+    input: { text: true, image: true },
+    output: { text: true },
+    interleaved: false,
+  },
+}
 const project = {
   id: "performance",
   worktree: directory,
@@ -114,16 +131,21 @@ async function openFixture(
   listFiles?: (path: string) => Promise<unknown>,
   history = messages,
   previews?: Record<string, () => Promise<string>>,
+  withCompanion = false,
+  intercept?: (route: Route) => Promise<boolean>,
+  options?: { waitUntil?: "commit" | "domcontentloaded"; otherDirectory?: string },
 ) {
   let archiveCalls = 0
   await page.addInitScript(
-    ({ mock, directory }) => {
+    ({ mock, directory, otherDirectory }) => {
       localStorage.setItem("novaway.settings.dat:defaultServerUrl", mock)
       localStorage.setItem(
         "novaway.global.dat:server",
         JSON.stringify({
           list: [{ type: "http", http: { url: mock } }],
-          projects: { local: [{ worktree: directory, expanded: true }] },
+          projects: {
+            local: [directory, ...(otherDirectory ? [otherDirectory] : [])].map((worktree) => ({ worktree, expanded: true })),
+          },
         }),
       )
       // Drive the generated SDK and real event reducer without a live backend.
@@ -150,9 +172,10 @@ async function openFixture(
         )
       }
     },
-    { mock, directory },
+    { mock, directory, otherDirectory: options?.otherDirectory },
   )
   await page.route(`${mock}/**`, async (route) => {
+    if (await intercept?.(route)) return
     const url = new URL(route.request().url())
     const headers = {
       "access-control-allow-origin": "*",
@@ -161,38 +184,93 @@ async function openFixture(
     }
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers })
     const json = (data: unknown) => route.fulfill({ headers, json: data })
+    const requestedDirectory = url.searchParams.get("directory") ?? route.request().headers()["x-novaway-directory"]
+    const otherProject = options?.otherDirectory
+      ? { ...project, id: "other-workspace", worktree: options.otherDirectory }
+      : undefined
+    const other = otherProject?.worktree === requestedDirectory ? otherProject : undefined
+    const scopedProject = other ?? project
+    const scopedSession = other ? { ...rootTask, directory: other.worktree, projectID: other.id } : rootTask
     switch (url.pathname) {
       case "/global/health":
         return json({ healthy: true, version: "0.0.0-test", sessionLibrary: "perf" })
       case "/project":
-        return json([project])
+        return json(otherProject ? [project, otherProject] : [project])
       case "/project/current":
-        return json(project)
+        return json(scopedProject)
       case "/session":
-        return json(
-          (url.searchParams.get("directory") ?? route.request().headers()["x-novaway-directory"]) === directory
-            ? [rootTask, childTask]
-            : [],
-        )
+        if (other) return json([scopedSession])
+        if (requestedDirectory !== directory) return json([])
+        return json([rootTask, childTask, ...(withCompanion ? [companionTask, nestedTask] : [])])
       case "/experimental/session":
         if (url.searchParams.get("archived") === "true") archiveCalls++
         return json([])
       case `/session/${sessionID}`:
-        return json(rootTask)
+        return json(scopedSession)
+      case `/session/${nestedTask.id}`:
+        return json(nestedTask)
+      case `/session/${nestedTask.id}/message`:
+        return json([])
+      case `/session/${companionTask.id}`:
+        return json(companionTask)
       case `/session/${childID}`:
         return json(childTask)
       case `/session/${sessionID}/message`:
         return json(longChat ? history : [])
+      case `/session/${companionTask.id}/message`:
+        return json(
+          withCompanion
+            ? history.slice(0, 16).map((entry) => ({
+                info: { ...entry.info, sessionID: companionTask.id },
+                parts: entry.parts.map((part) => ({ ...part, sessionID: companionTask.id })),
+              }))
+            : [],
+        )
       case `/session/${sessionID}/team`:
       case `/session/${childID}/team`:
+      case `/session/${companionTask.id}/team`:
+      case `/session/${nestedTask.id}/team`:
         return json({ members: [], tasks: [] })
       case "/path":
-        return json({ home: "/", config: "/", state: "/", worktree: directory, directory })
+        return json({ home: "/", config: "/", state: "/", worktree: scopedProject.worktree, directory: scopedProject.worktree })
       case "/provider":
-        return json({ all: [], connected: [], default: {} })
+        return json(
+          withCompanion
+            ? {
+                all: [
+                  {
+                    id: "test",
+                    name: "Split fixture provider",
+                    source: "config",
+                    env: [],
+                    options: {},
+                    models: { test: splitModel },
+                  },
+                ],
+                connected: ["test"],
+                default: { test: "test" },
+              }
+            : { all: [], connected: [], default: {} },
+        )
+      case "/agent":
+      case "/app/agents":
+        return json(
+          withCompanion
+            ? [
+                {
+                  name: "build",
+                  mode: "primary",
+                  model: { providerID: "test", modelID: "test" },
+                  permission: [],
+                  options: {},
+                },
+              ]
+            : [],
+        )
       case "/session/status":
         return json(longChat ? { [sessionID]: { type: "busy" } } : {})
       case "/config":
+        return json(withCompanion ? { enabled_providers: ["test"] } : {})
       case "/global/config":
       case "/mcp":
       case "/vcs":
@@ -211,7 +289,7 @@ async function openFixture(
         return json([])
     }
   })
-  await page.goto(`/${slug}/session/${sessionID}`, { waitUntil: "domcontentloaded" })
+  await page.goto(`/${slug}/session/${sessionID}`, { waitUntil: options?.waitUntil ?? "domcontentloaded" })
   return { archiveCalls: () => archiveCalls }
 }
 
@@ -449,9 +527,8 @@ test("streaming follows new content, quiet tool work stays idle, and scrolling u
   expect(Math.abs((await viewport.evaluate((el) => el.scrollTop)) - readingTop)).toBeLessThan(80)
 
   const pane = page.locator('[data-component="side-pane-frame"]')
-  const open = page.getByTitle(/Toggle side pane|切换 Side Pane/)
-  const close = pane.getByRole("button", { name: /Collapse side pane|折叠侧栏/ })
-  if ((await pane.getAttribute("data-open")) === "true") await close.click()
+  const open = page.locator('[data-action="toggle-right-panel"]')
+  if ((await pane.getAttribute("data-open")) === "true") await open.click()
   await open.click()
   await expect(pane).toHaveAttribute("data-open", "true")
   const visibleHistory = () =>
@@ -1265,4 +1342,777 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
     expect(sample.finalDeltaToPaintMs).toBeLessThan(100)
     expect(Math.max(0, ...sample.longTasks.map((task) => task.duration))).toBeLessThan(80)
   }
+})
+
+test("parallel chats keep drafts and stop requests scoped to their session", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await openFixture(page, true, undefined, messages, undefined, true)
+  const titlebar = page.locator('[data-component="workspace-titlebar"]')
+  const workspaceSearch = titlebar.getByRole("button", { name: /^(Search files|搜索文件)$/ })
+  await expect(workspaceSearch).toBeVisible()
+  const searchBefore = (await workspaceSearch.boundingBox())!
+  const primaryTabs = titlebar.locator("[data-chat-group]")
+  await expect(primaryTabs).toBeVisible()
+  const tabsBefore = (await primaryTabs.boundingBox())!
+  expect(Math.abs(tabsBefore.y + tabsBefore.height / 2 - (searchBefore.y + searchBefore.height / 2))).toBeLessThan(1)
+  const main = page.locator(`[data-chat-session="${sessionID}"]`)
+  const tools = page.locator('[data-component="side-pane-frame"]')
+  const originalToolState = await tools.getAttribute("data-open")
+  const toggleTools = titlebar.locator('[data-action="toggle-right-panel"]')
+  await expect(toggleTools).toBeVisible()
+  const toggleBox = (await toggleTools.boundingBox())!
+  expect(toggleBox.x + toggleBox.width).toBeLessThanOrEqual(searchBefore.x)
+  expect(toggleBox.y).toBe(searchBefore.y)
+  await toggleTools.click()
+  await expect(tools).toHaveAttribute("data-open", originalToolState === "true" ? "false" : "true")
+  await expect(toggleTools).toHaveAttribute(
+    "title",
+    originalToolState === "true" ? /Open right panel|打开右侧面板/ : /Collapse right panel|折叠右侧面板/,
+  )
+  expect(await workspaceSearch.boundingBox()).toEqual(searchBefore)
+  await toggleTools.click()
+  await expect(tools).toHaveAttribute("data-open", originalToolState!)
+  await expect(toggleTools).toHaveAttribute(
+    "title",
+    originalToolState === "true" ? /Collapse right panel|折叠右侧面板/ : /Open right panel|打开右侧面板/,
+  )
+  await page.getByRole("button", { name: /Open Chat Split|打开会话分屏/ }).click({ timeout: 40_000 })
+  await page.getByRole("menuitem", { name: companionTask.title }).click()
+  const tab = page.locator("[data-chat-group]").getByRole("button", { name: companionTask.title, exact: true })
+  await tab.click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Open Below|在下方打开/ }).click()
+  const companion = page.locator(`[data-chat-session="${companionTask.id}"]`)
+  await expect(page.locator('[data-component="workspace-titlebar"]')).toHaveCount(1)
+  await expect(page.getByRole("button", { name: /^(Search files|搜索文件)$/ })).toHaveCount(1)
+  expect(await workspaceSearch.boundingBox()).toEqual(searchBefore)
+  await expect(companion.locator('[data-component="workspace-header"]')).toContainText(companionTask.title)
+  await workspaceSearch.click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  const viewport = (pane: typeof main) => pane.locator('[data-component="message-timeline"] .scroll-view__viewport')
+  const scrollTop = (pane: typeof main) => viewport(pane).evaluate((element) => element.scrollTop)
+  await expect.poll(() => scrollTop(main)).toBeGreaterThan(100)
+  await expect.poll(() => scrollTop(companion)).toBeGreaterThan(100)
+  await viewport(companion).hover()
+  await page.mouse.wheel(0, -560)
+  const bottomGap = (pane: typeof main) => viewport(pane).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+  await expect.poll(() => bottomGap(companion)).toBeGreaterThan(100)
+  await expect.poll(() => bottomGap(main)).toBeLessThan(12)
+  const editor = (pane: typeof main) => pane.locator('[contenteditable="true"]').first()
+  await editor(main).fill("draft for A", { timeout: 25_000 })
+  await editor(companion).fill("draft for B", { timeout: 25_000 })
+  await expect(editor(main)).toHaveText("draft for A")
+  await expect(editor(companion)).toHaveText("draft for B")
+  await editor(main).fill("")
+  await editor(companion).fill("")
+
+  await page.evaluate((id) => {
+    window.interactionFixture!.push({ type: "session.status", properties: { sessionID: id, status: { type: "busy" } } })
+  }, companionTask.id)
+  const aborts: string[] = []
+  await page.route(`${mock}/session/*/abort**`, async (route) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST, OPTIONS",
+      "access-control-allow-headers": route.request().headers()["access-control-request-headers"] ?? "*",
+    }
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers })
+    aborts.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ headers, json: true })
+  })
+  const stop = /^(Stop|停止)$/
+  await companion.getByRole("button", { name: stop }).click({ timeout: 15_000 })
+  await expect.poll(() => aborts).toEqual([`/session/${companionTask.id}/abort`])
+  await expect(main.getByRole("button", { name: stop })).toBeEnabled()
+  const operations: { path: string; body: unknown }[] = []
+  await page.route(/\/session\/[^/]+\/(?:permissions\/[^/?]+|prompt_async)(?:\?|$)/, async (route) => {
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST, OPTIONS",
+      "access-control-allow-headers": route.request().headers()["access-control-request-headers"] ?? "*",
+    }
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers })
+    const path = new URL(route.request().url()).pathname
+    operations.push({ path, body: route.request().postDataJSON() })
+    return path.endsWith("/prompt_async")
+      ? route.fulfill({ status: 204, headers })
+      : route.fulfill({ headers, json: true })
+  })
+  await page.evaluate((id) => {
+    window.interactionFixture!.push({ type: "session.status", properties: { sessionID: id, status: { type: "idle" } } })
+    window.interactionFixture!.push({
+      type: "permission.asked",
+      properties: {
+        id: "perm_split_b",
+        sessionID: id,
+        permission: "read",
+        patterns: ["*"],
+        metadata: {},
+        always: [],
+      },
+    })
+  }, companionTask.id)
+  await companion.getByRole("button", { name: /Allow once|允许一次/i }).click({ timeout: 15_000 })
+  await expect
+    .poll(() => operations.map((item) => item.path))
+    .toEqual([`/session/${companionTask.id}/permissions/perm_split_b`])
+  await page.evaluate((id) => {
+    window.interactionFixture!.push({
+      type: "permission.replied",
+      properties: { sessionID: id, requestID: "perm_split_b", reply: "once" },
+    })
+  }, companionTask.id)
+  await companion.locator('input[type="file"]').setInputFiles({
+    name: "companion-only.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ2sAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  })
+  await expect(companion.getByAltText("companion-only.png")).toBeVisible()
+  await expect(main.getByAltText("companion-only.png")).toHaveCount(0)
+  await editor(companion).click()
+  await editor(companion).pressSequentially("send only to B")
+  await expect(editor(companion)).toHaveText("send only to B")
+  await expect(companion.locator('[data-component="prompt-model-control"]')).toBeVisible({ timeout: 25_000 })
+  await companion.getByRole("button", { name: /^(Send|发送)$/ }).click({ timeout: 15_000 })
+  await expect
+    .poll(() => operations.at(-1))
+    .toMatchObject({
+      path: `/session/${companionTask.id}/prompt_async`,
+      body: {
+        parts: expect.arrayContaining([
+          expect.objectContaining({ type: "text", text: "send only to B" }),
+          expect.objectContaining({ type: "file", filename: "companion-only.png" }),
+        ]),
+      },
+    })
+  await page
+    .locator("[data-chat-group]")
+    .filter({ has: page.getByRole("button", { name: companionTask.title, exact: true }) })
+    .getByRole("button", { name: /Close tab|关闭标签页/ })
+    .click()
+  await expect(companion).toHaveCount(0)
+  await expect(main.getByRole("button", { name: stop })).toBeEnabled()
+  expect(aborts).toHaveLength(1)
+})
+
+test("chat drag respects available space and can merge before a tab without navigating", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 340 })
+  await openFixture(page, false, undefined, messages, undefined, true)
+  const task = page.locator('[data-component="task-row"][draggable="true"]').filter({ hasText: companionTask.title })
+  const main = page.locator(`[data-chat-session="${sessionID}"]`)
+  const parallel = page.locator(`[data-chat-session="${companionTask.id}"]`)
+  const strips = page.locator("[data-chat-group]")
+  const preview = page.locator('[data-component="chat-split-drop-preview"]')
+  const area = page.locator('[data-component="chat-pane-layout"]')
+  const dragEdge = async (edge: "left" | "above" | "below") => {
+    await task.hover()
+    const from = (await task.boundingBox())!
+    const to = (await area.boundingBox())!
+    const x = to.x + (edge === "left" ? 14 : to.width / 2)
+    const y = to.y + (edge === "above" ? 14 : edge === "below" ? to.height - 14 : to.height / 2)
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
+    await page.mouse.move(x, y, { steps: 16 })
+    // Chromium dispatches native dragover on the next pointer movement after entering a target.
+    await page.mouse.move(x + 2, y)
+  }
+  await expect.poll(async () => (await area.boundingBox())?.height ?? Infinity).toBeLessThan(360)
+  await dragEdge("below")
+  await expect(preview).toHaveCount(0)
+  await page.mouse.up()
+  await expect(strips).toHaveCount(1)
+
+  await page.setViewportSize({ width: 2000, height: 1000 })
+  await expect.poll(async () => (await area.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(640)
+  for (const edge of ["left", "above"] as const) {
+    const original = await main.locator('[data-component="prompt-input"]').elementHandle()
+    await dragEdge(edge)
+    await expect(preview).toHaveAttribute("data-edge", edge)
+    await expect(preview).toContainText(companionTask.title)
+    await expect(preview).toContainText(/New split|新建拆分/)
+    await page.mouse.up()
+    await expect(preview).toHaveCount(0)
+    await expect(strips).toHaveCount(2)
+    const moved = (await parallel.boundingBox())!
+    const route = (await main.boundingBox())!
+    expect(edge === "left" ? moved.x < route.x : moved.y < route.y).toBe(true)
+    expect(await main.locator('[data-component="prompt-input"]').evaluate((element, previous) => element === previous, original)).toBe(true)
+    const titlebar = page.locator('[data-component="workspace-titlebar"]')
+    await expect(titlebar.getByRole("button", { name: companionTask.title, exact: true })).toBeVisible()
+    await strips.filter({ has: page.getByRole("button", { name: companionTask.title, exact: true }) })
+      .getByRole("button", { name: /Close tab|关闭标签/ }).click()
+    await expect(strips).toHaveCount(1)
+    await expect(main).toBeVisible()
+    await original.dispose()
+  }
+  await dragEdge("below")
+  await expect(preview).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.mouse.up()
+  await expect(preview).toHaveCount(0)
+  await expect(strips).toHaveCount(1)
+  await dragEdge("below")
+  await expect(preview).toBeVisible()
+  await page.mouse.up()
+  await expect(strips).toHaveCount(2)
+  await expect(main).toBeVisible()
+  await expect(parallel).toBeVisible()
+
+  const rootRow = page.locator('[data-component="task-row"]').filter({ hasText: rootTask.title })
+  await main.locator('[data-component="prompt-input"]').click()
+  await expect(rootRow).toHaveAttribute("aria-current", "true")
+  await expect(task).not.toHaveAttribute("aria-current", "true")
+  await parallel.locator('[data-component="prompt-input"]').click()
+  await expect(task).toHaveAttribute("aria-current", "true")
+  await expect(rootRow).not.toHaveAttribute("aria-current", "true")
+  await expect(page).toHaveURL(new RegExp(`/session/${sessionID}$`))
+
+  const firstTab = strips.first().getByRole("button", { name: rootTask.title, exact: true })
+  const secondTab = strips.last().getByRole("button", { name: companionTask.title, exact: true })
+  await secondTab.dragTo(firstTab, { targetPosition: { x: 4, y: 8 } })
+  await expect(strips).toHaveCount(1)
+  const titles = strips.locator('button:not([aria-label])')
+  await expect(titles).toHaveText([companionTask.title, rootTask.title])
+  await expect(parallel).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/session/${sessionID}$`))
+  await firstTab.click()
+  await expect(main).toBeVisible()
+  await expect(titles).toHaveText([companionTask.title, rootTask.title])
+
+  await firstTab.press("Shift+F10")
+  const earlier = page.getByRole("menuitem", { name: /Move Tab Earlier|标签前移/ })
+  await expect(earlier).toBeVisible()
+  await expect(page.locator('[role="menu"]:focus, [role="menuitem"]:focus')).toHaveCount(1)
+  await page.keyboard.press("Home")
+  await expect(earlier).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(titles).toHaveText([rootTask.title, companionTask.title])
+
+  await strips.getByRole("button", { name: companionTask.title, exact: true }).click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Open to the Right|在右侧打开/ }).click()
+  const topStrips = page.locator('[data-component="workspace-titlebar"] [data-chat-group]')
+  await expect(topStrips).toHaveCount(2)
+  await expect(topStrips.locator('[data-icon="split-panes"]')).toHaveCount(2)
+  const separator = area.locator('[data-component="chat-pane-divider"]')
+  await expect(separator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+  const leftPane = (await main.boundingBox())!
+  const rightPane = (await parallel.boundingBox())!
+  expect(rightPane.x - (leftPane.x + leftPane.width)).toBeCloseTo((await separator.boundingBox())!.width)
+  await expect(separator).toHaveCSS("width", "4px")
+  await expect.poll(() => separator.evaluate((element) => getComputedStyle(element, "::before").borderLeftWidth)).toBe("1px")
+  await expect.poll(() => separator.evaluate((element) => getComputedStyle(element, "::after").borderRightWidth)).toBe("1px")
+  await expect(parallel).toBeVisible()
+  await expect.poll(async () => {
+    const left = (await topStrips.first().boundingBox())!
+    const right = (await topStrips.last().boundingBox())!
+    const body = (await parallel.boundingBox())!
+    return Math.max(Math.abs(left.y - right.y), Math.abs(right.x - body.x))
+  }).toBeLessThan(1)
+  const secondStrip = topStrips.last()
+  await secondStrip.getByRole("button", { name: /Open Chat Split|打开会话分屏/ }).click()
+  await page.getByRole("menuitem", { name: nestedTask.title }).click()
+  await secondStrip.getByRole("button", { name: nestedTask.title, exact: true }).click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Open Below|在下方打开/ }).click()
+  await expect(strips).toHaveCount(3)
+  await expect(topStrips).toHaveCount(2)
+  const nested = page.locator(`[data-chat-session="${nestedTask.id}"]`)
+  await expect(nested).toBeVisible()
+  await expect(parallel).toBeVisible()
+  const nestedBox = (await nested.boundingBox())!
+  const parallelBox = (await parallel.boundingBox())!
+  expect(nestedBox.x).toBeCloseTo(parallelBox.x)
+  expect(nestedBox.y).toBeGreaterThanOrEqual(parallelBox.y + parallelBox.height)
+  const nestedDivider = area.locator('[data-component="chat-pane-divider"][aria-orientation="horizontal"]')
+  const handle = (await nestedDivider.boundingBox())!
+  const pointer = { x: handle.x + handle.width / 2, y: handle.y + 1 }
+  await page.mouse.move(pointer.x, pointer.y)
+  await page.mouse.down()
+  await page.mouse.move(pointer.x + 4, pointer.y)
+  await page.mouse.up()
+  expect(Math.abs(((await nestedDivider.boundingBox())?.y ?? 0) - handle.y)).toBeLessThan(0.5)
+  await nestedDivider.press("ArrowDown")
+  await expect(nestedDivider).toHaveAttribute("aria-valuenow", "55")
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await expect(strips).toHaveCount(3)
+  await expect(nested).toBeVisible()
+  await expect(nestedDivider).toHaveAttribute("aria-valuenow", "55")
+  const nestedTab = strips.getByRole("button", { name: nestedTask.title, exact: true })
+  const dragNestedTo = async (target: typeof main, center = false) => {
+    const source = (await nestedTab.boundingBox())!
+    const destination = (await target.boundingBox())!
+    const x = destination.x + destination.width / 2
+    const y = destination.y + (center ? destination.height / 2 : destination.height - 14)
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(x, y, { steps: 16 })
+    await page.mouse.move(x + 2, y)
+  }
+  await dragNestedTo(nested)
+  await expect(preview).toHaveCount(0)
+  await page.mouse.up()
+  await expect(strips).toHaveCount(3)
+  await dragNestedTo(main)
+  await expect(preview).toHaveAttribute("data-edge", "below")
+  const planned = (await preview.boundingBox())!
+  await page.mouse.up()
+  await expect(strips).toHaveCount(3)
+  const relocated = nested.locator("xpath=ancestor::*[@data-chat-group-body][1]")
+  await expect.poll(async () => Math.abs(((await relocated.boundingBox())?.x ?? 0) - planned.x)).toBeLessThan(1)
+  await expect.poll(async () => Math.abs(((await relocated.boundingBox())?.y ?? 0) - planned.y)).toBeLessThan(1)
+  await dragNestedTo(main, true)
+  const merge = area.locator('[data-component="chat-merge-drop-preview"]')
+  await expect(merge).toContainText(/Move to this group|移入此组/)
+  await page.mouse.up()
+  await expect(merge).toHaveCount(0)
+  await expect(strips).toHaveCount(2)
+  await expect(strips.first().getByRole("button", { name: nestedTask.title, exact: true })).toBeVisible()
+  await strips.filter({ has: page.getByRole("button", { name: nestedTask.title, exact: true }) }).getByRole("button", { name: /Close tab|关闭标签页/ }).click()
+  await expect(strips).toHaveCount(2)
+  await expect(nested).toHaveCount(0)
+})
+
+test("tool split moves the browser without remounting and restores its group", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const url = "http://localhost:4499/split-history"
+  let loads = 0
+  await page.context().route(url, (route) => {
+    loads++
+    return route.fulfill({
+      contentType: "text/html",
+      body: '<input aria-label="Page form">',
+    })
+  })
+  const files = { "pane-proof.json": async () => '{"pane": true}' }
+  await openFixture(page, true, undefined, messages, files)
+  const frame = page.locator('[data-component="side-pane-frame"]')
+  await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click({ timeout: 40_000 })
+  await page
+    .locator('[data-component="side-pane-titlebar"]')
+    .getByRole("button", { name: /Add panel tab|新增面板标签/ })
+    .click()
+  await page.getByRole("menuitem", { name: /^(Browser|浏览器)$/ }).click()
+  const browser = frame.locator('[data-pane-tab="browser"]')
+  const address = browser.getByPlaceholder(/Enter a URL or a local file path|输入地址或本地文件路径/)
+  await address.fill(url, { timeout: 15_000 })
+  await address.press("Enter")
+  const embedded = browser.frameLocator("iframe").getByRole("textbox", { name: "Page form" })
+  await embedded.fill("keep this page state", { timeout: 15_000 })
+  await expect(embedded).toHaveValue("keep this page state")
+  const historyEntry = await embedded.evaluate((element) => {
+    const history = element.ownerDocument.defaultView!.history
+    history.pushState({ paneProof: true }, "", "#retained")
+    return history.length
+  })
+  const iframe = browser.locator("iframe")
+  const originalFrame = await iframe.elementHandle()
+  const original = await address.elementHandle()
+  const tab = page.locator('[data-tool-tab="browser"]').getByRole("button", { name: /^(Browser|浏览器)$/ })
+  const titlebar = page.locator('[data-component="workspace-titlebar"]')
+  await expect(titlebar.locator('[data-component="side-pane-titlebar"] [data-tool-tab="browser"]')).toBeVisible()
+  await tab.press("Shift+F10")
+  const earlier = page.getByRole("menuitem", { name: /Move Tab Earlier|标签前移/ })
+  await expect(earlier).toBeVisible()
+  await expect(page.locator('[role="menu"]:focus, [role="menuitem"]:focus')).toHaveCount(1)
+  await page.keyboard.press("Home")
+  await expect(earlier).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(titlebar.locator("[data-tool-tab]").first()).toHaveAttribute("data-tool-tab", "browser")
+  const searchBox = (await titlebar.getByRole("button", { name: /^(Search files|搜索文件)$/ }).boundingBox())!
+  const tabBox = (await tab.boundingBox())!
+  expect(Math.abs(tabBox.y + tabBox.height / 2 - (searchBox.y + searchBox.height / 2))).toBeLessThan(1)
+  const toolHeader = titlebar.locator('[data-component="workspace-titlebar-right"]')
+  const expectToolHeaderAligned = async () => {
+    const radius = await frame.evaluate((element) => getComputedStyle(element).borderBottomLeftRadius)
+    await expect.poll(() => toolHeader.evaluate((element) => ({
+      right: getComputedStyle(element, "::before").borderTopLeftRadius,
+      left: getComputedStyle(element, "::after").borderTopRightRadius,
+    }))).toEqual({ right: radius, left: radius })
+    await expect.poll(async () => {
+      const headerBox = (await toolHeader.boundingBox())!
+      const frameBox = (await frame.boundingBox())!
+      return Math.abs(headerBox.x - frameBox.x)
+    }).toBeLessThan(1)
+    expect((await tab.boundingBox())!.x).toBeGreaterThanOrEqual((await frame.boundingBox())!.x)
+  }
+  await expectToolHeaderAligned()
+  const dropTarget = frame.locator('[data-action="side-pane-drop-target"]')
+  const splitPreview = frame.locator('[data-component="side-pane-split-drop-preview"]')
+  const dragToEdge = async (edge: "left" | "right" | "top" | "bottom") => {
+    await tab.hover()
+    const start = (await tab.boundingBox())!
+    const target = (await dropTarget.boundingBox())!
+    const x = start.x + start.width / 2
+    const y = start.y + start.height / 2
+    expect(
+      await tab.evaluate((element, position) => element.contains(document.elementFromPoint(position.x, position.y)), { x, y }),
+    ).toBe(true)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    // Activate within the tab bar before moving over an embedded document.
+    await page.mouse.move(x - 16, y, { steps: 4 })
+    await expect(frame.locator('[data-component="side-pane-drag-shield"]')).toBeVisible()
+    await page.mouse.move(
+      target.x + (edge === "right" ? target.width - 20 : edge === "left" ? 20 : target.width / 2),
+      target.y + (edge === "bottom" ? target.height - 20 : edge === "top" ? 20 : target.height / 2),
+      { steps: 12 },
+    )
+  }
+  await page.setViewportSize({ width: 1024, height: 1000 })
+  await expect.poll(async () => (await dropTarget.boundingBox())?.width ?? Infinity).toBeLessThan(480)
+  await expectToolHeaderAligned()
+  await dragToEdge("right")
+  await expect(splitPreview).toHaveCount(0)
+  await page.mouse.up()
+  await expect(page.locator('[data-tool-group="secondary"]')).toHaveCount(0)
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await expect.poll(async () => (await dropTarget.boundingBox())?.width ?? 0).toBeGreaterThan(480)
+  for (const edge of ["left", "top"] as const) {
+    await dragToEdge(edge)
+    await expect(splitPreview).toHaveAttribute("data-edge", edge === "top" ? "above" : "left")
+    await expect(splitPreview).toContainText(/Browser|浏览器/)
+    await expect(splitPreview).toContainText(/New split|新建拆分/)
+    await page.mouse.up()
+    await expect(splitPreview).toHaveCount(0)
+    const primary = frame.locator('[data-pane-slot="primary"]')
+    await expect(browser).toHaveAttribute("data-pane-slot", "secondary")
+    const moved = (await browser.boundingBox())!
+    const neighbor = (await primary.boundingBox())!
+    expect(edge === "left" ? moved.x < neighbor.x : moved.y < neighbor.y).toBe(true)
+    await expect(titlebar.locator('[data-tool-group="secondary"] [data-tool-tab="browser"]')).toBeVisible()
+    await tab.click({ button: "right" })
+    await page.getByRole("menuitem", { name: /Move to Other Group|移动到另一标签组/ }).click()
+    await expect(page.locator('[data-tool-group="secondary"]')).toHaveCount(0)
+  }
+  await dragToEdge("right")
+  await expect(splitPreview).toBeVisible()
+  await page.mouse.up()
+  await expect(frame.locator('[data-component="side-pane-split-divider"]')).toHaveAttribute("aria-orientation", "vertical")
+  const topToolStrip = titlebar.locator('[data-tool-group="secondary"]')
+  await expect(topToolStrip).toContainText(/Browser|浏览器/)
+  const topStripBox = (await topToolStrip.boundingBox())!
+  const secondaryBox = (await browser.boundingBox())!
+  expect(Math.abs(topStripBox.y + topStripBox.height / 2 - (searchBox.y + searchBox.height / 2))).toBeLessThan(1)
+  expect(Math.abs(topStripBox.x - secondaryBox.x)).toBeLessThan(9)
+  expect(secondaryBox.y).toBeCloseTo((await dropTarget.boundingBox())!.y)
+  await tab.click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Move to Other Group|移动到另一标签组/ }).click()
+  await expect(page.locator('[data-tool-group="secondary"]')).toHaveCount(0)
+  await dragToEdge("bottom")
+  await expect(splitPreview).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.mouse.up()
+  await expect(page.locator('[data-tool-group="secondary"]')).toHaveCount(0)
+  await dragToEdge("bottom")
+  await expect(splitPreview).toBeVisible()
+  await page.mouse.up()
+  await expect(browser).toHaveAttribute("data-pane-slot", "secondary")
+  const primary = frame.locator('[data-pane-slot="primary"]')
+  await primary.getByRole("treeitem", { name: "pane-proof.json", exact: true }).click()
+  await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("pane-proof.json")
+  expect(await address.evaluate((current, previous) => current === previous, original)).toBe(true)
+  await expect(address).toHaveValue(url)
+  expect(await iframe.evaluate((current, previous) => current === previous, originalFrame)).toBe(true)
+  await expect(embedded).toHaveValue("keep this page state")
+  expect(loads).toBe(1)
+  await tab.click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Move to Other Group|移动到另一标签组/ }).click()
+  await expect(page.locator('[data-tool-group="secondary"]')).toHaveCount(0)
+  await expect(embedded).toHaveValue("keep this page state")
+  const embeddedHistory = await embedded.evaluate((element) => {
+    const win = element.ownerDocument.defaultView!
+    return { length: win.history.length, state: win.history.state, hash: win.location.hash }
+  })
+  expect(embeddedHistory).toEqual({ length: historyEntry, state: { paneProof: true }, hash: "#retained" })
+  expect(loads).toBe(1)
+  await tab.click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Open Below|在下方打开/ }).click()
+  await expect(browser).toHaveAttribute("data-pane-slot", "secondary")
+  const divider = frame.locator('[data-component="side-pane-split-divider"]')
+  await expect(divider).toHaveAttribute("aria-orientation", "horizontal")
+  const initialRatio = await divider.getAttribute("aria-valuenow")
+  await divider.press("ArrowUp")
+  await expect(divider).not.toHaveAttribute("aria-valuenow", initialRatio!)
+  const savedRatio = await divider.getAttribute("aria-valuenow")
+  // Open a fresh renderer with the same persisted workspace storage.
+  const restored = await page.context().newPage()
+  await restored.setViewportSize({ width: 1600, height: 1000 })
+  await openFixture(restored, true, undefined, messages, files, false, undefined, { waitUntil: "commit" })
+  const restoredFrame = restored.locator('[data-component="side-pane-frame"]')
+  await expect(restored.locator('[data-tool-group="secondary"] [data-tool-tab="browser"]')).toBeVisible({
+    timeout: 40_000,
+  })
+  await expect(restoredFrame.locator('[data-pane-tab="browser"]')).toHaveAttribute("data-pane-slot", "secondary")
+  await expect(restoredFrame.locator('[data-component="side-pane-split-divider"]')).toHaveAttribute(
+    "aria-valuenow",
+    savedRatio!,
+  )
+  await restored.close()
+})
+
+test("legacy file splits still work after dropping a file onto the right pane", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await openFixture(page, false, undefined, messages, {
+    "first.json": async () => '{"first": true}',
+    "dropped.json": async () => '{"dropped": true}',
+  })
+  const frame = page.locator('[data-component="side-pane-frame"]')
+  const first = frame.getByRole("treeitem", { name: "first.json", exact: true })
+  await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click({ timeout: 40_000 })
+  await first.click()
+  const primary = frame.locator('[data-pane-slot="primary"]')
+  await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("first.json")
+
+  const body = frame.locator('[data-action="side-pane-drop-target"]')
+  const payload = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.setData("text/plain", "file:dropped.json")
+    return data
+  })
+  await body.dispatchEvent("dragover", { dataTransfer: payload })
+  await body.dispatchEvent("drop", { dataTransfer: payload })
+  await payload.dispose()
+  await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("dropped.json")
+  const firstTab = frame.locator('[data-component="side-pane-file-tab"]').getByRole("button", { name: /first\.json/ })
+  await firstTab.click()
+  await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("first.json")
+  await firstTab.click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Open to the Right|在右侧打开/ }).click()
+  const secondary = frame.locator('[data-pane-slot="secondary"]')
+  await expect(secondary.locator('[data-component="file-preview-header"]')).toContainText("first.json")
+  await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("dropped.json")
+  await frame.locator('[data-component="side-pane-split-divider"]').dblclick()
+  await expect(secondary).toHaveCount(0)
+  await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("dropped.json")
+
+  await page.locator('[data-tool-tab="preview"]').getByRole("button", { name: /Close tab|关闭标签/ }).click()
+  await expect(frame.locator('[data-component="side-pane-launcher-workspace-tree"]')).toBeVisible()
+})
+
+test("tool and chat groups stay scoped while switching workspace routes", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const otherDirectory = "/interaction-other-workspace"
+  await openFixture(page, false, undefined, messages, undefined, true, undefined, { otherDirectory })
+  const routeA = `/${slug}/session/${sessionID}`
+  const routeB = `/${Buffer.from(otherDirectory).toString("base64url")}/session/${sessionID}`
+  const frame = page.locator('[data-component="side-pane-frame"]')
+  const secondaryTool = page.locator('[data-tool-group="secondary"] [data-tool-tab="browser"]')
+  const groups = page.locator("[data-chat-group]")
+  const workspaceFiles = frame.locator('[data-component="side-pane-launcher-workspace-tree"]')
+  await workspaceFiles.click({ timeout: 40_000 })
+  await page
+    .locator('[data-component="side-pane-titlebar"]')
+    .getByRole("button", { name: /Add panel tab|新增面板标签/ })
+    .click()
+  await page.getByRole("menuitem", { name: /^(Browser|浏览器)$/ }).click()
+  await page.locator('[data-tool-tab="browser"]').getByRole("button", { name: /^(Browser|浏览器)$/ }).press("Shift+F10")
+  const below = page.getByRole("menuitem", { name: /Open Below|在下方打开/ })
+  await expect(below).toBeVisible()
+  await expect(page.locator('[role="menu"]:focus, [role="menuitem"]:focus')).toHaveCount(1)
+  await page.keyboard.press("End")
+  await expect(below).toBeFocused()
+  await page.keyboard.press("Enter")
+  await frame.locator('[data-component="side-pane-split-divider"]').press("ArrowUp")
+  const ratio = await frame.locator('[data-component="side-pane-split-divider"]').getAttribute("aria-valuenow")
+  await expect(secondaryTool).toBeVisible()
+
+  await groups.getByRole("button", { name: /Open Chat Split|打开会话分屏/ }).click()
+  await page.getByRole("menuitem", { name: companionTask.title }).click()
+  await groups.getByRole("button", { name: companionTask.title, exact: true }).press("Shift+F10")
+  await expect(below).toBeVisible()
+  await expect(page.locator('[role="menu"]:focus, [role="menuitem"]:focus')).toHaveCount(1)
+  await page.keyboard.press("End")
+  await expect(below).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(groups).toHaveCount(2)
+
+  await page.goto(routeB, { waitUntil: "commit" })
+  await expect(groups).toHaveCount(1, { timeout: 40_000 })
+  await expect(groups.getByRole("button", { name: rootTask.title, exact: true })).toBeVisible()
+  await expect(groups.getByRole("button", { name: companionTask.title, exact: true })).toHaveCount(0)
+  await expect(secondaryTool).toHaveCount(0)
+  await expect(page.locator('[data-tool-tab="browser"]')).toHaveCount(0)
+
+  await page.goto(routeA, { waitUntil: "commit" })
+  await expect(groups).toHaveCount(2, { timeout: 40_000 })
+  await expect(groups.last().getByRole("button", { name: companionTask.title, exact: true })).toBeVisible()
+  await expect(secondaryTool).toBeVisible()
+  await expect(frame.locator('[data-component="side-pane-split-divider"]')).toHaveAttribute("aria-valuenow", ratio!)
+  const move = page.getByRole("menuitem", { name: /Move to Other Group|移动到另一标签组/ })
+  await secondaryTool.getByRole("button", { name: /^(Browser|浏览器)$/ }).press("Shift+F10")
+  await expect(move).toBeVisible()
+  await expect(page.locator('[role="menu"]:focus, [role="menuitem"]:focus')).toHaveCount(1)
+  await page.keyboard.press("End")
+  await expect(move).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(secondaryTool).toHaveCount(0)
+  await expect(frame.locator('[data-component="side-pane-split-divider"]')).toHaveCount(0)
+
+  const companion = groups.getByRole("button", { name: companionTask.title, exact: true })
+  await companion.press("Shift+F10")
+  await expect(move).toBeVisible()
+  await expect(page.locator('[role="menu"]:focus, [role="menuitem"]:focus')).toHaveCount(1)
+  await page.keyboard.press("End")
+  await expect(move).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(groups).toHaveCount(1)
+  await expect(companion).toBeVisible()
+})
+
+test("terminal keeps its running connection while the tool tab splits and merges", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const id = "pty_split_fixture"
+  let connections = 0
+  let creates = 0
+  let removes = 0
+  await page.routeWebSocket(`ws://127.0.0.1:4474/pty/${id}/connect*`, (socket) => {
+    connections++
+    socket.send("split terminal connected\r\n")
+  })
+  await openFixture(page, true, undefined, messages, undefined, false, async (route) => {
+    const url = new URL(route.request().url())
+    if (!url.pathname.startsWith("/pty")) return false
+    const method = route.request().method()
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST, PUT, DELETE, GET, OPTIONS",
+      "access-control-allow-headers": route.request().headers()["access-control-request-headers"] ?? "*",
+    }
+    if (method === "OPTIONS") {
+      await route.fulfill({ status: 204, headers })
+      return true
+    }
+    if (url.pathname === `/pty/${id}/connect-token`) {
+      await route.fulfill({ headers, json: { ticket: "fixture-ticket" } })
+      return true
+    }
+    if (method === "POST" && url.pathname === "/pty") creates++
+    if (method === "DELETE") removes++
+    const pty = {
+      id,
+      title: "Split fixture terminal",
+      status: "running",
+      cwd: directory,
+      pid: 100,
+      command: "fixture",
+      args: [],
+    }
+    await route.fulfill({ headers, json: method === "GET" && url.pathname === "/pty" ? [] : pty })
+    return true
+  })
+  const frame = page.locator('[data-component="side-pane-frame"]')
+  await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click({ timeout: 40_000 })
+  await page
+    .locator('[data-component="side-pane-titlebar"]')
+    .getByRole("button", { name: /Add panel tab|新增面板标签/ })
+    .click()
+  await page.getByRole("menuitem", { name: /^(Terminal|终端)$/ }).click()
+  const tool = frame.locator('[data-pane-tab="terminal"]')
+  const tab = page.locator('[data-tool-tab="terminal"]').getByRole("button", { name: /^(Terminal|终端)$/ })
+  const view = tool.locator('[data-component="terminal-frame"]')
+  await expect(view.getByRole("tab", { name: "Split fixture terminal" })).toBeVisible({ timeout: 40_000 })
+  expect(creates).toBe(1)
+  await expect.poll(() => connections, { timeout: 30_000 }).toBe(1)
+  const original = await view.elementHandle()
+  await tab.click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Open Below|在下方打开/ }).click()
+  await expect(tool).toHaveAttribute("data-pane-slot", "secondary")
+  await tab.click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Move to Other Group|移动到另一标签组/ }).click()
+  await expect(tool).toHaveAttribute("data-pane-slot", "primary")
+  expect(await view.evaluate((current, previous) => current === previous, original)).toBe(true)
+  expect({ creates, connections, removes }).toEqual({ creates: 1, connections: 1, removes: 0 })
+})
+
+test("tool panes nest four groups beside an existing browser without replacing it", async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 1100 })
+  await openFixture(page, true)
+  const frame = page.locator('[data-component="side-pane-frame"]')
+  const title = page.locator('[data-component="side-pane-titlebar"]')
+  const primary = title.locator('[data-tool-group="primary"]')
+  const add = primary.getByRole("button", { name: /Add panel tab|新增面板标签/ })
+  const divider = frame.locator('[data-component="side-pane-split-divider"]')
+  await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click({ timeout: 40_000 })
+  await add.click()
+  await page.getByRole("menuitem", { name: /^Browser$/ }).click()
+  const browser = frame.locator('[data-pane-tab="browser"]')
+  const original = await browser.elementHandle()
+  await page.locator('[data-tool-tab="browser"] button').first().click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Open to the Right/ }).click()
+  await expect(divider).toHaveCount(1)
+
+  await add.click()
+  await page.getByRole("menuitem", { name: /^Review$/ }).click()
+  const source = (await primary.locator('[data-tool-tab="review"] button').first().boundingBox())!
+  const target = (await frame.locator('[data-pane-slot="primary"]').boundingBox())!
+  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height - 20, { steps: 12 })
+  await expect(frame.locator('[data-component="side-pane-split-drop-preview"]')).toBeVisible()
+  await page.mouse.up()
+  await expect(divider).toHaveCount(2)
+  await expect(title.locator('[data-tool-group="secondary"] [data-tool-tab="browser"]')).toBeVisible()
+  await expect(frame.locator('[data-tool-group="third"] [data-tool-tab="review"]')).toBeVisible()
+  expect(await browser.evaluate((element, previous) => element === previous, original)).toBe(true)
+  const secondary = title.locator('[data-tool-group="secondary"]')
+  await secondary.getByRole("button", { name: /Add panel tab|新增面板标签/ }).click()
+  await page.getByRole("menuitem", { name: /^Terminal$/ }).click()
+  await secondary.locator('[data-tool-tab="terminal"] button').first().click({ button: "right" })
+  await page.getByRole("menuitem", { name: /Open Below/ }).click()
+  await expect(divider).toHaveCount(3)
+  await expect(frame.locator('[data-tool-group="fourth"] [data-tool-tab="terminal"]')).toBeVisible()
+  await expect(title.locator('[data-tool-group="secondary"] [data-tool-tab="browser"]')).toBeVisible()
+  const nested = divider.and(frame.locator('[aria-orientation="horizontal"]')).first()
+  const ratio = await nested.getAttribute("aria-valuenow")
+  await nested.press("ArrowUp")
+  await expect(nested).not.toHaveAttribute("aria-valuenow", ratio!)
+  const savedRatio = await nested.getAttribute("aria-valuenow")
+  const restored = await page.context().newPage()
+  await restored.setViewportSize({ width: 1800, height: 1100 })
+  await openFixture(restored, true, undefined, messages, undefined, false, undefined, { waitUntil: "commit" })
+  const restoredFrame = restored.locator('[data-component="side-pane-frame"]')
+  await expect(restoredFrame.locator('[data-tool-group="fourth"] [data-tool-tab="terminal"]')).toBeVisible()
+  const restoredDividers = restoredFrame.locator('[data-component="side-pane-split-divider"]')
+  await expect(restoredDividers).toHaveCount(3)
+  await expect(restoredDividers.and(restoredFrame.locator('[aria-orientation="horizontal"]')).first()).toHaveAttribute("aria-valuenow", savedRatio!)
+  await restored.close()
+  await frame.locator('[data-tool-group="third"] [data-tool-tab="review"] button').first().click()
+  await nested.dblclick()
+  await expect(divider).toHaveCount(2)
+  await expect(frame.locator('[data-pane-tab="review"]')).toHaveAttribute("data-pane-slot", "primary")
+  await expect(frame.locator('[data-tool-group="fourth"] [data-tool-tab="terminal"]')).toBeVisible()
+  const browserTab = secondary.locator('[data-tool-tab="browser"]').getByRole("button", { name: /^Browser$/ })
+  const browserPosition = (await browserTab.boundingBox())!
+  const primaryBody = (await frame.locator('[data-pane-slot="primary"]').boundingBox())!
+  await page.mouse.move(browserPosition.x + browserPosition.width / 2, browserPosition.y + browserPosition.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(primaryBody.x + primaryBody.width / 2, primaryBody.y + primaryBody.height - 15, { steps: 16 })
+  const preview = frame.locator('[data-component="side-pane-split-drop-preview"]')
+  await expect(preview).toHaveAttribute("data-edge", "below")
+  const planned = (await preview.boundingBox())!
+  await page.mouse.up()
+  await expect(frame.locator('[data-tool-group="secondary"] [data-tool-tab="browser"]')).toBeVisible()
+  await expect.poll(async () => Math.abs(((await browser.boundingBox())?.x ?? 0) - planned.x)).toBeLessThan(1)
+  await expect.poll(async () => Math.abs(((await browser.boundingBox())?.y ?? 0) - planned.y - 36)).toBeLessThan(1)
+  await frame.locator('[data-tool-tab="browser"]').getByRole("button", { name: /^Browser$/ }).press("Shift+F10")
+  await page.getByRole("menuitem", { name: /Move to Other Group.*Terminal/ }).click()
+  await expect(browser).toHaveAttribute("data-pane-slot", "fourth")
+  await expect(divider).toHaveCount(1)
+  const tabToDock = frame.locator('[data-tool-tab="browser"] button').first()
+  const dockSource = (await tabToDock.boundingBox())!
+  const dockTarget = (await frame.locator('[data-pane-slot="primary"]').boundingBox())!
+  await page.mouse.move(dockSource.x + dockSource.width / 2, dockSource.y + dockSource.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(dockTarget.x + dockTarget.width / 2, dockTarget.y + dockTarget.height / 2, { steps: 16 })
+  const merge = frame.locator('[data-component="side-pane-merge-drop-preview"]')
+  await expect(merge).toContainText(/Move to this group|移入此组/)
+  await page.mouse.up()
+  await expect(merge).toHaveCount(0)
+  await expect(browser).toHaveAttribute("data-pane-slot", "primary")
+  await expect(divider).toHaveCount(1)
+  expect(await browser.evaluate((element, previous) => element === previous, original)).toBe(true)
 })

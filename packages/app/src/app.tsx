@@ -10,7 +10,7 @@ import { Font } from "@novaway/ui/font"
 import { Splash } from "@novaway/ui/logo"
 import { ThemeProvider } from "@novaway/ui/theme/context"
 import { MetaProvider } from "@solidjs/meta"
-import { type BaseRouterProps, Navigate, Route, Router, useNavigate, useParams } from "@solidjs/router"
+import { type BaseRouterProps, Navigate, Route, Router, useLocation, useNavigate, useParams } from "@solidjs/router"
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import {
   type Accessor,
@@ -524,11 +524,17 @@ function QueryProvider(props: ParentProps) {
 }
 
 function AppShellProviders(props: ParentProps<{ sessionCacheIdentity?: string }>) {
+  const location = useLocation()
+  const sidePaneWorkspace = createMemo(() => {
+    const path = location.pathname.split("/")
+    if (path[2] !== "session") return undefined
+    return path[1] === "global-chat" ? "global-chat" : decode64(path[1])
+  })
   return (
     <GlobalSyncProvider sessionCacheIdentity={props.sessionCacheIdentity}>
       <SettingsProvider>
         <PermissionProvider>
-          <LayoutProvider>
+          <LayoutProvider sidePaneWorkspace={sidePaneWorkspace}>
             <NotificationProvider>
               <ModelsProvider>
                 <CommandProvider>

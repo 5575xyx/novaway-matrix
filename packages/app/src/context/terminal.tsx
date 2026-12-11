@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { createStore, produce } from "solid-js/store"
 import { createSimpleContext } from "@novaway/ui/context"
 import { batch, createEffect, createMemo, createRoot, createSignal, on, onCleanup } from "solid-js"
@@ -394,7 +395,7 @@ export const { use: useTerminal, provider: TerminalProvider } = createSimpleCont
   init: () => {
     const sdk = useSDK()
     const server = useServer()
-    const params = useParams()
+    const params = useSessionIdentity(useParams)
     const cache = new Map<string, TerminalCacheEntry>()
     const scope = createMemo(() => {
       return getTerminalServerScope(server.current, server.key)

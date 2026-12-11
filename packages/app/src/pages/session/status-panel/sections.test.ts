@@ -6,6 +6,7 @@ const panelDir = import.meta.dir
 const read = (path: string) => readFileSync(join(panelDir, path), "utf8")
 
 const workspaceHeaderSource = read("../../../components/session/workspace-header.tsx")
+const workspaceTitlebarSource = read("../../../components/session/workspace-titlebar.tsx")
 const sessionHeaderSource = read("../../../components/session/session-header.tsx")
 const layoutSource = read("../../layout.tsx")
 const sessionSource = read("../../session.tsx")
@@ -48,18 +49,15 @@ describe("top bar removal keeps every entry reachable", () => {
     expect(railSource).toContain('placement="right"')
   })
 
-  // Side Pane 开关与搜索原先挂在标题栏的两个 Portal 槽位上。标题栏没了，槽位也随之消失，
-  // 这些入口改为在会话帧 Header 内就地渲染。
-  test("search, status and the side pane toggle render inline in the workspace header", () => {
+  test("search and the side pane toggle belong to the shared workspace titlebar", () => {
     expect(workspaceHeaderSource).toContain("<SessionHeader />")
-    expect(sessionHeaderSource).toContain("layout.sidePane.toggle()")
-    expect(sessionHeaderSource).toContain('icon="layout-right"')
-    expect(sessionHeaderSource).not.toContain("NovaWay-titlebar-right")
-    expect(sessionHeaderSource).not.toContain("<Portal")
+    expect(workspaceTitlebarSource).toContain("layout.sidePane.toggle()")
+    expect(workspaceTitlebarSource).toContain('command.trigger("file.open")')
+    expect(sessionHeaderSource).not.toContain("layout.sidePane.toggle()")
   })
 
-  test("the mobile menu entry moved to the workspace header", () => {
-    expect(workspaceHeaderSource).toContain("layout.mobileSidebar.toggle")
+  test("the mobile menu entry lives in the shared workspace titlebar", () => {
+    expect(workspaceTitlebarSource).toContain("layout.mobileSidebar.toggle")
   })
 })
 

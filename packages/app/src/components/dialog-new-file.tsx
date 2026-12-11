@@ -4,7 +4,7 @@ import { Dialog } from "@novaway/ui/dialog"
 import { showToast } from "@novaway/ui/toast"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { Icon } from "@novaway/ui/icon"
-import fileIconSprite from "../../../../packages/ui/src/components/file-icons/sprite.svg?url"
+import { FileIcon } from "@novaway/ui/file-icon"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useFile } from "@/context/file"
@@ -126,71 +126,37 @@ export function DialogNewFile(props: {
           <label class="text-14-medium text-foreground">新建文件类型</label>
           <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <For each={formats()}>
-              {(item) => {
-                const iconName =
-                  {
-                    docx: "Word",
-                    xlsx: "Table",
-                    pptx: "Powerpoint",
-                    pdf: "Pdf",
-                    markdown: "Markdown",
-                    text: "Document",
-                    richtext: "Document",
-                    csv: "Table",
-                    json: "Json",
-                    python: "Python",
-                    go: "Go",
-                    rust: "Rust",
-                    yaml: "Yaml",
-                    toml: "Toml",
-                    xml: "Xml",
-                    typescript: "Typescript",
-                  }[item.id] ?? "Code"
-                const iconColor =
-                  {
-                    docx: "text-[#4285f4]",
-                    xlsx: "text-[#0f9d58]",
-                    pptx: "text-[#e8710a]",
-                    pdf: "text-[#d93025]",
-                    markdown: "text-[#7952b3]",
-                    text: "text-[#5f6b7a]",
-                    richtext: "text-[#0097a7]",
-                    csv: "text-[#0f9d58]",
-                  }[item.id] ?? "text-[#5f6b7a]"
-                return (
-                  <button
-                    type="button"
-                    data-action={`new-file-format-${item.id}`}
-                    title={item.hint || item.label}
-                    aria-pressed={format().id === item.id}
-                    class={[
-                      "flex min-h-[76px] items-center gap-3 rounded-md border px-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive-focus",
-                      format().id === item.id
-                        ? "border-interactive-selected bg-hover text-foreground"
-                        : "border-border bg-surface text-foreground-subtle",
-                    ].join(" ")}
-                    onClick={() => {
-                      setFormat(item)
-                      setExtension(item.extension)
-                    }}
-                  >
-                    <svg class={`size-10 shrink-0 ${iconColor}`} aria-hidden="true">
-                      <use href={`${fileIconSprite}#${iconName}`} />
-                    </svg>
-                    <span class="min-w-0 truncate text-13-medium text-foreground">
-                      {item.id === "docx"
-                        ? "文字文档"
-                        : item.id === "xlsx"
-                          ? "电子表格"
-                          : item.id === "pptx"
-                            ? "演示文稿"
-                            : item.id === "pdf"
-                              ? "PDF"
-                              : item.label}
-                    </span>
-                  </button>
-                )
-              }}
+              {(item) => (
+                <button
+                  type="button"
+                  data-action={`new-file-format-${item.id}`}
+                  title={[item.label + ` (.${item.extension})`, item.hint].filter(Boolean).join(" — ")}
+                  aria-pressed={format().id === item.id}
+                  class={[
+                    "flex min-h-[76px] items-center gap-3 rounded-md border px-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive-focus",
+                    format().id === item.id
+                      ? "border-interactive-selected bg-hover text-foreground"
+                      : "border-border bg-surface text-foreground-subtle",
+                  ].join(" ")}
+                  onClick={() => {
+                    setFormat(item)
+                    setExtension(item.extension)
+                  }}
+                >
+                  <FileIcon node={{ path: `file.${item.extension}`, type: "file" }} class="size-8 shrink-0" />
+                  <span class="min-w-0 break-words text-13-medium text-foreground">
+                    {item.id === "docx"
+                      ? "文字文档"
+                      : item.id === "xlsx"
+                        ? "电子表格"
+                        : item.id === "pptx"
+                          ? "演示文稿"
+                          : item.id === "pdf"
+                            ? "PDF"
+                            : item.label}
+                  </span>
+                </button>
+              )}
             </For>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { createSimpleContext } from "@novaway/ui/context"
 import { base64Encode } from "@novaway/core/util/encode"
 import { useParams } from "@solidjs/router"
@@ -58,7 +59,7 @@ const clone = (value: State | undefined) => {
 export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
   init: () => {
-    const params = useParams()
+    const params = useSessionIdentity(useParams)
     const layout = useLayout()
     const sdk = useSDK()
     const sync = useSync()

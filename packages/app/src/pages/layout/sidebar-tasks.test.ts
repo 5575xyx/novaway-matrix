@@ -39,6 +39,15 @@ describe("task filter drives the project badge", () => {
     expect(tasksSource).toContain('language.t("session.delete.button")')
   })
 
+  test("the workspace view menu owns batch selection and the rows share that state", () => {
+    const menu = layoutSource.slice(layoutSource.indexOf('icon="sliders"'))
+    expect(menu.slice(0, 1500)).toContain('"session.batch.select"')
+    expect(tasksSource).not.toContain('"session.batch.select"')
+    expect(tasksSource).toContain("checked={props.batch.selected(session.id)}")
+    expect(layoutSource).toContain("const targets = [...taskBatch.selected]")
+    expect(layoutSource).toContain('results[index].status === "rejected"')
+  })
+
   test("asks for help when a non-default filter matches nothing", () => {
     // 分段（按日期 / 自定义）自己会因"这段没任务"整段不渲染，所以那句
     // 「没有匹配的任务」只在没有分段时说，否则会看到四五个空标题排队道歉。

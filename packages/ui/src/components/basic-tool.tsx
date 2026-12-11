@@ -1,3 +1,4 @@
+import { FileIcon } from "./file-icon"
 import {
   createEffect,
   createMemo,
@@ -29,6 +30,7 @@ export type TriggerTitle = {
   title: string
   titleClass?: string
   subtitle?: string
+  subtitleFilePath?: string
   subtitleClass?: string
   args?: string[]
   argsClass?: string
@@ -486,6 +488,7 @@ export function BasicTool(props: BasicToolProps) {
                         <span
                           data-slot="basic-tool-tool-subtitle"
                           title={title().subtitle}
+                          data-file-reference=""
                           classList={{
                             [title().subtitleClass ?? ""]: !!title().subtitleClass,
                             clickable: !!props.onSubtitleClick,
@@ -497,6 +500,9 @@ export function BasicTool(props: BasicToolProps) {
                             }
                           }}
                         >
+                          <Show when={title().subtitleFilePath}>
+                            {(path) => <FileIcon node={{ path: path(), type: "file" }} />}
+                          </Show>
                           {title().subtitle}
                         </span>
                       </Show>

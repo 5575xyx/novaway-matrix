@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { BasicTool } from "@novaway/ui/message-part"
@@ -70,7 +71,7 @@ export function TeamRunToolComponent(props: {
   const language = useLanguage()
   const sdk = useSDK()
   const navigate = useNavigate()
-  const params = useParams()
+  const params = useSessionIdentity(useParams)
   const [detail, setDetail] = createSignal<TeamRunDetail>()
   const [syncStatus, setSyncStatus] = createSignal<"loading" | "ready" | "stale" | "unavailable">("loading")
   const [showRoster, setShowRoster] = createSignal(false)

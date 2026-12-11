@@ -6,12 +6,10 @@ import { IconButton } from "@novaway/ui/icon-button"
 import { showToast } from "@novaway/ui/toast"
 import { type JSX, createEffect, createMemo, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
-import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { usePlatform } from "@/context/platform"
 import { useServer } from "@/context/server"
-import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { messageAgentColor } from "@/utils/agent"
@@ -123,11 +121,9 @@ const showRequestError = (language: ReturnType<typeof useLanguage>, err: unknown
 
 export function SessionHeader(): JSX.Element {
   const layout = useLayout()
-  const command = useCommand()
   const server = useServer()
   const platform = usePlatform()
   const language = useLanguage()
-  const settings = useSettings()
   const sync = useSync()
   const { params } = useSessionLayout()
   // Session id comes from the route: the header renders inside the session frame.
@@ -140,7 +136,6 @@ export function SessionHeader(): JSX.Element {
     return layout.projects.list().find((p) => p.worktree === directory || p.sandboxes?.includes(directory))
   })
   const os = createMemo(() => detectOS(platform))
-  const search = createMemo(() => settings.general.showSearch())
 
   const [exists, setExists] = createStore<Partial<Record<OpenApp, boolean>>>({
     finder: true,
@@ -242,19 +237,8 @@ export function SessionHeader(): JSX.Element {
       .catch((err: unknown) => showRequestError(language, err))
   }
 
-  // 会话页头部不再往全局标题栏里塞 Portal：桌面端已经没有全局标题栏，
-  // 这些入口直接由会话帧内的 WorkspaceHeader 就地渲染（Header 属于会话面板）。
   return (
     <>
-      <Show when={search()}>
-        <IconButton
-          icon="magnifying-glass"
-          variant="ghost"
-          title={language.t("session.header.searchFiles")}
-          aria-label={language.t("session.header.searchFiles")}
-          onClick={() => command.trigger("file.open")}
-        />
-      </Show>
       <Show when={projectDirectory()}>
         {/* 「在编辑器中打开」保留原行为（含 hidden 门控），只把它从 Portal 改成就地渲染。 */}
         <div class="hidden">
@@ -368,15 +352,6 @@ export function SessionHeader(): JSX.Element {
           </Show>
         </div>
       </Show>
-      <IconButton
-        icon="layout-right"
-        size="small"
-        variant="ghost"
-        title={language.t("workspace.header.sidePane")}
-        aria-expanded={layout.sidePane.opened()}
-        onClick={() => layout.sidePane.toggle()}
-        class={layout.sidePane.opened() ? "text-interactive-base" : ""}
-      />
     </>
   )
 }

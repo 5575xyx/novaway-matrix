@@ -1,18 +1,53 @@
 import { describe, expect, test } from "bun:test"
+import { splitToolPane } from "@/pages/session/tool-pane-layout"
 import { createRoot, createSignal } from "solid-js"
 import {
   DEFAULT_SIDE_PANE_STATE,
+  applyToolPanes,
+  sidePaneTools,
   createSessionKeyReader,
   ensureSessionKey,
   migrateLayoutStore,
   pruneSessionKeys,
   reduceSidePane,
+  resolveWorkspaceSidePane,
   workbenchModeFromAgent,
   APP_MODES,
   type SidePaneState,
 } from "./layout"
 
 type MigratedSidePane = SidePaneState & { width: number }
+
+test("workspace tools restore only from the matching server and worktree", () => {
+  const base = { ...DEFAULT_SIDE_PANE_STATE, width: 400, widthCustom: false, treeWidth: 220 }
+  const legacy = { ...base, tabs: ["preview"], activeTab: "preview" }
+  const saved = {
+    ...base,
+    tabs: ["browser", "terminal"],
+    activeTab: "browser",
+    secondary: { tab: "terminal", axis: "below" as const, ratio: 0.64 },
+  }
+  const a = JSON.stringify(["local", "/a"])
+  const b = JSON.stringify(["local", "/b"])
+  const remote = JSON.stringify(["remote", "/b"])
+  expect(resolveWorkspaceSidePane({ entries: {} }, legacy, a)).toBe(legacy)
+  const store = { legacyOwner: a, entries: { [b]: saved } }
+  expect(resolveWorkspaceSidePane(store, legacy, a)).toBe(legacy)
+  expect(resolveWorkspaceSidePane(store, legacy, b)).toBe(saved)
+  expect(resolveWorkspaceSidePane(store, legacy, remote).tabs).toEqual([])
+})
+
+test("a legacy file split temporarily hides a nested tool tree without replacing it", () => {
+  const initial = { ...DEFAULT_SIDE_PANE_STATE, tabs: ["preview", "browser", "terminal"], activeTab: "preview" }
+  const first = splitToolPane(sidePaneTools(initial), "browser", "primary", "right")
+  const nested = splitToolPane(first, "terminal", "primary", "below")
+  const state = applyToolPanes(initial, nested)
+  const file = reduceSidePane(state, { type: "openSecondary", tab: "file://example.txt", axis: "right" })
+  expect(file.secondary?.tab).toBe("file://example.txt")
+  const resumed = reduceSidePane(file, { type: "closeSecondary" })
+  expect(resumed.secondary).toBeUndefined()
+  expect(sidePaneTools(resumed)).toEqual(nested)
+})
 
 describe("layout session-key helpers", () => {
   test("couples touch and scroll seed in order", () => {
@@ -119,13 +154,14 @@ describe("reduceSidePane", () => {
     expect(reduceSidePane(s, { type: "toggle" })).toEqual({ ...s, opened: false })
   })
 
-  test("removing last tab collapses the pane", () => {
+  test("removing the last tab leaves the empty launcher open", () => {
     const s: SidePaneState = { opened: true, tabs: ["preview"], activeTab: "preview", dynamic: {} }
     expect(reduceSidePane(s, { type: "remove", tab: "preview" })).toEqual({
-      opened: false,
+      opened: true,
       tabs: [],
       activeTab: null,
       dynamic: {},
+      secondary: undefined,
     })
   })
 
@@ -238,6 +274,62 @@ describe("reduceSidePane", () => {
 })
 
 describe("reduceSidePane split panes", () => {
+  test("keeps a split tool in its own slot when reopened and promotes it if the primary closes", () => {
+    const state: SidePaneState = {
+      opened: true,
+      tabs: ["preview", "browser"],
+      activeTab: "preview",
+      dynamic: {},
+      secondary: { tab: "browser", axis: "below", ratio: 0.5 },
+    }
+    expect(reduceSidePane(state, { type: "add", tab: "browser" })).toEqual(state)
+    expect(reduceSidePane(state, { type: "setActive", tab: "browser" })).toEqual(state)
+    expect(reduceSidePane(state, { type: "remove", tab: "preview" })).toMatchObject({
+      tabs: ["browser"],
+      activeTab: "browser",
+      secondary: undefined,
+    })
+  })
+
+  test("adds, switches, sorts, and moves tools between two groups", () => {
+    const initial: SidePaneState = { opened: true, tabs: ["preview", "browser"], activeTab: "browser", dynamic: {} }
+    const split = reduceSidePane(initial, { type: "openSecondary", tab: "browser", axis: "below" })
+    const added = reduceSidePane(split, { type: "add", tab: "terminal", group: "secondary" })
+    expect(added.activeTab).toBe("preview")
+    expect(added.secondary).toMatchObject({ tab: "terminal", tabs: ["browser", "terminal"], axis: "below" })
+    const selected = reduceSidePane(added, { type: "setActive", tab: "browser" })
+    expect(selected.activeTab).toBe("preview")
+    expect(selected.secondary?.tab).toBe("browser")
+    const reordered = reduceSidePane(selected, { type: "moveGroupTab", tab: "terminal", group: "secondary", index: 0 })
+    expect(reordered.secondary?.tabs).toEqual(["terminal", "browser"])
+    const moved = reduceSidePane(reordered, { type: "moveGroupTab", tab: "terminal", group: "primary", index: 0 })
+    expect(moved).toMatchObject({
+      tabs: ["terminal", "preview", "browser"],
+      activeTab: "terminal",
+      secondary: { tab: "browser" },
+    })
+    const merged = reduceSidePane(moved, { type: "moveGroupTab", tab: "browser", group: "primary", index: 1 })
+    expect(merged).toMatchObject({
+      activeTab: "browser",
+      tabs: ["terminal", "browser", "preview"],
+      secondary: undefined,
+    })
+  })
+
+  test("closing an active secondary tool selects a remaining tool without collapsing its group", () => {
+    const initial: SidePaneState = {
+      opened: true,
+      tabs: ["preview", "browser", "terminal"],
+      activeTab: "preview",
+      dynamic: {},
+      secondary: { tab: "terminal", tabs: ["browser", "terminal"], axis: "right", ratio: 0.5 },
+    }
+    expect(reduceSidePane(initial, { type: "remove", tab: "terminal" })).toMatchObject({
+      activeTab: "preview",
+      secondary: { tab: "browser", tabs: ["browser"], axis: "right" },
+    })
+  })
+
   test("opens a file tab on the side without touching the primary tab list", () => {
     const s: SidePaneState = { opened: true, tabs: ["preview"], activeTab: "preview", dynamic: {} }
     expect(reduceSidePane(s, { type: "openSecondary", tab: "file:///a.ts", axis: "right" })).toEqual({
@@ -348,6 +440,23 @@ describe("migrateLayoutStore sidePane", () => {
     }) as { sidePane: MigratedSidePane }
     expect(out.sidePane.tabs).toEqual(["preview", "review"])
     expect(out.sidePane.activeTab).toBe("preview")
+  })
+
+  test("restores secondary membership and drops duplicate, invalid, and primary IDs", () => {
+    const state = migrateLayoutStore({
+      sidePane: {
+        opened: true,
+        tabs: ["preview", "terminal", "browser"],
+        activeTab: "preview",
+        secondary: { tab: "browser", tabs: ["terminal", "preview", "terminal", "missing"], axis: "below", ratio: 0.6 },
+      },
+    }) as { sidePane: SidePaneState }
+    expect(state.sidePane.secondary).toEqual({
+      tab: "browser",
+      tabs: ["terminal", "browser"],
+      axis: "below",
+      ratio: 0.6,
+    })
   })
 
   test("keeps a valid split pane and clamps its ratio", () => {

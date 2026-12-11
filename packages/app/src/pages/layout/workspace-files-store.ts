@@ -169,28 +169,12 @@ const STATUS_PRIORITY: Record<GitStatus, number> = {
 const resolveGitStatus = (current: GitStatus | undefined, next: GitStatus): GitStatus =>
   current && STATUS_PRIORITY[current] >= STATUS_PRIORITY[next] ? current : next
 
-const STATUS_LABEL: Record<GitStatus, string> = {
-  modified: "M",
-  added: "A",
-  deleted: "D",
-  renamed: "R",
-  untracked: "U",
-  unmerged: "!",
-}
-
 const DIRECTORY_STATUS_ORDER: GitStatus[] = ["modified", "renamed", "unmerged", "deleted", "added", "untracked"]
-const directoryStatusLabelCache = new WeakMap<DirectoryStatusCounts, string>()
-export function directoryStatusLabel(counts: DirectoryStatusCounts) {
-  const cached = directoryStatusLabelCache.get(counts)
-  if (cached !== undefined) return cached
-  const labels: string[] = []
-  for (const status of DIRECTORY_STATUS_ORDER) {
+export function directoryStatusLabel(counts: DirectoryStatusCounts, label: (status: GitStatus) => string) {
+  return DIRECTORY_STATUS_ORDER.flatMap((status) => {
     const count = counts[status]
-    if (count) labels.push(`${STATUS_LABEL[status]} ${count}`)
-  }
-  const label = labels.join(", ")
-  directoryStatusLabelCache.set(counts, label)
-  return label
+    return count ? [`${label(status)} ${count}`] : []
+  }).join(", ")
 }
 
 const colorForStatus = (status: GitStatus) => ({
@@ -570,7 +554,6 @@ export function createWorkspaceFiles(
   const directoryStatuses = createMemo(() => aggregateDirectoryStatuses(changes()))
 
   const statusColor = colorForStatus
-  const statusLabel = (status: GitStatus) => STATUS_LABEL[status]
   const kindColor = (kind: ChangeKind) => ({
     color: kind === "add" ? "var(--diff-added)" : kind === "del" ? "var(--diff-removed)" : "var(--git-modified)",
   })
@@ -665,7 +648,6 @@ export function createWorkspaceFiles(
     directoryStatuses,
     directoryStatusLabel,
     statusColor,
-    statusLabel,
     loadDir,
     toggleDir,
     reloadDirs,

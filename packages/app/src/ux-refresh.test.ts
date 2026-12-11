@@ -117,16 +117,12 @@ describe("sidebar rail labels and footer", () => {
     expect(appIcon).toContain("color-mix(in oklab, var(${token}) 18%, var(--surface))")
   })
 
-  test("file icon colors stay in the file-category palette", () => {
+  test("file icons preserve the shared sprite colors without a theme mask", () => {
     const fileIcon = read("../../ui/src/components/file-icon.tsx")
-    const legacyFileTokens = read("../../ui/src/theme/novaway-tokens.ts")
-    expect(fileIcon).toContain('code: "var(--icon-file-category-0)"')
-    expect(fileIcon).toContain('doc: "var(--icon-file-category-1)"')
-    expect(fileIcon).toContain('data: "var(--icon-file-category-2)"')
-    expect(fileIcon).not.toMatch(/--icon-(?:agent-|warning|info|interactive)/)
-    expect(legacyFileTokens).not.toContain('"file-icon-doc": "var(--icon-agent-docs-base)"')
-    expect(legacyFileTokens).not.toContain('"file-icon-shell": "var(--icon-agent-build-base)"')
-    expect(legacyFileTokens).not.toContain('"file-icon-style": "var(--terminal-bright-magenta)"')
+    const markdown = read("../../ui/src/components/markdown.tsx")
+    expect(fileIcon).toContain('from "./file-icons/sprite.svg?raw"')
+    expect(fileIcon).not.toContain("<mask")
+    expect(markdown).toContain("svg.innerHTML = fileIconArtwork(")
   })
 
   test("model capabilities and thinking effort do not borrow Agent identity hues", () => {
@@ -215,16 +211,11 @@ describe("settings pages lay out as list rows", () => {
   })
 })
 
-// 桌面端会话区顶部压着两行:conv-frame 的顶行(workspace-header:标题/分支/模型选择/终端与侧栏开关)
-// 和消息区里的 sticky 标题栏(改名/父会话跳转/存为工作流)。两行都去掉,聊天内容顶到最上。
-// 门控用运行平台而非视口宽度:e2e 跑在浏览器(platform="web"),WorkspaceHeader 那条断言不受影响。
-// Round 1 改版后口径反转：全局标题栏没了，会话帧内的 WorkspaceHeader 成为唯一顶行，
-// 桌面端也必须渲染（原来那句「桌面端 return null」正是靠全局标题栏顶着的）。
-describe("the desktop session pane owns its own top bar", () => {
-  test("workspace header renders on every platform now", () => {
-    expect(workspaceHeaderSource).toContain("usePlatform")
-    expect(workspaceHeaderSource).not.toContain('platform.platform === "desktop") return null')
-    expect(workspaceHeaderSource).toContain("data-window-drag")
+describe("workspace and pane headers retain separate responsibilities", () => {
+  test("the pane header renders independently from the global drag band", () => {
+    expect(workspaceHeaderSource).toContain('data-component="workspace-header"')
+    expect(workspaceHeaderSource).not.toContain("data-window-drag")
+    expect(read("components/session/workspace-titlebar.tsx")).toContain("data-window-drag")
   })
 
   test("the sticky session title bar stays web/mobile only", () => {

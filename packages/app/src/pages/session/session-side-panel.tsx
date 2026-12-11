@@ -1,3 +1,9 @@
+import { PaneDropPreview } from "./pane-drop-preview"
+import { measureChatPanes } from "./chat-pane-layout"
+import { dockPaneTab, splitAxis, updatePaneLayout, type PaneNode, type SplitEdge } from "./pane-layout"
+import { mergeToolPanes, orientToolSplit, splitToolPane, toolPaneLeaves, toolTabGroup } from "./tool-pane-layout"
+import { openPaneContextMenu } from "./pane-context-menu"
+import { PreviewPanel } from "@/pages/session/preview-panel"
 import {
   For,
   lazy,
@@ -11,29 +17,19 @@ import {
   createSignal,
   type JSX,
 } from "solid-js"
+import { Portal } from "solid-js/web"
 import { createStore } from "solid-js/store"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { showToast } from "@novaway/ui/toast"
 import { ResizeHandle } from "@novaway/ui/resize-handle"
 import { createFrameCoalescer } from "@novaway/ui/util/frame-coalesce"
-import { WindowControls } from "@/components/window-controls"
 import { ContextMenu } from "@novaway/ui/context-menu"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { Tabs } from "@novaway/ui/tabs"
-import {
-  DragDropProvider,
-  DragDropSensors,
-  DragOverlay,
-  SortableProvider,
-  closestCenter,
-  createSortable,
-} from "@thisbeyond/solid-dnd"
-import type { DragEvent } from "@thisbeyond/solid-dnd"
 import type { SnapshotFileDiff, VcsFileDiff } from "@novaway/sdk/v2"
 import { getFilename } from "@novaway/core/util/path"
 import { writeClipboard } from "@novaway/ui/util/clipboard"
-import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { decodeFilePath, stripFileProtocol } from "@/context/file/path"
 import { droppedPathsFromDataTransfer } from "@/pages/session/drop-to-open"
@@ -49,9 +45,10 @@ import {
   useLayout,
   type SidePaneSessionTab,
   type SidePaneSplitAxis,
+  type SidePaneGroup,
   type SidePaneTab,
 } from "@/context/layout"
-import { createSessionTabs, getTabReorderIndex, resolveFileHostCleanup, type Sizing } from "@/pages/session/helpers"
+import { createSessionTabs, resolveFileHostCleanup, type Sizing } from "@/pages/session/helpers"
 import { forgetTextHistory } from "@/pages/session/text-history"
 import { useSideChat } from "@/pages/session/use-side-chat"
 import { setSessionHandoff } from "@/pages/session/handoff"
@@ -65,9 +62,6 @@ import {
   type AndroidEmulatorStatusSnapshot,
 } from "@/pages/session/android-emulator-status-event"
 
-const PreviewPanel = lazy(() =>
-  import("@/pages/session/preview-panel").then((module) => ({ default: module.PreviewPanel })),
-)
 const SidePaneSessionPanel = lazy(() =>
   import("@/pages/session/side-pane-session").then((module) => ({ default: module.SidePaneSessionPanel })),
 )
@@ -132,6 +126,7 @@ function sessionTabPresentation(
 }
 
 export function SessionSidePanel(props: {
+  tabsTarget: () => HTMLDivElement | undefined
   workspaceAvailable: boolean
   canReview: () => boolean
   diffs: () => (SnapshotFileDiff | VcsFileDiff)[]
@@ -247,16 +242,14 @@ export function SessionSidePanel(props: {
   const isOfficeFileTab = (tab: string) => isOfficePreviewPath(filePathOfTab(tab))
   const workspaceFileTabs = createMemo(() => openedTabs().filter((tab) => !isOfficeFileTab(tab)))
   const officeFileTabs = createMemo(() => openedTabs().filter((tab) => isOfficeFileTab(tab)))
-  const activeWorkspaceFileTab = createMemo(() => {
+  const activeFileInHost = (candidates: string[]) => {
+    const splitTab = layout.sidePane.secondary()?.tab
     const active = activeFileTab()
-    if (active && !isOfficeFileTab(active)) return active
-    return workspaceFileTabs().at(-1)
-  })
-  const activeOfficeFileTab = createMemo(() => {
-    const active = activeFileTab()
-    if (active && isOfficeFileTab(active)) return active
-    return officeFileTabs().at(-1)
-  })
+    if (active && active !== splitTab && candidates.includes(active)) return active
+    return candidates.findLast((tab) => tab !== splitTab)
+  }
+  const activeWorkspaceFileTab = createMemo(() => activeFileInHost(workspaceFileTabs()))
+  const activeOfficeFileTab = createMemo(() => activeFileInHost(officeFileTabs()))
   const hostForFileTab = (tab: string) => (isOfficeFileTab(tab) ? "office" : "preview")
 
   // Office 编辑器保活：切标签只摘挂 DOM，不重建。这里按「还开着的标签」回收缓存 ——
@@ -292,22 +285,22 @@ export function SessionSidePanel(props: {
    * 桌面端支持项目目录外的文件(本地读写通道,当纯文件阅读器用);
    * 网页端没有本地通道,项目外文件读了也只会得到服务端越界报错,提前过滤并提示。
    */
-  const openFileTab = (tab: string) => {
+  const openFileTab = (tab: string, group?: SidePaneGroup) => {
     void tabs().open(tab)
     tabs().setActive(tab)
-    layout.sidePane.add(hostForFileTab(tab))
+    layout.sidePane.add(hostForFileTab(tab), group)
   }
 
   /** 新建一个文本类文件并直接打开：右侧面板从「看文件」变成「造文件」。 */
-  const openNewFile = () => {
+  const openNewFile = (group?: SidePaneGroup) => {
     void import("@/components/dialog-new-file").then((x) => {
       void dialog.show(() => (
         <x.DialogNewFile
           onCreate={(created) => {
             const tab = file.tab(created)
-            openFileTab(tab)
+            openFileTab(tab, group)
           }}
-          onOpenExternal={openPaths}
+          onOpenExternal={(paths) => openPaths(paths, group)}
         />
       ))
     })
@@ -320,7 +313,7 @@ export function SessionSidePanel(props: {
     return `${sdk.directory.replace(/[\\/]+$/, "")}${separator}${path}`
   }
 
-  const openPaths = (input: string[]) => {
+  const openPaths = (input: string[], group?: SidePaneGroup) => {
     const paths = input.map(toAbsolutePath)
     let accepted = paths
     if (!platform.readLocalFileText) {
@@ -337,7 +330,7 @@ export function SessionSidePanel(props: {
       }
     }
     for (const path of accepted) {
-      openFileTab(file.tab(path))
+      openFileTab(file.tab(path), group)
     }
     if (accepted.length > 0) layout.sidePane.open()
   }
@@ -411,26 +404,6 @@ export function SessionSidePanel(props: {
     ),
   )
 
-  /**
-   * 关掉最后一个标签后把整个右栏收起来。
-   *
-   * 之前只有「文件标签关完」那一条分支，用户关掉最后一个内置标签（浏览器/终端/审查）
-   * 后右栏会留一块空白面板，还得再点一次折叠按钮。这里按「标签总数从有到无」统一处理：
-   * 内置标签与动态会话标签都算内容，都清空了就自动收起。
-   *
-   * 只在**从有到无**时触发：面板本来就是空的（用户手动点开还没选工具），
-   * 不能立刻把它关掉。
-   */
-  let tabContentCount = layout.sidePane.tabs().length + (layout.sidePane.activeSessionTab() ? 1 : 0)
-  createEffect(() => {
-    const count = layout.sidePane.tabs().length + (layout.sidePane.activeSessionTab() ? 1 : 0)
-    const previous = tabContentCount
-    tabContentCount = count
-    if (count > 0 || previous === 0) return
-    if (!layout.sidePane.opened()) return
-    layout.sidePane.close()
-  })
-
   const [store, setStore] = createStore({
     activeSidePaneDraggable: undefined as string | undefined,
   })
@@ -462,28 +435,30 @@ export function SessionSidePanel(props: {
     })
   })
 
-  // 右栏当前内容标识：标签 + 具体文件/会话。内容一变就重播一次淡入动画。
-  const contentKey = createMemo(() => {
-    const active = layout.sidePane.activeTab() ?? ""
-    if (active === "preview") return `preview:${activeWorkspaceFileTab() ?? ""}`
-    if (active === "office") return `office:${activeOfficeFileTab() ?? ""}`
-    return `${active}:${layout.sidePane.activeSessionTab()?.id ?? ""}`
-  })
-
   const tab = layout.sidePane.activeTab
   const secondary = layout.sidePane.secondary
-  /** 主窗格真正要渲染的标签：文件宿主展开成当前选中的对应文件。 */
-  const primaryTab = () => {
-    if (tab() === "preview") return activeWorkspaceFileTab()
-    if (tab() === "office") return activeOfficeFileTab()
-    return tab()
-  }
-
-  const activeHostFileTabs = createMemo(() => {
-    if (tab() === "preview") return workspaceFileTabs()
-    if (tab() === "office") return officeFileTabs()
-    return []
+  const legacy = () => !!secondary() && !layout.sidePane.tabs().includes(secondary()!.tab)
+  const tools = layout.sidePane.tools
+  const groups = createMemo(() => toolPaneLeaves(tools().root))
+  const [size, setSize] = createSignal({ width: 0, height: 0 })
+  const geometry = createMemo(() => measureChatPanes(tools().root, size().width, size().height, true))
+  const bounds = (group: SidePaneGroup) => geometry().groups[group]
+  const visiblePaneIds = createMemo(() => {
+    const ids = legacy() ? [tab(), secondary()?.tab] : groups().map((id) => tools().groups[id].active)
+    return [...new Set(ids.filter((id): id is string => !!id))].sort()
   })
+
+  const retainedToolIds = ["browser", "terminal", "preview", "office"]
+  const [retainedTools, setRetainedTools] = createSignal<string[]>([])
+  createEffect(() => {
+    const exposed = visiblePaneIds().filter((id) => retainedToolIds.includes(id))
+    const opened = builtinStripTabs()
+    setRetainedTools((previous) => {
+      const next = [...new Set([...previous, ...exposed])].filter((id) => opened.includes(id))
+      return next.length === previous.length && next.every((id, index) => id === previous[index]) ? previous : next
+    })
+  })
+  const mountedPaneIds = createMemo(() => [...new Set([...visiblePaneIds(), ...retainedTools()])].sort())
 
   // 工作区文件与 Office 各自保留最后一个活动文件，切换顶层宿主时恢复对应标签。
   createEffect(() => {
@@ -506,7 +481,7 @@ export function SessionSidePanel(props: {
     </Suspense>
   )
 
-  const treeVisible = createMemo(() => tab() === "preview" && layout.sidePane.tree())
+  const treeVisible = createMemo(() => visiblePaneIds().includes("preview") && layout.sidePane.tree())
   const showingGit = () => fileTreeView() === "git"
   const filesVisible = () => treeVisible() && !showingGit()
   const [treeRequested, setTreeRequested] = createSignal(filesVisible())
@@ -525,7 +500,7 @@ export function SessionSidePanel(props: {
         "translate-x-0 opacity-100 border-r": treeVisible(),
         "-translate-x-3 opacity-0 border-r-0": !treeVisible(),
       }}
-      style={{ width: `${treeVisible() ? layout.sidePane.treeWidth() : 0}px` }}
+      style={{ width: `${treeVisible() ? layout.sidePane.treeWidth() : 0}px`, "max-width": "70%" }}
     >
       <div class="relative flex h-full min-h-0 w-full min-w-0 flex-col">
         {/* Keep the tree measurable so switching views doesn't reset its virtual scroll window. */}
@@ -658,9 +633,11 @@ export function SessionSidePanel(props: {
     }
     if (id === "terminal")
       return (
-        <Suspense fallback={paneLoading()}>
-          <TerminalPanel variant="pane" />
-        </Suspense>
+        <Show when={layout.sidePane.opened()}>
+          <Suspense fallback={paneLoading()}>
+            <TerminalPanel variant="pane" />
+          </Suspense>
+        </Show>
       )
     if (id === "review") return props.reviewPanel()
     if (id === "android-emulator")
@@ -690,40 +667,220 @@ export function SessionSidePanel(props: {
   // 这样展开/收起才有真正的动画，而且宽度是布局量，不会像 transform 那样在动画期间
   // 移动元素边界、破坏「面板之间恒为 4px」的几何契约。
   const open = () => layout.sidePane.opened()
-  const width = () =>
-    open()
-      ? Math.min(layout.sidePane.width(), Math.round((typeof window === "undefined" ? 1000 : window.innerWidth) * 0.6))
-      : 0
 
-  const sidePaneDragStart = (event: unknown) => {
-    const id = getDraggableId(event)
-    if (!id) return
-    setStore("activeSidePaneDraggable", id)
+  let paneBody: HTMLDivElement | undefined
+  const strips = new Map<SidePaneGroup, HTMLDivElement>()
+  const [splitDrop, setSplitDrop] = createSignal<{ group: SidePaneGroup; edge: SplitEdge | "center"; box: ReturnType<typeof bounds>; title: string | undefined; createsGroup: boolean }>()
+  const [dropTab, setDropTab] = createSignal<{ group: SidePaneGroup; tab?: string; index: number }>()
+  let pendingDrag: { tab: string; pointer: number; x: number; y: number; element: HTMLElement } | undefined
+  const startTabDrag = (event: PointerEvent) => {
+    if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return
+    if (event.target.closest("[data-tool-tab-close]")) return
+    const element = event.target.closest<HTMLElement>("[data-tool-tab]")
+    const tab = element?.dataset.toolTab
+    if (!tab || !element || ![...strips.values()].some((strip) => strip.contains(element))) return
+    pendingDrag = { tab, pointer: event.pointerId, x: event.clientX, y: event.clientY, element }
   }
-
-  const sidePaneDragOver = (event: DragEvent) => {
-    const { draggable, droppable } = event
-    if (!draggable || !droppable) return
-
-    const current = layout.sidePane.tabs()
-    const from = draggable.id.toString()
-    const fromIndex = current.findIndex((item) => item === from)
-    const toIndex = getTabReorderIndex(current, from, droppable.id.toString())
-    if (fromIndex === -1 || toIndex === undefined) return
-    layout.sidePane.move(fromIndex, toIndex)
+  const splitTool = (id: string, target: SidePaneGroup, edge: SplitEdge) => {
+    const panes = tools()
+    const box = bounds(target)
+    if (legacy() || !box) return
+    const horizontal = splitAxis(edge) === "right"
+    const fitsLocally = horizontal ? box.width >= 480 : box.height >= 320
+    // A narrow leaf can borrow space from its siblings in a single-axis layout.
+    if (!fitsLocally && panes.root.kind !== "split") return
+    const next = splitToolPane(panes, id, target, edge, fitsLocally ? undefined : horizontal ? size().width : size().height)
+    return next === panes ? undefined : next
   }
-
-  const sidePaneDragEnd = () => {
+  const moveTool = (id: string, group: SidePaneGroup, index: number) => {
+    layout.sidePane.updateTools((panes) => {
+      const from = toolTabGroup(panes, id)
+      return from ? updatePaneLayout(panes, { type: "move", tab: id, from, to: group, index }) : panes
+    })
+  }
+  const trackTabDrag = (event: PointerEvent) => {
+    const pending = pendingDrag
+    if (!pending || pending.pointer !== event.pointerId) return
+    if (!store.activeSidePaneDraggable) {
+      if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) < 8) return
+      pending.element.setPointerCapture(event.pointerId)
+      setStore("activeSidePaneDraggable", pending.tab)
+    }
+    const strip = [...strips].find((entry) => {
+      const box = entry[1].getBoundingClientRect()
+      return event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom
+    })
+    if (strip) {
+      const buttons = [...strip[1].querySelectorAll<HTMLElement>("[data-tool-tab]")].filter(
+        (button) => button.dataset.toolTab !== pending.tab,
+      )
+      const index = buttons.findIndex((button) => {
+        const box = button.getBoundingClientRect()
+        return event.clientX < box.left + box.width / 2
+      })
+      setDropTab({ group: strip[0], tab: buttons[index]?.dataset.toolTab, index: index < 0 ? buttons.length : index })
+      setSplitDrop(undefined)
+      return
+    }
+    setDropTab(undefined)
+    setSplitDrop(undefined)
+    const body = paneBody?.getBoundingClientRect()
+    if (!body) return
+    const x = event.clientX - body.left
+    const y = event.clientY - body.top
+    const group = groups().find((id) => {
+      const box = bounds(id)
+      return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
+    })
+    if (!group) return
+    const box = bounds(group)
+    const candidates = [
+      { edge: "below", distance: box.y + box.height - y, span: box.height },
+      { edge: "right", distance: box.x + box.width - x, span: box.width },
+      { edge: "above", distance: y - box.y, span: box.height },
+      { edge: "left", distance: x - box.x, span: box.width },
+    ] as const
+    const eligible = candidates.filter((candidate) => candidate.distance <= Math.min(80, candidate.span / 4))
+    const session = layout.sidePane.dynamicTabs()[pending.tab]
+    const title = session ? sessionTabPresentation(session, language.t).label : language.t(sidePaneTabMeta(pending.tab).labelKey)
+    for (const candidate of eligible.sort((a, b) => a.distance - b.distance)) {
+      const next = splitTool(pending.tab, group, candidate.edge)
+      const destination = next && toolTabGroup(next, pending.tab)
+      if (!next || !destination) continue
+      const box = measureChatPanes(next.root, size().width, size().height, true).groups[destination]
+      setSplitDrop({ group, edge: candidate.edge, box, title, createsGroup: toolPaneLeaves(next.root).length > groups().length })
+      return
+    }
+    if (!eligible.length && !legacy() && dockPaneTab(tools(), pending.tab, group))
+      setSplitDrop({ group, edge: "center", box, title, createsGroup: false })
+  }
+  const cancelTabDrag = () => {
+    pendingDrag = undefined
+    setDropTab(undefined)
+    setSplitDrop(undefined)
     setStore("activeSidePaneDraggable", undefined)
+  }
+  const releaseTabDrag = (event: PointerEvent) => {
+    if (pendingDrag?.pointer !== event.pointerId) return
+    if (!store.activeSidePaneDraggable) {
+      cancelTabDrag()
+      return
+    }
+    trackTabDrag(event)
+    const split = splitDrop()
+    const id = pendingDrag.tab
+    const target = dropTab()
+    cancelTabDrag()
+    if (split) {
+      const edge = split.edge
+      layout.sidePane.updateTools((panes) => {
+        if (edge !== "center") return splitTool(id, split.group, edge) ?? panes
+        const action = dockPaneTab(panes, id, split.group)
+        return action ? updatePaneLayout(panes, action) : panes
+      })
+      return
+    }
+    if (!target) return
+    if (!legacy()) {
+      moveTool(id, target.group, target.index)
+      return
+    }
+    const current = layout.sidePane.tabs()
+    const from = current.indexOf(id)
+    const items = current.filter((tab) => tab !== id)
+    const to = target.tab ? items.indexOf(target.tab) : items.length
+    if (from >= 0 && to >= 0) layout.sidePane.move(from, to)
+  }
+
+  const interruptTabDrag = (event: PointerEvent) => {
+    if (event.pointerId === pendingDrag?.pointer) cancelTabDrag()
+  }
+  const escapeTabDrag = (event: KeyboardEvent) => {
+    if (event.key === "Escape") cancelTabDrag()
+  }
+  onMount(() => {
+    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }))
+    if (paneBody) observer.observe(paneBody)
+    onCleanup(() => observer.disconnect())
+    window.addEventListener("pointerdown", startTabDrag, true)
+    window.addEventListener("pointermove", trackTabDrag, true)
+    window.addEventListener("pointerup", releaseTabDrag, true)
+    window.addEventListener("pointercancel", interruptTabDrag, true)
+    window.addEventListener("lostpointercapture", interruptTabDrag, true)
+    window.addEventListener("blur", cancelTabDrag)
+    window.addEventListener("keydown", escapeTabDrag, true)
+    onCleanup(() => {
+      window.removeEventListener("pointerdown", startTabDrag, true)
+      window.removeEventListener("pointermove", trackTabDrag, true)
+      window.removeEventListener("pointerup", releaseTabDrag, true)
+      window.removeEventListener("pointercancel", interruptTabDrag, true)
+      window.removeEventListener("lostpointercapture", interruptTabDrag, true)
+      window.removeEventListener("blur", cancelTabDrag)
+      window.removeEventListener("keydown", escapeTabDrag, true)
+    })
+  })
+
+  const renderToolStrip = (group: SidePaneGroup) => {
+    const items = () => legacy() ? builtinStripTabs() : (tools().groups[group]?.tabs ?? []).filter((id) => builtinStripTabs().includes(id))
+    return (
+      <div
+        ref={(element) => {
+          strips.set(group, element)
+          onCleanup(() => { if (strips.get(group) === element) strips.delete(group) })
+        }}
+        class="flex h-9 min-w-0 flex-1 items-center gap-0.5"
+        data-tool-group={group}
+        onPointerDown={() => layout.sidePane.focus(group)}
+        onFocusIn={() => layout.sidePane.focus(group)}
+      >
+        <div class="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
+          <For each={items()}>
+            {(id) => (
+              <SidePaneTabTrigger
+                tab={id}
+                workspaceAvailable={props.workspaceAvailable}
+                active={legacy() ? tab() === id : tools().groups[group]?.active === id}
+                canSplit={(axis) => !!splitTool(id, group, axis)}
+                onSplit={(axis) => layout.sidePane.updateTools((panes) => splitTool(id, group, axis) ?? panes)}
+                dragging={store.activeSidePaneDraggable === id}
+                insertBefore={dropTab()?.group === group && dropTab()?.tab === id}
+                canReorder={(step) => !legacy() && items().indexOf(id) + step >= 0 && items().indexOf(id) + step < items().length}
+                onReorder={(step) => {
+                  const neighbor = items()[items().indexOf(id) + step]
+                  const index = tools().groups[group].tabs.indexOf(neighbor)
+                  if (index >= 0) moveTool(id, group, index)
+                }}
+                moveTargets={legacy() ? [] : groups().filter((target) => target !== group)}
+                onMove={(target) => moveTool(id, target, tools().groups[target].tabs.length)}
+              />
+            )}
+          </For>
+        </div>
+        <Show when={dropTab()?.group === group && !dropTab()?.tab}>
+          <span aria-hidden="true" class="h-5 w-0.5 shrink-0 bg-interactive-hover" />
+        </Show>
+        <SidePaneAddTabMenu
+          group={group}
+          onCreateFile={() => openNewFile(group)}
+          workspaceAvailable={props.workspaceAvailable}
+          androidEmulatorReady={androidEmulatorReady()}
+        />
+      </div>
+    )
   }
 
   const renderFileTab = (fileTab: string) => (
     <SidePaneFileTabTrigger
       tab={fileTab}
-      active={tab() === hostForFileTab(fileTab) && activeFileTab() === fileTab}
+      active={activeFileTab() === fileTab || secondary()?.tab === fileTab}
       onSelect={() => {
+        if (secondary()?.tab === fileTab) {
+          layout.sidePane.focus("secondary")
+          return
+        }
         tabs().setActive(fileTab)
         const host = hostForFileTab(fileTab)
+        if (secondary()?.tab === host) return
         if (layout.sidePane.tabs().includes(host)) layout.sidePane.setActive(host)
         else layout.sidePane.add(host)
       }}
@@ -760,6 +917,53 @@ export function SessionSidePanel(props: {
     />
   )
 
+  const renderTool = (id: string) => {
+    const visible = () => visiblePaneIds().includes(id)
+    const isSecondary = () => secondary()?.tab === id && tab() !== id
+    const group = () => legacy() ? (isSecondary() ? "secondary" : "primary") : toolTabGroup(tools(), id)
+    const box = () => !legacy() && group() ? bounds(group()!) : undefined
+    const fileHost = id === "preview" || id === "office"
+    const fileTabs = id === "preview" ? workspaceFileTabs : officeFileTabs
+    const activeFile = id === "preview" ? activeWorkspaceFileTab : activeOfficeFileTab
+    const ratio = () => secondary()?.ratio
+    return (
+      <div
+        class="side-pane-content min-h-0 min-w-0 flex flex-col"
+        data-pane-tab={id}
+        data-pane-slot={visible() ? group() : undefined}
+        onPointerDown={() => layout.sidePane.focus(group() ?? "primary")}
+        onFocusIn={() => layout.sidePane.focus(group() ?? "primary")}
+        inert={!visible()}
+        style={{
+          display: visible() ? undefined : "none",
+          order: isSecondary() ? 2 : 0,
+          ...(box() ? {
+            position: "absolute",
+            left: `${box()!.x}px`, top: `${box()!.y + (box()!.y > 0 ? 36 : 0)}px`,
+            width: `${box()!.width}px`, height: `${Math.max(0, box()!.height - (box()!.y > 0 ? 36 : 0))}px`,
+          } : {}),
+          flex: `${ratio() === undefined ? 1 : isSecondary() ? ratio() : 1 - (ratio() ?? 0.5)} 1 0%`,
+        }}
+      >
+        <Show when={fileHost} fallback={renderPane(id)}>
+          <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <Show when={id === "preview" && props.workspaceAvailable}>{fileTreePane()}</Show>
+            <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+              <Show when={fileTabs().length > 0}>
+                <div class="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-1.5">
+                  <For each={fileTabs()}>{renderFileTab}</For>
+                </div>
+              </Show>
+              <Show when={activeFile()} keyed fallback={emptyPane()}>
+                {renderPane}
+              </Show>
+            </div>
+          </div>
+        </Show>
+      </div>
+    )
+  }
+
   return (
     <aside
       id="side-pane"
@@ -769,13 +973,13 @@ export function SessionSidePanel(props: {
       // 用户碰面板（点标签/拖宽度/在预览里选字）= 接管：实时跟随立刻让位，
       // 不再自动切换文件，这一轮结束时也不会替用户把面板收起来（见 live-follow.ts）。
       onPointerDown={() => hijackLiveFollow()}
-      class="relative shrink-0 h-full flex flex-col rounded-[var(--workspace-panel-radius)] border border-border bg-background overflow-hidden"
+      class="relative shrink-0 h-full flex flex-col rounded-[var(--workspace-panel-radius)] rounded-tl-none border border-border bg-background overflow-hidden"
       classList={{
         // 边框宽度也要过渡：收起时 border-width 归 0，只过渡 width 的话 1px 边框会瞬移。
         "transition-[width,border-width] will-change-[width] motion-reduce:transition-none": true,
       }}
       style={{
-        width: `${width()}px`,
+        width: "var(--workspace-side-pane-width)",
         // 收起时连边框一起删掉：只把颜色设透明的话 1px 边框还在，
         // 面板「宽度 0」实测会剩 2px（左右边框），动画收不到底、还会留一条竖线。
         "border-width": open() ? undefined : "0px",
@@ -793,109 +997,101 @@ export function SessionSidePanel(props: {
         max={typeof window === "undefined" ? 1000 : window.innerWidth * 0.6}
         onResize={(next) => layout.sidePane.resize(next)}
       />
-      <div class="side-pane-body flex items-center gap-0.5 h-9 px-1.5 border-b border-border shrink-0">
-        <DragDropProvider
-          onDragStart={sidePaneDragStart}
-          onDragOver={sidePaneDragOver}
-          onDragEnd={sidePaneDragEnd}
-          collisionDetector={closestCenter}
-        >
-          <DragDropSensors />
-          <ConstrainDragYAxis />
-          <div class="flex items-center gap-0.5 flex-1 min-w-0 overflow-x-auto no-scrollbar">
-            <SortableProvider ids={builtinStripTabs()}>
-              <For each={builtinStripTabs()}>
-                {(item) => <SidePaneTabTrigger tab={item} workspaceAvailable={props.workspaceAvailable} />}
-              </For>
-            </SortableProvider>
-          </div>
-          <DragOverlay>
-            <Show when={store.activeSidePaneDraggable} keyed>
-              {(dragged) => (
-                <div class="flex items-center gap-1 px-2 h-7 rounded-md bg-surface text-ui-xs text-foreground">
-                  <Icon name={sidePaneTabMeta(dragged).icon} size="small" class="shrink-0" />
-                  {language.t(sidePaneTabMeta(dragged).labelKey)}
-                </div>
-              )}
-            </Show>
-          </DragOverlay>
-        </DragDropProvider>
-        {/* 「+」新增面板标签:列出内置面板与辅助对话。 */}
-        <SidePaneAddTabMenu
-          onCreateFile={openNewFile}
-          workspaceAvailable={props.workspaceAvailable}
-          androidEmulatorReady={androidEmulatorReady()}
-        />
-        <IconButton
-          icon="layout-right"
-          variant="ghost"
-          size="small"
-          aria-label={language.t("sidePane.collapse")}
-          aria-expanded={layout.sidePane.opened()}
-          title={language.t("sidePane.collapse")}
-          class="shrink-0"
-          onClick={() => layout.sidePane.toggle()}
-        />
-        {/* Side Pane 展开时它是最右侧面板，窗控归它（且必须是本行最靠右的一组）。
-            收起时面板宽度归 0（常驻不卸载），此时窗控必须一起撤掉：
-            `aside` 的宽度是 0，子元素却仍然按内容宽度布局并溢出到窗口右侧之外，
-            在 DOM 里留下一组「看不见但存在」的按钮。 */}
-        <Show when={open()}>
-          <WindowControls />
-        </Show>
-      </div>
+      <Show when={open() && props.tabsTarget()}>
+        {(target) => (
+          <Portal mount={target()}>
+            <div
+              data-component="side-pane-titlebar"
+              class="relative flex h-9 min-w-0 items-stretch"
+              onPointerDown={() => hijackLiveFollow()}
+            >
+              <Show when={!legacy()} fallback={<div class="flex min-w-0 flex-1 px-1.5">{renderToolStrip("primary")}</div>}>
+                <For each={groups().filter((group) => bounds(group).y === 0)}>
+                  {(group) => (
+                    <div class="absolute flex min-w-0 overflow-hidden px-1.5" classList={{ "border-l border-border": bounds(group).x > 0 }}
+                      style={{ left: `${Math.max(0, bounds(group).x - (bounds(group).x ? 2 : 0))}px`,
+                        width: `max(0px, min(${bounds(group).width + 2}px, 100% - ${bounds(group).x}px))` }}>
+                      {renderToolStrip(group)}
+                    </div>
+                  )}
+                </For>
+              </Show>
+            </div>
+          </Portal>
+        )}
+      </Show>
       <div
-        class="side-pane-body flex min-h-0 flex-1 overflow-hidden"
+        ref={paneBody}
+        class="side-pane-body relative flex min-h-0 flex-1 overflow-hidden"
         data-action="side-pane-drop-target"
         onDragOver={previewDragOver}
         onDrop={previewDrop}
       >
-        <Show when={props.workspaceAvailable}>{fileTreePane()}</Show>
-        <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-          <Show when={activeHostFileTabs().length > 0}>
-            <div class="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-1.5">
-              <For each={activeHostFileTabs()}>{renderFileTab}</For>
-            </div>
-          </Show>
-          <Show when={builtinStripTabs().length > 0} fallback={emptyPane()}>
-            <div class="flex min-h-0 flex-1 overflow-hidden" classList={{ "flex-col": secondary()?.axis === "below" }}>
-              {/* 只重挂内容以重播淡入；文件树和标签条都在内容键之外。 */}
-              <Show when={contentKey()} keyed>
-                {(_key) => (
-                  <div
-                    class="side-pane-content min-h-0 min-w-0 flex flex-col"
-                    classList={{ "flex-1": !secondary() }}
-                    style={secondary() ? { flex: `${1 - secondary()!.ratio} 1 0%` } : undefined}
-                  >
-                    {renderPane(primaryTab())}
+        <Show when={visiblePaneIds().length > 0} fallback={emptyPane()}>
+          <div
+            class="flex min-h-0 min-w-0 flex-1 overflow-hidden"
+            classList={{ "flex-col": secondary()?.axis === "below" }}
+          >
+            {/* Keep browsing contexts, PTYs and file editors in independent insertion slots.
+                Opening or moving another tab must not remount a live tool host. */}
+            <Show when={mountedPaneIds().includes("browser")}>{renderTool("browser")}</Show>
+            <Show when={mountedPaneIds().includes("terminal")}>{renderTool("terminal")}</Show>
+            <Show when={mountedPaneIds().includes("preview")}>{renderTool("preview")}</Show>
+            <Show when={mountedPaneIds().includes("office")}>{renderTool("office")}</Show>
+            <For each={mountedPaneIds().filter((id) => !retainedToolIds.includes(id))}>{renderTool}</For>
+            <Show when={!legacy()}>
+              <For each={groups().filter((group) => bounds(group).y > 0)}>
+                {(group) => (
+                  <div class="absolute z-10 flex h-9 min-w-0 items-center border-b border-border bg-background px-1.5"
+                    style={{ left: `${bounds(group).x}px`, top: `${bounds(group).y}px`, width: `${bounds(group).width}px` }}>
+                    {renderToolStrip(group)}
                   </div>
                 )}
-              </Show>
-              <Show when={secondary()}>
-                {(pane) => (
-                  <>
-                    <SidePaneDivider
-                      axis={pane().axis}
-                      onRatio={(ratio) => layout.sidePane.setSecondaryRatio(ratio)}
-                      onClose={() => layout.sidePane.closeSecondary()}
-                      onClosePanel={() => layout.sidePane.close()}
-                      onCloseOther={() => layout.sidePane.closeSecondary()}
-                      onAxisChange={(axis) => layout.sidePane.openSecondary(pane().tab, axis)}
-                    />
-                    <div
-                      class="side-pane-content min-h-0 min-w-0 flex flex-col"
-                      style={{ flex: `${pane().ratio} 1 0%` }}
-                    >
-                      <Show when={pane().tab} keyed>
-                        {renderPane}
-                      </Show>
+              </For>
+              <For each={geometry().dividers.map((divider) => divider.path.join("/"))}>
+                {(key) => {
+                  const divider = () => geometry().dividers.find((divider) => divider.path.join("/") === key)!
+                  const branch = (root: PaneNode) => divider().path.reduce((node, part) => node.kind === "split" ? node[part] : node, root)
+                  const merge = () => layout.sidePane.updateTools((panes) => mergeToolPanes(panes, branch(panes.root)))
+                  return (
+                    <div class="absolute z-10 flex pointer-events-none" classList={{ "flex-col": divider().direction === "below" }}
+                      style={{ left: `${divider().x - (divider().direction === "right" ? divider().span * divider().ratio : 0)}px`,
+                        top: `${divider().y - (divider().direction === "below" ? divider().span * divider().ratio : 0)}px`,
+                        width: `${divider().direction === "right" ? divider().span + 5 : divider().width}px`,
+                        height: `${divider().direction === "below" ? divider().span + 5 : divider().height}px` }}>
+                      <div class="shrink-0" style={{ "flex-basis": `${divider().span * divider().ratio}px` }} />
+                      <SidePaneDivider axis={divider().direction} ratio={1 - divider().ratio}
+                        onRatio={(ratio) => layout.sidePane.updateTools((panes) => updatePaneLayout(panes, { type: "resize", path: divider().path, ratio: 1 - ratio }))}
+                        onClose={merge} onCloseOther={merge} onClosePanel={() => layout.sidePane.close()}
+                        onAxisChange={(axis) => layout.sidePane.updateTools((panes) => orientToolSplit(panes, branch(panes.root), axis))} />
                     </div>
-                  </>
-                )}
-              </Show>
-            </div>
-          </Show>
-        </div>
+                  )
+                }}
+              </For>
+            </Show>
+            <Show when={legacy() && secondary()}>
+              {(pane) => (
+                <SidePaneDivider
+                  axis={pane().axis}
+                  ratio={pane().ratio}
+                  onRatio={(ratio) => layout.sidePane.setSecondaryRatio(ratio)}
+                  onClose={() => layout.sidePane.closeSecondary()}
+                  onClosePanel={() => layout.sidePane.close()}
+                  onCloseOther={() => layout.sidePane.closeSecondary()}
+                  onAxisChange={(axis) => layout.sidePane.openSecondary(pane().tab, axis)}
+                />
+              )}
+            </Show>
+          </div>
+        </Show>
+        <Show when={store.activeSidePaneDraggable}>
+          <div aria-hidden="true" data-component="side-pane-drag-shield" class="absolute inset-0 z-20" />
+        </Show>
+        <Show when={splitDrop()}>
+          {(drop) => (
+            <PaneDropPreview area="side-pane" edge={drop().edge} box={drop().box} title={drop().title} createsGroup={drop().createsGroup} />
+          )}
+        </Show>
       </div>
     </aside>
   )
@@ -907,6 +1103,7 @@ export function SessionSidePanel(props: {
  */
 function SidePaneDivider(props: {
   axis: SidePaneSplitAxis
+  ratio: number
   onRatio: (ratio: number) => void
   onClose: () => void
   onClosePanel: () => void
@@ -921,32 +1118,52 @@ function SidePaneDivider(props: {
 
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0) return
-    const host = el?.parentElement
-    if (!host) return
+    const handle = el
+    const host = handle?.parentElement
+    if (!handle || !host || endDrag) return
+    const vertical = props.axis === "below"
+    const span = vertical ? host.clientHeight - handle.offsetHeight : host.clientWidth - handle.offsetWidth
+    if (span <= 0) return
     event.preventDefault()
-    const rect = host.getBoundingClientRect()
+    const pointer = event.pointerId
+    const origin = vertical ? event.clientY : event.clientX
+    const initial = props.ratio
+    handle.setPointerCapture(pointer)
     setDragging(true)
-    // 与分隔条手柄同一套策略：pointermove 逐次写比例会把每帧的重排堆成队列，
-    // 合并到 rAF 后渲染次数跟刷新率对齐，最终比例不变。
-    const applyRatio = createFrameCoalescer<number>((ratio) => props.onRatio(ratio))
-    const move = (moveEvent: PointerEvent) => {
-      // 次要窗格在右/下，所以分割线往左/上拖 = 次要窗格变大。
-      const ratio =
-        props.axis === "below"
-          ? (rect.bottom - moveEvent.clientY) / rect.height
-          : (rect.right - moveEvent.clientX) / rect.width
-      applyRatio.push(ratio)
+    const applyRatio = createFrameCoalescer<number>(props.onRatio)
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== pointer) return
+      const position = vertical ? next.clientY : next.clientX
+      applyRatio.push(initial - (position - origin) / span)
     }
-    const up = () => {
-      applyRatio.flush()
+    const stop = () => {
       endDrag = undefined
-      window.removeEventListener("pointermove", move)
-      window.removeEventListener("pointerup", up)
+      handle.removeEventListener("pointermove", move)
+      handle.removeEventListener("pointerup", up)
+      handle.removeEventListener("pointercancel", cancel)
+      handle.removeEventListener("lostpointercapture", cancel)
+      if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer)
       setDragging(false)
     }
-    endDrag = up
-    window.addEventListener("pointermove", move)
-    window.addEventListener("pointerup", up)
+    const up = (next: PointerEvent) => {
+      if (next.pointerId !== pointer) return
+      move(next)
+      applyRatio.flush()
+      stop()
+    }
+    const cancel = (next: PointerEvent) => {
+      if (next.pointerId !== pointer) return
+      applyRatio.cancel()
+      stop()
+    }
+    endDrag = () => {
+      applyRatio.cancel()
+      stop()
+    }
+    handle.addEventListener("pointermove", move)
+    handle.addEventListener("pointerup", up)
+    handle.addEventListener("pointercancel", cancel)
+    handle.addEventListener("lostpointercapture", cancel)
   }
 
   return (
@@ -955,16 +1172,27 @@ function SidePaneDivider(props: {
         as="div"
         ref={el}
         role="separator"
+        tabIndex={0}
+        aria-valuemin={15}
+        aria-valuemax={85}
+        aria-valuenow={Math.round(props.ratio * 100)}
         data-component="side-pane-split-divider"
         aria-orientation={props.axis === "below" ? "horizontal" : "vertical"}
         title={language.t("sidePane.split.resize")}
-        class="group relative z-10 shrink-0 touch-none select-none"
+        class="group relative z-10 order-1 shrink-0 touch-none select-none pointer-events-auto"
         classList={{
           "w-[5px] cursor-col-resize": props.axis === "right",
           "h-[5px] cursor-row-resize": props.axis === "below",
           "bg-surface-interactive-weak-hover": dragging(),
         }}
         onPointerDown={onPointerDown}
+        onKeyDown={(event: KeyboardEvent) => {
+          const grow = props.axis === "below" ? "ArrowUp" : "ArrowLeft"
+          const shrink = props.axis === "below" ? "ArrowDown" : "ArrowRight"
+          if (event.key !== grow && event.key !== shrink) return
+          event.preventDefault()
+          props.onRatio(props.ratio + (event.key === grow ? 0.05 : -0.05))
+        }}
         onDblClick={props.onClose}
       >
         <div
@@ -1059,7 +1287,7 @@ function SidePaneFileTabTrigger(props: {
             onClick={props.onSelect}
           >
             <Show when={path()} fallback={<Icon name="tree-structure" size="small" class="shrink-0" />}>
-              {(p) => <FileVisual active={props.active} path={p()} />}
+              {(p) => <FileVisual path={p()} />}
             </Show>
             <span class="min-w-0 flex-1 truncate">{path() ? getFilename(path()) : props.tab}</span>
           </button>
@@ -1133,6 +1361,7 @@ function SidePaneFileTabTrigger(props: {
 
 /** 「+」菜单:新增右侧面板标签(浏览器/终端/审查)或打开文件、开辅助对话。 */
 function SidePaneAddTabMenu(props: {
+  group: SidePaneGroup
   onCreateFile: () => void
   workspaceAvailable: boolean
   androidEmulatorReady: boolean
@@ -1175,12 +1404,11 @@ function SidePaneAddTabMenu(props: {
                   // 外部文件仍从空态里的「外部文件」入口打开。
                   if (item.id === "preview") {
                     layout.sidePane.setTree(true)
-                    layout.sidePane.add("preview")
+                    layout.sidePane.add("preview", props.group)
                     layout.sidePane.open()
                     return
                   }
-                  layout.sidePane.add(item.id)
-                  layout.sidePane.setActive(item.id)
+                  layout.sidePane.add(item.id, props.group)
                 }}
               >
                 <Icon name={item.icon} size="small" class="shrink-0 text-foreground-subtlest" />
@@ -1189,7 +1417,10 @@ function SidePaneAddTabMenu(props: {
             )}
           </For>
           <DropdownMenu.Separator />
-          <DropdownMenu.Item class="flex items-center gap-2" onSelect={() => void sideChat.open()}>
+          <DropdownMenu.Item
+            class="flex items-center gap-2"
+            onSelect={() => void sideChat.open({ group: props.group })}
+          >
             <Icon name="speech-bubble" size="small" class="shrink-0 text-foreground-subtlest" />
             <DropdownMenu.ItemLabel>{language.t("sidePane.sideChat.open")}</DropdownMenu.ItemLabel>
           </DropdownMenu.Item>
@@ -1199,55 +1430,115 @@ function SidePaneAddTabMenu(props: {
   )
 }
 
-function SidePaneTabTrigger(props: { tab: SidePaneTab; workspaceAvailable: boolean }) {
+function SidePaneTabTrigger(props: {
+  tab: SidePaneTab
+  workspaceAvailable: boolean
+  canSplit: (edge: SplitEdge) => boolean
+  onSplit: (edge: SplitEdge) => void
+  active: boolean
+  insertBefore: boolean
+  dragging: boolean
+  canReorder: (step: -1 | 1) => boolean
+  onReorder: (step: -1 | 1) => void
+  moveTargets: SidePaneGroup[]
+  onMove: (target: SidePaneGroup) => void
+}) {
   const layout = useLayout()
   const language = useLanguage()
   const sideChat = useSideChat()
-  const sortable = createSortable(props.tab)
   const session = () => layout.sidePane.dynamicTabs()[props.tab]
   const meta = () =>
     session() ? { icon: sessionTabPresentation(session()!, language.t).icon } : sidePaneTabMeta(props.tab)
-  const label = () =>
-    session() ? sessionTabPresentation(session()!, language.t).label : language.t(sidePaneTabMeta(props.tab).labelKey)
+  const label = (tab: string) => {
+    const session = layout.sidePane.dynamicTabs()[tab]
+    return session ? sessionTabPresentation(session, language.t).label : language.t(sidePaneTabMeta(tab).labelKey)
+  }
   const disabled = () => !props.workspaceAvailable && sidePaneTabs.some((item) => item.id === props.tab)
   return (
-    <div
-      data-component="side-pane-tab"
-      use:sortable
-      class="shrink-0"
-      classList={{
-        "opacity-0": sortable.isActiveDraggable,
-        "flex items-center gap-0.5 rounded-md": true,
-        "bg-surface": layout.sidePane.activeTab() === props.tab,
-      }}
-    >
-      <button
-        disabled={disabled()}
-        title={disabled() ? language.t("sidebar.globalChat.title") : undefined}
-        class="flex items-center gap-1 px-2 h-7 rounded-md text-ui-xs transition-colors whitespace-nowrap text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-        onClick={() => layout.sidePane.setActive(props.tab)}
-      >
-        <Icon name={meta().icon} size="small" class="shrink-0" />
-        <span class="max-w-[9rem] truncate">{label()}</span>
-      </button>
-      <IconButton
-        icon="close-small"
-        variant="ghost"
-        size="small"
-        class="h-5 w-5"
-        aria-label={language.t("common.closeTab")}
-        onClick={() => {
-          const tab = session()
-          // 侧边对话是"关掉即删除"；
-          // 子代理的会话属于父任务，关面板只收标签、不删会话。
-          if (tab?.kind === "sideChat") {
-            void sideChat.close(tab)
-            return
-          }
-          layout.sidePane.remove(props.tab)
+    <ContextMenu>
+      <ContextMenu.Trigger
+        as="div"
+        data-component="side-pane-tab"
+        onKeyDown={openPaneContextMenu}
+        data-tool-tab={props.tab}
+        class="shrink-0 touch-none select-none"
+        classList={{
+          "opacity-50": props.dragging,
+          "flex items-center gap-0.5 rounded-lg hover:bg-hover": true,
+          "bg-surface ring-1 ring-inset ring-border": props.active,
+          "shadow-[inset_2px_0_var(--border-interactive-base)]": props.insertBefore,
         }}
-      />
-    </div>
+      >
+        <button
+          disabled={disabled()}
+          title={disabled() ? language.t("sidebar.globalChat.title") : undefined}
+          class="flex items-center gap-1 px-2 h-7 rounded-md text-ui-xs transition-colors whitespace-nowrap text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => layout.sidePane.setActive(props.tab)}
+        >
+          <Icon name={meta().icon} size="small" class="shrink-0" />
+          <span class="max-w-[9rem] truncate">{label(props.tab)}</span>
+        </button>
+        <IconButton
+          data-tool-tab-close
+          icon="close-small"
+          variant="ghost"
+          size="small"
+          class="h-5 w-5"
+          aria-label={language.t("common.closeTab")}
+          onClick={() => {
+            const tab = session()
+            // 侧边对话是"关掉即删除"；
+            // 子代理的会话属于父任务，关面板只收标签、不删会话。
+            if (tab?.kind === "sideChat") {
+              void sideChat.close(tab)
+              return
+            }
+            layout.sidePane.remove(props.tab)
+          }}
+        />
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content class="novaway-remote-menu z-[200]">
+          <ContextMenu.Item disabled={!props.canReorder(-1)} onSelect={() => props.onReorder(-1)}>
+            {language.t("sidePane.tab.moveEarlier")}
+          </ContextMenu.Item>
+          <ContextMenu.Item disabled={!props.canReorder(1)} onSelect={() => props.onReorder(1)}>
+            {language.t("sidePane.tab.moveLater")}
+          </ContextMenu.Item>
+          <ContextMenu.Item disabled={!props.canSplit("left")} onSelect={() => props.onSplit("left")}>
+            {language.t("sidePane.tab.openLeft")}
+          </ContextMenu.Item>
+          <ContextMenu.Item disabled={!props.canSplit("above")} onSelect={() => props.onSplit("above")}>
+            {language.t("sidePane.tab.openAbove")}
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            disabled={!props.canSplit("right")}
+            onSelect={() => props.onSplit("right")}
+          >
+            {language.t("sidePane.tab.openRight")}
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            disabled={!props.canSplit("below")}
+            onSelect={() => props.onSplit("below")}
+          >
+            {language.t("sidePane.tab.openBelow")}
+          </ContextMenu.Item>
+          <For each={props.moveTargets}>
+            {(target) => {
+              const active = () => layout.sidePane.tools().groups[target]?.active
+              return (
+                <ContextMenu.Item onSelect={() => props.onMove(target)}>
+                  {language.t("sidePane.tab.moveGroup")}
+                  <Show when={props.moveTargets.length > 1}>
+                    {` · ${toolPaneLeaves(layout.sidePane.tools().root).indexOf(target) + 1}${active() ? `: ${label(active()!)}` : ""}`}
+                  </Show>
+                </ContextMenu.Item>
+              )
+            }}
+          </For>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu>
   )
 }
 

@@ -10,6 +10,7 @@ import { formatRelativeTime } from "@/utils/relative-time"
 export type TaskStatus = "running" | "waiting" | "failed" | "idle"
 
 export type TaskRowProps = {
+  onDragStart?: (event: DragEvent) => void
   title: Accessor<string>
   status: Accessor<TaskStatus>
   /** 会话完成后产生的未读通知；点击任务行后由调用方清除。 */
@@ -105,6 +106,9 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
   return (
     <div
       data-component="task-row"
+      aria-current={selected() ? "true" : undefined}
+      draggable={!editing() && !!props.onDragStart}
+      onDragStart={props.onDragStart}
       data-level={props.level ?? 0}
       classList={{
         "group/task row relative flex h-9 items-center gap-2 px-2 rounded-md cursor-default transition-colors hover:bg-hover": true,
@@ -286,6 +290,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
                           sessionID={props.sessionID ?? ""}
                           title={props.title()}
                           directory={props.directory ?? ""}
+                          onDeleted={props.onDelete}
                         />
                       ))
                     }

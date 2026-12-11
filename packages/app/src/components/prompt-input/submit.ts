@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import type { Message, Session } from "@novaway/sdk/v2/client"
 import { showToast } from "@novaway/ui/toast"
 import { base64Encode } from "@novaway/core/util/encode"
@@ -237,6 +238,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 }
 
 type PromptSubmitInput = {
+  sessionID?: Accessor<string | undefined>
   info: Accessor<{ id: string } | undefined>
   imageAttachments: Accessor<ImageAttachmentPart[]>
   commentCount: Accessor<number>
@@ -301,7 +303,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const prompt = usePrompt()
   const layout = useLayout()
   const language = useLanguage()
-  const params = useParams()
+  const params = useSessionIdentity(useParams)
+  const currentSessionID = input.sessionID ?? (() => params.id)
   const modelsCtx = useModels()
 
   const errorMessage = (err: unknown) => {
@@ -325,7 +328,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
     },
     onTimeout(sessionID) {
-      if (params.id !== sessionID) return
+      if (currentSessionID() !== sessionID) return
       showToast({ title: language.t("prompt.action.stopUnconfirmed"), variant: "error" })
     },
     schedule(expire) {
@@ -333,7 +336,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return () => clearTimeout(timer)
     },
   })
-  const abort = async (targetSessionID = params.id) => {
+  const abort = async (targetSessionID = currentSessionID()) => {
     const sessionID = targetSessionID
     if (!sessionID || stopping.has(sessionID) || stopPhases()[sessionID]) return
 
@@ -435,7 +438,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const projectDirectory = sdk.directory
-    if (params.id && !(await TeamSelection.waitForSessionUpdate(projectDirectory, params.id))) return
+    const targetSessionID = currentSessionID()
+    const currentSession = input.info()
+    if (targetSessionID && currentSession?.id !== targetSessionID) return
+    if (targetSessionID && !(await TeamSelection.waitForSessionUpdate(projectDirectory, targetSessionID))) return
 
     const transformResult = input.transformPrompt?.(rawPrompt)
     const transformed = transformResult instanceof Promise ? await transformResult : (transformResult ?? rawPrompt)
@@ -446,7 +452,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     input.addToHistory(rawPrompt, mode)
     input.resetHistoryNavigation()
 
-    const isNewSession = !params.id
+    const isNewSession = !targetSessionID
     // A new message from the workspace-free entry uses the global-create API;
     // after creation it is an ordinary project-scoped session in its private cwd.
     const globalChat = projectDirectory === "global-chat" && isNewSession
@@ -495,7 +501,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       input.onNewSessionWorktreeReset?.()
     }
 
-    let session = input.info()
+    let session = currentSession
     if (!session && isNewSession) {
       // 新会话的团队选择先记在待定槽位，建会话时一起写进 teamMode/teamIDs ——
       // 第一条消息到达前内核就要知道该不该注入团队目录。

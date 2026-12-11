@@ -101,18 +101,6 @@
     cursor: pointer;
   }
 
-  /* 行内文件 / 目录图标：跟正文同高、贴在路径前面；点击仍然归 code。
-     `display` 必须显式改回 inline-block —— Tailwind preflight 把 svg 设成 block，
-     图标会整只掉到文字上面一行。 */
-  code svg[data-component="file-icon"] {
-    display: inline-block;
-    width: 1em;
-    height: 1em;
-    margin-right: 4px;
-    vertical-align: -0.125em;
-    pointer-events: none;
-  }
-
   code[data-file-open]:hover {
     text-decoration: underline;
     text-underline-offset: 2px;

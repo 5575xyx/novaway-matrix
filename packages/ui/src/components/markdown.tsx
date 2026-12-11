@@ -11,9 +11,8 @@ import { ComponentProps, createEffect, createMemo, createResource, createSignal,
 import { isServer } from "solid-js/web"
 import { sharePendingMarkdown } from "./markdown-pending"
 import { plainStreamingRender, stream } from "./markdown-stream"
-import { dirPath, filePath, urlPattern } from "./markdown-file-path"
-import { chooseIconName } from "./file-icons/choose"
-import sprite from "./file-icons/sprite.svg"
+import { dirPath, filePath, fileReferences, urlPattern } from "./markdown-file-path"
+import { fileIconArtwork } from "./file-icon"
 
 type MarkdownPaint = { html: string; head?: string; tail?: string }
 const emptyPaint: MarkdownPaint = { html: "" }
@@ -92,41 +91,44 @@ function codeUrl(text: string) {
   }
 }
 
-/**
- * 行内文件 / 目录图标。
- *
- * 和 `FileIcon` 用同一张 sprite、同一套 `chooseIconName` 选图规则 ——
- * 差别只是这里的节点是 marked 渲染出来的 DOM，挂不进 Solid 组件，
- * 所以照 createIcon 的办法手搭一个 svg + use。
- */
-function attachFileIcon(code: HTMLElement, path: string, type: "file" | "directory") {
-  if (code.firstElementChild?.getAttribute("data-component") === "file-icon") return
+// Markdown nodes are generated outside Solid; use the same artwork as FileIcon.
+function attachFileIcon(element: HTMLElement, path: string, type: "file" | "directory") {
+  if (element.firstElementChild?.getAttribute("data-component") === "file-icon") return
   const ns = "http://www.w3.org/2000/svg"
   const svg = document.createElementNS(ns, "svg")
-  const name = chooseIconName(path, type, false)
-  const id = `markdown-file-icon-${crypto.randomUUID()}`
   svg.setAttribute("data-component", "file-icon")
-  svg.setAttribute("data-kind", type)
   svg.setAttribute("aria-hidden", "true")
-  const defs = document.createElementNS(ns, "defs")
-  const mask = document.createElementNS(ns, "mask")
-  mask.setAttribute("id", id)
-  mask.setAttribute("mask-type", "alpha")
-  const shape = document.createElementNS(ns, "use")
-  shape.setAttribute("href", `${sprite}#${name}`)
-  mask.appendChild(shape)
-  defs.appendChild(mask)
-  svg.appendChild(defs)
-  const rect = document.createElementNS(ns, "rect")
-  rect.setAttribute("width", "100%")
-  rect.setAttribute("height", "100%")
-  rect.setAttribute("fill", "currentColor")
-  rect.setAttribute("mask", `url(#${id})`)
-  svg.appendChild(rect)
-  code.insertBefore(svg, code.firstChild)
+  svg.innerHTML = fileIconArtwork(path, type, `markdown-file-icon-${crypto.randomUUID()}`)
+  element.setAttribute("data-file-reference", "")
+  element.prepend(svg)
 }
 
-function markFileLinks(root: HTMLDivElement) {
+function markProseFileIcons(root: HTMLElement) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const nodes: Text[] = []
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    if (!node.data.includes(".") || node.parentElement?.closest("pre, code, a, button, svg, [data-file-reference]"))
+      continue
+    nodes.push(node)
+  }
+  for (const node of nodes) {
+    const references = fileReferences(node.data)
+    if (!references.length) continue
+    const fragment = document.createDocumentFragment()
+    references.forEach((ref, index) => {
+      fragment.append(node.data.slice(references[index - 1]?.end ?? 0, ref.start))
+      const span = document.createElement("span")
+      span.textContent = ref.path
+      attachFileIcon(span, ref.path, "file")
+      fragment.append(span)
+    })
+    fragment.append(node.data.slice(references.at(-1)?.end ?? 0))
+    node.replaceWith(fragment)
+  }
+}
+
+function markFileLinks(root: HTMLDivElement, clickable: boolean) {
   const codeNodes = Array.from(root.querySelectorAll(":not(pre) > code"))
   for (const code of codeNodes) {
     const parentLink =
@@ -137,9 +139,10 @@ function markFileLinks(root: HTMLDivElement) {
     const path = filePath(code.textContent ?? "")
     if (!path) continue
     const element = code as HTMLElement
-    element.setAttribute("data-file-open", "")
-    element.setAttribute("data-file-path", path)
-    element.style.cursor = "pointer"
+    if (clickable) {
+      element.setAttribute("data-file-open", "")
+      element.setAttribute("data-file-path", path)
+    }
     attachFileIcon(element, path, "file")
   }
 }
@@ -369,8 +372,9 @@ function decorate(
     ensureCodeWrapper(block, labels)
   }
   markCodeLinks(root)
-  if (onFileOpen) markFileLinks(root)
+  markFileLinks(root, !!onFileOpen)
   markDirIcons(root)
+  markProseFileIcons(root)
   setupImagePreview(root, openImagePreview)
   setupMediaActions(root, labels)
 }
@@ -709,10 +713,19 @@ export function Markdown(
     ) {
       const paragraph = container.lastElementChild as HTMLParagraphElement
       const textNode = paragraph.firstChild
-      if (plain.tailText.length >= 8_192 && textNode instanceof Text && plain.tailText.startsWith(previousPlainTail)) {
-        textNode.appendData(plain.tailText.slice(previousPlainTail.length))
+      const boundary = previousPlainTail.slice(-300).match(/\S+$/)?.[0] ?? ""
+      const append = plain.tailText.slice(previousPlainTail.length)
+      if (
+        plain.tailText.length >= 8_192 &&
+        textNode instanceof Text &&
+        textNode === paragraph.lastChild &&
+        plain.tailText.startsWith(previousPlainTail) &&
+        !fileReferences(boundary + append).length
+      ) {
+        textNode.appendData(append)
       } else {
         paragraph.textContent = plain.tailText
+        markProseFileIcons(paragraph)
       }
       previousPlainTail = plain.tailText
       return

@@ -1,3 +1,5 @@
+import { useDeleteSession } from "./layout/dialog-delete-session"
+import { DialogSessionAction } from "./layout/dialog-session-action"
 import {
   batch,
   createEffect,
@@ -1566,14 +1568,13 @@ export default function Layout(props: ParentProps) {
     }
   }
 
-  async function archiveSession(session: Session) {
+  async function archiveSession(session: Session, batch = false) {
     const [store, setStore] = globalSync.child(session.directory)
     const sessions = store.session ?? []
     const index = sessions.findIndex((s) => s.id === session.id)
     const nextSession = sessions[index + 1] ?? sessions[index - 1]
 
-    await globalSDK.client.session.update({
-      directory: session.directory,
+    await globalSDK.createClient({ directory: session.directory, throwOnError: true }).session.update({
       sessionID: session.id,
       time: { archived: Date.now() },
     })
@@ -1584,12 +1585,27 @@ export default function Layout(props: ParentProps) {
       }),
     )
     if (session.id === params.id) {
-      if (nextSession) {
+      if (!batch && nextSession) {
         navigate(`/${params.dir}/session/${nextSession.id}`)
       } else {
         navigate(`/${params.dir}/session`)
       }
     }
+  }
+
+  function confirmArchive(session: Session) {
+    dialog.show(() => (
+      <DialogSessionAction
+        action="archive"
+        count={1}
+        name={session.title}
+        run={async () => {
+          await archiveSession(session)
+          loadArchived()
+          return 0
+        }}
+      />
+    ))
   }
 
   command.register("layout", () => {
@@ -1741,7 +1757,7 @@ export default function Layout(props: ParentProps) {
         disabled: !params.dir || !params.id,
         onSelect: () => {
           const session = currentSessions().find((s) => s.id === params.id)
-          if (session) void archiveSession(session)
+          if (session) confirmArchive(session)
         },
       },
       {
@@ -3016,10 +3032,52 @@ export default function Layout(props: ParentProps) {
   const [childCollapsed, setChildCollapsed] = createStore<Record<string, boolean | undefined>>({})
   const bucketExpanded = (key: string) => bucketCollapsed[key] !== true
   const toggleBucket = (key: string) => setBucketCollapsed(key, (value) => !value)
+  const removeTask = useDeleteSession()
+  const [taskBatch, setTaskBatch] = createStore({ active: false, pending: false, selected: [] as Session[] })
+  const closeTaskBatch = () => setTaskBatch({ active: false, selected: [] })
+  const confirmTaskBatch = (action: "archive" | "delete") => {
+    if (taskBatch.pending || !taskBatch.selected.length) return
+    const targets = [...taskBatch.selected]
+    const filter = taskFilter()
+    dialog.show(() => (
+      <DialogSessionAction
+        action={action}
+        count={targets.length}
+        run={async () => {
+          setTaskBatch("pending", true)
+          const results = await Promise.allSettled(
+            targets.map((session) =>
+              action === "archive"
+                ? archiveSession(session, true)
+                : removeTask({ sessionID: session.id, directory: session.directory }),
+            ),
+          )
+          const failed = targets.filter((_, index) => results[index].status === "rejected")
+          setTaskBatch("pending", false)
+          if (taskBatch.active && taskFilter() === filter) {
+            setTaskBatch({ active: failed.length > 0, selected: failed })
+          }
+          loadArchived()
+          return failed.length
+        }}
+      />
+    ))
+  }
   const taskListView = {
     sidebarExpanded: () => layout.sidebar.expanded(),
     prefetchSession,
-    archiveSession,
+    batch: {
+      active: () => taskBatch.active,
+      selected: (id: string) => taskBatch.selected.some((session) => session.id === id),
+      setSelected: (sessions: Session[], selected: boolean) => {
+        if (taskBatch.pending) return
+        const ids = new Set(sessions.map((session) => session.id))
+        const rest = taskBatch.selected.filter((session) => !ids.has(session.id))
+        setTaskBatch("selected", selected ? [...rest, ...sessions] : rest)
+      },
+    },
+    confirmArchive,
+    refreshArchived: () => loadArchived(),
     refreshTasks: () => {
       for (const project of projectList()) {
         for (const directory of [project.worktree, ...(project.sandboxes ?? [])]) {
@@ -3457,6 +3515,19 @@ export default function Layout(props: ParentProps) {
                   />
                   <DropdownMenu.Portal>
                     <DropdownMenu.Content style={{ "min-width": "190px" }}>
+                      <DropdownMenu.Item
+                        disabled={taskBatch.pending}
+                        onSelect={() => {
+                          if (taskBatch.active && !treeOpen()) return closeTaskBatch()
+                          layout.sidebarView.set("tasks")
+                          setTaskBatch("active", true)
+                        }}
+                      >
+                        <DropdownMenu.ItemLabel>
+                          {language.t(taskBatch.active && !treeOpen() ? "session.batch.exit" : "session.batch.select")}
+                        </DropdownMenu.ItemLabel>
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Separator />
                       <DropdownMenu.Sub>
                         <DropdownMenu.SubTrigger>
                           <span>{language.t("sidebar.view.groupBy")}</span>
@@ -3660,7 +3731,10 @@ export default function Layout(props: ParentProps) {
                   "text-foreground-subtle": !treeOpen(),
                 }}
                 aria-pressed={treeOpen()}
-                onClick={() => layout.sidebarView.set("tree")}
+                onClick={() => {
+                  closeTaskBatch()
+                  layout.sidebarView.set("tree")
+                }}
               >
                 {language.t("sidebar.view.files")}
               </button>
@@ -3681,11 +3755,41 @@ export default function Layout(props: ParentProps) {
               counts={taskCounts}
               onChange={(id) => {
                 if (id !== "projects") {
+                  if (id !== taskFilter()) setTaskBatch("selected", [])
                   setTaskFilter(id)
                   if (id === "archived") loadArchived()
                 }
               }}
             />
+
+            <Show when={taskBatch.active}>
+              <div class="flex flex-wrap items-center gap-1 px-2 pb-1">
+                <span class="mr-auto text-ui-caption text-foreground-subtle">
+                  {language.t("session.batch.count", { count: taskBatch.selected.length })}
+                </span>
+                <Show when={taskFilter() !== "archived"}>
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    disabled={taskBatch.pending || !taskBatch.selected.length}
+                    onClick={() => confirmTaskBatch("archive")}
+                  >
+                    {language.t("session.batch.archive")}
+                  </Button>
+                </Show>
+                <Button
+                  size="small"
+                  variant="ghost"
+                  disabled={taskBatch.pending || !taskBatch.selected.length}
+                  onClick={() => confirmTaskBatch("delete")}
+                >
+                  {language.t("session.batch.delete")}
+                </Button>
+                <Button size="small" variant="ghost" disabled={taskBatch.pending} onClick={closeTaskBatch}>
+                  {language.t("common.cancel")}
+                </Button>
+              </div>
+            </Show>
 
             {/* 工作区任务与「最近任务」共用同一个滚动容器：最近任务跟在已打开工作区
                 的任务下面随列表滚动，而不是钉在底部另起一块。 */}

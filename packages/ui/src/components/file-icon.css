@@ -5,22 +5,11 @@
   height: 16px;
 }
 
-/*
-  File tree: show monochrome weak icons by default.
-  On hover, show the original file-type colors.
-*/
-[data-component="filetree"] .filetree-icon--mono {
-  color: var(--foreground-subtle);
-}
-
-[data-component="filetree"] .filetree-iconpair {
-  position: relative;
-  display: inline-flex;
-  width: 16px;
-  height: 16px;
-}
-
-[data-component="filetree"] .filetree-iconpair [data-component="file-icon"] {
-  position: absolute;
-  inset: 0;
+[data-file-reference] > svg[data-component="file-icon"] {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 0.25em;
+  vertical-align: -0.125em;
+  pointer-events: none;
 }

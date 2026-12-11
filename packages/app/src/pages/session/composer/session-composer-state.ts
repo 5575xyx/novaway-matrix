@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { PermissionRequest, QuestionRequest, Todo } from "@novaway/sdk/v2"
@@ -24,7 +25,7 @@ export const todoState = (input: {
 const idle = { type: "idle" as const }
 
 export function createSessionComposerState(options?: { closeMs?: number | (() => number) }) {
-  const params = useParams()
+  const params = useSessionIdentity(useParams)
   const sdk = useSDK()
   const sync = useSync()
   const globalSync = useGlobalSync()

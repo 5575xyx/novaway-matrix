@@ -12,7 +12,7 @@ import { WindowControls } from "@/components/window-controls"
  *
  * 桌面端移除了全局标题栏（`layout.tsx:2782`），窗体身份全靠两条顶带承载：
  *  - `sidebar-top-band`（`layout.tsx:2337`）：NovaWay 品牌 + 折叠按钮，**在侧栏里**
- *  - `WorkspaceHeader`（会话页）：展开侧栏 + NovaWay 品牌（折叠态）+ 自绘 `WindowControls`
+ *  - `WorkspaceTitlebar`（会话页）：展开侧栏 + 全局搜索 + 自绘 `WindowControls`
  *
  * 首页（TaskCenterPage / OfficeHomeWorkspace）原本**没有任何**顶部条 —— 展开态下
  * sidebar-top-band 只显示品牌+折叠，窗控完全没有；折叠态下 sidebar-top-band 宽度归 0，

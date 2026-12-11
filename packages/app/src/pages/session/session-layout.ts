@@ -1,9 +1,10 @@
 import { useParams } from "@solidjs/router"
+import { useSessionIdentity } from "@/context/session-identity"
 import { createMemo } from "solid-js"
 import { useLayout } from "@/context/layout"
 
 export const useSessionKey = () => {
-  const params = useParams()
+  const params = useSessionIdentity(useParams)
   const sessionKey = createMemo(() => `${params.dir}${params.id ? "/" + params.id : ""}`)
   return { params, sessionKey }
 }

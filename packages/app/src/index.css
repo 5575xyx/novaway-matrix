@@ -5,7 +5,7 @@
 
 /* 窗口拖拽区。
  *
- * 桌面端没有全局标题栏之后，窗口靠各面板自己的顶带拖动（侧栏顶带、会话帧 Header）。
+ * 桌面窗口可通过工作区标题栏和侧栏顶带拖动，不依赖标签或分屏的布局。
  * 用 Chromium 的 app-region 而不是 Electron IPC：`-webkit-app-region: drag` 是 frameless
  * 窗口的原生拖拽路径，不经过 JS，拖动跟手且不会因为渲染进程卡顿而丢帧。
  *
@@ -34,6 +34,68 @@
   ) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
+}
+
+/* Carry both panel edges through the titlebar with the same corner radius as the pane frames. */
+:is([data-component="workspace-titlebar-right"][data-side-pane-open="true"], [data-component="chat-pane-divider"][data-top-edge="true"])::before,
+:is([data-component="workspace-titlebar-right"][data-side-pane-open="true"], [data-component="chat-pane-divider"][data-top-edge="true"])::after {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--spacing));
+  bottom: calc(-1 * var(--spacing) - 2px);
+  z-index: 1;
+  width: var(--workspace-panel-radius);
+  border-top: 1px solid var(--border);
+  pointer-events: none;
+}
+
+:is([data-component="workspace-titlebar-right"][data-side-pane-open="true"], [data-component="chat-pane-divider"][data-top-edge="true"])::before {
+  border-left: 1px solid var(--border);
+  border-top-left-radius: var(--workspace-panel-radius);
+}
+
+:is([data-component="workspace-titlebar-right"][data-side-pane-open="true"], [data-component="chat-pane-divider"][data-top-edge="true"])::after {
+  border-right: 1px solid var(--border);
+  border-top-right-radius: var(--workspace-panel-radius);
+}
+
+[data-component="workspace-titlebar-right"][data-side-pane-open="true"]::before {
+  left: 0;
+}
+
+[data-component="workspace-titlebar-right"][data-side-pane-open="true"]::after {
+  right: calc(100% + var(--spacing));
+}
+
+[data-component="chat-pane-divider"][data-top-edge="true"]::after {
+  right: 100%;
+}
+
+[data-component="chat-pane-divider"][data-top-edge="true"]::before,
+[data-component="chat-pane-divider"][data-top-edge="true"]::after {
+  top: calc(-11 * var(--spacing));
+  bottom: auto;
+  height: calc(11 * var(--spacing) + 2px);
+}
+
+[data-component="chat-pane-divider"][data-top-edge="true"]::before {
+  left: 100%;
+}
+
+[data-component="chat-pane-layout"][data-chat-axis="right"] > [data-chat-slot="primary"] [data-component="conv-frame"] {
+  border-top-right-radius: 0;
+}
+
+[data-component="chat-pane-layout"][data-chat-axis="right"] > [data-chat-slot="secondary"] [data-component="conv-frame"] {
+  border-top-left-radius: 0;
+}
+
+[data-component="icon-button"][data-action="toggle-right-panel"][aria-expanded="true"] {
+  background-color: var(--surface-interactive-weak);
+}
+
+[data-component="icon-button"][data-action="toggle-right-panel"][aria-expanded="true"] [data-slot="icon-svg"] {
+  color: var(--icon-interactive-base);
 }
 
 /* Window controls can sit inside an absolutely positioned drag layer. Keep
@@ -2997,5 +3059,14 @@
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Make the active filter visible without changing file type icons. */
+[data-action="workspace-file-changed-only"][aria-pressed="true"] {
+  background-color: var(--surface-interactive-weak);
+
+  [data-slot="icon-svg"] {
+    color: var(--text-interactive-base);
   }
 }

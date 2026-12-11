@@ -1,33 +1,21 @@
-import { Button } from "@novaway/ui/button"
-import { Dialog } from "@novaway/ui/dialog"
-import { useDialog } from "@novaway/ui/context/dialog"
 import { useNavigate, useParams } from "@solidjs/router"
 import { base64Encode } from "@novaway/core/util/encode"
 import { produce } from "solid-js/store"
 import { useGlobalSync } from "@/context/global-sync"
 import { useGlobalSDK } from "@/context/global-sdk"
-import { useLanguage } from "@/context/language"
+import { DialogSessionAction } from "./dialog-session-action"
 
-/**
- * 删除会话确认框。
- *
- * 侧栏的任务行与旧会话列表都要用它（重建前是 `sidebar-items.tsx` 里的私有组件，
- * 任务行接管菜单后就抽出来共用）。删除是级联的：连同所有子会话一起清掉，
- * 删的是当前正在看的会话时还要退回会话空态，否则会停在一个不存在的 id 上。
- */
-export function DialogDeleteSession(props: { sessionID: string; title: string; directory: string }) {
-  const language = useLanguage()
+export function useDeleteSession() {
   const globalSDK = useGlobalSDK()
   const globalSync = useGlobalSync()
-  const dialog = useDialog()
   const navigate = useNavigate()
   const params = useParams()
-  const [, setSessionStore] = globalSync.child(props.directory)
 
-  const removeFromStore = () => {
+  return async (props: { sessionID: string; directory: string }) => {
+    const [store, setSessionStore] = globalSync.child(props.directory)
     const removed = new Set<string>([props.sessionID])
     const byParent = new Map<string, string[]>()
-    const sessions = globalSync.child(props.directory)[0].session ?? []
+    const sessions = store.session ?? []
     for (const item of sessions) {
       const parentID = item.parentID
       if (!parentID) continue
@@ -50,6 +38,9 @@ export function DialogDeleteSession(props: { sessionID: string; title: string; d
         stack.push(child)
       }
     }
+    await globalSDK.createClient({ directory: props.directory, throwOnError: true }).session.delete({
+      sessionID: props.sessionID,
+    })
     setSessionStore(
       "session",
       produce((draft) => {
@@ -58,41 +49,27 @@ export function DialogDeleteSession(props: { sessionID: string; title: string; d
         }
       }),
     )
+    if (params.id && removed.has(params.id)) navigate(`/${base64Encode(props.directory)}/session`)
   }
+}
 
-  const handleDelete = async () => {
-    const isCurrentSession = params.id === props.sessionID
-    try {
-      await globalSDK.client.session.delete({ sessionID: props.sessionID })
-    } catch {
-      // ignore — session may already be deleted server-side
-    }
-    removeFromStore()
-    dialog.close()
-    if (isCurrentSession) {
-      navigate(`/${base64Encode(props.directory)}/session`)
-    }
-  }
-
+export function DialogDeleteSession(props: {
+  sessionID: string
+  title: string
+  directory: string
+  onDeleted?: () => void
+}) {
+  const remove = useDeleteSession()
   return (
-    <Dialog
-      title={language.t("session.delete.title")}
-      fit
-      variant="danger"
-      footer={
-        <>
-          <Button variant="ghost" size="large" onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </Button>
-          <Button variant="destructive" size="large" onClick={() => void handleDelete()}>
-            {language.t("session.delete.button")}
-          </Button>
-        </>
-      }
-    >
-      <p class="break-words px-6 pb-4 text-14-regular text-foreground">
-        {language.t("session.delete.confirm", { name: props.title })}
-      </p>
-    </Dialog>
+    <DialogSessionAction
+      action="delete"
+      count={1}
+      name={props.title}
+      run={async () => {
+        await remove(props)
+        props.onDeleted?.()
+        return 0
+      }}
+    />
   )
 }

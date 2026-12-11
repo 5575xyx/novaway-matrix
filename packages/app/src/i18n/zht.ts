@@ -3,6 +3,10 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "sidePane.tab.moveEarlier": "分頁前移",
+  "sidePane.tab.moveLater": "分頁後移",
+  "sidePane.tab.openLeft": "在左側開啟",
+  "sidePane.tab.openAbove": "在上方開啟",
   "fileTree.rename.title": "重新命名",
   "session.contextMenu.deleteFile": "刪除",
   "fileTree.delete.title": "刪除此項目？",
@@ -136,7 +140,7 @@ export const dict = {
   "command.input.focus": "聚焦輸入框",
   "command.terminal.toggle": "切換終端機",
   "command.review.toggle": "切換審查",
-  "sidePane.collapse": "摺疊側欄",
+  "sidePane.collapse": "摺疊右側面板",
   "sidePane.expand": "展開側欄",
   "sidePane.tree.show": "展開檔案樹",
   "sidePane.tree.hide": "收起檔案樹",
@@ -1030,7 +1034,7 @@ export const dict = {
   "workspace.reset.archived.many": "將封存 {{count}} 個工作階段。",
   "workspace.reset.note": "這將把工作區重設為與預設分支一致。",
   "workspace.header.untitled": "未命名任務",
-  "workspace.header.sidePane": "切換 Side Pane",
+  "workspace.header.sidePane": "開啟右側面板",
   "sidePane.tab.superAgent": "Super-Agent",
   "workspace.header.terminal": "切換終端",
   "workspace.header.more": "更多",

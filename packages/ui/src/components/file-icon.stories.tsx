@@ -9,7 +9,7 @@ Use in file trees and lists.
 
 ### API
 - Required: \`node\` with \`path\` and \`type\`.
-- Optional: \`expanded\` (for folders), \`mono\` for monochrome rendering.
+- Optional: \`expanded\` (for folders).
 
 ### Variants and states
 - Folder vs file icons; expanded folder variant.
@@ -30,7 +30,6 @@ const story = create({
   mod,
   args: {
     node: { path: "package.json", type: "file" },
-    mono: true,
   },
 })
 
@@ -54,7 +53,6 @@ export const Folder = {
   args: {
     node: { path: "src", type: "directory" },
     expanded: true,
-    mono: false,
   },
 }
 
@@ -84,7 +82,7 @@ export const Samples = {
       >
         {items.map((node) => (
           <div style={{ display: "flex", gap: "8px", "align-items": "center" }}>
-            <mod.FileIcon node={{ path: node.path, type: node.type }} mono={false} />
+            <mod.FileIcon node={{ path: node.path, type: node.type }} />
             <div style={{ "font-size": "12px", color: "var(--foreground-subtle)" }}>{node.path}</div>
           </div>
         ))}

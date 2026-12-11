@@ -29,7 +29,6 @@ beforeAll(async () => {
       Content: (props: { children?: unknown }) => props.children,
     },
   }))
-  mock.module("@novaway/ui/file-icon", () => ({ FileIcon: () => null }))
   mock.module("@novaway/ui/icon", () => ({ Icon: () => null }))
   mock.module("@novaway/ui/tooltip", () => ({ Tooltip: (props: { children?: unknown }) => props.children }))
   const mod = await import("./file-tree-model")

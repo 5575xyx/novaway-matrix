@@ -481,7 +481,10 @@ test("Browser, Terminal, and Review Side Pane tools use themed content surfaces"
     if (initial) {
       await frame.locator('[data-component="side-pane-empty"]').getByRole("button", { name: label }).click()
     } else {
-      await frame.getByRole("button", { name: "Add panel tab" }).click()
+      await page
+        .locator('[data-component="side-pane-titlebar"]')
+        .getByRole("button", { name: "Add panel tab" })
+        .click()
       const menu = page.getByRole("menu").last()
       await expect(menu).toBeVisible()
       await menu.getByRole("menuitem", { name: label, exact: true }).click()

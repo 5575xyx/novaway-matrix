@@ -1,6 +1,7 @@
+import { useParams } from "@solidjs/router"
 import { createSimpleContext } from "@novaway/ui/context"
 import { checksum } from "@novaway/core/util/encode"
-import { useParams } from "@solidjs/router"
+import { useSessionIdentity } from "@/context/session-identity"
 import { batch, createMemo, createRoot, getOwner, onCleanup, onMount } from "solid-js"
 import { createStore, type SetStoreFunction } from "solid-js/store"
 import type { FileSelection } from "@/context/file"
@@ -269,7 +270,7 @@ export const { use: usePrompt, provider: PromptProvider } = createSimpleContext(
   name: "Prompt",
   gate: false,
   init: () => {
-    const params = useParams()
+    const params = useSessionIdentity(useParams)
     const sdk = useSDK()
     const cache = new Map<string, PromptCacheEntry>()
 

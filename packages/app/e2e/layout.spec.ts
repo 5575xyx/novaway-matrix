@@ -111,8 +111,8 @@ test("WorkspaceHeader 与 Side Pane 开关", async ({ page }) => {
   const workspaceHeaderTitle = page.locator("text=未命名任务").first().or(page.locator("text=Untitled task").first())
   await expect(workspaceHeaderTitle).toBeVisible({ timeout: 15_000 })
 
-  // Side Pane 开关按钮：workspace.header.sidePane（en "Toggle side pane"）
-  const sidePaneToggle = page.getByRole("button", { name: /Toggle side pane|切换 Side Pane/ }).first()
+  // 顶栏右侧面板开关
+  const sidePaneToggle = page.locator('[data-action="toggle-right-panel"]').first()
   await expect(sidePaneToggle).toBeVisible()
 
   // 当前为展开状态（默认 sidePane.opened = true），点击后收起
@@ -241,9 +241,8 @@ test("Side Pane 空态按需创建 + tab 标签不折行 + 折叠按钮", async 
   await expect(page.locator('[data-component="sidebar-nav-desktop"]')).toBeVisible({ timeout: 15_000 })
   const frame = page.locator('[data-component="side-pane-frame"]')
   await expect(frame).toBeVisible()
-  // tabRow = 外层 tab 条（含 border-b）；折叠按钮是它的直接子节点，位于最右端，
-  // 不随内层滚动隐藏。空态与内容区是 tabRow 的兄弟节点，不占 tab 条高度。
-  const tabRow = frame.locator("> div.border-b").first()
+  // 标签条在全局顶栏，折叠按钮不随标签滚动。
+  const tabRow = page.locator('[data-component="side-pane-titlebar"]')
   await expect(tabRow).toBeVisible()
 
   // 空态：标题 + 工作区树 + 外部文件入口 + 三个面板入口（Browser / Terminal / Review）+ 一个「侧边对话」。
@@ -312,18 +311,10 @@ test("Side Pane 空态按需创建 + tab 标签不折行 + 折叠按钮", async 
   expect(rowBoxBefore, "tabRow no bbox").not.toBeNull()
   expect(rowBoxBefore!.height).toBeLessThanOrEqual(37)
 
-  // 折叠按钮：位于 tab 行最右，aria-label 匹配英文文案，点击后 tab 行消失
-  const collapse = tabRow.locator('button[aria-label*="Collapse side pane"], button[aria-label*="折叠侧栏"]').first()
-  expect(await collapse.count(), "collapse button missing").toBeGreaterThan(0)
-  const collapseLabel = (await collapse.getAttribute("aria-label")) ?? ""
-  expect(collapseLabel).toMatch(/Collapse side pane|折叠侧栏/)
-  // 折叠按钮在点击前必须可见，且其右缘必须位于外层 tab 行右缘之内（防止被内层滚动条隐藏）
+  const collapse = page
+    .locator('[data-component="workspace-titlebar"]')
+    .locator('[data-action="toggle-right-panel"]')
   await expect(collapse).toBeVisible()
-  const collapseBox = await collapse.boundingBox()
-  const rowBox = await tabRow.boundingBox()
-  expect(collapseBox, "collapse button no bbox").not.toBeNull()
-  expect(rowBox, "tabRow no bbox").not.toBeNull()
-  expect(collapseBox!.x + collapseBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width + 1)
 
   // 缩小视口至 900（pane width 仍 clamp 到默认 360）——tab 行仍不折行，折叠按钮仍可见
   const originalViewport = page.viewportSize() ?? { width: 1280, height: 800 }
@@ -342,9 +333,7 @@ test("Side Pane 空态按需创建 + tab 标签不折行 + 折叠按钮", async 
   }
   await expect(tabRow).toBeVisible()
 
-  // 收起后：面板改为「常驻 + 宽度过渡」，
-  // 所以不能再断言 tab 行「不可见」——它仍在 DOM 里，只是面板宽度归 0 被裁掉。
-  // 这里断言真正改变的东西：data-open 翻转 + 宽度过完后为 0。
+  // 收起时标签移除，面板内容仍保持挂载。
   await collapse.click()
   await expect(frame).toHaveAttribute("data-open", "false")
   // 超时要覆盖 1s 的宽度过渡，并留出并行跑 18 条用例时的调度余量。
@@ -409,7 +398,7 @@ test("顶栏移除后的入口归属（A1）", async ({ page }) => {
   await expect(page.getByLabel(/Open home|打开首页/).first()).toBeVisible()
   await expect(page.getByLabel(/Switch work mode|切换模式/).first()).toBeVisible()
   await expect(page.locator('[data-action="rail-menu-trigger"]')).toBeVisible()
-  await expect(header.getByRole("button", { name: /Toggle side pane|切换 Side Pane/ }).first()).toBeVisible()
+  await expect(page.locator('[data-action="toggle-right-panel"]')).toBeVisible()
 })
 
 test("设置/数据库面板：主帧内覆盖 + 进出场过渡 + 返回按钮可点", async ({ page }) => {
@@ -633,8 +622,8 @@ test("辅助对话：从空态入口创建并落在 Side Pane 标签里", async 
   await entry.click()
 
   // 标签出现且处于激活态。
-  const trigger = frame
-    .locator('[data-component="side-pane-tab"] button')
+  const trigger = page
+    .locator('[data-component="side-pane-titlebar"] [data-component="side-pane-tab"] button')
     .filter({ hasText: /Side (chat|conversation)|侧边对话|辅助对话/ })
     .first()
   await expect(trigger).toBeVisible({ timeout: 10_000 })

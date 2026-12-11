@@ -1,8 +1,10 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { createResource, createSignal, For, lazy, Show, Suspense } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { useMutation, useQueryClient } from "@tanstack/solid-query"
 import { Dialog } from "@novaway/ui/dialog"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
+import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { showToast } from "@novaway/ui/toast"
@@ -63,19 +65,19 @@ export function OfficeArtifactActions(input: {
   const platform = usePlatform()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const params = useParams()
+  const params = useSessionIdentity(useParams)
   const office = useOfficeAgent()
   const kind = () => officeArtifactKind(input.artifact, input.agent)
   const [quality] = createResource(kind, async (artifactKind) =>
     (await import("./office-quality")).evaluateOfficeArtifactQuality(input.artifact, artifactKind),
   )
-  /** 卡片左侧的类型图标 —— 让「这是份 PPT 还是 Word」在一眼之间可辨。 */
-  const deliverableIcon = () => {
-    if (input.artifact.slides.length > 0) return "lu-presentation"
-    if (kind() === "data") return "lu-table"
-    if (kind() === "web") return "lu-globe"
-    if (kind() === "design") return "lu-square-pen"
-    return "lu-file-text"
+  const deliverablePath = () => {
+    if (savedPath()) return savedPath()
+    if (input.artifact.slides.length > 0) return "artifact.pptx"
+    if (kind() === "data") return "artifact.xlsx"
+    if (kind() === "web") return "artifact.html"
+    if (kind() === "design") return input.artifact.filename
+    return "artifact.docx"
   }
   /** 副标题只说「交付物是什么」：以前那句「已识别 N 页 PPT 大纲，可预览、复制或导出 PPTX」
       把三个按钮的名字又念了一遍，信息量为零。 */
@@ -592,7 +594,7 @@ export function OfficeArtifactActions(input: {
     <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-border bg-surface/60 px-3 py-2">
       <div class="flex min-w-0 items-center gap-2">
         <div class="grid size-7 shrink-0 place-items-center rounded-[8px] border border-border bg-background text-foreground-subtle">
-          <Icon name={deliverableIcon()} size="small" />
+          <FileIcon node={{ path: deliverablePath(), type: "file" }} />
         </div>
         <div class="min-w-0">
           <div class="truncate text-12-medium text-foreground">{input.artifact.title}</div>

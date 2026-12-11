@@ -117,6 +117,13 @@ export const test = base.extend<{}, { officeApi: OfficeApi | undefined }>({
       })
     }
     if (officeApi) {
+      await page.addInitScript((url) => {
+        localStorage.setItem("novaway.settings.dat:defaultServerUrl", url)
+        localStorage.setItem(
+          "novaway.global.dat:server",
+          JSON.stringify({ list: [{ type: "http", http: { url } }] }),
+        )
+      }, officeApi.origin ?? "http://127.0.0.1:4096")
       await page.route(/^http:\/\/(127\.0\.0\.1|localhost):4096\//, async (route) => {
         const request = route.request()
         if (officeApi.origin) {

@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { batch, createEffect, createMemo, onCleanup } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { createSimpleContext } from "@novaway/ui/context"
@@ -61,7 +62,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
     const sdk = useSDK()
     const platform = usePlatform()
     useSync()
-    const params = useParams()
+    const params = useSessionIdentity(useParams)
     const language = useLanguage()
     const layout = useLayout()
 

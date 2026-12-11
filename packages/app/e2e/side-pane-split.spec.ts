@@ -90,18 +90,65 @@ async function openFile(page: Page, name: string) {
 const tabButton = (page: Page, name: string) =>
   tabStrip(page).getByRole("button", { name: new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })
 
-const panes = (page: Page) => page.locator('[data-component="side-pane-frame"] .side-pane-content')
+const panes = (page: Page) => page.locator('[data-component="side-pane-frame"] [data-pane-slot]')
 const divider = (page: Page) =>
   page.locator('[data-component="side-pane-frame"] [data-component="side-pane-split-divider"]')
 
 /** 主窗格与次窗格的宽度（次窗格始终是两个 .side-pane-content 里靠右/靠下的那个）。 */
 async function paneWidths(page: Page) {
-  const [first, second] = [await panes(page).nth(0).boundingBox(), await panes(page).nth(1).boundingBox()]
+  const [first, second] = [
+    await page.locator('[data-pane-slot="primary"]').boundingBox(),
+    await page.locator('[data-pane-slot="secondary"]').boundingBox(),
+  ]
   return { primary: first?.width ?? 0, secondary: second?.width ?? 0 }
 }
 
 test.describe("右栏分屏", () => {
   test.describe.configure({ timeout: 180_000 })
+  test("拖浏览器到右侧面板底边，工作区文件树可用且浏览器保留原实例", async ({ page }) => {
+    const frame = await openSession(page)
+    await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+    await page
+      .locator('[data-component="side-pane-titlebar"]')
+      .getByRole("button", { name: /Add panel tab|新增面板标签/ })
+      .click()
+    await page.getByRole("menuitem", { name: /^(Browser|浏览器)$/ }).click()
+    const browser = frame.locator('[data-pane-tab="browser"]')
+    const original = await browser.elementHandle()
+    const tab = page.locator('[data-component="side-pane-tab"]').getByRole("button", { name: /^(Browser|浏览器)$/ })
+    const start = (await tab.boundingBox())!
+    const target = (await frame.locator('[data-action="side-pane-drop-target"]').boundingBox())!
+    const drag = async () => {
+      await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(target.x + target.width / 2, target.y + target.height - 20, { steps: 12 })
+      await expect(frame.locator('[data-component="side-pane-split-drop-preview"]')).toBeVisible()
+    }
+    await drag()
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await expect(divider(page)).toHaveCount(0)
+    await drag()
+    await page.mouse.up()
+    await expect(divider(page)).toHaveAttribute("aria-orientation", "horizontal")
+    await expect(frame.locator('[data-pane-slot="primary"] [data-component="side-pane-file-tree"]')).toBeVisible()
+    await expect(browser).toHaveAttribute("data-pane-slot", "secondary")
+    expect(await browser.evaluate((current, previous) => current === previous, original)).toBe(true)
+    const group = page.locator('[data-tool-group="secondary"]')
+    await group.getByRole("button", { name: /Add panel tab|新增面板标签/ }).click()
+    await page.getByRole("menuitem", { name: /^(Terminal|终端)$/ }).click()
+    await expect(group.getByRole("button", { name: /^(Terminal|终端)$/ })).toBeVisible()
+    await expect(browser).toBeHidden()
+    const browserTab = group.getByRole("button", { name: /^(Browser|浏览器)$/ })
+    await browserTab.click()
+    await expect(browser).toHaveAttribute("data-pane-slot", "secondary")
+    expect(await browser.evaluate((current, previous) => current === previous, original)).toBe(true)
+    await browserTab.click({ button: "right" })
+    await page.getByRole("menuitem", { name: /Move to Other Group|移动到另一标签组/ }).click()
+    await expect(browser).toHaveAttribute("data-pane-slot", "primary")
+    expect(await browser.evaluate((current, previous) => current === previous, original)).toBe(true)
+  })
+
   test("打开和关闭文件、往返源代码管理时保留原来的文件树", async ({ page }, testInfo) => {
     const workspace = testInfo.outputPath("workspace")
     await mkdir(workspace, { recursive: true })
@@ -237,7 +284,10 @@ test.describe("右栏分屏", () => {
     await page.getByRole("menuitem", { name: /Open Below|在下方打开/ }).click()
     await expect(panes(page)).toHaveCount(2)
 
-    const [top, bottom] = [await panes(page).nth(0).boundingBox(), await panes(page).nth(1).boundingBox()]
+    const [top, bottom] = [
+      await page.locator('[data-pane-slot="primary"]').boundingBox(),
+      await page.locator('[data-pane-slot="secondary"]').boundingBox(),
+    ]
     expect(top && bottom ? bottom.y >= top.y + top.height - 1 : false).toBe(true)
     expect(top && bottom ? Math.abs(top.width - bottom.width) : 999).toBeLessThan(2)
 

@@ -1,3 +1,4 @@
+import { useSessionIdentity } from "@/context/session-identity"
 import { useNavigate, useParams } from "@solidjs/router"
 import type { Config } from "@novaway/sdk/v2/client"
 import { base64Encode } from "@novaway/core/util/encode"
@@ -289,7 +290,7 @@ const hiddenSlashCommandIDs = new Set([
 
 export const PromptInput: Component<PromptInputProps> = (props) => {
   const sdk = useSDK()
-  const routeParams = useParams()
+  const routeParams = useSessionIdentity(useParams)
   const sync = useSync()
   // 只有空白的新会话仍处于全局创建态。创建后会话使用独立 cwd 和普通
   // project scope，必须恢复标准工具、附件和工作区能力。
@@ -398,7 +399,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   let slashPopoverRef!: HTMLDivElement
 
   createEffect(() => {
-    const focusPrompt = () => requestAnimationFrame(() => editorRef?.focus())
+    const focusPrompt = () => {
+      const focused = layout.chatCompanion.focused()
+      const companion = editorRef?.closest("[data-chat-companion]")
+      if (focused && focused !== params.id) return
+      if (!focused && companion) return
+      requestAnimationFrame(() => editorRef?.focus())
+    }
     window.addEventListener("novaway:focus-prompt", focusPrompt)
     onCleanup(() => window.removeEventListener("novaway:focus-prompt", focusPrompt))
   })
@@ -2277,6 +2284,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     confirmStopped,
     disposeStopConfirmation,
   } = createPromptSubmit({
+    sessionID,
     info,
     imageAttachments,
     commentCount,
@@ -4125,7 +4133,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                       onClick={() => pickWorkspaceFile(path)}
                                       class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
                                     >
-                                      <FileIcon node={{ path, type: "file" }} class="size-4 shrink-0" mono />
+                                      <FileIcon node={{ path, type: "file" }} class="size-4 shrink-0" />
                                       <span class="min-w-0 flex-1 truncate text-12-regular text-foreground">
                                         {path.split(/[\\/]/).pop()}
                                       </span>
