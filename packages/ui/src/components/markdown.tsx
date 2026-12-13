@@ -95,7 +95,7 @@ function attachFileIcon(element: HTMLElement, path: string, type: "file" | "dire
   svg.setAttribute("aria-hidden", "true")
   svg.innerHTML = fileIconArtwork(path, type, `markdown-file-icon-${crypto.randomUUID()}`)
   element.setAttribute("data-file-reference", "")
-  element.prepend(svg)
+  element.insertBefore(svg, element.firstChild)
 }
 
 function markProseFileIcons(root: HTMLElement) {
