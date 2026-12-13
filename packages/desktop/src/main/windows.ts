@@ -9,12 +9,10 @@ import { appDisplayName, currentAppIcon } from "./appearance"
 import { getLogger } from "./logging"
 import { trackOfficeEditorWindow } from "./office-unload"
 import { INSPECTOR_PATH, INSPECTOR_SOURCE } from "./preview-inspector"
+import { trackRendererPermissions } from "./renderer-permissions"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
-const clipboardWritePermission = "clipboard-sanitized-write"
-const notificationPermission = "notifications"
-const rendererPermissions = new Set([clipboardWritePermission, notificationPermission, "media"])
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -134,7 +132,7 @@ export function createMainWindow(onUnloadCanceled?: () => void) {
   win.on("maximize", notifyMaximized)
   win.on("unmaximize", notifyMaximized)
 
-  allowRendererPermissions(win)
+  trackRendererPermissions(win.webContents, isTrustedRendererUrl)
 
   win.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {
     const { requestHeaders } = details
@@ -357,6 +355,14 @@ function loadWindow(win: BrowserWindow, html: string) {
     void win.loadURL(url).catch(() => {})
   }
 
+  win.webContents.on("will-attach-webview", (_event, preferences) => {
+    preferences.webSecurity = true
+    preferences.allowRunningInsecureContent = false
+    preferences.nodeIntegration = false
+    preferences.contextIsolation = true
+    preferences.sandbox = true
+  })
+
   // 开发模式下 Vite dev server 可能还没就绪，加载失败时自动重试。
   // 必须只处理主帧：iframe（预览）失败若也触发重载，会连坐整个窗口并循环闪烁
   win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
@@ -371,23 +377,6 @@ function loadWindow(win: BrowserWindow, html: string) {
   })
 
   load()
-}
-
-function allowRendererPermissions(win: BrowserWindow) {
-  win.webContents.session.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    callback(
-      rendererPermissions.has(permission) &&
-        (permission !== "media" || ("mediaTypes" in details && details.mediaTypes?.includes("audio") === true)) &&
-        isTrustedRendererUrl(details.requestingUrl) &&
-        webContents.id === win.webContents.id,
-    )
-  })
-  win.webContents.session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
-    if (!rendererPermissions.has(permission)) return false
-    if (permission === "media" && details.mediaType !== "audio") return false
-    if (webContents && webContents.id !== win.webContents.id) return false
-    return isTrustedRendererUrl(details.requestingUrl) || isTrustedRendererUrl(requestingOrigin)
-  })
 }
 
 function isTrustedRendererUrl(value?: string) {

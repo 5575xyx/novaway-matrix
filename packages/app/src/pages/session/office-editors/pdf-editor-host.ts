@@ -14,6 +14,7 @@
  * 编辑器通过 `new URL("./pdf-worker.js", import.meta.url)`、CSS 同理；
  * 渲染/字体运行时资源由 pdf-runtime/、pdfjs/ 相对解析，无需额外静态配置。
  */
+import { editorBundleLoader } from "./bundle-loader"
 import type { OfficeEditor, OfficeEditorContext, OfficeEditorMount } from "../office-editor-host"
 import { buildLexoraContext, type LexoraViewContext } from "./lexora-view-context"
 
@@ -33,18 +34,13 @@ interface PdfEditorBundle {
   }) => Promise<OfficeEditor>
 }
 
-let bundlePromise: Promise<PdfEditorBundle> | undefined
-
 /**
  * 动态加载 PDF 编辑器 bundle（单例，避免重复下载 2.6MB）。
  * URL 必须在运行时拼接（随机 query），让 esbuild 无法常量折叠、Vite 无法
  * 静态解析出 public 路径，从而交给浏览器原生 import()。Vite 的
  * office-static 中间件在 HTTP 层原样响应 /office/*。
  */
-function loadPdfBundle(): Promise<PdfEditorBundle> {
-  bundlePromise ??= import(/* @vite-ignore */ buildBundleUrl()) as Promise<PdfEditorBundle>
-  return bundlePromise
-}
+const loadPdfBundle = editorBundleLoader<PdfEditorBundle>(() => import(/* @vite-ignore */ buildBundleUrl()))
 
 /** 后台预热 PDF 编辑器资源，不创建编辑器实例。 */
 export function preloadPdfEditor() {

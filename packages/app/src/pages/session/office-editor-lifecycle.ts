@@ -5,6 +5,7 @@ export function createOfficeEditorLifecycle(options: {
   context: Omit<OfficeEditorContext, "signal" | "onDirty" | "onSaveRequest">
   mount: OfficeEditorMount
   beforeSave?: (baseline: Uint8Array) => Promise<string | false | undefined>
+  validate?: (source: Uint8Array, output: Uint8Array, signal: AbortSignal) => Promise<void>
   write: (bytes: Uint8Array, baseline?: string) => Promise<void>
   onDirty: (dirty: boolean) => void
   onIdle?: () => void
@@ -16,7 +17,7 @@ export function createOfficeEditorLifecycle(options: {
   let revision = 0
   let saving: Promise<void> | undefined
   let serializedSnapshot: { bytes: Uint8Array; revision: number } | undefined
-  let serializing = 0
+  let serializing = false
 
   const changeDirty = (value: boolean) => {
     if (controller.signal.aborted) return
@@ -29,11 +30,17 @@ export function createOfficeEditorLifecycle(options: {
   }
 
   const serialize = async (current: OfficeEditor) => {
-    serializing++
+    if (serializing) throw new Error("正在生成 Office 文件，请稍后重试。")
+    serializing = true
     try {
-      return await current.save()
+      // A synchronous draft flush is part of this snapshot. Later edits may not be.
+      const pending = current.save()
+      const version = revision
+      const bytes = await pending
+      if (!bytes.byteLength) throw new Error("编辑器生成了空文件，已停止保存。")
+      return { bytes, revision: version }
     } finally {
-      serializing--
+      serializing = false
     }
   }
 
@@ -46,15 +53,17 @@ export function createOfficeEditorLifecycle(options: {
     if (!current || !dirty || controller.signal.aborted) return
     const token = options.beforeSave ? await options.beforeSave(baseline.slice()) : undefined
     if (token === false || controller.signal.aborted) return
-    const bytes =
-      serializedSnapshot && serializedSnapshot.revision === revision
-        ? serializedSnapshot.bytes
-        : await serialize(current)
+    const snapshot = serializedSnapshot?.revision === revision ? serializedSnapshot : await serialize(current)
     serializedSnapshot = undefined
     if (controller.signal.aborted) return
-    // save() may flush drafts and emit dirty notifications itself (notably PDF).
-    // The completed snapshot includes that flush; protect edits made while writing it.
-    const version = revision
+    if (snapshot.revision !== revision) throw new Error("生成文件期间文档有新修改，未覆盖原文件，请重新保存。")
+    const bytes = snapshot.bytes
+    const version = snapshot.revision
+    if (options.validate) {
+      await options.validate(baseline, bytes, controller.signal)
+      if (controller.signal.aborted) return
+      if (revision !== version) throw new Error("核对期间文档有新修改，未覆盖原文件，请重新保存。")
+    }
     await options.write(bytes, token)
     if (controller.signal.aborted) return
     baseline = bytes.slice()
@@ -103,17 +112,19 @@ export function createOfficeEditorLifecycle(options: {
       const current = editor
       if (!current || controller.signal.aborted) return undefined
       try {
-        const bytes = await serialize(current)
+        if (saving) throw new Error("正在保存原文件，请稍后再另存副本。")
+        const snapshot = await serialize(current)
         if (controller.signal.aborted) return undefined
         // Only an unsaved document can reuse the snapshot on a subsequent Save.
-        if (dirty) serializedSnapshot = { bytes: bytes.slice(), revision }
-        return bytes
+        if (snapshot.revision !== revision) throw new Error("生成副本期间文档有新修改，请重新另存副本。")
+        if (dirty) serializedSnapshot = { bytes: snapshot.bytes.slice(), revision }
+        return snapshot.bytes
       } finally {
         if (!serializing && !saving) options.onIdle?.()
       }
     },
     dirty: () => dirty,
-    busy: () => !!saving || serializing > 0,
+    busy: () => !!saving || serializing,
     assistant: {
       async reference() {
         return editor?.assistant?.reference() ?? null

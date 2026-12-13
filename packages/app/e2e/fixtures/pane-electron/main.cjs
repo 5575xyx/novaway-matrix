@@ -4,6 +4,7 @@ const { readFile, stat } = require("node:fs/promises")
 const { resolve, extname, sep } = require("node:path")
 
 app.setPath("userData", process.env.PANE_ELECTRON_PROFILE)
+if (process.env.PANE_ELECTRON_PERMISSION_HANDLER) app.commandLine.appendSwitch("use-fake-device-for-media-stream")
 const root = process.env.PANE_ELECTRON_RENDERER
 const startup = process.env.PANE_ELECTRON_STARTUP ? JSON.parse(process.env.PANE_ELECTRON_STARTUP) : undefined
 const directory = "/pane-electron-workspace"
@@ -24,8 +25,22 @@ const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css
 app.whenReady().then(async () => {
   const streams = new Set()
   let webviewLists = 0
+  const receivedResults = []
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, "http://localhost").pathname
+    if (path === "/__fixture/webview-result") {
+      if (req.method === "POST") {
+        const chunks = []
+        for await (const chunk of req) chunks.push(chunk)
+        receivedResults.push(Buffer.concat(chunks).toString())
+        res.writeHead(receivedResults.length === 1 ? 503 : 204)
+        res.end()
+        return
+      }
+      res.writeHead(200, { "Content-Type": "application/json" })
+      res.end(JSON.stringify(receivedResults))
+      return
+    }
     if (path === "/__fixture/webview-lists") {
       res.writeHead(200, { "Content-Type": "application/json" })
       res.end(JSON.stringify(webviewLists))
@@ -75,6 +90,17 @@ app.whenReady().then(async () => {
       webviewTag: true, backgroundThrottling: false,
     },
   })
+  if (process.env.PANE_ELECTRON_PERMISSION_HANDLER) {
+    const permissions = require(process.env.PANE_ELECTRON_PERMISSION_HANDLER)
+    permissions.trackRendererPermissions(win.webContents, (requestingUrl) => {
+      return URL.canParse(requestingUrl) && new URL(requestingUrl).origin === url
+    })
+  }
+  if (process.env.PANE_ELECTRON_AWAKE_HANDLER) {
+    const awake = require(process.env.PANE_ELECTRON_AWAKE_HANDLER).createKeepAwake(require("electron").powerSaveBlocker)
+    ipcMain.handle("get-keep-awake", (event) => awake.get(event.sender))
+    ipcMain.handle("set-keep-awake", (event, value) => awake.set(event.sender, value))
+  }
   const handlers = {
     "await-initialization": () => ({ url: startup?.server ?? url }),
     "consume-initial-deep-links": () => startup?.links ?? [], "consume-initial-open-files": () => [],

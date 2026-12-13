@@ -51,6 +51,8 @@ export interface RunPublishBatchOptions {
    * 让批次编排可以在不打开第三方平台窗口的情况下验证成功、失败、重试和取消。
    */
   execute?: PublishExecutor
+  checkpoint?: (batch: PublishBatch) => void
+  verify?: (account: PublishAccount, signal: AbortSignal) => Promise<boolean>
 }
 
 /** 大文件 + 弱网：2GB @ 700KB/s 就要 50 分钟，再留转码时间。 */
@@ -157,11 +159,20 @@ async function waitUploadDone(
 }
 
 /** 点一次提交按钮，返回是否真的点到了。 */
-async function submitOnce(win: PublishSurface, driver: PublishDriver, signal: AbortSignal): Promise<string | undefined> {
+async function submitOnce(
+  win: PublishSurface,
+  driver: PublishDriver,
+  signal: AbortSignal,
+): Promise<string | undefined> {
   if (driver.submitClick) {
     const { host, waitAttr, xRatio = 0.8, yOffset = 26 } = driver.submitClick
     if (waitAttr) {
-      const ready = await waitUntil(win, async () => (await attrOf(win, host, waitAttr.name)) === waitAttr.value, 10_000, 500)
+      const ready = await waitUntil(
+        win,
+        async () => (await attrOf(win, host, waitAttr.name)) === waitAttr.value,
+        10_000,
+        500,
+      )
       if (!ready) return undefined
     }
     const box = await rectOf(win, host)
@@ -236,8 +247,7 @@ export async function publishToAccount(
   if (cookies.length === 0) return step("failed", 0, "登录信息缺失，请重新登录", { error: "no-cookies" })
   let handle: PublishSurface | undefined
   let submitted = false
-  const unconfirmed = () =>
-    step("unconfirmed", 92, "结果未确认，请到平台后台核实，避免重复发布或创建草稿。")
+  const unconfirmed = () => step("unconfirmed", 92, "结果未确认，请到平台后台核实，避免重复发布或创建草稿。")
   try {
     step("running", 5, "打开账号独立发布页…")
     const win = await openPublishWindow(cookies, url)
@@ -379,6 +389,21 @@ export async function publishToAccount(
   }
 }
 
+export function recoverInterruptedBatch(batch: PublishBatch, now = Date.now()): PublishBatch {
+  if (batch.finishedAt != null) return batch
+  return {
+    ...batch,
+    finishedAt: now,
+    results: batch.results.map((item) => {
+      if (item.status === "running")
+        return { ...item, status: "unconfirmed", message: "发布中断，请先到平台核实结果，避免重复发布", updatedAt: now }
+      if (item.status === "pending")
+        return { ...item, status: "cancelled", message: "批次中断，未执行", updatedAt: now }
+      return item
+    }),
+  }
+}
+
 /** 批量发布：逐个账号执行，边跑边发进度。 */
 export async function runPublishBatch(
   accounts: PublishAccount[],
@@ -387,17 +412,31 @@ export async function runPublishBatch(
   signal: AbortSignal,
   options: RunPublishBatchOptions = {},
 ): Promise<PublishBatch> {
+  if (new Set(accounts.map((item) => item.id)).size !== accounts.length) throw new Error("发布账号重复")
   const batch: PublishBatch = {
-    id: `pub_${Date.now()}`,
+    id: `pub_${crypto.randomUUID()}`,
     input,
     results: accounts.map((account) => result(account, "pending", 0, "排队中")),
     startedAt: Date.now(),
   }
   const execute = options.execute ?? publishToAccount
-  for (const account of accounts) {
+  options.checkpoint?.(batch)
+  for (const [index, account] of accounts.entries()) {
     if (signal.aborted) break
-    const index = batch.results.findIndex((item) => item.accountId === account.id)
+    if (options.verify) {
+      const valid = await options.verify(account, signal)
+      if (signal.aborted) break
+      if (!valid) {
+        batch.results[index] = result(account, "failed", 0, "无法核实账号身份，请检查网络或重新登录", {
+          error: "identity-unverified",
+        })
+        options.checkpoint?.(batch)
+        report({ batchId: batch.id, result: batch.results[index] })
+        continue
+      }
+    }
     batch.results[index] = result(account, "running", 0, "准备中")
+    options.checkpoint?.(batch)
     report({ batchId: batch.id, result: batch.results[index] })
 
     const final = await execute(
@@ -410,6 +449,7 @@ export async function runPublishBatch(
       signal,
     )
     batch.results[index] = final
+    options.checkpoint?.(batch)
     report({ batchId: batch.id, result: final })
   }
   if (signal.aborted) {
@@ -422,5 +462,6 @@ export async function runPublishBatch(
     }
   }
   batch.finishedAt = Date.now()
+  options.checkpoint?.(batch)
   return batch
 }

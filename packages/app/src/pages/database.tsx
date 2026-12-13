@@ -20,7 +20,7 @@ import { decode64 } from "@/utils/base64"
 import { Persist, persisted } from "@/utils/persist"
 import { sqlRisk, sqlRiskKeyword, sqlStatementCount } from "@/utils/sql-guard"
 import { useGlobalSDK } from "@/context/global-sdk"
-import { matchesDatabaseQueryTarget, nextDatabaseQueryPage, type DatabaseQueryTarget } from "./database-query"
+import { databasePreviewQuery, matchesDatabaseQueryTarget, nextDatabaseQueryPage, type DatabaseQueryTarget } from "./database-query"
 
 type Connection = {
   /** 后端生成的连接 id（增删改查都用它）。 */
@@ -82,25 +82,14 @@ function targetDatabase(type: DbType, database?: string) {
   return database
 }
 
-/**
- * 需要时才给表名加引号：MySQL 系列用反引号，SQL Server 用方括号，其余用双引号。
- * 带空格的表名（如 SQLite 里 `my table`）只能加引号才能查。
- */
-function quoteTable(type: DbType, table: string) {
-  if (!table.includes(" ")) return table
-  if (MYSQL_TYPES.has(type) || type === "clickhouse") return "`" + table.replaceAll("`", "``") + "`"
-  if (type === "sqlserver") return "[" + table.replaceAll("]", "]]") + "]"
-  return '"' + table.replaceAll('"', '""') + '"'
-}
-
+// Manual editor templates retain an explicit bound; previews use the driver's page window.
 function defaultQueryFor(type: DbType, table: string) {
-  if (type === "mongodb") return `db.${table}.find({}).limit(100)`
-  if (type === "redis") return `GET ${table}`
-  const name = quoteTable(type, table)
-  // SQL Server / Oracle 没有 LIMIT 语法。
-  if (type === "sqlserver") return `SELECT TOP 100 * FROM ${name}`
-  if (type === "oracle") return `SELECT * FROM ${name} FETCH FIRST 100 ROWS ONLY`
-  return `SELECT * FROM ${name} LIMIT 100`
+  const sql = databasePreviewQuery(type, table)
+  if (type === "mongodb") return `${sql}.limit(100)`
+  if (type === "redis") return sql
+  if (type === "sqlserver") return sql.replace(/^SELECT /, "SELECT TOP 100 ")
+  if (type === "oracle") return `${sql} FETCH FIRST 100 ROWS ONLY`
+  return `${sql} LIMIT 100`
 }
 
 /** 直接用 SDK 生成的结果类型，避免手写类型与 schema 漂移。 */
@@ -240,23 +229,16 @@ function TableList(props: {
   )
 }
 
-/** 每页行数。后端支持 offset，超过时 UI 会显示「加载更多」。 */
+/** 表预览每次仅保留一页。 */
 const PAGE_SIZE = 200
 
-/**
- * 查询结果表格。
- *
- * 上游最多返回 100 行且无分页，用户很容易以为「数据就这么多」。
- * 命中上限时明确提示，并给出 LIMIT/OFFSET 的替代写法。
- */
-/**
- * 查询结果表格。
- *
- * 与旧实现的关键差别：数据是**结构化的**（columns / rows / truncated），
- * 不再解析 markdown 文本，单元格含 `|` 或换行都不会错位。
- * 结果被截断时显示「加载更多」。
- */
-function QueryResultTable(props: { result: QueryResult; loading?: boolean; onLoadMore?: () => void }) {
+/** Keep one preview page mounted; manual queries must never be replayed for pagination. */
+function QueryResultTable(props: {
+  result: QueryResult
+  loading?: boolean
+  offset?: number
+  onPage: (direction: 1 | -1) => void
+}) {
   const language = useLanguage()
   const headers = () => props.result.columns
   const rows = () => props.result.rows
@@ -269,8 +251,19 @@ function QueryResultTable(props: { result: QueryResult; loading?: boolean; onLoa
         <Show when={props.result.affected !== undefined}>
           <span>{language.t("database.result.affected", { count: Number(props.result.affected ?? 0) })}</span>
         </Show>
-        <Show when={props.result.truncated}>
+        <Show when={props.result.truncated && props.offset === undefined}>
           <span class="text-warning-base">{language.t("database.result.truncated")}</span>
+        </Show>
+        <Show when={props.offset !== undefined && (props.offset || props.result.truncated)}>
+          <Button size="small" variant="secondary" disabled={props.loading || !props.offset} onClick={() => props.onPage(-1)}>
+            {language.t("database.result.previous")}
+          </Button>
+          <span role="status">
+            {props.loading ? language.t("common.loading") : language.t("database.result.page", { page: 1 + Math.floor((props.offset ?? 0) / PAGE_SIZE) })}
+          </span>
+          <Button size="small" variant="secondary" disabled={props.loading || !props.result.truncated} onClick={() => props.onPage(1)}>
+            {language.t("database.result.next")}
+          </Button>
         </Show>
       </div>
 
@@ -328,13 +321,6 @@ function QueryResultTable(props: { result: QueryResult; loading?: boolean; onLoa
           </tbody>
         </table>
 
-        <Show when={props.result.truncated && props.onLoadMore}>
-          <div class="flex justify-center pt-1">
-            <Button size="small" variant="secondary" disabled={props.loading} onClick={() => props.onLoadMore?.()}>
-              {props.loading ? language.t("common.loading") : language.t("database.result.loadMore")}
-            </Button>
-          </div>
-        </Show>
       </Show>
     </div>
   )
@@ -891,7 +877,7 @@ export function DatabasePage(props: { onBack: () => void }) {
       request: {
         directory: directory(),
         connectionID: connection.id,
-        sql: defaultQueryFor(connection.type, table),
+        sql: databasePreviewQuery(connection.type, table),
         database: targetDatabase(connection.type, database),
         readOnly: true,
         limit: PAGE_SIZE,
@@ -908,7 +894,7 @@ export function DatabasePage(props: { onBack: () => void }) {
     setQuery(defaultQueryFor(connection.type, table))
   }
 
-  const executeQuery = async (target: Target, previous?: QueryResult) => {
+  const executeQuery = async (target: Target, previous?: { target: Target; result?: QueryResult }) => {
     if (
       !matchesDatabaseQueryTarget(target, {
         server: currentServer(),
@@ -919,23 +905,14 @@ export function DatabasePage(props: { onBack: () => void }) {
       showToast({ title: language.t("database.query.failed"), description: language.t("database.query.targetChanged") })
       return
     }
-    const state = { target, result: previous }
+    const state = { target: previous?.target ?? target, result: previous?.result }
     setQueryState(state)
     setRunning(true)
     try {
       const response = await client().database.query(target.request)
       if (queryState() !== state || !response.data) return
       const data = response.data
-      setQueryState({
-        target,
-        result: previous
-          ? {
-              ...data,
-              rows: [...previous.rows, ...data.rows],
-              rowCount: Number(previous.rowCount) + Number(data.rowCount),
-            }
-          : data,
-      })
+      setQueryState({ target, result: data })
       setRunning(false)
     } catch (error) {
       if (queryState() !== state) return
@@ -1001,11 +978,11 @@ export function DatabasePage(props: { onBack: () => void }) {
   }
 
   // 只分页程序生成的表预览；任意用户脚本不能通过“加载更多”重复执行。
-  const loadMore = () => {
+  const changePage = (direction: 1 | -1) => {
     const current = queryState()
-    if (running() || !current?.result?.truncated) return
-    const next = nextDatabaseQueryPage(current.target, PAGE_SIZE)
-    if (next) void executeQuery(next, current.result)
+    if (running() || !current?.result || (direction === 1 && !current.result.truncated)) return
+    const next = nextDatabaseQueryPage(current.target, PAGE_SIZE, direction)
+    if (next) void executeQuery(next, current)
   }
 
   const selectedColumns = createMemo(() => {
@@ -1231,7 +1208,7 @@ export function DatabasePage(props: { onBack: () => void }) {
                         </div>
                       }
                     >
-                      <QueryResultTable result={result()!} loading={running()} onLoadMore={queryState()?.target.request.readOnly ? loadMore : undefined} />
+                      <QueryResultTable result={result()!} loading={running()} offset={queryState()?.target.request.readOnly ? queryState()?.target.request.offset : undefined} onPage={changePage} />
                     </Show>
                   </Show>
                   <Show when={activeTab() === "structure"}>
@@ -1286,7 +1263,7 @@ export function DatabasePage(props: { onBack: () => void }) {
                   </div>
                 }
               >
-                <QueryResultTable result={result()!} loading={running()} onLoadMore={queryState()?.target.request.readOnly ? loadMore : undefined} />
+                <QueryResultTable result={result()!} loading={running()} offset={queryState()?.target.request.readOnly ? queryState()?.target.request.offset : undefined} onPage={changePage} />
               </Show>
             </div>
           </div>

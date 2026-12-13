@@ -121,28 +121,23 @@ export function PlatformWebView(props: PlatformWebViewProps) {
             .then((value) => JSON.parse(value))
             .catch(() => undefined)
           if (version !== generation || lifetime.signal.aborted) return
-          const restoreFailed = () => {
+          const restoreFailed = (message?: string) => {
             clearLoadTimer()
-            setError("无法恢复这个账号的登录状态，请重试或重新检测账号登录状态。")
+            setError(message || "无法恢复这个账号的登录状态，请重试或重新检测账号登录状态。")
             setLoading(false)
           }
           if (!Array.isArray(cookies)) return restoreFailed()
-          if (cookies.length > 0) {
-            const setup = api.createWebview(id, cookies).then(
-              (result) => result.success,
-              () => false,
-            )
-            const canceled = Promise.withResolvers<boolean>()
-            const timer = window.setTimeout(() => canceled.resolve(false), 5_000)
-            cancelSetup = () => canceled.resolve(false)
-            const cancel = cancelSetup
-            const ready = await Promise.race([setup, canceled.promise])
-            window.clearTimeout(timer)
-            if (cancelSetup === cancel) cancelSetup = undefined
-            if (version !== generation || lifetime.signal.aborted) return
-            if (!ready) return restoreFailed()
-          }
+          if (!cookies.length) return restoreFailed("登录凭据为空，请重新登录。")
+          const setup = api.createWebview(id, cookies).catch(() => undefined)
+          const canceled = Promise.withResolvers<undefined>()
+          const timer = window.setTimeout(() => canceled.resolve(undefined), 5_000)
+          const cancel = () => canceled.resolve(undefined)
+          cancelSetup = cancel
+          const ready = await Promise.race([setup, canceled.promise])
+          window.clearTimeout(timer)
+          if (cancelSetup === cancel) cancelSetup = undefined
           if (version !== generation || lifetime.signal.aborted) return
+          if (!ready?.success) return restoreFailed(ready?.error)
           if (isDouyin()) {
             try {
               const profile = JSON.stringify({ uid: props.uid, nickname: props.nickname, avatarUrl: props.avatar })
@@ -237,7 +232,6 @@ export function PlatformWebView(props: PlatformWebViewProps) {
             webviewRef = el
           }}
           partition={partition}
-          disablewebsecurity={true}
           webpreferences="sandbox"
           allowpopups={isWxGzh() || isXianyu()}
           useragent={WEBVIEW_UA}

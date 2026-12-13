@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import path from "node:path"
 import { mkdir, readdir, rmdir } from "node:fs/promises"
 import { tmpdir } from "../fixture/fixture"
-import { claimSchedule, recoverOfficeRuns, savePlatform, type OfficeRun, type OfficeSchedule } from "../../src/office/platform"
+import { matchingOfficeRun, claimSchedule, recoverOfficeRuns, savePlatform, type OfficeRun, type OfficeSchedule } from "../../src/office/platform"
 
 function schedule(): OfficeSchedule {
   return {
@@ -59,4 +59,21 @@ test("atomic snapshots preserve order and recover after a failed replacement", a
   }))
   expect(await Bun.file(file).json()).toEqual({ n: 19 })
   expect((await readdir(tmp.path)).filter((name) => name.endsWith(".tmp"))).toEqual([])
+})
+
+
+test("concurrent manual schedule requests reuse active runs, not finished or unrelated ones", () => {
+  const run = running()
+  expect(matchingOfficeRun([run], "schedule", "daily", {})).toBe(run)
+  expect(matchingOfficeRun([run], "schedule", "other", {})).toBeUndefined()
+  expect(matchingOfficeRun([run], "workflow", "daily", {})).toBeUndefined()
+  run.status = "completed"
+  expect(matchingOfficeRun([run], "schedule", "daily", {})).toBeUndefined()
+})
+
+test("only identical workflow inputs coalesce, independent of field order", () => {
+  const run = { ...running(), scheduleId: undefined, workflowId: "report", inputValues: { a: "1", b: "2" } }
+  expect(matchingOfficeRun([run], "workflow", "report", { b: "2", a: "1" })).toBe(run)
+  expect(matchingOfficeRun([run], "workflow", "report", { a: "1" })).toBeUndefined()
+  expect(matchingOfficeRun([run], "workflow", "report", { a: "1", b: "3" })).toBeUndefined()
 })

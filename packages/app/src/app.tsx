@@ -258,7 +258,7 @@ declare global {
     }
     api?: {
       platform?: {
-        createWebview: (id: number, cookies: unknown[]) => Promise<{ success: boolean }>
+        createWebview: (id: number, cookies: unknown[]) => Promise<{ success: boolean; error?: string }>
         claimWebviewRequest?: (id: string, timeoutMs: number) => Promise<boolean>
       }
       androidEmulatorStatus?: () => Promise<{
@@ -446,7 +446,7 @@ declare global {
         agents: number
       }>
       setKeepAwake?: (enabled: boolean) => Promise<boolean>
-      keepAwakeEnabled?: boolean
+      getKeepAwake?: () => Promise<boolean>
       /** 选择本地文件（发布弹窗选视频/图片，桌面端才有的能力）。 */
       openFilePicker?: (opts?: {
         multiple?: boolean
@@ -479,7 +479,6 @@ declare global {
           exists: boolean
         }>
       }>
-      setResourceLocation?: (id: "data" | "config" | "cache" | "temp" | "logs", path: string) => Promise<unknown>
       getResourceCleanupConfig?: () => Promise<{
         enabled: boolean
         interval: "daily" | "weekly"
@@ -499,7 +498,6 @@ declare global {
       getListeningPorts?: () => Promise<
         Array<{ address: string; port: number; pid: number | null; processName: string }>
       >
-      stopWorkspacePort?: (port: number, pid: number) => Promise<{ ok: boolean }>
       cleanResources?: (olderThanDays: number) => Promise<{
         scannedFiles: number
         eligibleFiles: number

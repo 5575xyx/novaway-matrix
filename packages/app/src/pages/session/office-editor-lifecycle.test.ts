@@ -12,6 +12,7 @@ function deferred<T>() {
 
 function fixture(
   options: {
+    validate?: (source: Uint8Array, output: Uint8Array, signal: AbortSignal) => Promise<void>
     save?: OfficeEditor["save"]
     beforeSave?: (baseline: Uint8Array) => Promise<string | false>
     write?: (bytes: Uint8Array, token?: string) => Promise<void>
@@ -37,6 +38,7 @@ function fixture(
       }
     },
     beforeSave: options.beforeSave,
+    validate: options.validate,
     write:
       options.write ??
       (async (bytes) => {
@@ -304,4 +306,88 @@ test("failed Save As leaves the host dirty and releases busy state", async () =>
   await expect(f.lifecycle.snapshot()).rejects.toThrow("serialization failed")
   expect(f.lifecycle.dirty()).toBe(true)
   expect(f.lifecycle.busy()).toBe(false)
+})
+
+for (const operation of ["save", "snapshot"] as const) {
+  test(`${operation}: edits during async serialization cannot be marked saved or cached`, async () => {
+    const first = deferred<Uint8Array>()
+    let calls = 0
+    const f = fixture({ save: async () => (++calls === 1 ? first.promise : new Uint8Array([3])) })
+    await f.lifecycle.ready
+    f.context().onDirty(true)
+    const pending = f.lifecycle[operation]()
+    f.context().onDirty(true)
+    first.resolve(new Uint8Array([2]))
+    await expect(pending).rejects.toThrow("新修改")
+    expect(f.lifecycle.dirty()).toBe(true)
+    expect(f.marked()).toBe(0)
+    expect(f.writes).toHaveLength(0)
+    await f.lifecycle.save()
+    expect(f.writes).toEqual([new Uint8Array([3])])
+    expect(f.lifecycle.dirty()).toBe(false)
+    f.lifecycle.dispose()
+  })
+}
+
+test("an empty serialization never overwrites a document or populates the copy cache", async () => {
+  const f = fixture({ save: async () => new Uint8Array() })
+  await f.lifecycle.ready
+  f.context().onDirty(true)
+  await expect(f.lifecycle.snapshot()).rejects.toThrow("空文件")
+  await expect(f.lifecycle.save()).rejects.toThrow("空文件")
+  expect(f.writes).toHaveLength(0)
+  expect(f.lifecycle.dirty()).toBe(true)
+  expect(f.lifecycle.busy()).toBe(false)
+  f.lifecycle.dispose()
+})
+
+test("Save As cannot run a second serializer while saving", async () => {
+  const pending = deferred<Uint8Array>()
+  const f = fixture({ save: () => pending.promise })
+  await f.lifecycle.ready
+  f.context().onDirty(true)
+  const saving = f.lifecycle.save()
+  await expect(f.lifecycle.snapshot()).rejects.toThrow("正在保存")
+  pending.resolve(new Uint8Array([2]))
+  await saving
+  expect(f.writes).toHaveLength(1)
+  f.lifecycle.dispose()
+})
+
+test("a rejected Office check keeps the source untouched and permits saving a copy", async () => {
+  const f = fixture({
+    validate: async () => {
+      throw new Error("unsafe")
+    },
+  })
+  await f.lifecycle.ready
+  f.context().onDirty(true)
+  await expect(f.lifecycle.save()).rejects.toThrow("unsafe")
+  expect(f.lifecycle.dirty()).toBe(true)
+  expect(f.writes).toHaveLength(0)
+  expect(await f.lifecycle.snapshot()).toEqual(new Uint8Array([2]))
+  await expect(f.lifecycle.save()).rejects.toThrow("unsafe")
+  expect(f.writes).toHaveLength(0)
+  f.lifecycle.dispose()
+})
+
+test("edits made while the integrity worker runs invalidate the pending write", async () => {
+  const started = deferred<void>()
+  const finish = deferred<void>()
+  const f = fixture({
+    validate: async () => {
+      started.resolve()
+      await finish.promise
+    },
+  })
+  await f.lifecycle.ready
+  f.context().onDirty(true)
+  const saving = f.lifecycle.save()
+  await started.promise
+  f.context().onDirty(true)
+  finish.resolve()
+  await expect(saving).rejects.toThrow("新修改")
+  expect(f.writes).toHaveLength(0)
+  expect(f.lifecycle.dirty()).toBe(true)
+  f.lifecycle.dispose()
 })

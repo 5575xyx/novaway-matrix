@@ -37,6 +37,8 @@ describe("platform webview", () => {
 
       // 客户端在页面里执行完，把结果带回来。
       yield* webview.resolve({ requestID: request.id, ok: true, data: 2 })
+      // A lost HTTP acknowledgement can cause a resend. The first result wins.
+      yield* webview.resolve({ requestID: request.id, ok: false, error: "duplicate" })
 
       expect(yield* Fiber.join(fiber)).toBe(2)
       expect(yield* webview.list()).toHaveLength(0)

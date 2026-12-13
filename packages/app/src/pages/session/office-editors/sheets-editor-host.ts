@@ -13,6 +13,7 @@
  * 空白工作簿，`./engine-worker.js`、`./sheets-editor.css` 同理，无需改产物。
  */
 import JSZip from "jszip"
+import { editorBundleLoader } from "./bundle-loader"
 import type { OfficeEditor, OfficeEditorMount } from "../office-editor-host"
 import { buildLexoraContext, type LexoraViewContext } from "./lexora-view-context"
 
@@ -48,18 +49,13 @@ interface SheetsEditorBundle {
   }) => Promise<OfficeEditor>
 }
 
-let bundlePromise: Promise<SheetsEditorBundle> | undefined
-
 /**
  * 动态加载表格编辑器 bundle（单例，避免重复下载 11.9MB）。
  * URL 必须在运行时拼接（随机 query），让 esbuild 无法常量折叠、Vite 无法
  * 静态解析出 public 路径，从而交给浏览器原生 import()。Vite 的
  * office-static 中间件在 HTTP 层原样响应 /office/*。
  */
-function loadSheetsBundle(): Promise<SheetsEditorBundle> {
-  bundlePromise ??= import(/* @vite-ignore */ buildBundleUrl()) as Promise<SheetsEditorBundle>
-  return bundlePromise
-}
+const loadSheetsBundle = editorBundleLoader<SheetsEditorBundle>(() => import(/* @vite-ignore */ buildBundleUrl()))
 
 /** 后台预热 XLSX 编辑器资源，不创建编辑器实例。 */
 export function preloadSheetsEditor() {

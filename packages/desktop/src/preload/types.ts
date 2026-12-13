@@ -462,7 +462,7 @@ export type ElectronAPI = {
   }>
   /** 保持系统唤醒（电源阻断）；返回当前是否生效。 */
   setKeepAwake: (enabled: boolean) => Promise<boolean>
-  keepAwakeEnabled?: boolean
+  getKeepAwake: () => Promise<boolean>
 
   /** 应用外观（图标 / 名称）自定义。 */
   getAppAppearance: () => Promise<AppAppearanceState>
@@ -505,12 +505,10 @@ export type ElectronAPI = {
   prepareStorageMigration: () => Promise<{ token: string; target: string; required: number; available: number } | null>
   migrateStorage: (token: string) => Promise<boolean>
   getResourceReport: (force?: boolean) => Promise<ResourceReport>
-  setResourceLocation: (id: ResourceLocationId, path: string) => Promise<ResourceReport>
   getResourceCleanupConfig: () => Promise<ResourceCleanupConfig>
   setResourceCleanupConfig: (config: Omit<ResourceCleanupConfig, "lastRunAt">) => Promise<ResourceCleanupConfig>
   cleanResources: (olderThanDays: number) => Promise<ResourceCleanupResult>
   getListeningPorts: () => Promise<ListeningPort[]>
-  stopWorkspacePort: (port: number, pid: number) => Promise<{ ok: boolean }>
   openFilePicker: (opts?: {
     multiple?: boolean
     title?: string

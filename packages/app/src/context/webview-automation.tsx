@@ -1,5 +1,6 @@
 import { createSimpleContext } from "@novaway/ui/context"
 import { createEffect, onCleanup, onMount } from "solid-js"
+import { deliverWebviewResult } from "@/pages/pulse/webview-result-delivery"
 import { useGlobalSDK } from "./global-sdk"
 import { useSDK } from "./sdk"
 import {
@@ -33,15 +34,11 @@ export const { use: useWebviewAutomation, provider: WebviewAutomationProvider } 
     onCleanup(() => lifetime.abort())
 
     const report = (requestID: string, result: { ok: boolean; data?: unknown; error?: string }) =>
-      client.platformWebview
-        .resolve({
-          requestID,
-          directory,
-          ok: result.ok,
-          ...(result.data === undefined ? {} : { data: result.data }),
-          ...(result.error === undefined ? {} : { error: result.error }),
-        })
-        .catch(() => undefined)
+      deliverWebviewResult(
+        (signal) =>
+          client.platformWebview.resolve({ requestID, directory, ...result }, { signal, throwOnError: false }),
+        lifetime.signal,
+      )
 
     const describe = (handle: WebviewHandle) => ({
       platform: handle.platform,

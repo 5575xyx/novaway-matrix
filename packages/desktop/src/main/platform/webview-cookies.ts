@@ -1,4 +1,5 @@
-import { webContents, type Cookie, type IpcMainInvokeEvent } from "electron"
+import { webContents, type IpcMainInvokeEvent, type Cookie } from "electron"
+import { restoreCookies } from "./cookie-restore"
 
 export async function restorePlatformWebviewCookies(
   event: IpcMainInvokeEvent,
@@ -17,37 +18,14 @@ export async function restorePlatformWebviewCookies(
   )
     return { success: false }
 
-  const target = guest.session.cookies
-  let setCount = 0
-  for (const cookie of data.cookies) {
-    if (guest.isDestroyed()) return { success: false }
-    if (
-      !cookie ||
-      typeof cookie.domain !== "string" ||
-      typeof cookie.name !== "string" ||
-      typeof cookie.value !== "string"
-    )
-      continue
-    const host = cookie.domain.replace(/^\./, "")
-    if (!/^[a-z0-9.-]+$/i.test(host)) continue
-    if (cookie.expirationDate !== undefined && cookie.expirationDate <= Date.now() / 1000) continue
-    const result = await target
-      .set({
-        url: `https://${cookie.domain.startsWith(".") ? "www." : ""}${host}`,
-        name: cookie.name,
-        value: cookie.value,
-        domain: cookie.hostOnly ? undefined : cookie.domain,
-        path: cookie.path,
-        secure: cookie.secure,
-        httpOnly: cookie.httpOnly,
-        sameSite: cookie.sameSite,
-        expirationDate: cookie.expirationDate,
-      })
-      .then(
-        () => true,
-        () => false,
-      )
-    if (result) setCount++
-  }
-  return { success: !guest.isDestroyed() && (data.cookies.length === 0 || setCount > 0), setCount }
+  return restoreCookies(
+    guest.session.cookies,
+    data.cookies,
+    () =>
+      !guest.isDestroyed() &&
+      !event.sender.isDestroyed() &&
+      guest.hostWebContents === event.sender &&
+      event.senderFrame === event.sender.mainFrame &&
+      guest.getURL() === "about:blank",
+  )
 }

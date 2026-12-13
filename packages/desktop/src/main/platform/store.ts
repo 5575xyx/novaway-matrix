@@ -180,5 +180,9 @@ export function getPublishBatches(): import("./publish/types").PublishBatch[] {
 export function savePublishBatch(batch: import("./publish/types").PublishBatch): void {
   const batches = getPublishBatches().filter((item) => item.id !== batch.id)
   batches.unshift(batch)
+  savePublishHistory(batches)
+}
+
+export function savePublishHistory(batches: import("./publish/types").PublishBatch[]) {
   store.set(PUBLISH_BATCHES_KEY, batches.slice(0, MAX_PUBLISH_BATCHES))
 }

@@ -488,6 +488,22 @@ export function recoverOfficeRuns(runs: OfficeRun[], schedules: OfficeSchedule[]
   return interrupted.length
 }
 
+export function matchingOfficeRun(
+  runs: OfficeRun[],
+  kind: "schedule" | "workflow",
+  id: string,
+  inputs: Record<string, string>,
+) {
+  return runs.find((run) => {
+    if (run.status !== "running") return false
+    if (kind === "schedule") return run.scheduleId === id
+    if (run.workflowId !== id) return false
+    const previous = run.inputValues ?? {}
+    return Object.keys(previous).length === Object.keys(inputs).length &&
+      Object.entries(inputs).every(([key, value]) => Object.hasOwn(previous, key) && previous[key] === value)
+  })
+}
+
 export function claimSchedule(schedule: OfficeSchedule, runs: OfficeRun[], now: number) {
   if (schedule.status !== "active" || schedule.nextRunAt > now) return false
   if (runs.some((run) => run.scheduleId === schedule.id && run.status === "running")) return false
@@ -768,6 +784,10 @@ export const layer = Layer.effect(
       const startedAt = yield* Clock.currentTimeMillis
       const previousDue = schedule?.nextRunAt
       const automatic = job.kind === "schedule" && job.automatic
+      // No effect boundary between checking and registering a run. Concurrent
+      // windows receive the existing run rather than starting a second session.
+      const active = matchingOfficeRun(current.data.runs, job.kind, job.id, inputValues)
+      if (active) return automatic ? undefined : deepCopy(active)
       if (automatic && schedule && !claimSchedule(schedule, current.data.runs, startedAt)) return undefined
       const run: OfficeRun = {
         id: randomUUID(),
@@ -779,80 +799,90 @@ export const layer = Layer.effect(
         logs: [automatic ? "定时任务已启动，积压触发合并为一次执行" : "任务已启动"],
       }
       current.data.runs.push(run)
-      // Commit the next trigger and running record together before any side effects.
-      const saved = yield* persist().pipe(Effect.exit)
-      if (Exit.isFailure(saved)) {
-        if (automatic && schedule && previousDue !== undefined && schedule.updatedAt <= startedAt) {
-          schedule.nextRunAt = previousDue
+      return yield* Effect.gen(function* () {
+        // Commit the next trigger and running record together before any side effects.
+        const saved = yield* persist().pipe(Effect.exit)
+        if (Exit.isFailure(saved)) {
+          if (automatic && schedule && previousDue !== undefined && schedule.updatedAt <= startedAt) {
+            schedule.nextRunAt = previousDue
+          }
+          run.status = "error"
+          run.completedAt = yield* Clock.currentTimeMillis
+          run.error = "无法保存执行记录，任务未执行。请检查磁盘空间和目录权限。"
+          run.logs.push(run.error)
+          return yield* Effect.failCause(saved.cause)
         }
-        run.status = "error"
-        run.completedAt = yield* Clock.currentTimeMillis
-        run.error = "无法保存执行记录，任务未执行。请检查磁盘空间和目录权限。"
-        run.logs.push(run.error)
-        return yield* Effect.failCause(saved.cause)
-      }
 
-      const currentRun = current.data.runs.find((item) => item.id === run.id)
-      // scene 既可以是办公场景（office-*），也可以是通用自动化：
-      // 后者用 build 代理跑普通任务（如"汇总昨天提交并给出风险"），不要硬加 office- 前缀。
-      const agent =
-        source.scene === "automation"
-          ? "build"
-          : source.scene.startsWith("office-")
-            ? source.scene
-            : `office-${source.scene}`
-      currentRun?.logs.push(`正在创建 ${agent} 会话`)
-      const promptEffect = Effect.gen(function* () {
-        const created = yield* sessions.create({ title: source.title, agent })
-        currentRun?.logs.push(`会话已创建：${created.id}`)
-        const message = yield* prompts.prompt({
-          sessionID: created.id,
-          agent,
-          parts: [{ type: "text", text: prompt }],
+        const currentRun = current.data.runs.find((item) => item.id === run.id)
+        // scene 既可以是办公场景（office-*），也可以是通用自动化：
+        // 后者用 build 代理跑普通任务（如"汇总昨天提交并给出风险"），不要硬加 office- 前缀。
+        const agent =
+          source.scene === "automation"
+            ? "build"
+            : source.scene.startsWith("office-")
+              ? source.scene
+              : `office-${source.scene}`
+        currentRun?.logs.push(`正在创建 ${agent} 会话`)
+        const promptEffect = Effect.gen(function* () {
+          const created = yield* sessions.create({ title: source.title, agent })
+          currentRun?.logs.push(`会话已创建：${created.id}`)
+          const message = yield* prompts.prompt({
+            sessionID: created.id,
+            agent,
+            parts: [{ type: "text", text: prompt }],
+          })
+          return message.parts
+            .filter((part) => part.type === "text")
+            .map((part) => ("text" in part ? part.text : ""))
+            .filter(Boolean)
+            .join("\n")
         })
-        return message.parts
-          .filter((part) => part.type === "text")
-          .map((part) => ("text" in part ? part.text : ""))
-          .filter(Boolean)
-          .join("\n")
-      })
-      const result = yield* promptEffect.pipe(Effect.exit)
-      if (currentRun) {
-        currentRun.completedAt = yield* Clock.currentTimeMillis
-        if (Exit.isSuccess(result)) {
-          currentRun.status = "completed"
-          currentRun.output = result.value || `已触发：${source.title}`
-          currentRun.logs.push("任务执行完成")
-        } else {
-          currentRun.status = "error"
-          currentRun.error = Cause.pretty(result.cause)
-          currentRun.logs.push(`任务失败：${currentRun.error}`)
-          if (source.notificationUrl) {
-            const isFeishu = source.notificationUrl.includes("open.feishu.cn/open-apis/bot/v2/hook/")
-            const keyword = current.data.connectorConfig?.feishuKeyword?.trim() || "NovaWay"
-            const body = isFeishu
-              ? JSON.stringify({
-                  msg_type: "text",
-                  content: { text: `${keyword} 办公任务失败：${source.title}\n${currentRun.error ?? "未知错误"}` },
+        const result = yield* promptEffect.pipe(Effect.exit)
+        if (currentRun) {
+          currentRun.completedAt = yield* Clock.currentTimeMillis
+          if (Exit.isSuccess(result)) {
+            currentRun.status = "completed"
+            currentRun.output = result.value || `已触发：${source.title}`
+            currentRun.logs.push("任务执行完成")
+          } else {
+            currentRun.status = "error"
+            currentRun.error = Cause.pretty(result.cause)
+            currentRun.logs.push(`任务失败：${currentRun.error}`)
+            if (source.notificationUrl) {
+              const isFeishu = source.notificationUrl.includes("open.feishu.cn/open-apis/bot/v2/hook/")
+              const keyword = current.data.connectorConfig?.feishuKeyword?.trim() || "NovaWay"
+              const body = isFeishu
+                ? JSON.stringify({
+                    msg_type: "text",
+                    content: { text: `${keyword} 办公任务失败：${source.title}\n${currentRun.error ?? "未知错误"}` },
+                  })
+                : JSON.stringify({
+                    title: source.title,
+                    status: "failed",
+                    error: currentRun.error,
+                  })
+              yield* Effect.tryPromise(async () => {
+                await fetch(source.notificationUrl!, {
+                  signal: AbortSignal.timeout(10_000),
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body,
                 })
-              : JSON.stringify({
-                  title: source.title,
-                  status: "failed",
-                  error: currentRun.error,
-                })
-            yield* Effect.tryPromise(async () => {
-              await fetch(source.notificationUrl!, {
-                signal: AbortSignal.timeout(10_000),
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body,
-              })
-            }).pipe(Effect.ignore)
+              }).pipe(Effect.ignore)
+            }
           }
         }
-      }
-      yield* persist()
-      return deepCopy(run)
+        yield* persist()
+        return deepCopy(run)
+      }).pipe(
+        Effect.onInterrupt(() =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis
+            recoverOfficeRuns([run], current.data.schedules, now)
+            yield* Effect.promise(() => savePlatform(current.file, current.data))
+          }),
+        ),
+      )
     })
 
     const runNow = Effect.fn("OfficePlatform.runNow")(function* (id: string) {

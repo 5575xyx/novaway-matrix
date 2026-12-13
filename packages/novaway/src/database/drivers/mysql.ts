@@ -68,11 +68,11 @@ export async function query(
   const [result, fields] = await pool(connection).query(text)
   if (Array.isArray(result)) {
     const columns = (fields ?? []).map((field) => field.name)
-    const raw = (result as mysql.RowDataPacket[]).map((row) =>
+    const page = capRows(result as mysql.RowDataPacket[], options.limit)
+    const rows = page.rows.map((row) =>
       columns.map((column) => normalize((row as Record<string, unknown>)[column])),
     )
-    const { rows, truncated } = capRows(raw, options.limit)
-    return { columns, rows, truncated }
+    return { columns, rows, truncated: page.truncated }
   }
   const header = result as mysql.ResultSetHeader
   return { columns: [], rows: [], truncated: false, affected: header.affectedRows }

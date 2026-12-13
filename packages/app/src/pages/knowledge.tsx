@@ -1,3 +1,6 @@
+import { encodeKnowledgeFiles, knowledgeImports } from "./knowledge-import"
+import { useServer } from "@/context/server"
+import { knowledgeRead } from "./knowledge-read"
 import { watchKnowledgeImport } from "./knowledge-import-watch"
 import type {
   KnowledgeCollection,
@@ -95,6 +98,7 @@ function highlight(text: string, query: string) {
 export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const language = useLanguage()
   const globalSDK = useGlobalSDK()
+  const server = useServer()
   const params = useParams()
   const navigate = useNavigate()
   const dialog = useDialog()
@@ -113,7 +117,6 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const [mounted, setMounted] = createSignal<string[]>([])
   const [tab, setTab] = createSignal<"docs" | "graph" | "eval">("docs")
   const [graph, setGraph] = createSignal<KnowledgeGraph>()
-  const [graphLoading, setGraphLoading] = createSignal(false)
   const [stats, setStats] = createSignal<KnowledgeCollectionStats>()
   const [ocr, setOcr] = createSignal<KnowledgeOcrStatus>()
   const [templates, setTemplates] = createSignal<KnowledgeCollectionTemplate[]>([])
@@ -126,108 +129,141 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
 
   const current = createMemo(() => collections().find((item) => item.id === selected()))
 
+  const reads = {
+    mount: knowledgeRead(),
+    ocr: knowledgeRead(),
+    templates: knowledgeRead(),
+    collections: knowledgeRead(),
+    overview: knowledgeRead(),
+    documents: knowledgeRead(),
+    stats: knowledgeRead(),
+    recent: knowledgeRead(),
+    graph: knowledgeRead(),
+    search: knowledgeRead(),
+  }
+  const channels = Object.keys(reads) as (keyof typeof reads)[]
+  onCleanup(() => channels.forEach((key) => reads[key].dispose()))
+
   const loadOverview = () =>
-    globalSDK.client.knowledge
-      .overview({ directory: directory() })
-      .then((result) => setOverview(result.data ?? undefined))
-      .catch(() => setOverview(undefined))
-
-  const loadRecent = (collectionID: string | undefined) => {
-    if (!collectionID) {
-      setRecent([])
-      return
-    }
-    void globalSDK.client.knowledge
-      .recentQueries({ directory: directory(), collectionID })
-      .then((result) => {
-        if (collectionID === selected()) setRecent(result.data ?? [])
-      })
-      .catch(() => {
-        if (collectionID === selected()) setRecent([])
-      })
-  }
-
-  let collectionsRequest = 0
+    reads.overview.run(
+      (signal) => globalSDK.client.knowledge.overview({ directory: directory() }, { signal }),
+      (result) => setOverview(result.data),
+    )
+  const loadRecent = (collectionID: string) =>
+    reads.recent.run(
+      (signal) => globalSDK.client.knowledge.recentQueries({ directory: directory(), collectionID }, { signal }),
+      (result) => setRecent(result.data ?? []),
+    )
   const loadCollections = async (keep?: string) => {
-    const request = ++collectionsRequest
     void loadOverview()
-    const result = await globalSDK.client.knowledge.collections({ directory: directory() })
-    const list = result.data ?? []
-    if (request !== collectionsRequest) return list
-    setCollections(list)
-    const next = keep ?? selected() ?? list[0]?.id
-    setSelected(list.some((item) => item.id === next) ? next : list[0]?.id)
-    return list
+    const before = selected()
+    const preferred = keep && !collections().some((item) => item.id === keep) ? keep : before
+    await reads.collections.run(
+      (signal) => globalSDK.client.knowledge.collections({ directory: directory() }, { signal }),
+      (result) => {
+        const list = result.data ?? []
+        setCollections(list)
+        const next = selected() === before ? preferred : selected()
+        setSelected(list.some((item) => item.id === next) ? next : list[0]?.id)
+      },
+    )
   }
-
-  const loadStats = (collectionID: string) =>
-    globalSDK.client.knowledge
-      .stats({ directory: directory(), collectionID })
-      .then((result) => {
-        if (collectionID === selected()) setStats(result.data ?? undefined)
-      })
-      .catch(() => {
-        if (collectionID === selected()) setStats(undefined)
-      })
-
+  const loadStats = (collectionID: string) => {
+    if (selected() !== collectionID) return
+    return reads.stats.run(
+      (signal) => globalSDK.client.knowledge.stats({ directory: directory(), collectionID }, { signal }),
+      (result) => setStats(result.data),
+    )
+  }
   const DOC_PAGE_SIZE = 100
-
-  let documentsRequest = 0
   const loadDocuments = async (collectionID: string, offset = 0) => {
-    const request = ++documentsRequest
-    const scope = directory()
-    const result = await globalSDK.client.knowledge.documentsPage({
+    if (selected() !== collectionID) return
+    const request = {
       directory: directory(),
       collectionID,
       q: docFilter().trim() || undefined,
       sort: docSort(),
       limit: String(DOC_PAGE_SIZE),
       offset: String(offset),
-    })
-    if (request !== documentsRequest || directory() !== scope || selected() !== collectionID) return
-    const page = result.data
-    setDocTotal(num(page?.total))
-    setDocuments(offset === 0 ? (page?.items ?? []) : [...documents(), ...(page?.items ?? [])])
-    setSelectedDocs([])
+    }
+    await reads.documents.run(
+      (signal) => globalSDK.client.knowledge.documentsPage(request, { signal }),
+      (result) => {
+        const page = result.data
+        setDocTotal(num(page?.total))
+        setDocuments(offset === 0 ? (page?.items ?? []) : [...documents(), ...(page?.items ?? [])])
+        if (!offset) setSelectedDocs([])
+      },
+    )
   }
-
   const loadMoreDocuments = () => {
     const id = selected()
-    if (!id) return
+    if (!id || reads.documents.pending()) return
     void loadDocuments(id, documents().length)
   }
 
+  const loadOcr = () =>
+    reads.ocr.run(
+      (signal) => globalSDK.client.knowledge.ocr({ directory: directory() }, { signal }),
+      (result) => setOcr(result.data),
+    )
+  const [mounting, setMounting] = createSignal(false)
+  const mountDisabled = () => !sessionID() || mounting() || reads.mount.pending() || reads.mount.failed()
+  const loadMount = (id: string) =>
+    reads.mount.run(
+      (signal) => globalSDK.client.knowledge.sessionMount({ directory: directory(), sessionID: id }, { signal }),
+      (result) => setMounted(result.data ?? []),
+    )
+  createEffect(() => {
+    const id = sessionID()
+    reads.mount.reset()
+    setMounted([])
+    if (id) void loadMount(id)
+  })
   onMount(() => {
-    void globalSDK.client.knowledge
-      .templates({ directory: directory() })
-      .then((result) => setTemplates(result.data ?? []))
-      .catch(() => setTemplates([]))
-    void globalSDK.client.knowledge
-      .ocr({ directory: directory() })
-      .then((result) => setOcr(result.data ?? undefined))
-      .catch(() => undefined)
-    if (sessionID()) {
-      void globalSDK.client.knowledge
-        .sessionMount({ directory: directory(), sessionID: sessionID() })
-        .then((result) => setMounted(result.data ?? []))
-        .catch(() => undefined)
-    }
-    void loadCollections()
-      .catch((error) => showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) }))
-      .finally(() => setLoading(false))
+    void reads.templates.run(
+      (signal) => globalSDK.client.knowledge.templates({ directory: directory() }, { signal }),
+      (result) => setTemplates(result.data ?? []),
+    )
+    void loadOcr()
+    void loadCollections().finally(() => setLoading(false))
   })
 
   createEffect(() => {
     const id = selected()
-    if (!id) {
-      setDocuments([])
+    reads.stats.reset()
+    reads.recent.reset()
+    reads.graph.reset()
+    setStats(undefined)
+    setRecent([])
+    setGraph(undefined)
+    if (!id) return
+    void loadStats(id)
+    void loadRecent(id)
+  })
+
+  let filterTimer: number | undefined
+  const [filterWaiting, setFilterWaiting] = createSignal(false)
+  const filterKey = createMemo(() => docFilter().trim())
+  createEffect(() => {
+    const id = selected()
+    const filter = filterKey()
+    docSort()
+    reads.documents.reset()
+    setDocuments([])
+    setDocTotal(0)
+    setSelectedDocs([])
+    setFilterWaiting(!!id && !!filter)
+    if (!id) return
+    if (!filter) {
+      void loadDocuments(id)
       return
     }
-    void loadDocuments(id).catch((error) =>
-      showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) }),
-    )
-    void loadStats(id)
-    loadRecent(id)
+    filterTimer = window.setTimeout(() => {
+      setFilterWaiting(false)
+      void loadDocuments(id)
+    }, 250)
+    onCleanup(() => window.clearTimeout(filterTimer))
   })
 
   // 搜索防抖：输入停顿 250ms 再请求，避免每个字符打一次 HTTP。
@@ -235,31 +271,21 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
     const text = query().trim()
     const collectionID = selected()
     const scope = directory()
+    reads.search.reset()
     setHits([])
     setSearching(!!text)
     if (!text) return
-    const controller = new AbortController()
-    const signal = controller.signal
     const timer = window.setTimeout(() => {
-      void globalSDK.client.knowledge
-        .search({ directory: scope, q: text, collectionID, limit: "20" }, { signal })
-        .then((result) => {
-          if (!signal.aborted) setHits(result.data ?? [])
-        })
-        .catch((error) => {
-          if (!signal.aborted) showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) })
-        })
-        .finally(() => {
-          if (!signal.aborted) setSearching(false)
-        })
+      setSearching(false)
+      void reads.search.run(
+        (signal) =>
+          globalSDK.client.knowledge.search({ directory: scope, q: text, collectionID, limit: "20" }, { signal }),
+        (result) => setHits(result.data ?? []),
+      )
     }, 250)
-    onCleanup(() => {
-      window.clearTimeout(timer)
-      controller.abort()
-    })
+    onCleanup(() => window.clearTimeout(timer))
   })
 
-  // 返回的兜底入口：桌面壳里顶行可能和窗口拖拽区重叠，Esc 永远可用。
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
@@ -489,7 +515,9 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
             <Button
               variant="secondary"
               class="text-critical-base"
+              disabled={busy()}
               onClick={() => {
+                if (busy() || importScope.signal.aborted) return
                 setBusy(true)
                 void input
                   .onConfirm()
@@ -615,15 +643,17 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
     })
   }
 
-  // 拖拽/多选导入：逐个写入并汇总结果，失败时提示具体文件名。
-  const toBase64 = async (file: File) => {
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    let binary = ""
-    const size = 0x8000
-    for (let index = 0; index < bytes.length; index += size) {
-      binary += String.fromCharCode(...bytes.subarray(index, index + size))
+  const importKey = JSON.stringify([server.key, directory()])
+  const [cancelling, setCancelling] = createSignal(false)
+  const reserveImport = (collectionID: string) => {
+    if (importScope.signal.aborted) return false
+    if (collections().find((item) => item.id === collectionID)?.readOnly) {
+      showToast({ title: language.t("knowledge.readOnly") })
+      return false
     }
-    return btoa(binary)
+    if (!busy() && knowledgeImports.start(importKey, collectionID)) return true
+    showToast({ title: language.t("knowledge.import.busy") })
+    return false
   }
 
   // 后台导入：轮询任务进度，完成/失败后刷新列表。
@@ -645,18 +675,32 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       },
       failed: () => {
         setImportJob(undefined)
-        showToast({ title: language.t("common.requestFailed"), actions: [
-          { label: language.t("run.action.retry"), onClick: () => {
-            if (watcher === active && scope === directory() && !importScope.signal.aborted) trackImport(jobID, collectionID)
-          } },
-        ] })
+        knowledgeImports.clear(importKey, jobID)
+        showToast({
+          title: language.t("common.requestFailed"),
+          actions: [
+            {
+              label: language.t("run.action.retry"),
+              onClick: () => {
+                if (
+                  watcher === active &&
+                  scope === directory() &&
+                  !importScope.signal.aborted &&
+                  knowledgeImports.start(importKey, collectionID)
+                )
+                  knowledgeImports.settle(importKey, jobID)
+              },
+            },
+          ],
+        })
       },
       update: (job) => {
         setImportJob(job)
         if (job.status === "running") return
-        void loadCollections().catch(() => showToast({ title: language.t("common.requestFailed") }))
+        knowledgeImports.clear(importKey, jobID)
+        void loadCollections()
         if (selected() === collectionID) {
-          void loadDocuments(collectionID).catch(() => showToast({ title: language.t("common.requestFailed") }))
+          void loadDocuments(collectionID)
           void loadStats(collectionID)
         }
         const failed = job.progress.failed
@@ -666,9 +710,11 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
           variant: job.status === "completed" && failed === 0 ? "success" : undefined,
           icon: job.status === "completed" && failed === 0 ? "circle-check" : undefined,
           title:
-            job.status === "error" ? language.t("knowledge.document.add.failed") : job.status === "cancelled"
-              ? language.t("knowledge.import.cancelled")
-              : language.t("knowledge.import.finished"),
+            job.status === "error"
+              ? language.t("knowledge.document.add.failed")
+              : job.status === "cancelled"
+                ? language.t("knowledge.import.cancelled")
+                : language.t("knowledge.import.finished"),
           description: language.t("knowledge.import.progress", {
             imported: job.progress.imported,
             updated: job.progress.updated,
@@ -690,6 +736,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
     watcher = active
   }
 
+  const trackedImport = createMemo(() => knowledgeImports.current(importKey))
+  createEffect(() => {
+    const item = trackedImport()
+    if (item?.jobID) trackImport(item.jobID, item.collectionID)
+  })
+
   const runningImport = () => {
     const job = importJob()
     return job && job.status === "running" ? job : undefined
@@ -698,13 +750,15 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const cancelImport = () => {
     const job = importJob()
     const active = watcher
-    if (!job || !active || active.signal.aborted) return
+    if (!job || !active || active.signal.aborted || cancelling()) return
+    setCancelling(true)
     void globalSDK.client.knowledge
       .cancelImportJob({ directory: directory(), jobID: job.id }, { signal: active.signal })
       .then(() => active.refresh())
       .catch(() => {
         if (!active.signal.aborted) showToast({ title: language.t("common.requestFailed") })
       })
+      .finally(() => setCancelling(false))
   }
 
   /**
@@ -723,11 +777,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
 
   /** 单个二进制文件走服务端导入（抽取 PDF/DOCX/PPTX/XLSX/图片正文）。 */
   const importSingleFile = async (file: File, collectionID: string) => {
+    if (!reserveImport(collectionID)) return false
     const signal = importScope.signal
     const scope = directory()
     setBusy(true)
     try {
-      const payload = [{ name: file.name, data: await toBase64(file) }]
+      const payload = await encodeKnowledgeFiles([file], signal)
       const background = file.size > 2 * 1024 * 1024
       if (signal.aborted) return false
       const result = await globalSDK.client.knowledge.import({
@@ -736,10 +791,11 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         files: payload,
         background,
       })
+      if (!result.data) throw new Error(language.t("common.requestFailed"))
+      if (result.data.jobID) knowledgeImports.settle(importKey, result.data.jobID)
       if (signal.aborted) return false
       if (result.data?.jobID) {
         // 交给顶部进度条：解析大文件期间界面保持可交互。
-        trackImport(result.data.jobID, collectionID)
         return true
       }
       const failed = result.data?.failed ?? []
@@ -766,6 +822,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) })
       return false
     } finally {
+      knowledgeImports.clear(importKey)
       if (!signal.aborted) setBusy(false)
     }
   }
@@ -777,10 +834,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         directory={directory}
         status={ocr}
         onInstalled={() => {
-          void globalSDK.client.knowledge
-            .ocr({ directory: directory() })
-            .then((result) => setOcr(result.data ?? undefined))
-            .catch(() => undefined)
+          void loadOcr()
         }}
       />
     ))
@@ -789,12 +843,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   // 批量导入：一次请求提交全部文件，服务端逐个抽取并返回汇总（重复自动跳过）。
   const importFiles = async (files: File[]) => {
     const collection = current()
-    if (!collection || files.length === 0) return
+    if (!collection || files.length === 0 || !reserveImport(collection.id)) return
     const signal = importScope.signal
     const scope = directory()
     setBusy(true)
     try {
-      const payload = await Promise.all(files.map(async (file) => ({ name: file.name, data: await toBase64(file) })))
+      const payload = await encodeKnowledgeFiles(files, signal)
       // 文件多、或单个文件很大时走后台导入：立即返回 jobID，顶部显示进度并可中止。
       // 之前只按数量判断，一个 50MB 的 PDF 会同步解析几十秒，界面像卡死。
       const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
@@ -806,12 +860,13 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         files: payload,
         background,
       })
+      if (!result.data) throw new Error(language.t("common.requestFailed"))
+      if (result.data.jobID) knowledgeImports.settle(importKey, result.data.jobID)
       if (signal.aborted) return
       if (result.data?.jobID) {
-        trackImport(result.data.jobID, collection.id)
         return
       }
-      const summary = result.data ?? { imported: 0, updated: 0, duplicates: 0, failed: [] }
+      const summary = result.data
       await loadDocuments(collection.id)
       await loadCollections(collection.id)
       void loadStats(collection.id)
@@ -854,6 +909,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       if (signal.aborted) return
       showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) })
     } finally {
+      knowledgeImports.clear(importKey)
       setBusy(false)
     }
   }
@@ -868,7 +924,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         const url = URL.createObjectURL(blob)
         const anchor = document.createElement("a")
         anchor.href = url
-        anchor.download = (collection.name || "knowledge").replace(/[^w.-]+/g, "-") + ".knowledge.json"
+        anchor.download = (collection.name || "knowledge").replace(/[^\p{L}\p{N}_.-]+/gu, "-") + ".knowledge.json"
         anchor.click()
         URL.revokeObjectURL(url)
         showToast({
@@ -993,7 +1049,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const bulkRemove = () => {
     const collection = current()
     const ids = selectedDocs()
-    if (!collection || ids.length === 0) return
+    if (!collection || collection.readOnly || ids.length === 0) return
     confirm({
       title: language.t("knowledge.bulk.delete.title"),
       description: language.t("knowledge.bulk.delete.description", { count: ids.length }),
@@ -1013,7 +1069,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const bulkMove = () => {
     const collection = current()
     const ids = selectedDocs()
-    if (!collection || ids.length === 0) return
+    if (!collection || collection.readOnly || ids.length === 0) return
     const targets = collections().filter((item) => item.id !== collection.id && !item.readOnly)
     dialog.show(() => (
       <Dialog title={language.t("knowledge.bulk.move.title")} transition class="w-[min(calc(100vw-40px),480px)]">
@@ -1035,7 +1091,9 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                   <button
                     type="button"
                     class="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-left text-13-regular text-foreground transition-colors hover:bg-hover"
+                    disabled={busy()}
                     onClick={() => {
+                      if (busy() || importScope.signal.aborted || selected() !== collection.id) return
                       setBusy(true)
                       void globalSDK.client.knowledge
                         .moveDocuments({ directory: directory(), from: collection.id, to: target.id, ids })
@@ -1238,23 +1296,34 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   }
 
   const toggleMount = (collection: KnowledgeCollection) => {
-    if (!sessionID()) return
+    if (mountDisabled()) return
+    const id = sessionID()
+    setMounting(true)
     const next = mounted().includes(collection.id)
       ? mounted().filter((id) => id !== collection.id)
       : [...mounted(), collection.id]
     void globalSDK.client.knowledge.session
-      .mount({ directory: directory(), sessionID: sessionID(), collectionIDs: next })
-      .then((result) => setMounted(result.data ?? []))
-      .catch((error) => showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) }))
+      .mount({ directory: directory(), sessionID: id, collectionIDs: next })
+      .then((result) => {
+        if (sessionID() !== id || importScope.signal.aborted) return
+        reads.mount.reset()
+        setMounted(result.data ?? [])
+      })
+      .catch((error) => {
+        if (sessionID() !== id || importScope.signal.aborted) return
+        showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) })
+        return loadMount(id)
+      })
+      .finally(() => setMounting(false))
   }
 
   const loadGraph = () => {
-    setGraphLoading(true)
-    void globalSDK.client.knowledge
-      .graph({ directory: directory(), collectionID: selected(), limit: "48" })
-      .then((result) => setGraph(result.data ?? undefined))
-      .catch((error) => showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) }))
-      .finally(() => setGraphLoading(false))
+    const collectionID = selected()
+    if (!collectionID) return
+    void reads.graph.run(
+      (signal) => globalSDK.client.knowledge.graph({ directory: directory(), collectionID, limit: "48" }, { signal }),
+      (result) => setGraph(result.data),
+    )
   }
 
   createEffect(() => {
@@ -1744,96 +1813,145 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const openTrash = () => {
     const collection = current()
     if (!collection) return
-    const [items, setItems] = createSignal<Array<{ document: KnowledgeDocumentMeta; deletedAt: number }>>([])
-    const [loading, setLoading] = createSignal(true)
-
-    const load = () => {
-      setLoading(true)
-      void globalSDK.client.knowledge
-        .listTrash({ directory: directory(), collectionID: collection.id })
-        .then((result) => setItems((result.data ?? []) as never))
-        .catch(() => setItems([]))
-        .finally(() => setLoading(false))
-    }
-    load()
+    const [items, setItems] = createSignal<
+      Array<{ document: Pick<KnowledgeDocument, "id" | "title">; deletedAt: number }>
+    >([])
+    const trash = knowledgeRead()
+    const [changing, setChanging] = createSignal(false)
+    const [confirmEmpty, setConfirmEmpty] = createSignal(false)
+    const locked = () => changing() || trash.pending() || trash.failed() || importScope.signal.aborted
+    const load = () =>
+      trash.run(
+        (signal) =>
+          globalSDK.client.knowledge.listTrash({ directory: directory(), collectionID: collection.id }, { signal }),
+        (result) =>
+          setItems(
+            (result.data ?? []).map((item) => ({
+              document: { id: item.document.id, title: item.document.title },
+              deletedAt: num(item.deletedAt),
+            })),
+          ),
+      )
+    void load()
 
     const restore = (documentID: string) => {
+      if (locked() || confirmEmpty()) return
+      setChanging(true)
       void globalSDK.client.knowledge
         .restoreTrash({ directory: directory(), collectionID: collection.id, documentID })
         .then(async () => {
-          load()
+          void load()
           await loadDocuments(collection.id)
           await loadCollections(collection.id)
           showToast({ variant: "success", icon: "circle-check", title: language.t("knowledge.trash.restored") })
         })
         .catch((error) => showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) }))
+        .finally(() => setChanging(false))
     }
 
     const empty = () => {
+      if (locked() || !confirmEmpty()) return
+      setConfirmEmpty(false)
+      setChanging(true)
       void globalSDK.client.knowledge
         .emptyTrash({ directory: directory(), collectionID: collection.id })
         .then((result) => {
-          load()
+          void load()
           showToast({
             title: language.t("knowledge.trash.emptied", { count: result.data?.removed ?? 0 }),
           })
         })
         .catch((error) => showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) }))
+        .finally(() => setChanging(false))
     }
 
-    dialog.show(() => (
-      <Dialog
-        title={language.t("knowledge.trash.title", { name: collection.name })}
-        transition
-        class="w-[min(calc(100vw-40px),560px)]"
-      >
-        <div class="flex flex-col gap-3 px-2.5 pb-3">
-          <span class="text-12-regular text-foreground-subtle">{language.t("knowledge.trash.hint")}</span>
-          <Show
-            when={!loading()}
-            fallback={
-              <div class="py-6 text-center text-12-regular text-foreground-subtle">{language.t("common.loading")}</div>
-            }
-          >
+    dialog.show(() => {
+      onCleanup(trash.dispose)
+      return (
+        <Dialog
+          title={language.t("knowledge.trash.title", { name: collection.name })}
+          transition
+          class="w-[min(calc(100vw-40px),560px)]"
+        >
+          <div class="flex flex-col gap-3 px-2.5 pb-3">
+            <span class="text-12-regular text-foreground-subtle">{language.t("knowledge.trash.hint")}</span>
             <Show
-              when={items().length > 0}
+              when={!trash.pending()}
               fallback={
-                <div class="rounded-lg border border-dashed border-border px-3 py-8 text-center text-12-regular text-foreground-subtle">
-                  {language.t("knowledge.trash.empty")}
+                <div class="py-6 text-center text-12-regular text-foreground-subtle">
+                  {language.t("common.loading")}
                 </div>
               }
             >
-              <div class="flex max-h-72 flex-col overflow-y-auto rounded-lg border border-border">
-                <For each={items()}>
-                  {(item) => (
-                    <div class="flex items-center gap-2 border-t border-border px-3 py-2 first:border-t-0">
-                      <Icon name="trash" size="small" class="shrink-0 text-foreground-subtle" />
-                      <span class="min-w-0 flex-1 truncate text-12-regular text-foreground">{item.document.title}</span>
-                      <span class="shrink-0 text-11-regular text-foreground-subtlest">
-                        {formatRelativeTime(item.deletedAt, Date.now(), language.t)}
-                      </span>
-                      <Button size="small" variant="secondary" onClick={() => restore(item.document.id)}>
-                        {language.t("knowledge.trash.restore")}
-                      </Button>
+              <Show
+                when={items().length > 0 && !trash.failed()}
+                fallback={
+                  trash.failed() ? (
+                    <div role="alert">
+                      {language.t("common.requestFailed")}{" "}
+                      <Button onClick={() => void load()}>{language.t("run.action.retry")}</Button>
                     </div>
-                  )}
-                </For>
-              </div>
+                  ) : (
+                    <div class="rounded-lg border border-dashed border-border px-3 py-8 text-center text-12-regular text-foreground-subtle">
+                      {language.t("knowledge.trash.empty")}
+                    </div>
+                  )
+                }
+              >
+                <div class="flex max-h-72 flex-col overflow-y-auto rounded-lg border border-border">
+                  <For each={items()}>
+                    {(item) => (
+                      <div class="flex items-center gap-2 border-t border-border px-3 py-2 first:border-t-0">
+                        <Icon name="trash" size="small" class="shrink-0 text-foreground-subtle" />
+                        <span class="min-w-0 flex-1 truncate text-12-regular text-foreground">
+                          {item.document.title}
+                        </span>
+                        <span class="shrink-0 text-11-regular text-foreground-subtlest">
+                          {formatRelativeTime(item.deletedAt, Date.now(), language.t)}
+                        </span>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          disabled={locked() || confirmEmpty()}
+                          onClick={() => restore(item.document.id)}
+                        >
+                          {language.t("knowledge.trash.restore")}
+                        </Button>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
             </Show>
-          </Show>
-          <div class="flex justify-end gap-2">
-            <Show when={items().length > 0}>
-              <Button variant="ghost" onClick={empty}>
-                {language.t("knowledge.trash.emptyAction")}
+            <div class="flex justify-end gap-2">
+              <Show when={items().length > 0 && !trash.failed()}>
+                <Show
+                  when={confirmEmpty()}
+                  fallback={
+                    <Button variant="ghost" disabled={locked()} onClick={() => setConfirmEmpty(true)}>
+                      {language.t("knowledge.trash.emptyAction")}
+                    </Button>
+                  }
+                >
+                  <span role="alert" class="text-12-regular text-foreground-critical">
+                    {language.t("knowledge.trash.confirm", { name: collection.name })}
+                  </span>
+                  <Button variant="ghost" onClick={() => setConfirmEmpty(false)}>
+                    {language.t("common.cancel")}
+                  </Button>
+                  <Button variant="destructive" disabled={locked()} onClick={empty}>
+                    {language.t("knowledge.trash.emptyAction")}
+                  </Button>
+                </Show>
+              </Show>
+              <Button variant="secondary" onClick={() => dialog.close()}>
+                {language.t("common.close")}
               </Button>
-            </Show>
-            <Button variant="secondary" onClick={() => dialog.close()}>
-              {language.t("common.close")}
-            </Button>
+            </div>
           </div>
-        </div>
-      </Dialog>
-    ))
+        </Dialog>
+      )
+    })
   }
 
   const collectionName = (id: string) => collections().find((item) => item.id === id)?.name ?? id
@@ -1931,6 +2049,19 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         </div>
       </div>
 
+      <For each={channels.filter((key) => reads[key].failed())}>
+        {(key) => (
+          <div
+            role="alert"
+            class="flex items-center gap-2 border-b border-border px-3 py-1 text-12-regular text-foreground-critical"
+          >
+            {language.t(`knowledge.read.${key}` as never)} · {language.t("common.requestFailed")}
+            <Button size="small" variant="ghost" icon="refresh" onClick={() => void reads[key].retry()}>
+              {language.t("run.action.retry")}
+            </Button>
+          </div>
+        )}
+      </For>
       <Show when={overview()}>
         {(value) => (
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-1.5 text-11-regular text-foreground-subtle">
@@ -1974,7 +2105,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                 />
               </Show>
             </div>
-            <Button size="small" variant="ghost" icon="stop" onClick={cancelImport}>
+            <Button size="small" variant="ghost" icon="stop" disabled={cancelling()} onClick={cancelImport}>
               {language.t("knowledge.import.cancel")}
             </Button>
           </div>
@@ -1996,13 +2127,13 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
           </div>
           <div class="flex-1 overflow-y-auto p-2">
             <Show
-              when={!loading()}
+              when={!loading() && (collections().length > 0 || !reads.collections.pending())}
               fallback={
                 <div class="px-2 py-3 text-12-regular text-foreground-subtle">{language.t("common.loading")}</div>
               }
             >
               <Show
-                when={collections().length > 0}
+                when={collections().length > 0 || reads.collections.failed()}
                 fallback={
                   <div class="px-2 py-6 text-center text-12-regular text-foreground-subtle">
                     {language.t("knowledge.collection.empty")}
@@ -2064,7 +2195,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                         classList={{ "text-icon-success-base": mounted().includes(collection.id) }}
                         title={language.t("knowledge.mount.toggle")}
                         aria-label={language.t("knowledge.mount.toggle")}
-                        disabled={!sessionID()}
+                        disabled={mountDisabled()}
                         onClick={() => toggleMount(collection)}
                       />
                       <Switch
@@ -2139,8 +2270,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                   if (!id) return
                   void globalSDK.client.knowledge
                     .clearQueries({ directory: directory(), collectionID: id })
-                    .then(() => setRecent([]))
-                    .catch(() => undefined)
+                    .then(() => {
+                      if (selected() !== id) return
+                      reads.recent.reset()
+                      setRecent([])
+                    })
+                    .catch(() => showToast({ title: language.t("common.requestFailed") }))
                 }}
               >
                 {language.t("knowledge.recent.clear")}
@@ -2153,20 +2288,22 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               <Show
                 when={current()}
                 fallback={
-                  <div class="flex h-full flex-col items-center justify-center gap-5 px-6 text-center">
-                    <div class="grid size-20 place-items-center rounded-2xl border border-border bg-surface text-foreground-subtle shadow-sm">
-                      <Icon name="review" size="large" />
+                  loading() || reads.collections.pending() || reads.collections.failed() ? null : (
+                    <div class="flex h-full flex-col items-center justify-center gap-5 px-6 text-center">
+                      <div class="grid size-20 place-items-center rounded-2xl border border-border bg-surface text-foreground-subtle shadow-sm">
+                        <Icon name="review" size="large" />
+                      </div>
+                      <div class="flex flex-col gap-1.5">
+                        <span class="text-16-medium text-foreground">{language.t("knowledge.empty.title")}</span>
+                        <span class="text-13-regular text-foreground-subtle">
+                          {language.t("knowledge.empty.description")}
+                        </span>
+                      </div>
+                      <Button size="large" icon="plus-small" onClick={createCollection}>
+                        {language.t("knowledge.collection.create.action")}
+                      </Button>
                     </div>
-                    <div class="flex flex-col gap-1.5">
-                      <span class="text-16-medium text-foreground">{language.t("knowledge.empty.title")}</span>
-                      <span class="text-13-regular text-foreground-subtle">
-                        {language.t("knowledge.empty.description")}
-                      </span>
-                    </div>
-                    <Button size="large" icon="plus-small" onClick={createCollection}>
-                      {language.t("knowledge.collection.create.action")}
-                    </Button>
-                  </div>
+                  )
                 }
               >
                 {(collection) => (
@@ -2212,7 +2349,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                           size="small"
                           variant="secondary"
                           icon="pin"
-                          disabled={!sessionID()}
+                          disabled={mountDisabled()}
                           onClick={() => toggleMount(collection())}
                         >
                           {mounted().includes(collection().id)
@@ -2231,7 +2368,13 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                             if (files.length > 0) void importFiles(files)
                           }}
                         />
-                        <Button size="small" variant="secondary" icon="cloud-upload" onClick={pickFiles}>
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          icon="cloud-upload"
+                          disabled={busy() || !!trackedImport() || collection().readOnly}
+                          onClick={pickFiles}
+                        >
                           {language.t("knowledge.document.import")}
                         </Button>
                         <input
@@ -2249,7 +2392,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                           size="small"
                           variant="ghost"
                           icon="cloud-upload"
-                          disabled={busy()}
+                          disabled={busy() || collection().readOnly}
                           onClick={() => restoreInput?.click()}
                         >
                           {language.t("knowledge.restore")}
@@ -2277,6 +2420,8 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                             void globalSDK.client.knowledge
                               .reindex({ directory: directory(), collectionID: id })
                               .then((result) => {
+                                if (selected() !== id) return
+                                reads.stats.reset()
                                 setStats(result.data ?? undefined)
                                 showToast({
                                   variant: "success",
@@ -2298,7 +2443,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                         <Button size="small" variant="ghost" icon="trash" onClick={openTrash}>
                           {language.t("knowledge.trash.action")}
                         </Button>
-                        <Button size="small" icon="plus-small" onClick={addDocument}>
+                        <Button
+                          size="small"
+                          icon="plus-small"
+                          disabled={busy() || collection().readOnly}
+                          onClick={addDocument}
+                        >
                           {language.t("knowledge.document.add.action")}
                         </Button>
                       </div>
@@ -2321,7 +2471,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                           </div>
                         </div>
                         <Show
-                          when={!graphLoading()}
+                          when={!reads.graph.pending()}
                           fallback={
                             <div class="rounded-xl border border-dashed border-border px-6 py-16 text-center text-13-regular text-foreground-subtle">
                               {language.t("common.loading")}
@@ -2331,9 +2481,11 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                           <Show
                             when={(graph()?.nodes.length ?? 0) > 0}
                             fallback={
-                              <div class="rounded-xl border border-dashed border-border px-6 py-16 text-center text-13-regular text-foreground-subtle">
-                                {language.t("knowledge.graph.empty")}
-                              </div>
+                              reads.graph.failed() ? null : (
+                                <div class="rounded-xl border border-dashed border-border px-6 py-16 text-center text-13-regular text-foreground-subtle">
+                                  {language.t("knowledge.graph.empty")}
+                                </div>
+                              )
                             }
                           >
                             <KnowledgeGraphView
@@ -2365,13 +2517,15 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                             onInput={(event) => setDocFilter(event.currentTarget.value)}
                             onKeyDown={(event) => {
                               if (event.key !== "Enter") return
+                              window.clearTimeout(filterTimer)
+                              setFilterWaiting(false)
                               void loadDocuments(collection().id)
                             }}
                             placeholder={language.t("knowledge.documents.filter")}
                             class="min-w-0 flex-1 bg-transparent text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest"
                           />
                         </div>
-                        <Show when={selectedDocs().length > 0}>
+                        <Show when={!collection().readOnly && selectedDocs().length > 0}>
                           <Button size="small" variant="secondary" icon="folder" disabled={busy()} onClick={bulkMove}>
                             {language.t("knowledge.bulk.move.action", { count: selectedDocs().length })}
                           </Button>
@@ -2394,15 +2548,27 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                       <Show
                         when={documents().length > 0}
                         fallback={
-                          <div class="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border px-6 py-16 text-center">
-                            <Icon name="review" size="normal" class="text-foreground-subtlest" />
-                            <span class="text-13-regular text-foreground-subtle">
-                              {language.t("knowledge.document.empty")}
-                            </span>
-                            <Button size="small" variant="secondary" icon="plus-small" onClick={addDocument}>
-                              {language.t("knowledge.document.add.action")}
-                            </Button>
-                          </div>
+                          filterWaiting() || reads.documents.pending() ? (
+                            <span role="status">{language.t("common.loading")}</span>
+                          ) : reads.documents.failed() ? null : filterKey() ? (
+                            <span>{language.t("knowledge.search.empty")}</span>
+                          ) : (
+                            <div class="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border px-6 py-16 text-center">
+                              <Icon name="review" size="normal" class="text-foreground-subtlest" />
+                              <span class="text-13-regular text-foreground-subtle">
+                                {language.t("knowledge.document.empty")}
+                              </span>
+                              <Button
+                                size="small"
+                                variant="secondary"
+                                icon="plus-small"
+                                disabled={busy() || collection().readOnly}
+                                onClick={addDocument}
+                              >
+                                {language.t("knowledge.document.add.action")}
+                              </Button>
+                            </div>
+                          )
                         }
                       >
                         <div class="flex flex-col overflow-hidden rounded-xl border border-border">
@@ -2410,6 +2576,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                             <button
                               type="button"
                               class="flex items-center gap-1.5 text-11-regular text-foreground-subtle transition-colors hover:text-foreground"
+                              disabled={busy() || collection().readOnly}
                               onClick={() => setSelectedDocs(allSelected() ? [] : documents().map((item) => item.id))}
                             >
                               <span
@@ -2439,6 +2606,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                                     "border-border": !selectedDocs().includes(document.id),
                                   }}
                                   aria-label={language.t("knowledge.documents.select")}
+                                  disabled={busy() || collection().readOnly}
                                   onClick={() => toggleSelected(document.id)}
                                 >
                                   <Show when={selectedDocs().includes(document.id)}>
@@ -2480,6 +2648,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                                   size="small"
                                   class="h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100"
                                   aria-label={language.t("knowledge.document.edit.action")}
+                                  disabled={busy() || collection().readOnly}
                                   onClick={() => editDocument(document)}
                                 />
                                 <IconButton
@@ -2488,6 +2657,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                                   size="small"
                                   class="h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100"
                                   aria-label={language.t("knowledge.document.delete.action")}
+                                  disabled={busy() || collection().readOnly}
                                   onClick={() => removeDocument(document)}
                                 />
                               </div>
@@ -2497,6 +2667,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                             <button
                               type="button"
                               class="border-t border-border py-2 text-12-regular text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
+                              disabled={reads.documents.pending()}
                               onClick={loadMoreDocuments}
                             >
                               {language.t("knowledge.documents.loadMore", {
@@ -2516,12 +2687,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               <div class="flex items-center gap-2">
                 <span class="text-13-medium text-foreground">{language.t("knowledge.search.results")}</span>
                 <span class="text-12-regular text-foreground-subtle">{hits().length}</span>
-                <Show when={searching()}>
+                <Show when={searching() || reads.search.pending()}>
                   <span class="text-12-regular text-foreground-subtlest">{language.t("common.loading")}</span>
                 </Show>
               </div>
               <Show
-                when={hits().length > 0}
+                when={hits().length > 0 || searching() || reads.search.pending() || reads.search.failed()}
                 fallback={
                   <div class="rounded-xl border border-dashed border-border px-6 py-16 text-center text-13-regular text-foreground-subtle">
                     {language.t("knowledge.search.empty")}

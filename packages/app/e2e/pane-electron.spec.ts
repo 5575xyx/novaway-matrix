@@ -63,6 +63,16 @@ test("Electron isolates account cookies and arbitrates claims across windows", a
       expect(await seed(page, a, "account-a")).toMatchObject({ success: true })
       expect(await seed(page, b, "account-b")).toMatchObject({ success: true })
       expect(await seed(page, preview, "must-not-write")).toMatchObject({ success: false })
+      const rejected = await page.evaluate(async (id) => {
+        const platform = window.api!.platform!
+        const cookie = { domain: "pane-fixture.invalid", hostOnly: true, secure: true, name: "account", value: "must-not-write" }
+        return [
+          await platform.createWebview(id, []),
+          await platform.createWebview(id, [{ ...cookie, expirationDate: 1 }]),
+          await platform.createWebview(id, [cookie, { ...cookie, domain: "invalid/path" }]),
+        ]
+      }, a)
+      expect(rejected.map((result) => result.success)).toEqual([false, false, false])
       const foreign = app.waitForEvent("window")
       await app.evaluate(
         async ({ BrowserWindow }, preload) => {
@@ -93,6 +103,170 @@ test("Electron isolates account cookies and arbitrates claims across windows", a
       const remaining = results[0] ? other : page
       await app.browserWindow(winner).then((window) => window.evaluate((handle) => handle.close()))
       expect(await claim(remaining)).toBe(false)
+    } finally {
+      await app.close()
+    }
+  } finally {
+    await rm(profile, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test("Electron keeps wake requests independent across reloads and window teardown", async ({}, info) => {
+  test.skip(info.config.metadata.paneElectron !== true, "Run with playwright.pane-electron.config.ts")
+  const { execFileSync } = await import("node:child_process")
+  const profile = await mkdtemp(join(tmpdir(), "novaway-awake-electron-"))
+  const bundle = join(profile, "keep-awake.cjs")
+  const renderer = resolve(process.env.PLAYWRIGHT_DESKTOP_RENDERER ?? "../desktop/.artifacts/pane-electron-renderer")
+  try {
+    execFileSync("bun", [
+      "build",
+      "../desktop/src/main/keep-awake.ts",
+      "--target=node",
+      "--format=cjs",
+      "--outfile",
+      bundle,
+    ])
+    const app = await _electron.launch({
+      executablePath: require("../../desktop/node_modules/electron"),
+      args: [resolve("e2e/fixtures/pane-electron/main.cjs")],
+      env: {
+        ...process.env,
+        PANE_ELECTRON_PROFILE: profile,
+        PANE_ELECTRON_RENDERER: renderer,
+        PANE_ELECTRON_AWAKE_HANDLER: bundle,
+      },
+    })
+    try {
+      const first = await app.firstWindow()
+      const get = (page: typeof first) => page.evaluate(() => window.api!.getKeepAwake!())
+      const set = (page: typeof first, value: boolean) =>
+        page.evaluate((enabled) => window.api!.setKeepAwake!(enabled), value)
+      expect(await get(first)).toBe(false)
+      expect(await set(first, true)).toBe(true)
+      await first.reload()
+      expect(await get(first)).toBe(true)
+      const opened = app.waitForEvent("window")
+      await app.evaluate(
+        async ({ BrowserWindow }, preload) => {
+          const original = BrowserWindow.getAllWindows()[0]
+          const win = new BrowserWindow({ show: false, webPreferences: { preload, contextIsolation: true } })
+          await win.loadURL(original.webContents.getURL())
+          original.hide()
+        },
+        join(renderer, "preload.cjs"),
+      )
+      const second = await opened
+      expect(await get(second)).toBe(false)
+      expect(await set(second, true)).toBe(true)
+      expect(await set(first, false)).toBe(false)
+      expect(await get(second)).toBe(true)
+      expect(await set(first, true)).toBe(true)
+      await app.browserWindow(second).then((window) => window.evaluate((handle) => handle.destroy()))
+      expect(await get(first)).toBe(true)
+      expect(await set(first, false)).toBe(false)
+      expect(await get(first)).toBe(false)
+    } finally {
+      await app.close()
+    }
+  } finally {
+    await rm(profile, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test("Electron microphone permission stays available to surviving trusted windows", async ({}, info) => {
+  test.skip(info.config.metadata.paneElectron !== true, "Run with playwright.pane-electron.config.ts")
+  const { execFileSync } = await import("node:child_process")
+  const profile = await mkdtemp(join(tmpdir(), "novaway-permissions-electron-"))
+  const bundle = join(profile, "renderer-permissions.cjs")
+  try {
+    execFileSync("bun", [
+      "build",
+      "../desktop/src/main/renderer-permissions.ts",
+      "--target=node",
+      "--format=cjs",
+      "--outfile",
+      bundle,
+    ])
+    const app = await _electron.launch({
+      executablePath: require("../../desktop/node_modules/electron"),
+      args: [resolve("e2e/fixtures/pane-electron/main.cjs")],
+      env: {
+        ...process.env,
+        PANE_ELECTRON_PROFILE: profile,
+        PANE_ELECTRON_RENDERER: resolve(
+          process.env.PLAYWRIGHT_DESKTOP_RENDERER ?? "../desktop/.artifacts/pane-electron-renderer",
+        ),
+        PANE_ELECTRON_PERMISSION_HANDLER: bundle,
+      },
+    })
+    try {
+      const first = await app.firstWindow()
+      const addWindow = async (trusted: boolean) => {
+        const opened = app.waitForEvent("window")
+        await app.evaluate(
+          async ({ BrowserWindow }, options) => {
+            const win = new BrowserWindow({ show: false })
+            if (options.trusted)
+              process.mainModule!.require(options.bundle).trackRendererPermissions(win.webContents, () => false)
+            await win.loadURL(options.url)
+          },
+          { bundle, trusted, url: first.url() },
+        )
+        return opened
+      }
+      const microphone = (page: typeof first) =>
+        page.evaluate(async () => {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+          const count = stream.getAudioTracks().length
+          for (const track of stream.getTracks()) track.stop()
+          return count
+        })
+      const localVoice = execFileSync("bun", ["build", "src/components/local-voice-runtime.ts", "--target=browser"])
+      const released = await first.evaluate(async (source) => {
+        const module: typeof import("../src/components/local-voice-runtime") = await import(source)
+        const devices = navigator.mediaDevices
+        const stream = await devices.getUserMedia({ audio: true })
+        const grant = Promise.withResolvers<MediaStream>()
+        const runtime = new module.LocalVoiceRuntime({ model: "fixture", language: "", onEvent: () => {} })
+        Object.defineProperty(devices, "getUserMedia", { configurable: true, value: () => grant.promise })
+        try {
+          const pending = runtime.start()
+          runtime.stop()
+          grant.resolve(stream)
+          await pending
+          return stream.getAudioTracks().map((track) => track.readyState)
+        } finally {
+          Reflect.deleteProperty(devices, "getUserMedia")
+          for (const track of stream.getTracks()) track.stop()
+        }
+      }, `data:text/javascript;base64,${localVoice.toString("base64")}`)
+      expect(released).toEqual(["ended"])
+      const second = await addWindow(true)
+      const owners = join(profile, "stream-owners.cjs")
+      execFileSync("bun", ["build", "../desktop/src/main/speech/stream-owners.ts", "--target=node", "--format=cjs", "--outfile", owners])
+      const isolation = await app.evaluate(async ({ BrowserWindow }, source) => {
+        const module: typeof import("../../desktop/src/main/speech/stream-owners") = process.mainModule!.require(source)
+        const windows = BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id)
+        const sessions = module.createStreamOwners<string, { resetStream(): void }>()
+        let resets = 0
+        const session = { resetStream() { resets++ } }
+        const owner = windows[1].webContents
+        const other = windows[0].webContents
+        await sessions.start("fixture", owner, session, async () => {})
+        const denied = await sessions.use("fixture", other, true, async () => false).catch(() => true)
+        const original = await sessions.use("fixture", owner, false, async () => "original")
+        await owner.loadURL(owner.getURL())
+        const released = resets
+        await sessions.start("fixture", other, session, async () => {})
+        sessions.dispose()
+        return { denied, original, released, resets }
+      }, owners)
+      expect(isolation).toEqual({ denied: true, original: "original", released: 1, resets: 2 })
+      expect(await microphone(first)).toBe(1)
+      expect(await microphone(second)).toBe(1)
+      await app.browserWindow(second).then((window) => window.evaluate((handle) => handle.close()))
+      expect(await microphone(first)).toBe(1)
+      await expect(microphone(await addWindow(false))).rejects.toThrow(/NotAllowedError|Permission denied/)
     } finally {
       await app.close()
     }
@@ -133,6 +307,19 @@ test("Electron guest and native window controls survive nested tool splits", asy
     const beforeDisconnect = await webviewLists()
     await page.evaluate(() => fetch("/__fixture/disconnect", { method: "POST" }).then((response) => response.status))
     await expect.poll(webviewLists, { timeout: 12_000 }).toBeGreaterThan(beforeDisconnect)
+    // Check an acknowledgement retry over real Electron fetch; the stored payload never changes.
+    const { execFileSync: buildDelivery } = await import("node:child_process")
+    const deliveryBundle = buildDelivery("bun", ["build", "src/pages/pulse/webview-result-delivery.ts", "--target=browser"])
+    const result = JSON.stringify({ requestID: "fixture", ok: true, data: "completed" })
+    const delivered = await page.evaluate(async ({ source, body }) => {
+      const delivery: typeof import("../src/pages/pulse/webview-result-delivery") = await import(source)
+      await delivery.deliverWebviewResult(
+        async (signal) => ({ response: await fetch("/__fixture/webview-result", { method: "POST", body, signal }) }),
+        new AbortController().signal,
+      )
+      return (await fetch("/__fixture/webview-result")).json()
+    }, { source: `data:text/javascript;base64,${deliveryBundle.toString("base64")}`, body: result })
+    expect(delivered).toEqual([result, result])
     const frame = page.locator('[data-component="side-pane-frame"]')
     await expect(frame).toHaveAttribute("data-open", /true|false/)
     const controls = titlebar.locator('[data-component="window-controls"]')
@@ -219,10 +406,14 @@ test("Electron guest and native window controls survive nested tool splits", asy
     await expect(frame.locator('[data-tool-group="fourth"]')).toBeVisible()
     expect(await readGuest()).toEqual(original)
 
+    // Wait for the split layout/menu to settle before measuring the source. Confirm
+    // pointer capture before crossing the embedded guest and measure the target last.
+    await browser.hover()
     const from = (await browser.boundingBox())!
-    const to = (await primary.boundingBox())!
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
     await page.mouse.down()
+    await page.mouse.move(from.x + from.width / 2 + 12, from.y + from.height / 2, { steps: 3 })
+    await expect(frame.locator('[data-component="side-pane-drag-shield"]')).toBeAttached()
+    const to = (await primary.boundingBox())!
     await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 16 })
     await page.mouse.up()
     await expect(frame.locator('[data-pane-tab="browser"]')).toHaveAttribute("data-pane-slot", "primary")
@@ -298,9 +489,16 @@ test("desktop renderer loads the bundled spreadsheet worker and returns an intac
       const worker = new Worker(`/assets/${file}`, { type: "module" })
       try {
         return await new Promise<string>((resolve, reject) => {
+          let workbook = ""
           worker.onerror = (event) => reject(new Error(event.message))
           worker.onmessage = ({ data }) => {
-            if (data.kind === "export") return resolve(data.content)
+            if (data.kind === "checked") return data.problem ? reject(new Error(data.problem)) : resolve(workbook)
+            if (data.kind === "export") {
+              workbook = data.content
+              const bytes = Uint8Array.from(atob(workbook), (char) => char.charCodeAt(0))
+              worker.postMessage({ kind: "check", source: bytes, output: bytes.slice() })
+              return
+            }
             if (data.kind !== "import" || data.rows?.length !== 10000) return reject(new Error("CSV import failed"))
             worker.postMessage({ kind: "xlsx", rows: data.rows })
           }

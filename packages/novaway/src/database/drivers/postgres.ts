@@ -75,12 +75,11 @@ export async function query(
   try {
     const result = await client.query({ text, rowMode: "array" })
     const columns = result.fields.map((field) => field.name)
-    const raw = (result.rows as unknown[][]).map((row) => row.map(normalize))
-    const { rows, truncated } = capRows(raw, options.limit)
+    const page = capRows(result.rows as unknown[][], options.limit)
     return {
       columns,
-      rows,
-      truncated,
+      rows: page.rows.map((row) => row.map(normalize)),
+      truncated: page.truncated,
       ...(result.command !== "SELECT" && result.rowCount !== null ? { affected: result.rowCount } : {}),
     }
   } finally {

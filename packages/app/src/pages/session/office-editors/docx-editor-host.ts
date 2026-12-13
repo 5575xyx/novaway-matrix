@@ -15,6 +15,7 @@
  * 用 `import.meta.url` 相对解析 docx-worker.js / docx-editor.css / 字体，
  * 所以这里只动态 import 它，不需要改产物。
  */
+import { editorBundleLoader } from "./bundle-loader"
 import type { OfficeEditor, OfficeEditorMount } from "../office-editor-host"
 import { buildLexoraContext, type LexoraViewContext } from "./lexora-view-context"
 
@@ -34,8 +35,6 @@ interface DocxEditorBundle {
   }) => Promise<OfficeEditor>
 }
 
-let bundlePromise: Promise<DocxEditorBundle> | undefined
-
 /**
  * 动态加载 DOCX 编辑器 bundle（单例，避免重复下载 7.4MB）。
  *
@@ -50,10 +49,7 @@ let bundlePromise: Promise<DocxEditorBundle> | undefined
  * office-static 中间件在 HTTP 层用原始静态文件响应 /office/*，
  * 避免二次 transform；`import.meta.url` 相对解析 worker / CSS / 字体仍正确。
  */
-function loadDocxBundle(): Promise<DocxEditorBundle> {
-  bundlePromise ??= import(/* @vite-ignore */ buildBundleUrl()) as Promise<DocxEditorBundle>
-  return bundlePromise
-}
+const loadDocxBundle = editorBundleLoader<DocxEditorBundle>(() => import(/* @vite-ignore */ buildBundleUrl()))
 
 /** 后台预热 DOCX 编辑器资源，不创建编辑器实例。 */
 export function preloadDocxEditor() {

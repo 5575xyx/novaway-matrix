@@ -32,18 +32,41 @@ type RqliteResult = {
   rows_affected?: number
 }
 
-async function call(connection: ResolvedConnection, path: string, statements: string[]) {
+async function call(connection: ResolvedConnection, path: string, statements: string[], signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(30_000)
   const response = await fetch(endpoint(connection) + path, {
     method: "POST",
     headers: headers(connection),
     body: JSON.stringify(statements),
-    signal: AbortSignal.timeout(30_000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
-  const body = (await response.json().catch(() => ({}))) as { results?: RqliteResult[]; error?: string }
+  if (!response.body) throw new Error("Missing rqlite response")
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const chunks: string[] = []
+  let remaining = 16 * 1024 * 1024
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      remaining -= chunk.value.byteLength
+      if (remaining < 0) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error("rqlite response exceeds 16 MiB; request fewer columns or rows")
+      }
+      chunks.push(decoder.decode(chunk.value, { stream: true }))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  chunks.push(decoder.decode())
+  const body = JSON.parse(chunks.join("")) as { results?: RqliteResult[]; error?: string }
   if (!response.ok) throw new Error(body.error || "rqlite HTTP " + response.status)
+  if (body.error) throw new Error(body.error)
   const first = body.results?.[0]
-  if (first?.error) throw new Error(first.error)
-  return first ?? {}
+  if (!first) throw new Error("Missing rqlite query result")
+  if (first.error) throw new Error(first.error)
+  return first
 }
 
 export async function test(connection: ResolvedConnection) {
@@ -58,11 +81,11 @@ export async function query(
 ): Promise<RawQueryResult & { truncated: boolean }> {
   const read = /^\s*(select|with|pragma|explain)\b/i.test(strip(sql))
   if (!read) {
-    const result = await call(connection, "/db/execute", [sql])
+    const result = await call(connection, "/db/execute", [sql], options.signal)
     return { columns: [], rows: [], truncated: false, affected: Number(result.rows_affected ?? 0) }
   }
   const text = pageable(sql) ? wrapForPage(sql, options.limit + 1, options.offset) : sql
-  const result = await call(connection, "/db/query", [text])
+  const result = await call(connection, "/db/query", [text], options.signal)
   const columns = result.columns ?? []
   const rows = result.values ?? []
   const truncated = rows.length > options.limit

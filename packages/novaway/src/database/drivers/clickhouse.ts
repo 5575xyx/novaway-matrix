@@ -66,9 +66,9 @@ export async function query(
     data?: Array<Record<string, unknown>>
   }
   const columns = (payload.meta ?? []).map((item) => item.name)
-  const rows = (payload.data ?? []).map((row) => columns.map((column) => normalize(row[column])))
-  const truncated = rows.length > options.limit
-  return { columns, rows: truncated ? rows.slice(0, options.limit) : rows, truncated }
+  const data = payload.data ?? []
+  const rows = data.slice(0, options.limit).map((row) => columns.map((column) => normalize(row[column])))
+  return { columns, rows, truncated: data.length > options.limit }
 }
 
 export async function listTables(connection: ResolvedConnection): Promise<TableInfo[]> {

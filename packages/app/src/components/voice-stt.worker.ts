@@ -1,3 +1,4 @@
+import { previewDue } from "./voice-capture"
 import { env, pipeline } from "@huggingface/transformers"
 
 type StartMessage = { type: "start"; model: string; language: string }
@@ -34,6 +35,8 @@ let selectedDevice: "webgpu" | "wasm" = "wasm"
 let modelName = "Xenova/whisper-tiny"
 let language = ""
 let chunks: Float32Array[] = []
+let totalSamples = 0
+let lastPartialSamples = 0
 let partialInFlight: Promise<void> | undefined
 let transcriberLoading: Promise<Transcriber> | undefined
 
@@ -101,8 +104,7 @@ const loadTranscriber = async () => {
 }
 
 const mergePcm = () => {
-  const length = chunks.reduce((total, chunk) => total + chunk.length, 0)
-  const audio = new Float32Array(length)
+  const audio = new Float32Array(totalSamples)
   let offset = 0
   for (const chunk of chunks) {
     audio.set(chunk, offset)
@@ -147,12 +149,15 @@ const transcribeAudio = async (audio: Float32Array) => {
 }
 
 const maybeTranscribePartial = () => {
-  if (partialInFlight || chunks.reduce((total, chunk) => total + chunk.length, 0) < 24_000) return
+  if (partialInFlight || !previewDue(totalSamples, lastPartialSamples)) return
+  lastPartialSamples = totalSamples
   const audio = mergePcm()
   partialInFlight = transcribeAudio(audio)
     .then((text) => {
       if (text) emit({ type: "partial", text })
     })
+    // A failed preview must not discard the recording or block the final pass.
+    .catch(() => undefined)
     .finally(() => {
       partialInFlight = undefined
     })
@@ -164,11 +169,15 @@ scope.onmessage = async (event: MessageEvent<WorkerMessage>) => {
       modelName = event.data.model.trim() || "Xenova/whisper-tiny"
       language = event.data.language.trim()
       chunks = []
+      totalSamples = 0
+      lastPartialSamples = 0
       await loadTranscriber()
       return
     }
     if (event.data.type === "audio") {
-      chunks.push(new Float32Array(event.data.pcm))
+      const chunk = new Float32Array(event.data.pcm)
+      chunks.push(chunk)
+      totalSamples += chunk.length
       maybeTranscribePartial()
       return
     }
@@ -176,6 +185,8 @@ scope.onmessage = async (event: MessageEvent<WorkerMessage>) => {
       if (partialInFlight) await partialInFlight
       const audio = mergePcm()
       chunks = []
+      totalSamples = 0
+      lastPartialSamples = 0
       if (!audio.length) {
         emit({ type: "final", text: "" })
         return

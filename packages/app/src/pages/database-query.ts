@@ -25,7 +25,23 @@ export function matchesDatabaseQueryTarget<Connection, Server>(
 export function nextDatabaseQueryPage<Connection, Server>(
   target: DatabaseQueryTarget<Connection, Server>,
   size: number,
+  direction: 1 | -1 = 1,
 ) {
-  if (!target.request.readOnly) return undefined
-  return { ...target, request: { ...target.request, offset: target.request.offset + size } }
+  if (!target.request.readOnly || !Number.isSafeInteger(size) || size <= 0) return undefined
+  const offset = target.request.offset + direction * size
+  if (!Number.isSafeInteger(offset) || offset < 0) return undefined
+  return { ...target, request: { ...target.request, offset } }
+}
+
+// Preview limits and offsets belong to the driver. Embedding a second limit
+// suppresses SQL pagination and skips records in MongoDB.
+export function databasePreviewQuery(type: string, table: string) {
+  if (type === "mongodb") return `db.${table}.find({})`
+  if (type === "redis") return `GET ${table}`
+  const name = ["mysql", "mariadb", "starrocks", "doris", "clickhouse"].includes(type)
+    ? "`" + table.replaceAll("`", "``") + "`"
+    : type === "sqlserver"
+      ? "[" + table.replaceAll("]", "]]") + "]"
+      : '"' + table.replaceAll('"', '""') + '"'
+  return `SELECT * FROM ${name}`
 }

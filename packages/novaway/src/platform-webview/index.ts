@@ -119,13 +119,13 @@ export const layer = Layer.effect(
       const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS
       const info = Schema.decodeUnknownSync(Request)({ ...input, id, timeoutMs: timeout })
       const deferred = yield* Deferred.make<unknown, WebviewError>()
-      pending.set(id, { info, deferred })
-      log.info("exec", { id, action: input.action, target: input.target })
-
-      yield* bus.publish(Event.Requested, info).pipe(Effect.ignore)
-
       return yield* Effect.ensuring(
-        Deferred.await(deferred).pipe(
+        Effect.gen(function* () {
+          pending.set(id, { info, deferred })
+          log.info("exec", { id, action: input.action, target: input.target })
+          yield* bus.publish(Event.Requested, info).pipe(Effect.ignore)
+          return yield* Deferred.await(deferred)
+        }).pipe(
           Effect.timeoutOption(timeout + 5_000),
           Effect.flatMap((value) =>
             Option.isSome(value)
@@ -134,9 +134,9 @@ export const layer = Layer.effect(
                   new WebviewError({
                     code: "timeout",
                     message: [
-                      `页面操作超时（${input.action}）：没有客户端响应。`,
+                      `页面操作超时（${input.action}）：未收到结果，无法确认操作是否已执行。`,
                       "运营工作台可能没有打开，或者没有选中该平台的账号。",
-                      "请用户在「运营工作台」里点开对应账号、让平台页面显示出来后再重试；不要改用无头浏览器。",
+                      "请在「运营工作台」检查目标账号及页面状态。若涉及提交、发布或其他写入，请先确认上一次结果，不要直接重试。",
                     ].join(" "),
                   }),
                 ),
@@ -150,29 +150,19 @@ export const layer = Layer.effect(
 
     const resolve = Effect.fn("PlatformWebview.resolve")(function* (input: Result) {
       const pending = (yield* InstanceState.get(state)).pending
-      const existing = pending.get(input.requestID)
-      if (!existing) {
-        // 超时后客户端才回来是正常的：结果直接丢掉，别让旧结果污染下一次请求。
-        log.warn("resolve for unknown request", { requestID: input.requestID })
-        return
-      }
-      pending.delete(input.requestID)
-      yield* bus
-        .publish(Event.Resolved, {
-          requestID: input.requestID,
-          ok: input.ok,
-          ...(input.data === undefined ? {} : { data: input.data }),
-          ...(input.error === undefined ? {} : { error: input.error }),
-        })
-        .pipe(Effect.ignore)
-      if (input.ok) {
-        yield* Deferred.succeed(existing.deferred, input.data)
-      } else {
-        yield* Deferred.fail(
+      // Claim and settle together, even if the HTTP caller disconnects midway.
+      const accepted = yield* Effect.gen(function* () {
+        const existing = pending.get(input.requestID)
+        if (!existing) return false
+        pending.delete(input.requestID)
+        if (input.ok) return yield* Deferred.succeed(existing.deferred, input.data)
+        return yield* Deferred.fail(
           existing.deferred,
           new WebviewError({ code: "client", message: input.error ?? "页面操作失败" }),
         )
-      }
+      }).pipe(Effect.uninterruptible)
+      if (!accepted) return
+      yield* bus.publish(Event.Resolved, input).pipe(Effect.ignore)
     })
 
     const list = Effect.fn("PlatformWebview.list")(function* () {

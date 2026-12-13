@@ -175,6 +175,8 @@ describe("connection store", () => {
 describe("sql paging helpers", () => {
   test("wraps plain selects", () => {
     expect(pageable("select * from users")).toBe(true)
+    expect(pageable("select * from users;  ")).toBe(true)
+    expect(pageable("select 1; select 2;")).toBe(false)
     expect(wrapForPage("select * from users", 10, 20)).toBe(
       "SELECT * FROM (select * from users) AS __novaway_page LIMIT 10 OFFSET 20",
     )
@@ -263,6 +265,35 @@ describe("sqlite driver", () => {
       { limit: 10, offset: 0 },
     )
     expect(result.affected).toBe(1)
+  })
+
+  test("explicit limits stop at one lookahead row and release the statement", async () => {
+    const { file } = await fixture()
+    const connection = { id: "x", name: "x", type: "sqlite" as const, file }
+    // Evaluating the third row throws integer overflow, so slice-after-all cannot pass.
+    const sql = "select 1 as n union all select 2 union all select abs(-9223372036854775808) limit 3"
+    const page = await sqliteQuery(connection, sql, { limit: 1, offset: 0 })
+    expect(page.rows).toEqual([[1]])
+    expect(page.truncated).toBe(true)
+    await expect(sqliteQuery(connection, sql, { limit: 3, offset: 0 })).rejects.toThrow()
+    expect((await sqliteQuery(connection, "update users set note = 'ok'", { limit: 1, offset: 0 })).affected).toBe(2)
+  })
+
+  test("truncating RETURNING does not truncate writes", async () => {
+    const { file } = await fixture()
+    const connection = { id: "x", name: "x", type: "sqlite" as const, file }
+    const options = { limit: 1, offset: 0 }
+    const write = await sqliteQuery(connection, "update users set note = 'saved' returning id", options)
+    expect(write.truncated).toBe(true)
+    expect((await sqliteQuery(connection, "select count(*) as n from users where note = 'saved';", options)).rows).toEqual([[2]])
+  })
+
+  test("pre-cancelled writes never run", async () => {
+    const { file } = await fixture()
+    const connection = { id: "x", name: "x", type: "sqlite" as const, file }
+    const options = { limit: 1, offset: 0 }
+    await expect(sqliteQuery(connection, "delete from users", { ...options, signal: AbortSignal.abort() })).rejects.toThrow()
+    expect((await sqliteQuery(connection, "select count(*) as n from users", options)).rows).toEqual([[2]])
   })
 
   test("lists tables and columns", async () => {

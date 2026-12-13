@@ -1,10 +1,11 @@
 import { Icon } from "@novaway/ui/icon"
-import { For, Show, onCleanup, onMount, type Component } from "solid-js"
+import { For, Show, createMemo, onCleanup, onMount, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { getWorkspacePortHints } from "@/utils/workspace-port-hints"
-import { ConfirmDialog } from "./dialog-confirm"
+import { useSessionKey } from "@/pages/session/session-layout"
+import { decode64 } from "@/utils/base64"
 
 type Port = { address: string; port: number; pid: number | null; processName: string }
 
@@ -17,25 +18,33 @@ export const PortMonitorPanel: Component = () => {
     error: "",
     message: "",
     externalExpanded: false,
-    pendingStop: undefined as Port | undefined,
+    hints: getWorkspacePortHints(),
   })
   const refresh = async () => {
+    if (state.loading) return
     if (!window.api?.getListeningPorts) {
       setState("error", language.t("ports.unavailable" as never))
       return
     }
     setState({ loading: true, error: "", message: "" })
     try {
-      setState("ports", await window.api.getListeningPorts())
+      setState({ ports: await window.api.getListeningPorts(), hints: getWorkspacePortHints() })
     } catch (error) {
       setState("error", error instanceof Error ? error.message : String(error))
     } finally {
       setState("loading", false)
     }
   }
-  const workspacePorts = () => new Set(getWorkspacePortHints().map((hint) => hint.port))
-  const workspace = () => state.ports.filter((port) => workspacePorts().has(port.port))
-  const external = () => state.ports.filter((port) => !workspacePorts().has(port.port))
+  const session = useSessionKey()
+  const workspacePorts = createMemo(() => {
+    const directory = decode64(session.params.dir)
+    const key = session.sessionKey()
+    return new Set(
+      state.hints.filter((hint) => hint.directory === directory && hint.session === key).map((hint) => hint.port),
+    )
+  })
+  const workspace = createMemo(() => state.ports.filter((port) => workspacePorts().has(port.port)))
+  const external = createMemo(() => state.ports.filter((port) => !workspacePorts().has(port.port)))
   let timer: number | undefined
   onMount(() => {
     void refresh()
@@ -60,20 +69,9 @@ export const PortMonitorPanel: Component = () => {
       setState("error", error instanceof Error ? error.message : String(error))
     }
   }
-  const stop = async (port: Port) => {
-    if (!port.pid || !workspacePorts().has(port.port) || !window.api?.stopWorkspacePort) return
-    setState({ error: "", message: "" })
-    try {
-      await window.api.stopWorkspacePort(port.port, port.pid)
-      setState("message", language.t("ports.stopped" as never, { port: String(port.port) }))
-      await refresh()
-    } catch (error) {
-      setState("error", error instanceof Error ? error.message : String(error))
-    }
-  }
   const open = (port: Port) => platform.openLink(addressUrl(port))
 
-  const rows = (items: Port[], stoppable: boolean) => (
+  const rows = (items: Port[]) => (
     <Show
       when={items.length}
       fallback={
@@ -109,16 +107,6 @@ export const PortMonitorPanel: Component = () => {
               >
                 <Icon name="copy" size="small" />
               </button>
-              <button
-                type="button"
-                class="rounded p-1 text-foreground-subtle hover:bg-surface-critical-weak hover:text-foreground-critical disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-foreground-subtle"
-                aria-label={stoppable ? language.t("ports.stop" as never) : language.t("ports.stopExternal" as never)}
-                title={stoppable ? language.t("ports.stop" as never) : language.t("ports.stopExternal" as never)}
-                disabled={!stoppable || !item.pid}
-                onClick={() => setState("pendingStop", item)}
-              >
-                <Icon name="stop" size="small" />
-              </button>
             </div>
           </div>
         )}
@@ -128,22 +116,6 @@ export const PortMonitorPanel: Component = () => {
 
   return (
     <div class="flex flex-col gap-2">
-      <Show when={state.pendingStop} keyed>
-        {(port) => (
-          <ConfirmDialog
-            open
-            variant="danger"
-            title={language.t("ports.stop" as never)}
-            confirmText={language.t("ports.stop" as never)}
-            description={language.t("ports.stopConfirm" as never, {
-              process: port.processName,
-              port: String(port.port),
-            })}
-            onConfirm={() => void stop(port)}
-            onClose={() => setState("pendingStop", undefined)}
-          />
-        )}
-      </Show>
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2 text-13-medium text-foreground">
           <Icon name="lu-activity" size="small" />
@@ -175,7 +147,7 @@ export const PortMonitorPanel: Component = () => {
         <div class="border-b border-border px-3 py-2 text-11-semibold text-foreground">
           {language.t("ports.workspace" as never)} <span class="text-foreground-subtle">({workspace().length})</span>
         </div>
-        {rows(workspace(), true)}
+        {rows(workspace())}
       </div>
       <div class="overflow-hidden rounded-lg border border-border bg-surface">
         <button
@@ -193,7 +165,7 @@ export const PortMonitorPanel: Component = () => {
             class={`text-foreground-subtle transition-transform ${state.externalExpanded ? "rotate-180" : ""}`}
           />
         </button>
-        <Show when={state.externalExpanded}>{rows(external(), false)}</Show>
+        <Show when={state.externalExpanded}>{rows(external())}</Show>
       </div>
     </div>
   )

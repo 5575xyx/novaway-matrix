@@ -27,6 +27,7 @@ const SIDECAR_HEALTH_TIMEOUT = 30_000
 const SIDECAR_STOP_TIMEOUT = 6_000
 
 type SpawnLocalServerOptions = {
+  signal: AbortSignal
   userDataPath: string
   onSqliteProgress?: (progress: SqliteMigrationProgress) => void
   onInitStage?: (stage: "runtime" | "database" | "http") => void
@@ -83,6 +84,7 @@ export async function spawnLocalServer(
   password: string,
   options: SpawnLocalServerOptions,
 ) {
+  options.signal.throwIfAborted()
   const sidecar = join(dirname(fileURLToPath(import.meta.url)), "sidecar.js")
   const child = utilityProcess.fork(sidecar, [], {
     cwd: process.cwd(),
@@ -154,12 +156,15 @@ export async function spawnLocalServer(
     const onExit = (code: number) => {
       fail(new Error(`Sidecar exited before ready with code ${code}`))
     }
+    const abort = () => fail(new Error("Sidecar startup cancelled"))
     const cleanup = () => {
+      options.signal.removeEventListener("abort", abort)
       clearTimeout(timeout)
       child.off("message", onMessage)
       child.off("exit", onExit)
     }
 
+    options.signal.addEventListener("abort", abort, { once: true })
     child.on("message", onMessage)
     child.on("exit", onExit)
     refreshTimeout()
@@ -178,7 +183,7 @@ export async function spawnLocalServer(
   const wait = waitForSidecarHealth(
     `http://${hostname}:${port}`,
     password,
-    AbortSignal.any([healthAbort.signal, AbortSignal.timeout(SIDECAR_HEALTH_TIMEOUT)]),
+    AbortSignal.any([options.signal, healthAbort.signal, AbortSignal.timeout(SIDECAR_HEALTH_TIMEOUT)]),
   )
 
   let stopping: Promise<void> | undefined

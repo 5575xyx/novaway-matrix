@@ -10,12 +10,14 @@
  */
 import path from "node:path"
 import type { ColumnInfo, TableInfo } from "../schema"
-import { capRows, pageable, wrapForPage } from "./sql"
+import { pageable, wrapForPage } from "./sql"
 import type { QueryOptions, RawQueryResult, ResolvedConnection } from "./types"
 
 type Statement = {
   columns: () => string[]
   all: () => Array<Record<string, unknown>>
+  iterate: () => Iterable<Record<string, unknown>>
+  finalize?: () => void
   run: () => { changes?: number | bigint }
 }
 
@@ -44,12 +46,16 @@ async function open(connection: ResolvedConnection): Promise<Handle> {
       prepare: (sql) => {
         const statement = db.prepare(sql) as unknown as {
           columnNames: string[]
+          iterate: () => Iterable<Record<string, unknown>>
+          finalize: () => void
           all: () => Array<Record<string, unknown>>
           run: () => { changes?: number | bigint }
         }
         return {
           columns: () => statement.columnNames ?? [],
           all: () => statement.all(),
+          iterate: () => statement.iterate(),
+          finalize: () => statement.finalize(),
           run: () => statement.run(),
         }
       },
@@ -65,6 +71,7 @@ async function open(connection: ResolvedConnection): Promise<Handle> {
       return {
         columns: () => statement.columns().map((column) => String(column.name)),
         all: () => statement.all() as Array<Record<string, unknown>>,
+        iterate: () => statement.iterate(),
         run: () => statement.run() as { changes?: number | bigint },
       }
     },
@@ -95,20 +102,29 @@ export async function query(
   sql: string,
   options: QueryOptions,
 ): Promise<RawQueryResult & { truncated: boolean }> {
+  options.signal?.throwIfAborted()
   const text = pageable(sql) ? wrapForPage(sql, options.limit + 1, options.offset) : sql
   const db = await open(connection)
   try {
+    options.signal?.throwIfAborted()
     const statement = db.prepare(text)
-    const columns = statement.columns()
-    // 有列定义说明是查询；否则按写操作处理。
-    if (columns.length > 0) {
-      const rows = statement.all()
-      const raw = rows.map((row) => columns.map((column) => normalize(row[column])))
-      const capped = capRows(raw, options.limit)
-      return { columns, rows: capped.rows, truncated: capped.truncated }
+    try {
+      const columns = statement.columns()
+      if (!columns.length) {
+        const info = statement.run()
+        return { columns, rows: [], truncated: false, affected: Number(info.changes ?? 0) }
+      }
+      // Even statements we cannot rewrite (e.g. explicit LIMIT and PRAGMA)
+      // only materialize one page plus a single lookahead row.
+      const rows: unknown[][] = []
+      for (const row of statement.iterate()) {
+        if (rows.length >= options.limit) return { columns, rows, truncated: true }
+        rows.push(columns.map((column) => normalize(row[column])))
+      }
+      return { columns, rows, truncated: false }
+    } finally {
+      statement.finalize?.()
     }
-    const info = statement.run()
-    return { columns: [], rows: [], truncated: false, affected: Number(info.changes ?? 0) }
   } finally {
     db.close()
   }

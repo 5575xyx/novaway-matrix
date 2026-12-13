@@ -44,8 +44,8 @@ import {
   setDefaultServerUrl,
   setWslConfig,
   spawnLocalServer,
-  type SidecarListener,
 } from "./server"
+import { superviseSidecar } from "./sidecar-supervisor"
 import { officeEditorsReadyToRestart } from "./office-unload"
 import { createMainWindow, registerLocalFileProtocol, registerRendererProtocol, setBackgroundColor } from "./windows"
 import {
@@ -67,14 +67,8 @@ const TEST_ONBOARDING = process.env.NOVAWAY_TEST_ONBOARDING === "1"
 let logger: ReturnType<typeof initLogging>
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
-let server: SidecarListener | null = null
-// sidecar 意外退出（Windows 上常见 0xC0000005 访问违例）时自动重启，
-// 否则渲染进程会一直对着一个已经没人监听的端口轮询，控制台刷满
-// net::ERR_CONNECTION_REFUSED，而且界面永远恢复不了。
+let supervisor: ReturnType<typeof superviseSidecar> | undefined
 let stoppingSidecar = false
-let sidecarRestarts = 0
-const MAX_SIDECAR_RESTARTS = 6
-const SIDECAR_RESTART_DELAYS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000]
 let isQuitting = false
 
 const initEmitter = new EventEmitter()
@@ -162,45 +156,9 @@ function setInitStep(step: InitStep) {
   initEmitter.emit("step", step)
 }
 
-// 由主流程在拿到 hostname/port/password 后注入：用同一个端口与密码重启 sidecar。
-let relaunchSidecar: (() => Promise<void>) | undefined
-let restartResetTimer: NodeJS.Timeout | undefined
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-async function restartSidecar(code: number) {
-  if (!relaunchSidecar || stoppingSidecar || isQuitting) return
-  if (sidecarRestarts >= MAX_SIDECAR_RESTARTS) {
-    logger.error("sidecar crashed repeatedly, giving up", { code, attempts: sidecarRestarts })
-    return
-  }
-  const delay = SIDECAR_RESTART_DELAYS[Math.min(sidecarRestarts, SIDECAR_RESTART_DELAYS.length - 1)]
-  sidecarRestarts++
-  logger.warn("restarting sidecar", { code, attempt: sidecarRestarts, delay })
-  await sleep(delay)
-  if (stoppingSidecar || isQuitting) return
-  try {
-    await relaunchSidecar()
-    logger.info("sidecar restarted", { attempt: sidecarRestarts })
-    // 稳定运行 60 秒后清零计数，避免偶发崩溃把配额耗光。
-    if (restartResetTimer) clearTimeout(restartResetTimer)
-    restartResetTimer = setTimeout(() => {
-      if (server) sidecarRestarts = 0
-    }, 60_000)
-  } catch (error) {
-    logger.error("sidecar restart failed", {
-      error: error instanceof Error ? error.message : String(error),
-    })
-    void restartSidecar(code)
-  }
-}
-
 async function killSidecar() {
   stoppingSidecar = true
-  if (!server) return
-  const current = server
-  server = null
-  await current.stop()
+  await supervisor?.stop()
 }
 
 function showMainWindow() {
@@ -766,59 +724,57 @@ const main = Effect.gen(function* () {
 
     logger.log("spawning sidecar", { url })
 
-    const launch = () =>
-      spawnLocalServer(hostname, port, password, {
-        userDataPath: app.getPath("userData"),
-        onSqliteProgress: (progress) => {
-          const value = progress.type === "Done" ? 100 : progress.value
-          if (initStep.phase === "sqlite_waiting" && initStep.progress === value) return
-          setInitStep({ phase: "sqlite_waiting", progress: value })
-        },
-        onInitStage: (stage) => setInitStep({ phase: "server_waiting", stage }),
-        onStdout: (message) => logger.log("sidecar stdout", { message }),
-        onStderr: (message) => {
-          // Windows ConPTY 的 console-list agent 在 AttachConsole 失败时会把整个栈打到
-          // stderr;node-pty 对它有 5 秒超时兜底(回退成 shell pid),不影响终端功能,
-          // 每次关终端刷一条纯属噪音,这里过滤掉。
-          if (/conpty_console_list_agent|AttachConsole failed/u.test(message)) return
-          logger.warn("sidecar stderr", { message })
-        },
-        onExit: (code) => {
-          // 0xC0000005 = ACCESS_VIOLATION：通常是原生模块 ABI 不匹配
-          // （better-sqlite3 / node-pty / keytar 用 Node 而不是 Electron 的 ABI 编译）。
-          logger.warn("sidecar exited", {
-            code,
-            reason:
-              code === 3221225477
-                ? "ACCESS_VIOLATION (likely native module ABI mismatch)"
-                : code === 3221225725
-                  ? "STACK_BUFFER_OVERRUN"
-                  : "unknown",
-          })
-          // 主动停止（退出 / 更新 / 重启）不处理；意外退出则按退避时间重启，
-          // 端口与密码保持不变，渲染进程里已经拿到的 URL 仍然有效。
-          if (stoppingSidecar || isQuitting) return
-          void restartSidecar(code)
-        },
-      })
-
-    const { listener, health } = yield* Effect.promise(launch)
-    server = listener
-    startupMilestone("sidecar-listening")
-    // 崩溃后由 restartSidecar 复用同一端口 + 密码重启，渲染进程里已拿到的 URL 继续有效。
-    relaunchSidecar = async () => {
-      const next = await launch()
-      server = next.listener
-      void next.health.wait.catch(() => undefined)
-    }
-    yield* Effect.tryPromise(() => health.wait).pipe(
-      Effect.tap(() => Effect.sync(() => startupMilestone("sidecar-healthy"))),
-      Effect.catch((e) =>
-        Effect.sync(() => {
-          logger.error("sidecar health check failed", e.toString())
+    if (isQuitting || stoppingSidecar) return
+    supervisor = superviseSidecar({
+      launch: (onExit, signal) =>
+        spawnLocalServer(hostname, port, password, {
+          signal,
+          userDataPath: app.getPath("userData"),
+          onSqliteProgress: (progress) => {
+            if (initStep.phase === "done") return
+            const value = progress.type === "Done" ? 100 : progress.value
+            if (initStep.phase === "sqlite_waiting" && initStep.progress === value) return
+            setInitStep({ phase: "sqlite_waiting", progress: value })
+          },
+          onInitStage: (stage) => {
+            if (initStep.phase !== "done") setInitStep({ phase: "server_waiting", stage })
+          },
+          onStdout: (message) => logger.log("sidecar stdout", { message }),
+          onStderr: (message) => {
+            // Windows ConPTY 的 console-list agent 在 AttachConsole 失败时会把整个栈打到
+            // stderr;node-pty 对它有 5 秒超时兜底(回退成 shell pid),不影响终端功能,
+            // 每次关终端刷一条纯属噪音,这里过滤掉。
+            if (/conpty_console_list_agent|AttachConsole failed/u.test(message)) return
+            logger.warn("sidecar stderr", { message })
+          },
+          onExit: (code) => {
+            // 0xC0000005 = ACCESS_VIOLATION：通常是原生模块 ABI 不匹配
+            // （better-sqlite3 / node-pty / keytar 用 Node 而不是 Electron 的 ABI 编译）。
+            logger.warn("sidecar exited", {
+              code,
+              reason:
+                code === 3221225477
+                  ? "ACCESS_VIOLATION (likely native module ABI mismatch)"
+                  : code === 3221225725
+                    ? "STACK_BUFFER_OVERRUN"
+                    : "unknown",
+            })
+            onExit(code)
+          },
         }),
-      ),
-    )
+      listening: () => startupMilestone("sidecar-listening"),
+      healthy: (attempt) => {
+        startupMilestone("sidecar-healthy")
+        if (attempt) logger.info("sidecar restarted", { attempt })
+      },
+      failed: (error, retryIn) => {
+        const message = error instanceof Error ? error.message : String(error)
+        if (retryIn === undefined) return logger.error("sidecar recovery stopped", { message })
+        logger.warn("sidecar failed, retry scheduled", { message, retryIn })
+      },
+    })
+    const initialized = supervisor.initialized
+    yield* Effect.promise(() => initialized)
 
     logger.log("loading task finished")
   }).pipe(Effect.forkChild)

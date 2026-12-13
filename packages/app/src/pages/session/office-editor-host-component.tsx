@@ -18,6 +18,7 @@ import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { ConfirmDialog } from "@/components/dialog-confirm"
 import { officeEditorMountFor } from "./office-editor-host"
+import { runSheetTask } from "./office-sheet-task"
 import { createOfficeEditorLifecycle } from "./office-editor-lifecycle"
 import { bytesToBase64 } from "./office-preview-utils"
 import { registerOfficeEditorSave } from "./office-editor-session"
@@ -62,6 +63,7 @@ export function OfficeEditorHost(props: {
     bottom: number
   }>()
   const [quoteComment, setQuoteComment] = createSignal("")
+  const [attempt, setAttempt] = createSignal(0)
   const [failed, setFailed] = createSignal<string | undefined>()
   const [loading, setLoading] = createSignal(true)
   let active: KeepAliveEntry | undefined
@@ -92,9 +94,8 @@ export function OfficeEditorHost(props: {
       const text = reference?.text?.trim() || browserText
       if (!text) return
 
-      const x =
-        rect && rect.width > 0 ? rect.left + rect.width / 2 : (event instanceof PointerEvent ? event.clientX : 0)
-      const y = rect && rect.height > 0 ? rect.top : (event instanceof PointerEvent ? event.clientY : 0)
+      const x = rect && rect.width > 0 ? rect.left + rect.width / 2 : event instanceof PointerEvent ? event.clientX : 0
+      const y = rect && rect.height > 0 ? rect.top : event instanceof PointerEvent ? event.clientY : 0
       const bottom = rect && rect.height > 0 ? rect.bottom : y
       setQuoteComment("")
       setQuoteSelection({ text, source: reference?.label, x, y, bottom })
@@ -175,7 +176,7 @@ export function OfficeEditorHost(props: {
 
   createEffect(
     on(
-      () => [sdk.directory, props.path, props.base64] as const,
+      () => [sdk.directory, props.path, props.base64, attempt()] as const,
       ([directory, path, base64]) => {
         const key = officeEditorKey(directory, path)
         // 有未保存改动时，磁盘刷新也不重建：保住用户正在编辑的内容。
@@ -229,6 +230,13 @@ export function OfficeEditorHost(props: {
           context: { container, bytes: base64ToBytesCompat(base64), name: path.split("/").pop() ?? path },
           mount,
           beforeSave: (baseline) => entry.bindings.beforeSave?.(baseline) ?? Promise.resolve(undefined),
+          validate: async (source, output, signal) => {
+            if (/\.pdf$/i.test(path)) return
+            const result = await runSheetTask({ kind: "check", source, output }, signal)
+            if (result.kind !== "checked") throw new Error("无法核对 Office 文档，未覆盖原文件。")
+            if (result.problem)
+              throw new Error(`${result.problem}未覆盖原文件。可另存副本保留编辑内容，但副本可能不含原有功能。`)
+          },
           write: (bytes, expected) => entry.bindings.write(bytes, expected),
           onDirty: (dirty) => entry.bindings.onDirty?.(dirty),
           onIdle: () => {
@@ -302,6 +310,9 @@ export function OfficeEditorHost(props: {
           role="alert"
         >
           {failed()}
+          <button type="button" class="ml-3 shrink-0 underline" onClick={() => setAttempt((value) => value + 1)}>
+            重新加载
+          </button>
         </div>
       )}
       {/* 加载/失败期间隐藏编辑器半成品 UI，就绪后整体呈现；visibility 保留布局供编辑器测量。 */}

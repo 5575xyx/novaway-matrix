@@ -1,3 +1,6 @@
+import { ConfirmDialog } from "@/components/dialog-confirm"
+import { useServer } from "@/context/server"
+import { automationRunStatus, createAutomationActions } from "./automation-actions"
 import { Button } from "@novaway/ui/button"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { Dialog } from "@novaway/ui/dialog"
@@ -117,16 +120,35 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
   // 自动化页挂在布局层（SDK Provider 之外），用全局客户端按当前目录建请求。
   const directory = createMemo(() => decode64(params.dir) ?? "")
   const [tab, setTab] = createSignal<"automation" | "workflow">("automation")
-  // 保持唤醒：交给 Electron 的 powerSaveBlocker，浏览器里是空操作。
-  const [keepAwake, setKeepAwakeState] = createSignal(window.api?.keepAwakeEnabled === true)
-  const setKeepAwake = (value: boolean) => {
-    setKeepAwakeState(value)
-    void window.api?.setKeepAwake?.(value)
-  }
+  const desktop = window.api
+  const canKeepAwake = !!desktop?.getKeepAwake && !!desktop.setKeepAwake
+  const awake = useQuery(() => ({
+    queryKey: ["automation", "keep-awake"],
+    enabled: canKeepAwake,
+    queryFn: () => desktop!.getKeepAwake!(),
+    retry: false,
+  }))
+  const toggleAwake = useMutation(() => ({
+    mutationFn: (enabled: boolean) => desktop!.setKeepAwake!(enabled),
+    onSuccess: async (enabled) => {
+      await queryClient.cancelQueries({ queryKey: ["automation", "keep-awake"] })
+      queryClient.setQueryData(["automation", "keep-awake"], enabled)
+    },
+    onError: (error) => {
+      void awake.refetch()
+      showToast({
+        variant: "error",
+        title: language.t("common.requestFailed"),
+        description: error instanceof Error ? error.message : String(error),
+      })
+    },
+  }))
+  const server = useServer()
+  const scope = createMemo(() => JSON.stringify([server.key, directory()]))
   const client = () => globalSDK.createClient({ directory: directory(), throwOnError: true })
 
   const schedules = useQuery(() => ({
-    queryKey: ["automation", "schedules", directory()],
+    queryKey: ["automation", "schedules", scope()],
     queryFn: () =>
       client()
         .office.platform.schedule.list()
@@ -135,7 +157,7 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
   }))
 
   const runs = useQuery(() => ({
-    queryKey: ["automation", "runs", directory()],
+    queryKey: ["automation", "runs", scope()],
     queryFn: () =>
       client()
         .office.platform.run.list()
@@ -144,7 +166,7 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
   }))
 
   const workflows = useQuery(() => ({
-    queryKey: ["automation", "workflows", directory()],
+    queryKey: ["automation", "workflows", scope()],
     queryFn: () =>
       client()
         .office.platform.workflow.list()
@@ -152,31 +174,67 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
     refetchInterval: 60_000,
   }))
 
-  const runWorkflow = useMutation(() => ({
-    mutationFn: (id: string) =>
-      client()
-        .office.platform.workflow.run({ id })
-        .then((x) => x.data),
-    onSuccess: async () => {
-      await refresh()
-      showToast({ variant: "success", icon: "circle-check", title: language.t("automation.toast.started" as never) })
-    },
-  }))
-
-  const refresh = async () => {
-    await Promise.all([
-      queryClient.refetchQueries({ queryKey: ["automation", "schedules"] }),
-      queryClient.refetchQueries({ queryKey: ["automation", "runs"] }),
-    ])
+  const actions = createAutomationActions()
+  const [deleting, setDeleting] = createSignal<{ scope: string; item: Schedule }>()
+  const key = (id: string, workflow = false) => JSON.stringify([scope(), workflow, id])
+  const refresh = (target: string) =>
+    Promise.all(
+      ["schedules", "runs", "workflows"].map((name) =>
+        queryClient.invalidateQueries({ queryKey: ["automation", name, target] }),
+      ),
+    )
+  const act = (item: { id: string; status?: string }, operation: "toggle" | "remove" | "run" | "workflow") => {
+    const target = scope()
+    const id = item.id
+    return actions.run(key(id, operation === "workflow"), async () => {
+      try {
+        const api = client().office.platform
+        if (operation === "remove") {
+          if (!(await api.schedule.delete({ id })).data) throw new Error(language.t("automation.deleteMissing"))
+          return
+        }
+        if (operation === "toggle") {
+          await api.schedule.update({ id, status: item.status === "active" ? "paused" : "active" })
+          return
+        }
+        const result = operation === "workflow" ? await api.workflow.run({ id }) : await api.schedule.run({ id })
+        const status = automationRunStatus(result.data, language.t("common.requestFailed"))
+        if (scope() === target)
+          showToast({
+            variant: "success",
+            icon: "circle-check",
+            title: language.t(status === "running" ? "automation.toast.started" : "automation.toast.completed"),
+          })
+      } catch (error) {
+        if (scope() === target)
+          showToast({
+            variant: "error",
+            title: language.t("common.requestFailed"),
+            description: error instanceof Error ? error.message : String(error),
+          })
+      } finally {
+        await refresh(target)
+      }
+    })
   }
 
   const create = useMutation(() => ({
-    mutationFn: (input: { title: string; prompt: string; trigger: TriggerInput }) =>
-      client()
+    retry: false,
+    mutationFn: ({
+      target,
+      input,
+    }: {
+      target: string
+      input: { title: string; prompt: string; trigger: TriggerInput }
+    }) => {
+      if (target !== scope()) throw new Error(language.t("automation.scopeChanged"))
+      return client()
         .office.platform.schedule.create({ ...input, scene: "automation" })
-        .then((x) => x.data),
-    onSuccess: async () => {
-      await refresh()
+        .then((x) => x.data)
+    },
+    onSuccess: async (_, { target }) => {
+      await refresh(target)
+      if (target !== scope()) return
       showToast({ variant: "success", icon: "circle-check", title: language.t("automation.toast.created" as never) })
     },
     onError: (error) =>
@@ -187,39 +245,38 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
       }),
   }))
 
-  const toggle = useMutation(() => ({
-    mutationFn: (item: Schedule) =>
-      client()
-        .office.platform.schedule.update({ id: item.id, status: item.status === "active" ? "paused" : "active" })
-        .then((x) => x.data),
-    onSuccess: () => refresh(),
-  }))
-
-  const runNow = useMutation(() => ({
-    mutationFn: (id: string) =>
-      client()
-        .office.platform.schedule.run({ id })
-        .then((x) => x.data),
-    onSuccess: async () => {
-      await refresh()
-      showToast({ variant: "success", icon: "circle-check", title: language.t("automation.toast.started" as never) })
-    },
-  }))
-
-  const remove = useMutation(() => ({
-    mutationFn: (id: string) =>
-      client()
-        .office.platform.schedule.delete({ id })
-        .then((x) => x.data),
-    onSuccess: () => refresh(),
-  }))
-
   const openCreate = (template?: Template) => {
-    dialog.show(() => <AutomationDialog template={template} onSave={(input) => create.mutateAsync(input)} />)
+    const target = scope()
+    dialog.show(() => (
+      <AutomationDialog template={template} onSave={(input) => create.mutateAsync({ target, input })} />
+    ))
   }
+  const activeList = () => (tab() === "automation" ? schedules : workflows)
 
   return (
     <div class="flex h-full flex-col">
+      <Show when={deleting()} keyed>
+        {(pending) => (
+          <ConfirmDialog
+            open
+            variant="danger"
+            title={language.t("common.delete")}
+            description={language.t("automation.deleteConfirm", { title: pending.item.title })}
+            confirmText={language.t("common.delete")}
+            onClose={() => setDeleting(undefined)}
+            onConfirm={() => {
+              if (
+                scope() !== pending.scope ||
+                !schedules.data?.some((row) => row.id === pending.item.id && row.title === pending.item.title)
+              ) {
+                showToast({ variant: "error", title: language.t("automation.scopeChanged") })
+                return
+              }
+              void act(pending.item, "remove")
+            }}
+          />
+        )}
+      </Show>
       <div class="flex h-12 shrink-0 items-center gap-3 px-3" data-window-drag>
         <button
           type="button"
@@ -259,7 +316,18 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
             </div>
             <p class="text-13-regular text-foreground-subtle">{language.t("automation.subtitle" as never)}</p>
           </div>
-          <Show when={tab() === "automation"}>
+          <Show when={activeList().isError || runs.isError}>
+            <div role="alert" class="flex items-center gap-2 text-foreground-critical">
+              {language.t("common.requestFailed")}
+              <Button disabled={activeList().isFetching || runs.isFetching} onClick={() => void refresh(scope())}>
+                {language.t("common.refresh")}
+              </Button>
+            </div>
+          </Show>
+          <Show when={activeList().isPending}>
+            <span role="status">{language.t("common.loading")}</span>
+          </Show>
+          <Show when={tab() === "automation" && schedules.data !== undefined}>
             <Show
               when={(schedules.data ?? []).length > 0}
               fallback={
@@ -313,20 +381,22 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
                           icon="play"
                           variant="ghost"
                           aria-label={language.t("automation.runNow" as never)}
-                          disabled={runNow.isPending}
-                          onClick={() => runNow.mutate(item.id)}
+                          disabled={actions.busy(key(item.id))}
+                          onClick={() => void act(item, "run")}
                         />
                         <IconButton
                           icon={item.status === "active" ? "stop" : "check"}
                           variant="ghost"
                           aria-label={language.t("automation.toggle" as never)}
-                          onClick={() => toggle.mutate(item)}
+                          disabled={actions.busy(key(item.id))}
+                          onClick={() => void act(item, "toggle")}
                         />
                         <IconButton
                           icon="trash"
                           variant="ghost"
                           aria-label={language.t("common.delete")}
-                          onClick={() => remove.mutate(item.id)}
+                          disabled={actions.busy(key(item.id))}
+                          onClick={() => setDeleting({ scope: scope(), item: { ...item } })}
                         />
                       </div>
                     </div>
@@ -371,7 +441,7 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
           </Show>
 
           {/* 工作流：从会话保存下来的可复用提示词。 */}
-          <Show when={tab() === "workflow"}>
+          <Show when={tab() === "workflow" && workflows.data !== undefined}>
             <Show
               when={(workflows.data ?? []).length > 0}
               fallback={
@@ -400,8 +470,8 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
                         icon="play"
                         variant="ghost"
                         aria-label={language.t("automation.runNow" as never)}
-                        disabled={runWorkflow.isPending}
-                        onClick={() => runWorkflow.mutate(item.id)}
+                        disabled={actions.busy(key(item.id, true))}
+                        onClick={() => void act(item, "workflow")}
                       />
                     </div>
                   )}
@@ -410,16 +480,22 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
             </Show>
           </Show>
 
-          {/* 保持唤醒（提示行 + 开关）。 */}
-          <div class="flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3">
-            <Icon name="help" size="small" class="shrink-0 text-foreground-subtle" />
-            <span class="min-w-0 flex-1 text-13-regular text-foreground-subtle">
-              {language.t("automation.keepAwake" as never)}
-            </span>
-            <Switch checked={keepAwake()} onChange={setKeepAwake} hideLabel>
-              {language.t("automation.keepAwake" as never)}
-            </Switch>
-          </div>
+          <Show when={canKeepAwake}>
+            <div class="flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3">
+              <Icon name="help" size="small" class="shrink-0 text-foreground-subtle" />
+              <span class="min-w-0 flex-1 text-13-regular text-foreground-subtle">
+                {language.t("automation.keepAwake" as never)}
+              </span>
+              <Switch
+                checked={awake.data ?? false}
+                disabled={awake.isFetching || toggleAwake.isPending}
+                onChange={(value) => toggleAwake.mutate(value)}
+                hideLabel
+              >
+                {language.t("automation.keepAwake" as never)}
+              </Switch>
+            </div>
+          </Show>
 
           <Show when={(runs.data ?? []).length > 0}>
             <div class="flex flex-col gap-2">

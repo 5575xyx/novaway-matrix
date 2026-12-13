@@ -143,18 +143,6 @@ export const SettingsData: Component = () => {
     onCleanup(() => window.clearTimeout(timer))
   })
 
-  const chooseLocation = async (location: ResourceLocation) => {
-    const picker = window.api?.openDirectoryPicker
-    if (!picker || !window.api?.setResourceLocation) return
-    const selected = await picker({
-      title: language.t("settings.data.changeDirectory" as never),
-      defaultPath: location.path,
-    })
-    if (typeof selected !== "string") return
-    const report = await window.api.setResourceLocation(location.id, selected)
-    setState("report", report as ResourceReport)
-  }
-
   const setSchedule = async (enabled: boolean, interval = state.cleanup.interval) => {
     if (!window.api?.setResourceCleanupConfig) return
     const config = await window.api.setResourceCleanupConfig({
@@ -263,14 +251,6 @@ export const SettingsData: Component = () => {
                         <span class="text-12-medium tabular-nums text-foreground-subtle">
                           {formatResourceSize(location.size)}
                         </span>
-                        <Button
-                          variant="ghost"
-                          size="small"
-                          icon="folder"
-                          onClick={() => void chooseLocation(location)}
-                        >
-                          {language.t("settings.data.changeDirectory" as never)}
-                        </Button>
                       </div>
                     }
                     detail={
@@ -278,11 +258,6 @@ export const SettingsData: Component = () => {
                         <span>
                           {location.fileCount} {language.t("settings.data.files" as never)}
                         </span>
-                        <Show when={location.path === location.defaultPath}>
-                          <span class="rounded bg-surface-interactive-weak px-1.5 py-0.5">
-                            {language.t("settings.data.default" as never)}
-                          </span>
-                        </Show>
                       </div>
                     }
                   />

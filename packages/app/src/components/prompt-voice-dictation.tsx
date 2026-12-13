@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Component } from "solid-js"
 import { Button } from "@novaway/ui/button"
+import { showToast } from "@novaway/ui/toast"
 import { Icon } from "@novaway/ui/icon"
 import { getSpeechRecognitionCtor } from "@/utils/runtime-adapters"
 import { LocalVoiceRuntime } from "./local-voice-runtime"
-import { NativeVoiceRuntime, isNativeSpeechModel, nativeSpeechModelId } from "./native-voice-runtime"
+import { NativeVoiceRuntime, isNativeSpeechModel } from "./native-voice-runtime"
 import { markVoiceModelReady, voiceModelReady } from "./voice-models"
 
 interface SpeechResult {
@@ -48,6 +49,8 @@ export const PromptVoiceDictation: Component<{
   const recognition = { current: undefined as RecognitionLike | undefined }
   let wantsListening = false
   let restartTimer: ReturnType<typeof setTimeout> | undefined
+  let permissionRequest: object | undefined
+  let unmounted = false
   let localRecorder: MediaRecorder | undefined
   let localStream: MediaStream | undefined
   let localChunks: Blob[] = []
@@ -101,7 +104,7 @@ export const PromptVoiceDictation: Component<{
     if (!response.ok) throw new Error(`本地语音服务返回 HTTP ${response.status}`)
     const data = (await response.json()) as { text?: string; transcript?: string }
     const text = (data.text ?? data.transcript ?? "").trim()
-    if (text) props.onText(text)
+    if (text && !unmounted) props.onText(text)
   }
 
   const stopLocal = () => {
@@ -116,6 +119,19 @@ export const PromptVoiceDictation: Component<{
     recorder.stop()
   }
 
+  const notifyLimit = (status: string) => {
+    if (status !== "batch-limit" && status !== "backlog-limit") return
+    wantsListening = false
+    setListening(false)
+    setMicLevel(0)
+    showToast({
+      title:
+        status === "batch-limit"
+          ? "本次听写已达 30 秒，正在转写。完成后可继续听写。"
+          : "识别速度跟不上录音，已停止采集，正在处理已录内容。",
+    })
+  }
+
   const startNative = async () => {
     if (!props.enabled || listening() || nativeRuntime || !nativeSupported()) return
     setError(undefined)
@@ -126,7 +142,9 @@ export const PromptVoiceDictation: Component<{
       language: props.language || "",
       silenceStopMs: 1800,
       onEvent: (event) => {
+        if (unmounted || nativeRuntime !== runtime) return
         if (event.type === "status") {
+          notifyLimit(event.status)
           setInterim(event.status === "transcribing" ? "正在转写…" : event.status === "recording" ? "正在听写…" : "")
         } else if (event.type === "partial") {
           setInterim(event.text)
@@ -150,8 +168,9 @@ export const PromptVoiceDictation: Component<{
     nativeRuntime = runtime
     try {
       await runtime.start()
-      if (wantsListening) setListening(true)
+      if (wantsListening && nativeRuntime === runtime) setListening(true)
     } catch (cause) {
+      if (nativeRuntime !== runtime) return
       runtime.stop()
       nativeRuntime = undefined
       wantsListening = false
@@ -172,7 +191,9 @@ export const PromptVoiceDictation: Component<{
       language: props.language,
       silenceStopMs: 1800,
       onEvent: (event) => {
+        if (unmounted || localRuntime !== runtime) return
         if (event.type === "status") {
+          notifyLimit(event.status)
           if (event.status === "ready") {
             // The first successful runtime load also proves that the model is
             // available in the browser cache, even when the user skipped the
@@ -216,8 +237,9 @@ export const PromptVoiceDictation: Component<{
     localRuntime = runtime
     try {
       await runtime.start()
-      if (wantsListening) setListening(true)
+      if (wantsListening && localRuntime === runtime) setListening(true)
     } catch (cause) {
+      if (localRuntime !== runtime) return
       runtime.stop()
       localRuntime = undefined
       wantsListening = false
@@ -232,18 +254,17 @@ export const PromptVoiceDictation: Component<{
     setInterim("")
     setMicLevel(0)
     nativeRuntime?.stop()
-    nativeRuntime = undefined
   }
 
   const stopEmbedded = () => {
     setListening(false)
     setInterim("")
     setMicLevel(0)
-    localRuntime?.stop()
-    localRuntime = undefined
+    if (localRuntime && !localRuntime.stop()) localRuntime = undefined
   }
 
   const startLocal = async () => {
+    if (permissionRequest || localRecorder) return
     if (!props.enabled || listening() || localRuntime || nativeRuntime || !localSupported()) {
       if (!localSupported()) setError("当前浏览器不支持本地语音运行时")
       return
@@ -258,8 +279,15 @@ export const PromptVoiceDictation: Component<{
     }
     setError(undefined)
     wantsListening = true
+    const request = {}
+    permissionRequest = request
     try {
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (permissionRequest !== request || !wantsListening || unmounted) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      localStream = stream
       localChunks = []
       const recorder = new MediaRecorder(localStream)
       localRecorder = recorder
@@ -269,14 +297,17 @@ export const PromptVoiceDictation: Component<{
       recorder.onstop = () => {
         const blob = new Blob(localChunks, { type: recorder.mimeType || "audio/webm" })
         cleanupLocal()
-        if (!blob.size) return
+        if (!blob.size || unmounted) return
         void transcribeLocal(blob).catch((cause) => {
           setError(cause instanceof Error ? cause.message : "本地语音转写失败")
         })
       }
       recorder.start(250)
+      permissionRequest = undefined
       setListening(true)
     } catch (cause) {
+      if (permissionRequest !== request) return
+      permissionRequest = undefined
       cleanupLocal()
       wantsListening = false
       setError(cause instanceof Error && cause.name === "NotAllowedError" ? "麦克风权限被拒绝" : "无法启动本地语音录音")
@@ -284,6 +315,8 @@ export const PromptVoiceDictation: Component<{
   }
 
   const stop = () => {
+    permissionRequest = undefined
+    wantsListening = false
     if (nativeRuntime) {
       stopNative()
       return
@@ -296,7 +329,6 @@ export const PromptVoiceDictation: Component<{
       stopLocal()
       return
     }
-    wantsListening = false
     if (restartTimer) clearTimeout(restartTimer)
     restartTimer = undefined
     const current = recognition.current
@@ -372,7 +404,7 @@ export const PromptVoiceDictation: Component<{
     }
   }
 
-  const toggle = () => (listening() ? stop() : start())
+  const toggle = () => (listening() || permissionRequest || nativeRuntime || localRuntime ? stop() : start())
   const holdStart = (event: PointerEvent) => {
     const target = event.currentTarget as HTMLButtonElement | null
     target?.setPointerCapture?.(event.pointerId)
@@ -397,6 +429,7 @@ export const PromptVoiceDictation: Component<{
     if (!props.enabled && (listening() || wantsListening)) stop()
   })
   onCleanup(() => {
+    unmounted = true
     window.removeEventListener("keydown", onGlobalKeyDown)
     stop()
   })

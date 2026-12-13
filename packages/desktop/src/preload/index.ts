@@ -89,6 +89,7 @@ const api: ElectronAPI = {
   marketplaceInstall: (input) => ipcRenderer.invoke("marketplace-install", input),
   marketplaceRemove: (dir) => ipcRenderer.invoke("marketplace-remove", dir),
   marketplaceGitInstall: (input) => ipcRenderer.invoke("marketplace-git-install", input),
+  getKeepAwake: () => ipcRenderer.invoke("get-keep-awake"),
   setKeepAwake: (enabled) => ipcRenderer.invoke("set-keep-awake", enabled),
 
   getAppAppearance: () => ipcRenderer.invoke("app-appearance:get"),
@@ -154,12 +155,10 @@ const api: ElectronAPI = {
   prepareStorageMigration: () => ipcRenderer.invoke("resource:prepare-migration"),
   migrateStorage: (token) => ipcRenderer.invoke("resource:migrate", token),
   getResourceReport: (force) => ipcRenderer.invoke("resource:get-report", force),
-  setResourceLocation: (id, path) => ipcRenderer.invoke("resource:set-location", id, path),
   getResourceCleanupConfig: () => ipcRenderer.invoke("resource:get-cleanup-config"),
   setResourceCleanupConfig: (config) => ipcRenderer.invoke("resource:set-cleanup-config", config),
   cleanResources: (olderThanDays) => ipcRenderer.invoke("resource:clean", olderThanDays),
   getListeningPorts: () => ipcRenderer.invoke("ports:listening"),
-  stopWorkspacePort: (port, pid) => ipcRenderer.invoke("ports:stop-workspace", port, pid),
   openFilePicker: (opts) => ipcRenderer.invoke("open-file-picker", opts),
   // 文件阅读器:读写项目目录外的本地文本文件(主进程直读,绕开服务端工作区边界)。
   readLocalFileText: (path) => ipcRenderer.invoke("read-local-file-text", path),

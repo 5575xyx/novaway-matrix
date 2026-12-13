@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { matchesDatabaseQueryTarget, nextDatabaseQueryPage } from "./database-query"
+import { databasePreviewQuery, matchesDatabaseQueryTarget, nextDatabaseQueryPage } from "./database-query"
 
 const connection = { id: "connection-a" }
 const server = { name: "local" }
@@ -22,4 +22,22 @@ test("pagination never replays a manual query, and a preview keeps its original 
   const preview = { ...target, request: { ...target.request, readOnly: true } }
   expect(nextDatabaseQueryPage(preview, 200)).toEqual({ ...preview, request: { ...preview.request, offset: 200 } })
   expect(preview.request.offset).toBe(0)
+})
+
+test("preview pages move in both directions without underflow or replaying manual SQL", () => {
+  const preview = { ...target, request: { ...target.request, readOnly: true } }
+  const second = nextDatabaseQueryPage(preview, 200)!
+  expect(nextDatabaseQueryPage(second, 200, -1)).toEqual(preview)
+  expect(nextDatabaseQueryPage(preview, 200, -1)).toBeUndefined()
+  expect(nextDatabaseQueryPage(target, 200, -1)).toBeUndefined()
+  expect(nextDatabaseQueryPage(preview, 0)).toBeUndefined()
+})
+
+test("preview queries leave the entire page window to the driver", () => {
+  expect(databasePreviewQuery("sqlite", 'my "table"')).toBe('SELECT * FROM "my ""table"""')
+  expect(databasePreviewQuery("mysql", "order")).toBe("SELECT * FROM `order`")
+  expect(databasePreviewQuery("sqlserver", "a]b")).toBe("SELECT * FROM [a]]b]")
+  expect(databasePreviewQuery("oracle", "ITEMS")).toBe('SELECT * FROM "ITEMS"')
+  expect(databasePreviewQuery("mongodb", "items")).toBe("db.items.find({})")
+  expect(databasePreviewQuery("redis", "items")).toBe("GET items")
 })

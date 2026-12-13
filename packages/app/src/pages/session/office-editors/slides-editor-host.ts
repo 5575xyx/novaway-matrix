@@ -14,6 +14,7 @@
  * 编辑器通过 `new URL("./slides-worker.js", import.meta.url)`、CSS 同理，
  * 空白演示文稿由打包内的 buildBlank() 生成，无需额外静态资源。
  */
+import { editorBundleLoader } from "./bundle-loader"
 import type { OfficeEditor, OfficeEditorContext, OfficeEditorMount } from "../office-editor-host"
 import { buildLexoraContext, type LexoraViewContext } from "./lexora-view-context"
 
@@ -33,18 +34,13 @@ interface SlidesEditorBundle {
   }) => Promise<OfficeEditor>
 }
 
-let bundlePromise: Promise<SlidesEditorBundle> | undefined
-
 /**
  * 动态加载演示文稿编辑器 bundle（单例，避免重复下载 5MB）。
  * URL 必须在运行时拼接（随机 query），让 esbuild 无法常量折叠、Vite 无法
  * 静态解析出 public 路径，从而交给浏览器原生 import()。Vite 的
  * office-static 中间件在 HTTP 层原样响应 /office/*。
  */
-function loadSlidesBundle(): Promise<SlidesEditorBundle> {
-  bundlePromise ??= import(/* @vite-ignore */ buildBundleUrl()) as Promise<SlidesEditorBundle>
-  return bundlePromise
-}
+const loadSlidesBundle = editorBundleLoader<SlidesEditorBundle>(() => import(/* @vite-ignore */ buildBundleUrl()))
 
 /** 后台预热 PPTX 编辑器资源，不创建编辑器实例。 */
 export function preloadSlidesEditor() {

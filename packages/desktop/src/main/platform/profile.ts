@@ -43,10 +43,14 @@ export async function resolveProfile(
   // 优先级高于接口（接口可能只返回了 uid 或是旧缓存）。
   const page = !apiNickname || !apiAvatar ? await platform.captureProfileFromPage(cookies).catch(() => null) : null
 
+  const identities = [account.uid, api?.platformUserId, page?.platformUserId]
+    .map((value) => String(value ?? "").trim())
+    .filter(Boolean)
+  if (new Set(identities).size > 1) throw new Error("平台账号身份不一致，请重新登录")
   return mergeProfile(account, {
     nickname: (page?.nickname || apiNickname).trim(),
     avatar: (page?.avatar || apiAvatar).trim(),
-    uid: (api?.platformUserId || page?.platformUserId || "").trim(),
+    uid: identities[0],
     fansCount: api?.fansCount ?? page?.fansCount,
   })
 }

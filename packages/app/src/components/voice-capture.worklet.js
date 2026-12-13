@@ -8,7 +8,28 @@ class NovaWayVoiceCapture extends AudioWorkletProcessor {
   levelSamples = 0
   step = sampleRate / 16000
 
+  flushed = false
+
+  constructor() {
+    super()
+    this.port.onmessage = (event) => {
+      if (event.data.type !== "flush" || this.flushed) return
+      this.flushed = true
+      // Hold the final input sample for interpolation when no next frame exists.
+      while (this.phase < this.source.length) {
+        this.output.push(this.source[this.source.length - 1])
+        this.phase += this.step
+      }
+      if (this.output.length) {
+        const tail = new Float32Array(this.output)
+        this.port.postMessage({ type: "audio", pcm: tail.buffer }, [tail.buffer])
+      }
+      this.port.postMessage({ type: "flushed" })
+    }
+  }
+
   process(inputs) {
+    if (this.flushed) return false
     const input = inputs[0]?.[0]
     if (!input?.length) return true
 
@@ -34,7 +55,7 @@ class NovaWayVoiceCapture extends AudioWorkletProcessor {
       this.phase += this.step
     }
 
-    const consumed = Math.floor(this.phase)
+    const consumed = Math.min(this.source.length, Math.floor(this.phase))
     if (consumed > 0) {
       this.source.splice(0, consumed)
       this.phase -= consumed

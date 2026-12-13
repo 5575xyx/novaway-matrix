@@ -305,3 +305,66 @@ describe("publish automation scripts", () => {
     expect(automation.wechatDraftUrl("123", "456")).toContain("appmsgid=456")
   })
 })
+
+test("中断恢复保留已完成账号，隔离可能已提交的账号", async () => {
+  const runner = await import("./runner")
+  const accounts = ["a", "b", "c"].map((id) => ({ id, nickname: id, platform: "xhs", cookies: "[]" }))
+  const input = { kind: "article" as const, title: "test", description: "test", filePaths: [] }
+  const saved: import("./types").PublishBatch[] = []
+  const calls: string[] = []
+  const options: import("./runner").RunPublishBatchOptions = {
+    checkpoint: (batch) => {
+      saved.push(structuredClone(batch))
+    },
+    execute: async (account) => {
+      calls.push(account.id)
+      if (account.id === "b") throw new Error("interrupted")
+      return { ...saved.at(-1)!.results[0], status: "success" }
+    },
+  }
+  const run = (targets = accounts) =>
+    runner.runPublishBatch(targets, input, () => {}, new AbortController().signal, options)
+  await expect(run([accounts[0], accounts[0]])).rejects.toThrow("重复")
+  await expect(run()).rejects.toThrow("interrupted")
+  const recovered = runner.recoverInterruptedBatch(saved.at(-1)!)
+  expect(recovered.results.map((item) => item.status)).toEqual(["success", "unconfirmed", "cancelled"])
+  expect(runner.recoverInterruptedBatch(recovered)).toBe(recovered)
+  expect(calls).toEqual(["a", "b"])
+  calls.length = 0
+  options.checkpoint = (batch) => {
+    if (batch.results.some((item) => item.status === "running")) throw new Error("disk full")
+  }
+  await expect(run()).rejects.toThrow("disk full")
+  expect(calls).toEqual([])
+  options.checkpoint = undefined
+  options.verify = async (account) => account.id === "a"
+  const batch = await run()
+  expect(batch.results.map((item) => item.status)).toEqual(["success", "failed", "failed"])
+  expect(calls).toEqual(["a"])
+})
+
+test("身份不符、登录变更、过期或取消时禁止发布", async () => {
+  const { verifyIdentity } = await import("./identity")
+  const account = {
+    id: "a",
+    uid: "1",
+    platform: "demo",
+    status: "valid" as const,
+    cookies: JSON.stringify([{ name: "session", value: "test" }]),
+    loginTime: 1,
+  }
+  const platform = { detectLogin: async () => true, getAccountInfo: async () => ({ platformUserId: "1" }) }
+  const controller = new AbortController()
+  const verify = (current = account) => verifyIdentity(account, platform, () => current, controller.signal)
+  expect(await verify()).toBe(true)
+  expect(await verify({ ...account, loginTime: 2 })).toBe(false)
+  platform.getAccountInfo = async () => ({ platformUserId: "2" })
+  expect(await verify()).toBe(false)
+  platform.getAccountInfo = async () => ({ platformUserId: "1" })
+  platform.detectLogin = async () => false
+  expect(await verify()).toBe(false)
+  platform.detectLogin = () => new Promise<boolean>(() => {})
+  const pending = verify()
+  controller.abort()
+  expect(await pending).toBe(false)
+})

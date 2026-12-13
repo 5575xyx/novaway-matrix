@@ -205,7 +205,7 @@ export const layer = Layer.effect(
         const started = Date.now()
 
         const raw = yield* Effect.tryPromise({
-          try: () => driver(target).query(target, sql, { limit, offset, readOnly: input.readOnly }),
+          try: (signal) => driver(target).query(target, sql, { limit, offset, readOnly: input.readOnly, signal }),
           catch: (error) => (error instanceof Error ? error : new Error(String(error))),
         })
 

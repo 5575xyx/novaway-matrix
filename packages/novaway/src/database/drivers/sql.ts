@@ -21,7 +21,7 @@ export function strip(sql: string) {
 
 /** 是否是「可以安全包装分页」的查询。 */
 export function pageable(sql: string) {
-  const text = strip(sql)
+  const text = strip(sql.trimEnd().replace(/;$/, ""))
   if (!/^\s*(select|with)\b/i.test(text)) return false
   if (text.includes(";")) return false
   // 顶层已有 LIMIT：交给用户控制，避免嵌套语义冲突。

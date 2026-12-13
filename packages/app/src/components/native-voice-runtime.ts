@@ -1,3 +1,5 @@
+import { backlogSamples, batchSamples, flushVoiceCapture, previewDue } from "./voice-capture"
+
 export type NativeVoiceRuntimeEvent =
   | { type: "status"; status: string; device?: string }
   | { type: "partial"; text: string }
@@ -46,9 +48,12 @@ export class NativeVoiceRuntime {
   private nativeStreaming = false
   private chunks: Float32Array[] = []
   private partialInFlight = false
+  private totalSamples = 0
   private lastPartialSamples = 0
   private heardVoice = false
   private lastVoiceAt = 0
+  private bufferedSamples = 0
+  private limitReached = false
   private stopping = false
   private disposed = false
 
@@ -65,16 +70,25 @@ export class NativeVoiceRuntime {
       throw new Error("当前浏览器不支持麦克风采集")
     }
     this.options.onEvent({ type: "status", status: "requesting-microphone" })
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (this.stopping || this.disposed) {
+      stream.getTracks().forEach((track) => track.stop())
+      return
+    }
+    this.stream = stream
     this.context = new AudioContext({ latencyHint: "interactive", sampleRate: 16_000 })
     await this.context.audioWorklet.addModule(new URL("./voice-capture.worklet.js", import.meta.url))
 
+    if (this.stopping || this.disposed) return
     const modelId = nativeSpeechModelId(this.options.model)
-    const started = await api.startNativeSpeechStream(modelId, this.options.language)
-    if (this.stopping || this.disposed) {
-      this.dispose()
-      return
-    }
+    const opening = api.startNativeSpeechStream(modelId, this.options.language)
+    this.feedQueue = opening
+      .then(async (result) => {
+        if ((this.stopping || this.disposed) && result.streaming) await api.stopNativeSpeechStream!(modelId)
+      })
+      .catch(() => undefined)
+    const started = await opening
+    if (this.stopping || this.disposed) return
     this.streamStarted = true
     this.nativeStreaming = started.streaming
     this.source = this.context.createMediaStreamSource(this.stream)
@@ -88,6 +102,7 @@ export class NativeVoiceRuntime {
     this.capture.port.onmessage = (
       event: MessageEvent<{ type: "audio"; pcm: ArrayBuffer } | { type: "level"; level: number }>,
     ) => {
+      if (this.disposed || this.limitReached) return
       if (event.data.type === "level") {
         this.options.onEvent(event.data)
         if (event.data.level >= 0.015) {
@@ -99,12 +114,19 @@ export class NativeVoiceRuntime {
       const pcm = new Float32Array(event.data.pcm)
       if (!this.nativeStreaming) {
         this.chunks.push(pcm)
-        this.scheduleFallbackPartial(modelId, api)
+        this.totalSamples += pcm.length
+        if (this.totalSamples >= batchSamples) {
+          this.limitReached = true
+          this.options.onEvent({ type: "status", status: "batch-limit" })
+          this.stop()
+        }
+        if (!this.stopping) this.scheduleFallbackPartial(modelId, api)
         return
       }
+      this.bufferedSamples += pcm.length
       this.feedQueue = this.feedQueue
         .then(async () => {
-          if (this.stopping || this.disposed || !this.streamStarted) return
+          if (this.disposed || !this.streamStarted) return
           const update = await api.feedNativeSpeechStream!(modelId, pcm)
           if (!this.stopping && !this.disposed && update.full) {
             this.options.onEvent({ type: "partial", text: update.full })
@@ -113,6 +135,14 @@ export class NativeVoiceRuntime {
         .catch((cause) => {
           this.fail(cause instanceof Error ? cause.message : "Native 实时语音转写失败")
         })
+        .finally(() => {
+          this.bufferedSamples -= pcm.length
+        })
+      if (this.bufferedSamples >= backlogSamples) {
+        this.limitReached = true
+        this.options.onEvent({ type: "status", status: "backlog-limit" })
+        this.stop()
+      }
     }
     this.source.connect(this.capture)
     const silence = this.context.createGain()
@@ -120,6 +150,7 @@ export class NativeVoiceRuntime {
     this.capture.connect(silence)
     silence.connect(this.context.destination)
     await this.context.resume()
+    if (this.stopping || this.disposed) return
     const silenceStopMs = this.options.silenceStopMs ?? 1800
     this.silenceTimer = setInterval(() => {
       if (this.heardVoice && performance.now() - this.lastVoiceAt >= silenceStopMs) this.stop()
@@ -133,15 +164,22 @@ export class NativeVoiceRuntime {
     if (this.silenceTimer) clearInterval(this.silenceTimer)
     this.silenceTimer = undefined
     this.source?.disconnect()
-    this.capture?.disconnect()
     this.stream?.getTracks().forEach((track) => track.stop())
-    void this.context?.close()
-    void this.finishStream()
+    this.source = undefined
+    this.stream = undefined
+    flushVoiceCapture(this.capture, () => {
+      if (this.disposed) return
+      this.capture?.disconnect()
+      void this.context?.close()
+      this.context = undefined
+      this.capture = undefined
+      void this.finishStream()
+    })
   }
 
   private scheduleFallbackPartial(modelId: string, api: NonNullable<typeof window.api>) {
-    const samples = this.chunks.reduce((total, chunk) => total + chunk.length, 0)
-    if (this.partialInFlight || samples < 24_000 || samples - this.lastPartialSamples < 24_000) return
+    const samples = this.totalSamples
+    if (this.partialInFlight || !previewDue(samples, this.lastPartialSamples)) return
     this.lastPartialSamples = samples
     this.partialInFlight = true
     const audio = this.merge()
@@ -153,17 +191,15 @@ export class NativeVoiceRuntime {
           this.options.onEvent({ type: "partial", text: result.text })
         }
       })
-      .catch((cause) => {
-        this.fail(cause instanceof Error ? cause.message : "Native 实时语音转写失败")
-      })
+      // A preview failure must not discard audio needed for the final pass.
+      .catch(() => undefined)
       .finally(() => {
         this.partialInFlight = false
       })
   }
 
   private merge() {
-    const length = this.chunks.reduce((total, chunk) => total + chunk.length, 0)
-    const audio = new Float32Array(length)
+    const audio = new Float32Array(this.totalSamples)
     let offset = 0
     for (const chunk of this.chunks) {
       audio.set(chunk, offset)
@@ -177,6 +213,7 @@ export class NativeVoiceRuntime {
     try {
       if (!api) throw new Error("Native 语音接口不可用")
       await this.feedQueue
+      if (this.disposed) return
       if (!this.streamStarted) {
         this.finish("")
         return
@@ -194,8 +231,8 @@ export class NativeVoiceRuntime {
         return
       }
       if (!api.stopNativeSpeechStream) throw new Error("Native 实时语音接口不可用")
-      const result = await api.stopNativeSpeechStream(nativeSpeechModelId(this.options.model))
       this.streamStarted = false
+      const result = await api.stopNativeSpeechStream(nativeSpeechModelId(this.options.model))
       this.finish(result.text)
     } catch (cause) {
       this.fail(cause instanceof Error ? cause.message : "Native 实时语音转写失败")
@@ -212,6 +249,9 @@ export class NativeVoiceRuntime {
   private fail(message: string) {
     if (this.disposed) return
     this.disposed = true
+    if (this.streamStarted && this.nativeStreaming) {
+      void window.api?.stopNativeSpeechStream?.(nativeSpeechModelId(this.options.model)).catch(() => undefined)
+    }
     this.options.onEvent({ type: "error", message })
     this.cleanup()
   }
@@ -220,23 +260,19 @@ export class NativeVoiceRuntime {
     if (this.silenceTimer) clearInterval(this.silenceTimer)
     this.silenceTimer = undefined
     this.source?.disconnect()
+    if (this.capture) this.capture.port.onmessage = null
     this.capture?.disconnect()
     this.stream?.getTracks().forEach((track) => track.stop())
     void this.context?.close()
     this.streamStarted = false
     this.nativeStreaming = false
     this.chunks = []
+    this.totalSamples = 0
     this.partialInFlight = false
     this.lastPartialSamples = 0
     this.source = undefined
     this.capture = undefined
     this.stream = undefined
     this.context = undefined
-  }
-
-  private dispose() {
-    if (this.disposed) return
-    this.disposed = true
-    this.cleanup()
   }
 }

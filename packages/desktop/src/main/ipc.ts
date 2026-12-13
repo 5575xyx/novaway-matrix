@@ -1,3 +1,5 @@
+import { createSpeechCache, createStreamOwners } from "./speech/stream-owners"
+import { createKeepAwake } from "./keep-awake"
 import { claimPlatformWebviewRequest } from "./platform/webview-claims"
 import { restorePlatformWebviewCookies } from "./platform/webview-cookies"
 import { createResourceReportCache } from "./resource-report-cache"
@@ -40,7 +42,6 @@ import type {
   WindowConfig,
   WslConfig,
   ResourceCleanupConfig,
-  ResourceCleanupResult,
   ResourceLocation,
   ResourceLocationId,
   ResourceReport,
@@ -65,8 +66,12 @@ import {
   precheckPublish,
   getPublishBatches,
   savePublishBatch,
+  savePublishHistory,
   type PublishInput,
 } from "./platform"
+import { recoverInterruptedBatch } from "./platform/publish/runner"
+import { verifyIdentity } from "./platform/publish/identity"
+
 import { setPreviewInspectorOrigin, setTitlebar, updateTitlebar } from "./windows"
 import {
   currentAppIconPath,
@@ -81,7 +86,7 @@ import {
   setAppIcon,
   setAppName,
 } from "./appearance"
-import { cleanupOldFiles } from "./cleanup-old-files"
+import { cleanManagedResources } from "./cleanup-old-files"
 import { listListeningPorts } from "./listening-ports"
 import { getLogger } from "./logging"
 import { writeInstallerTheme } from "./installer-theme"
@@ -224,18 +229,31 @@ export function registerIpcHandlers(deps: Deps) {
       androidEmulatorCommand(action, serial, args),
   )
   const nativeSpeechRoot = () => path.join(app.getPath("userData"), "speech-models")
-  const nativeSpeechSessions = new Map<NativeSpeechModelId, NativeSpeechSession>()
+  const streams = createStreamOwners<NativeSpeechModelId, NativeSpeechSession>()
   const nativeSpeechQueues = new Map<NativeSpeechModelId, Promise<unknown>>()
+  const nativeSpeechSessions = createSpeechCache<NativeSpeechModelId, NativeSpeechSession>(
+    (id) => nativeSpeechQueues.has(id) || streams.has(id),
+  )
+  const speechSweep = setInterval(() => {
+    try {
+      nativeSpeechSessions.sweep()
+    } catch (error) {
+      getLogger()?.warn("Could not release idle speech model", error)
+    }
+  }, 60_000)
+  speechSweep.unref()
   app.once("will-quit", () => {
-    for (const session of nativeSpeechSessions.values()) session.dispose()
-    nativeSpeechSessions.clear()
+    clearInterval(speechSweep)
+    streams.dispose()
+    nativeSpeechSessions.dispose()
     nativeSpeechQueues.clear()
   })
   ipcMain.handle("native-speech:backends", () => getNativeSpeechBackends())
   ipcMain.handle("native-speech:models", () => getNativeSpeechModelStates(nativeSpeechRoot()))
   ipcMain.handle("native-speech:download", (event: IpcMainInvokeEvent, id: NativeSpeechModelId) =>
     downloadNativeSpeechModel(nativeSpeechRoot(), id, (progress) => {
-      event.sender.send("native-speech:download-progress", { id, progress })
+      if (!event.sender.isDestroyed() && !event.sender.isCrashed())
+        event.sender.send("native-speech:download-progress", { id, progress })
     }),
   )
   const loadNativeSpeechSession = async (id: NativeSpeechModelId) => {
@@ -244,8 +262,7 @@ export function registerIpcHandlers(deps: Deps) {
     const state = states.find((item) => item.id === id)
     if (!state?.downloaded) throw new Error(`请先下载语音模型: ${model.label}`)
 
-    const session = nativeSpeechSessions.get(id) ?? new NativeSpeechSession()
-    nativeSpeechSessions.set(id, session)
+    const session = nativeSpeechSessions.get(id, () => new NativeSpeechSession())
     const loaded = await session.load(state.path)
     return { model, session, loaded }
   }
@@ -258,13 +275,16 @@ export function registerIpcHandlers(deps: Deps) {
     )
     nativeSpeechQueues.set(id, queueMarker)
     return run.finally(() => {
-      if (nativeSpeechQueues.get(id) === queueMarker) nativeSpeechQueues.delete(id)
+      if (nativeSpeechQueues.get(id) !== queueMarker) return
+      nativeSpeechQueues.delete(id)
+      nativeSpeechSessions.touch(id)
     })
   }
   ipcMain.handle(
     "native-speech:transcribe",
     (_event: IpcMainInvokeEvent, id: NativeSpeechModelId, pcm: Float32Array, language: string) =>
       enqueueNativeSpeech(id, async () => {
+        streams.available(id)
         const { model, session, loaded } = await loadNativeSpeechSession(id)
         const text = await session.transcribe(pcm, normalizeNativeSpeechLanguage(model, language))
         return {
@@ -279,10 +299,16 @@ export function registerIpcHandlers(deps: Deps) {
   )
   ipcMain.handle(
     "native-speech:stream-start",
-    (_event: IpcMainInvokeEvent, id: NativeSpeechModelId, language: string) =>
+    (event: IpcMainInvokeEvent, id: NativeSpeechModelId, language: string) =>
       enqueueNativeSpeech(id, async () => {
+        streams.available(id)
         const { model, session, loaded } = await loadNativeSpeechSession(id)
-        await session.startStream(normalizeNativeSpeechLanguage(model, language))
+        if (loaded.capabilities.supportsStreaming) {
+          if (!event.senderFrame || event.senderFrame.detached) throw new Error("听写窗口已关闭")
+          await streams.start(id, event.sender, session, () =>
+            session.startStream(normalizeNativeSpeechLanguage(model, language)),
+          )
+        }
         return {
           streaming: loaded.capabilities.supportsStreaming,
           device: {
@@ -295,17 +321,11 @@ export function registerIpcHandlers(deps: Deps) {
   )
   ipcMain.handle(
     "native-speech:stream-feed",
-    (_event: IpcMainInvokeEvent, id: NativeSpeechModelId, pcm: Float32Array) =>
-      enqueueNativeSpeech(id, async () => {
-        const { session } = await loadNativeSpeechSession(id)
-        return session.feedStream(pcm)
-      }),
+    (event: IpcMainInvokeEvent, id: NativeSpeechModelId, pcm: Float32Array) =>
+      enqueueNativeSpeech(id, () => streams.use(id, event.sender, false, (session) => session.feedStream(pcm))),
   )
-  ipcMain.handle("native-speech:stream-stop", (_event: IpcMainInvokeEvent, id: NativeSpeechModelId) =>
-    enqueueNativeSpeech(id, async () => {
-      const { session } = await loadNativeSpeechSession(id)
-      return session.finalizeStream()
-    }),
+  ipcMain.handle("native-speech:stream-stop", (event: IpcMainInvokeEvent, id: NativeSpeechModelId) =>
+    enqueueNativeSpeech(id, () => streams.use(id, event.sender, true, (session) => session.finalizeStream())),
   )
   ipcMain.handle("kill-sidecar", () => deps.killSidecar())
   ipcMain.handle("await-initialization", (event: IpcMainInvokeEvent) => {
@@ -523,20 +543,9 @@ export function registerIpcHandlers(deps: Deps) {
   )
 
   // 保持唤醒：自动化任务可能在后台跑很久，系统休眠会直接掐断。
-  let keepAwakeId: number | undefined
-  ipcMain.handle("set-keep-awake", (_event: IpcMainInvokeEvent, enabled: boolean) => {
-    if (enabled) {
-      if (keepAwakeId === undefined || !powerSaveBlocker.isStarted(keepAwakeId)) {
-        keepAwakeId = powerSaveBlocker.start("prevent-app-suspension")
-      }
-      return true
-    }
-    if (keepAwakeId !== undefined) {
-      powerSaveBlocker.stop(keepAwakeId)
-      keepAwakeId = undefined
-    }
-    return false
-  })
+  const awake = createKeepAwake(powerSaveBlocker)
+  ipcMain.handle("get-keep-awake", (event) => awake.get(event.sender))
+  ipcMain.handle("set-keep-awake", (event, enabled: boolean) => awake.set(event.sender, enabled))
   // Claude 插件市场用的是 git 仓库（整仓或子目录），没有 zip 包。
   // 克隆、校验、记录都由内核完成；这里把结果翻译成渲染层需要的形状：
   //   - skills/    → skillsPath，调用方写进 config.skills.paths
@@ -610,7 +619,8 @@ export function registerIpcHandlers(deps: Deps) {
    */
   const resourceIds: ResourceLocationId[] = ["data", "config", "cache", "temp", "logs"]
   const resourceStore = () => getStore()
-  const resourceStoreKey = (key: "paths" | "cleanup") => `resource-management.${key}`
+  // Never inherit schedules that were configured for legacy renderer-selected paths.
+  const cleanupKey = "resource-management.managed-cleanup-v2"
   const resourceDefaults = (): Record<ResourceLocationId, string> => {
     const home = os.homedir()
     const xdgData = process.env.XDG_DATA_HOME || path.join(home, ".local", "share")
@@ -634,28 +644,14 @@ export function registerIpcHandlers(deps: Deps) {
     logs: "Logs",
   }
 
-  const resourcePaths = () => {
-    const defaults = resourceDefaults()
-    const raw = resourceStore().get(resourceStoreKey("paths"))
-    if (typeof raw !== "string") return defaults
-    try {
-      const parsed = JSON.parse(raw) as Partial<Record<ResourceLocationId, unknown>>
-      return Object.fromEntries(
-        resourceIds.map((id) => [id, typeof parsed[id] === "string" && parsed[id] ? parsed[id] : defaults[id]]),
-      ) as Record<ResourceLocationId, string>
-    } catch {
-      return defaults
-    }
-  }
-
-  const scanResourceDirectory = async (root: string, novaWayOnly = false) => {
+  const scanResourceDirectory = async (root: string, excluded: Set<string>) => {
     let size = 0
     let fileCount = 0
     let lastModified: number | null = null
     const visit = async (directory: string): Promise<void> => {
       const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
       for (const entry of entries) {
-        if (novaWayOnly && directory === root && !entry.name.toLowerCase().includes("novaway")) continue
+        if (excluded.has(path.join(directory, entry.name))) continue
         if (entry.isSymbolicLink()) continue
         const entryPath = path.join(directory, entry.name)
         if (entry.isDirectory()) {
@@ -674,14 +670,12 @@ export function registerIpcHandlers(deps: Deps) {
   }
 
   const resourceReports = createResourceReportCache(async (): Promise<ResourceReport> => {
-    const defaults = resourceDefaults()
-    const paths = resourcePaths()
+    const paths = resourceDefaults()
+    const ids = resourceIds.filter((id) => id !== "temp" || deps.managedTempDir)
+    const roots = new Set(ids.map((id) => path.resolve(paths[id])))
     const locations = await Promise.all(
-      resourceIds.map(async (id): Promise<ResourceLocation> => {
-        const summary = await scanResourceDirectory(
-          paths[id],
-          id === "temp" && !deps.managedTempDir && paths[id] === defaults[id],
-        )
+      ids.map(async (id): Promise<ResourceLocation> => {
+        const summary = await scanResourceDirectory(path.resolve(paths[id]), roots)
         const exists = await stat(paths[id])
           .then((info) => info.isDirectory())
           .catch(() => false)
@@ -689,7 +683,7 @@ export function registerIpcHandlers(deps: Deps) {
           id,
           label: resourceLabel[id],
           path: paths[id],
-          defaultPath: defaults[id],
+          defaultPath: paths[id],
           exists,
           ...summary,
         }
@@ -702,14 +696,8 @@ export function registerIpcHandlers(deps: Deps) {
     }
   })
 
-  const cleanupResourceDirectory = (
-    root: string,
-    cutoff: number,
-    novaWayOnly = false,
-  ): Promise<ResourceCleanupResult> =>
-    cleanupOldFiles(root, cutoff, {
-      ...(novaWayOnly ? { rootEntryIncludes: "novaway" } : {}),
-    })
+  const cleanResources = (days: number) =>
+    cleanManagedResources(resourceDefaults(), deps.managedTempDir, Date.now() - days * 86400000)
 
   const defaultCleanupConfig = (): ResourceCleanupConfig => ({
     enabled: false,
@@ -719,7 +707,7 @@ export function registerIpcHandlers(deps: Deps) {
   })
   const readCleanupConfig = (): ResourceCleanupConfig => {
     const fallback = defaultCleanupConfig()
-    const raw = resourceStore().get(resourceStoreKey("cleanup"))
+    const raw = resourceStore().get(cleanupKey)
     if (typeof raw !== "string") return fallback
     try {
       const parsed = JSON.parse(raw) as Partial<ResourceCleanupConfig>
@@ -744,19 +732,9 @@ export function registerIpcHandlers(deps: Deps) {
     )
       return
     return resourceReports.mutate(async () => {
-      const paths = resourcePaths()
-      const defaults = resourceDefaults()
-      const result = await Promise.all(
-        ["temp", "cache", "logs"].map((id) =>
-          cleanupResourceDirectory(
-            paths[id as ResourceLocationId],
-            Date.now() - config.olderThanDays * 86400000,
-            id === "temp" && paths[id as ResourceLocationId] === defaults.temp,
-          ),
-        ),
-      )
+      const result = await cleanResources(config.olderThanDays)
       resourceStore().set(
-        resourceStoreKey("cleanup"),
+        cleanupKey,
         JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }),
       )
       return result
@@ -771,40 +749,10 @@ export function registerIpcHandlers(deps: Deps) {
   armScheduledCleanup()
 
   ipcMain.handle("ports:listening", async () => listListeningPorts())
-  ipcMain.handle("ports:stop-workspace", async (_event, port: number, pid: number) => {
-    if (
-      !Number.isInteger(port) ||
-      port < 1 ||
-      port > 65535 ||
-      !Number.isInteger(pid) ||
-      pid <= 0 ||
-      pid === process.pid
-    ) {
-      throw new Error("Invalid workspace process")
-    }
-    const listener = (await listListeningPorts()).find((item) => item.port === port && item.pid === pid)
-    if (!listener) throw new Error("The selected workspace port is no longer listening")
-    process.kill(pid, "SIGTERM")
-    return { ok: true }
-  })
   ipcMain.handle("resource:can-migrate", () => deps.migrationAvailable)
   ipcMain.handle("resource:prepare-migration", () => deps.prepareStorageMigration())
   ipcMain.handle("resource:migrate", (_event, token: string) => deps.migrateStorage(token))
   ipcMain.handle("resource:get-report", (_event, force?: boolean) => resourceReports.get(force === true))
-  ipcMain.handle(
-    "resource:set-location",
-    async (_event: IpcMainInvokeEvent, id: ResourceLocationId, nextPath: string) => {
-      if (!resourceIds.includes(id) || typeof nextPath !== "string" || !nextPath.trim())
-        throw new Error("Invalid resource location")
-      const resolved = path.resolve(nextPath)
-      await resourceReports.mutate(async () => {
-        await mkdir(resolved, { recursive: true })
-        const paths = resourcePaths()
-        resourceStore().set(resourceStoreKey("paths"), JSON.stringify({ ...paths, [id]: resolved }))
-      })
-      return resourceReports.get()
-    },
-  )
   ipcMain.handle("resource:get-cleanup-config", () => readCleanupConfig())
   ipcMain.handle(
     "resource:set-cleanup-config",
@@ -815,7 +763,7 @@ export function registerIpcHandlers(deps: Deps) {
         interval: input.interval === "weekly" ? "weekly" : "daily",
         olderThanDays: Math.min(365, Math.max(1, Math.floor(Number(input.olderThanDays) || 3))),
       }
-      resourceStore().set(resourceStoreKey("cleanup"), JSON.stringify(config))
+      resourceStore().set(cleanupKey, JSON.stringify(config))
       armScheduledCleanup()
       return config
     },
@@ -823,17 +771,7 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("resource:clean", (_event: IpcMainInvokeEvent, olderThanDays: number) =>
     resourceReports.mutate(async () => {
       const days = Math.min(365, Math.max(1, Math.floor(Number(olderThanDays) || 3)))
-      const paths = resourcePaths()
-      const defaults = resourceDefaults()
-      const result = await Promise.all(
-        ["temp", "cache", "logs"].map((id) =>
-          cleanupResourceDirectory(
-            paths[id as ResourceLocationId],
-            Date.now() - days * 86400000,
-            id === "temp" && paths[id as ResourceLocationId] === defaults.temp,
-          ),
-        ),
-      )
+      const result = await cleanResources(days)
       const total = result.reduce(
         (summary, item) => ({
           scannedFiles: summary.scannedFiles + item.scannedFiles,
@@ -846,7 +784,7 @@ export function registerIpcHandlers(deps: Deps) {
         { scannedFiles: 0, eligibleFiles: 0, deletedFiles: 0, deletedBytes: 0, failedFiles: 0, failedDirectories: 0 },
       )
       resourceStore().set(
-        resourceStoreKey("cleanup"),
+        cleanupKey,
         JSON.stringify({ ...readCleanupConfig(), lastRunAt: Date.now() }),
       )
       return total
@@ -1174,49 +1112,33 @@ export function registerIpcHandlers(deps: Deps) {
     return { success: true }
   })
 
-  ipcMain.handle("platform:check-login", async (_event, id: string) => {
+  const unchanged = (account: NonNullable<ReturnType<typeof getAccount>>) => {
+    const current = getAccount(account.id)
+    return current?.platform === account.platform && current.uid === account.uid && current.loginTime === account.loginTime && current.cookies === account.cookies
+  }
+  const checkLogin = async (id: string) => {
     const account = getAccount(id)
-    if (!account) return { valid: false }
-    const platform = getPlatform(account.platform)
-    const cookies: Electron.Cookie[] = JSON.parse(account.cookies)
-    const valid = await platform.detectLogin(cookies)
-    updateAccountStatus(id, valid ? "valid" : "expired")
-    if (valid) {
-      // 巡检顺便补资料：旧版本迁移过来的记录里昵称/头像是空的，
-      // 用户点一次"一键检测"就该自动长回来。
-      const patch = await resolveProfile(platform, account).catch(() => ({}) as any)
-      if (Object.keys(patch).length > 0) updateAccountInfo(id, patch)
-      return { valid, nickname: patch.nickname, avatar: patch.avatar }
+    if (!account) return { id, valid: false }
+    try {
+      const platform = getPlatform(account.platform)
+      const valid = await platform.detectLogin(JSON.parse(account.cookies))
+      const patch = valid ? await resolveProfile(platform, account) : undefined
+      if (!unchanged(account)) return { id, valid: getAccount(id)?.status === "valid" }
+      if (patch && Object.keys(patch).length) updateAccountInfo(id, patch)
+      updateAccountStatus(id, valid ? "valid" : "expired")
+      return { id, valid, nickname: patch?.nickname, avatar: patch?.avatar }
+    } catch {
+      if (unchanged(account)) updateAccountStatus(id, "login_failed")
+      return { id, valid: false }
     }
-    return { valid }
-  })
-
+  }
+  ipcMain.handle("platform:check-login", (_event, id: string) => checkLogin(id))
   ipcMain.handle("platform:batch-check-login", async (_event, ids: string[]) => {
-    const results: { id: string; valid: boolean; nickname?: string; avatar?: string }[] = []
-    const checkOne = async (id: string) => {
-      const account = getAccount(id)
-      if (!account) return { id, valid: false }
-      try {
-        const platform = getPlatform(account.platform)
-        const cookies: Electron.Cookie[] = JSON.parse(account.cookies)
-        const valid = await platform.detectLogin(cookies)
-        updateAccountStatus(id, valid ? "valid" : "expired")
-        let nickname: string | undefined
-        let avatar: string | undefined
-        if (valid) {
-          const patch = await resolveProfile(platform, account).catch(() => ({}) as any)
-          if (Object.keys(patch).length > 0) updateAccountInfo(id, patch)
-          nickname = patch.nickname
-          avatar = patch.avatar
-        }
-        return { id, valid, nickname, avatar }
-      } catch {
-        updateAccountStatus(id, "login_failed")
-        return { id, valid: false }
-      }
+    const targets = [...new Set(ids)]
+    const results = []
+    for (let i = 0; i < targets.length; i += 3) {
+      results.push(...await Promise.all(targets.slice(i, i + 3).map(checkLogin)))
     }
-    const allResults = await Promise.all(ids.map(checkOne))
-    results.push(...allResults)
     return results
   })
 
@@ -1235,7 +1157,7 @@ export function registerIpcHandlers(deps: Deps) {
       try {
         const platform = getPlatform(account.platform)
         const patch = await resolveProfile(platform, account)
-        if (Object.keys(patch).length > 0) updateAccountInfo(account.id, patch)
+        if (unchanged(account) && Object.keys(patch).length > 0) updateAccountInfo(account.id, patch)
       } catch (error) {
         console.warn("[platform:refresh-profiles] failed for", account.id, String(error))
       }
@@ -1279,30 +1201,34 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("platform:publish", async (event, input: { accountId: string; publishInput: any }) => {
     const account = getAccount(input.accountId)
     if (!account) throw new Error("账号不存在")
-    const platform = getPlatform(account.platform)
-    const cookies: Electron.Cookie[] = JSON.parse(account.cookies)
-    return platform.publish(input.publishInput, cookies)
+    if (activePublish) throw new Error("已有发布任务在进行中")
+    const controller = new AbortController()
+    activePublish = controller
+    try {
+      const platform = getPlatform(account.platform)
+      if (!(await verifyIdentity(account, platform, getAccount, controller.signal)) || controller.signal.aborted) {
+        throw new Error("无法核实账号身份或操作已取消")
+      }
+      return await platform.publish(input.publishInput, JSON.parse(account.cookies))
+    } finally {
+      activePublish = undefined
+    }
   })
 
   /**
    * 一站式发布：一次输入 → 多个账号（可跨平台）。
    *
    * 立刻返回通知器 id，进度通过 `platform:publish-progress` 逐条推给渲染层；
-   * 批次结束后写入历史，前端可随时用 `platform:get-publish-batches` 取回。
+   * 每个账号执行前后写入历史，前端可随时用 `platform:get-publish-batches` 取回。
    * 同一时刻只允许一个批次在跑：多个批次会用同一个 store 抢写，还会互相抢窗口焦点。
    */
   ipcMain.handle("platform:publish-batch", async (event, payload: { accountIds: string[]; input: PublishInput }) => {
     if (activePublish) return { ok: false, error: "已有发布任务在进行中" }
-    const accounts = payload.accountIds
-      .map((id) => getAccount(id))
-      .filter((account): account is NonNullable<typeof account> => !!account)
-      .map((account) => ({
-        id: account.id,
-        platform: account.platform,
-        nickname: account.nickname,
-        cookies: account.cookies,
-      }))
-    if (accounts.length === 0) return { ok: false, error: "没有可发布的账号" }
+    const accounts = [...new Set(payload.accountIds)].map(getAccount).filter((item) => item !== undefined)
+    if (!accounts.length || accounts.length !== payload.accountIds.length) {
+      return { ok: false, error: "发布账号为空、重复或已被删除，请重新选择" }
+    }
+    const snapshots = new Map(accounts.map((item) => [item.id, item]))
 
     const controller = new AbortController()
     activePublish = controller
@@ -1320,14 +1246,17 @@ export function registerIpcHandlers(deps: Deps) {
         }
       },
       controller.signal,
+      {
+        checkpoint: savePublishBatch,
+        verify: (item, signal) => verifyIdentity(snapshots.get(item.id)!, getPlatform(item.platform), getAccount, signal),
+      },
     )
       .then((batch) => {
-        savePublishBatch(batch)
         if (!sender.isDestroyed()) sender.send("platform:publish-finished", batch)
       })
-      .catch((error) => {
+      .catch(() => {
         if (!sender.isDestroyed()) {
-          sender.send("platform:publish-finished", { error: error instanceof Error ? error.message : String(error) })
+          sender.send("platform:publish-finished", { error: "发布中断，请检查历史记录并到平台核实结果，避免重复发布。" })
         }
       })
       .finally(() => {
@@ -1351,7 +1280,11 @@ export function registerIpcHandlers(deps: Deps) {
   })
 
   ipcMain.handle("platform:get-publish-batches", async () => {
-    return getPublishBatches()
+    const batches = getPublishBatches()
+    if (activePublish) return batches
+    const recovered = batches.map((batch) => recoverInterruptedBatch(batch))
+    if (recovered.some((batch, index) => batch !== batches[index])) savePublishHistory(recovered)
+    return recovered
   })
 }
 

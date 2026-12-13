@@ -1,3 +1,5 @@
+import { batchSamples, flushVoiceCapture } from "./voice-capture"
+
 export type LocalVoiceRuntimeEvent =
   | { type: "status"; status: string; device?: "webgpu" | "wasm"; progress?: number }
   | { type: "partial"; text: string }
@@ -25,6 +27,8 @@ export class LocalVoiceRuntime {
   private source?: MediaStreamAudioSourceNode
   private capture?: AudioWorkletNode
   private worker?: Worker
+  private bufferedSamples = 0
+  private limitReached = false
   private stopping = false
   private disposed = false
   private heardVoice = false
@@ -42,7 +46,12 @@ export class LocalVoiceRuntime {
       throw new Error("当前浏览器不支持 AudioWorklet 本地语音运行时")
     }
     this.options.onEvent({ type: "status", status: "requesting-microphone" })
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    if (this.stopping || this.disposed) {
+      stream.getTracks().forEach((track) => track.stop())
+      return
+    }
+    this.stream = stream
     this.context = new AudioContext({ latencyHint: "interactive", sampleRate: 16_000 })
     await this.context.audioWorklet.addModule(new URL("./voice-capture.worklet.js", import.meta.url))
     if (this.stopping || this.disposed) {
@@ -51,6 +60,11 @@ export class LocalVoiceRuntime {
     }
 
     this.worker = new Worker(new URL("./voice-stt.worker.ts", import.meta.url), { type: "module" })
+    this.worker.onerror = () => {
+      if (this.disposed) return
+      this.dispose()
+      this.options.onEvent({ type: "error", message: "本地语音运行时意外停止，请重试" })
+    }
     this.worker.onmessage = (event: MessageEvent<LocalVoiceRuntimeEvent>) => {
       if (this.disposed) return
       this.options.onEvent(event.data)
@@ -69,6 +83,7 @@ export class LocalVoiceRuntime {
     this.capture.port.onmessage = (
       event: MessageEvent<{ type: "audio"; pcm: ArrayBuffer } | { type: "level"; level: number }>,
     ) => {
+      if (this.disposed || this.limitReached) return
       if (event.data.type === "level") {
         if (event.data.level >= 0.015) {
           this.heardVoice = true
@@ -78,7 +93,13 @@ export class LocalVoiceRuntime {
         return
       }
       if (!this.worker) return
+      this.bufferedSamples += event.data.pcm.byteLength / Float32Array.BYTES_PER_ELEMENT
       this.worker.postMessage({ type: "audio", pcm: event.data.pcm }, [event.data.pcm])
+      if (this.bufferedSamples >= batchSamples) {
+        this.limitReached = true
+        this.options.onEvent({ type: "status", status: "batch-limit" })
+        this.stop()
+      }
     }
     this.source.connect(this.capture)
     const silence = this.context.createGain()
@@ -86,6 +107,7 @@ export class LocalVoiceRuntime {
     this.capture.connect(silence)
     silence.connect(this.context.destination)
     await this.context.resume()
+    if (this.stopping || this.disposed) return
     const silenceStopMs = this.options.silenceStopMs
     if (silenceStopMs && silenceStopMs > 0) {
       this.silenceTimer = setInterval(() => {
@@ -102,19 +124,23 @@ export class LocalVoiceRuntime {
   }
 
   stop() {
-    if (this.disposed || this.stopping) return
+    if (this.disposed || this.stopping) return !!this.worker
     this.stopping = true
     if (this.silenceTimer) clearInterval(this.silenceTimer)
     this.silenceTimer = undefined
-    this.worker?.postMessage({ type: "stop" })
     this.source?.disconnect()
-    this.capture?.disconnect()
     this.stream?.getTracks().forEach((track) => track.stop())
-    void this.context?.close()
     this.source = undefined
-    this.capture = undefined
     this.stream = undefined
-    this.context = undefined
+    flushVoiceCapture(this.capture, () => {
+      if (this.disposed) return
+      this.capture?.disconnect()
+      void this.context?.close()
+      this.context = undefined
+      this.capture = undefined
+      this.worker?.postMessage({ type: "stop" })
+    })
+    return !!this.worker
   }
 
   private dispose() {
@@ -123,6 +149,7 @@ export class LocalVoiceRuntime {
     if (this.silenceTimer) clearInterval(this.silenceTimer)
     this.silenceTimer = undefined
     this.source?.disconnect()
+    if (this.capture) this.capture.port.onmessage = null
     this.capture?.disconnect()
     this.stream?.getTracks().forEach((track) => track.stop())
     void this.context?.close()
