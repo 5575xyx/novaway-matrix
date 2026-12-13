@@ -14,7 +14,7 @@ async function signWindows(configuration: { path: string }) {
   if (process.platform !== "win32") return
   if (process.env.GITHUB_ACTIONS !== "true") return
 
-  // 只有非正式包允许签名失败后继续打包。
+  // 可信签名暂未配置时允许用自签名/未签名产物继续打包；CI 验证步骤会发出警告。
   try {
     await execFileAsync(
       "pwsh",
@@ -22,7 +22,6 @@ async function signWindows(configuration: { path: string }) {
       { cwd: rootDir, stdio: "inherit" },
     )
   } catch (error) {
-    if (channel === "prod") throw error
     const message = error instanceof Error ? error.message : String(error)
     console.warn(`[signWindows] signing failed for ${configuration.path} — continuing without signature`)
     console.warn(`[signWindows] error: ${message}`)
@@ -37,9 +36,6 @@ const channel = (() => {
 
 const signMac = Boolean(process.env.APPLE_CERTIFICATE || process.env.CSC_LINK)
 const publisher = process.env.NOVAWAY_WINDOWS_PUBLISHER?.trim()
-if (channel === "prod" && process.platform === "win32" && (!publisher || process.env.GITHUB_ACTIONS !== "true")) {
-  throw new Error("Production Windows packaging requires CI signing and NOVAWAY_WINDOWS_PUBLISHER")
-}
 if (channel === "prod" && process.platform === "darwin") {
   if (!signMac || !process.env.APPLE_API_KEY || !process.env.APPLE_API_KEY_ID || !process.env.APPLE_API_ISSUER) {
     throw new Error("Production macOS packaging requires a signing identity and notarization credentials")
@@ -57,7 +53,7 @@ const selfPublish = (() => {
 })()
 
 const getBase = (): Configuration => ({
-  forceCodeSigning: channel === "prod" && process.platform !== "linux",
+  forceCodeSigning: channel === "prod" && process.platform === "darwin",
   artifactName: "novaway-desktop-${os}-${arch}.${ext}",
   // 更新说明完全自己写：release-notes.md 的内容会被写进 latest.yml 的 releaseNotes，
   // 客户端「检查更新」时拿到并显示在更新详情弹窗里（见 src/main/updater.ts）。

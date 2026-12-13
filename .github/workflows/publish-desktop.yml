@@ -7,9 +7,8 @@ run-name: "publish desktop ${{ inputs.version }}"
 # 手动触发(Actions 页面 → publish-desktop → Run workflow)。与 publish-npm 相互独立,
 # 建议用同一个版本号,两个工作流谁先跑都行(Release 已存在就复用)。
 #
-# macOS 签名与公证:仓库配置了 APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD /
-# APPLE_API_KEY_PATH / APPLE_API_KEY / APPLE_API_ISSUER 这些 Secret 就会自动签名公证;
-# prod 必须完成签名、公证；beta 可在没有证书时打包。
+# Windows 正式包配置 Azure Trusted Signing 后会使用可信签名；未配置时暂用自签名兜底并告警。
+# macOS prod 仍要求配置签名与公证；beta 可在没有证书时打包。
 on:
   workflow_dispatch:
     inputs:
@@ -81,6 +80,8 @@ jobs:
       # 所以在这里把「有没有配签名证书」折算成 env 标志，下面用 env.* 判断。
       HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
       HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH != '' }}
+      # Secrets 不能直接用于 step.if；只有 Azure 登录、签名配置与发布者名称齐全时才启用正式签名。
+      HAS_AZURE_WINDOWS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME != '' && secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE != '' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT != '' && vars.NOVAWAY_WINDOWS_PUBLISHER != '' }}
       # Desktop 只打包网关地址，凭据由用户在运行时提供。
       NOVAWAY_GATEWAY_EMBED_URL: ${{ secrets.NOVAWAY_GATEWAY_URL }}
     steps:
@@ -137,7 +138,7 @@ jobs:
         run: bun run build
 
       - name: Authenticate for production Windows signing
-        if: runner.os == 'Windows' && inputs.channel == 'prod'
+        if: runner.os == 'Windows' && inputs.channel == 'prod' && env.HAS_AZURE_WINDOWS_SIGNING == 'true'
         uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -148,10 +149,10 @@ jobs:
         working-directory: packages/desktop
         run: npx electron-builder ${{ matrix.settings.platform_flag }} --publish never --config electron-builder.config.ts
         env:
-          NOVAWAY_WINDOWS_PUBLISHER: ${{ vars.NOVAWAY_WINDOWS_PUBLISHER }}
-          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
-          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
-          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          NOVAWAY_WINDOWS_PUBLISHER: ${{ env.HAS_AZURE_WINDOWS_SIGNING == 'true' && vars.NOVAWAY_WINDOWS_PUBLISHER || '' }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ env.HAS_AZURE_WINDOWS_SIGNING == 'true' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME || '' }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE: ${{ env.HAS_AZURE_WINDOWS_SIGNING == 'true' && secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE || '' }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ env.HAS_AZURE_WINDOWS_SIGNING == 'true' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT || '' }}
           # 没配证书时禁止 electron-builder 自动搜寻本机签名身份;配了则按 config 内部逻辑签名
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ env.HAS_APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -170,6 +171,8 @@ jobs:
         env:
           # 通过 env 传入,交给下面的脚本推断 appOutDir 的 arch 后缀
           PLATFORM_FLAG: ${{ matrix.settings.platform_flag }}
+          HAS_AZURE_WINDOWS_SIGNING: ${{ env.HAS_AZURE_WINDOWS_SIGNING }}
+          NOVAWAY_WINDOWS_PUBLISHER: ${{ env.HAS_AZURE_WINDOWS_SIGNING == 'true' && vars.NOVAWAY_WINDOWS_PUBLISHER || '' }}
         run: |
           $ErrorActionPreference = "Stop"
           $errors = @()
@@ -223,13 +226,16 @@ jobs:
             }
           }
 
-          # 2) 检查 NovaWay.exe 是否签名 —— 没签名会直接被 Defender 隔离
+          # 2) 检查 NovaWay.exe 签名。Azure 未配置时临时允许自签名/未签名包，但明确告警。
+          if ($env:NOVAWAY_CHANNEL -eq "prod" -and $env:HAS_AZURE_WINDOWS_SIGNING -ne "true") {
+            $warnings += "Azure Trusted Signing is not configured; the production Windows package may use a self-signed or unsigned executable, which is not a trusted publisher signature"
+          }
           $exePath = Join-Path $unpacked "NovaWay.exe"
           if (Test-Path $exePath) {
             $sig = Get-AuthenticodeSignature -FilePath $exePath
             if ($sig.SignerCertificate -eq $null -or $sig.Status -ne "Valid") {
-              if ($env:NOVAWAY_CHANNEL -eq "prod") { $errors += "Invalid NovaWay.exe signature" }
-              else { $warnings += "Unsigned beta executable" }
+              if ($env:HAS_AZURE_WINDOWS_SIGNING -eq "true") { $errors += "Invalid production NovaWay.exe signature" }
+              else { $warnings += "NovaWay.exe is unsigned or not trusted; configure Azure Trusted Signing for a trusted publisher signature" }
             } else {
               Write-Host "  Signature OK: $($sig.SignerCertificate.Subject)"
             }
@@ -240,11 +246,13 @@ jobs:
           if (-not $setup) {
             $errors += "No NSIS installer found in dist/ (expected novaway-desktop-win-*.exe)"
           } else {
-            if ($env:NOVAWAY_CHANNEL -eq "prod") {
-              $installerSig = Get-AuthenticodeSignature -LiteralPath $setup.FullName
-              if ($installerSig.Status -ne "Valid" -or $installerSig.SignerCertificate.Subject -ne $sig.SignerCertificate.Subject) {
+            $installerSig = Get-AuthenticodeSignature -LiteralPath $setup.FullName
+            if ($env:HAS_AZURE_WINDOWS_SIGNING -eq "true") {
+              if ($installerSig.Status -ne "Valid" -or -not $installerSig.SignerCertificate -or -not $sig.SignerCertificate -or $installerSig.SignerCertificate.Subject -ne $sig.SignerCertificate.Subject) {
                 $errors += "Invalid installer signature or publisher mismatch"
               }
+            } elseif ($installerSig.Status -ne "Valid" -or -not $installerSig.SignerCertificate) {
+              $warnings += "Installer is unsigned or not trusted; configure Azure Trusted Signing for a trusted publisher signature"
             }
             Write-Host "NSIS installer: $($setup.Name) ($([math]::Round($setup.Length/1MB,2)) MB)"
             # NSIS 是自解压 archive,用 7z(win runner 预装)扫一下里面有没有主程序

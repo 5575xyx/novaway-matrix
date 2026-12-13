@@ -32,7 +32,6 @@ if (-not $files -or $files.Count -eq 0) {
 
 # 1) 首选 Azure Trusted Signing(Azure 上买证书后填这几个 Secret)
 if (@($vars.Values | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
-  if ($production) { throw "Missing Azure Trusted Signing configuration" }
   Write-Host "Azure Trusted Signing not configured, will fall back to self-signed"
 } else {
   $moduleVersion = "0.5.8"
