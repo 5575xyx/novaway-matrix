@@ -9,7 +9,7 @@ run-name: "publish desktop ${{ inputs.version }}"
 #
 # macOS 签名与公证:仓库配置了 APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD /
 # APPLE_API_KEY_PATH / APPLE_API_KEY / APPLE_API_ISSUER 这些 Secret 就会自动签名公证;
-# 没配置则打未签名包(用户首次打开需右键 → 打开),不会让构建失败。
+# prod 必须完成签名、公证；beta 可在没有证书时打包。
 on:
   workflow_dispatch:
     inputs:
@@ -27,9 +27,10 @@ on:
           - beta
 
 permissions:
-  contents: write # 需要写权限以上传 Release 资产
+  id-token: write
+  contents: read
 
-concurrency: publish-desktop-${{ github.ref }}
+concurrency: publish-desktop-${{ inputs.version }}
 
 defaults:
   run:
@@ -51,6 +52,7 @@ jobs:
           # (electron 42 已支持 win-arm64 target,不需要 QEMU)
           - os: windows-latest
             platform_flag: --win --arm64
+            node_arch: arm64
             bun_install_flags: ""
           - os: macos-latest
             platform_flag: --mac --arm64
@@ -73,19 +75,13 @@ jobs:
       # 版本号必须 job 级可见:Prepare 用它写 package.json(electron-builder 产物元数据),
       # Build 里 novaway 的 build-node.ts 把它打进 server bundle 的 NOVAWAY_VERSION 全局 ——
       # 只挂在 Prepare 上的话,server bundle 会 fallback 成 0.0.0-<channel>-<时间戳>。
+      NOVAWAY_DESKTOP_NODE_ARCH: ${{ matrix.settings.node_arch }}
       NOVAWAY_VERSION: ${{ inputs.version }}
       # secrets 上下文不能出现在 step 的 if 里(工作文件校验直接 Startup failure)，
       # 所以在这里把「有没有配签名证书」折算成 env 标志，下面用 env.* 判断。
       HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
       HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH != '' }}
-      # 内置网关凭据+地址必须挂在 job 级,不能只挂在 Prepare 上:
-      # `bun run build` 会自动跑 prebuild 钩子 → build-node.ts,把
-      # packages/novaway/dist/node/node.js **整个重建一遍**。若这个重建过程看不到
-      # 这两个变量,define 会把它们内联成空串,把 Prepare 里已经注入好的值覆盖掉,
-      # 于是打出来的包里内置提供商不注册 —— Auto 开关能开,但请求仍走用户上次选的模型。
-      # (实测:Prepare 后 bundle 里是网关地址,再执行 Build 后变回空。)
-      # 未配置 secret 时为空串,内置提供商不注册(用户可自配 NOVAWAY_GATEWAY_URL/API_KEY)。
-      NOVAWAY_GATEWAY_EMBED_KEY: ${{ secrets.NOVAWAY_GATEWAY_API_KEY }}
+      # Desktop 只打包网关地址，凭据由用户在运行时提供。
       NOVAWAY_GATEWAY_EMBED_URL: ${{ secrets.NOVAWAY_GATEWAY_URL }}
     steps:
       - uses: actions/checkout@v4
@@ -135,23 +131,29 @@ jobs:
       - name: Prepare (icons, metainfo, server bundle, bundled Node, dbx-mcp)
         working-directory: packages/desktop
         run: bun ./scripts/prepare.ts
-        env:
-          NOVAWAY_DESKTOP_NODE_ARCH: ${{ matrix.settings.node_arch }}
-          # 内置网关凭据+地址:构建期注入,由 prebuild→build-node.ts 的 define 内联进 server bundle。
-          # 未配置 secret 时内联为空串,内置提供商不注册(用户可自配 NOVAWAY_GATEWAY_URL/API_KEY)。
-          NOVAWAY_GATEWAY_EMBED_KEY: ${{ secrets.NOVAWAY_GATEWAY_API_KEY }}
-          NOVAWAY_GATEWAY_EMBED_URL: ${{ secrets.NOVAWAY_GATEWAY_URL }}
 
       - name: Build (electron-vite)
         working-directory: packages/desktop
         run: bun run build
 
+      - name: Authenticate for production Windows signing
+        if: runner.os == 'Windows' && inputs.channel == 'prod'
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
       - name: Package (electron-builder)
         working-directory: packages/desktop
         run: npx electron-builder ${{ matrix.settings.platform_flag }} --publish never --config electron-builder.config.ts
         env:
+          NOVAWAY_WINDOWS_PUBLISHER: ${{ vars.NOVAWAY_WINDOWS_PUBLISHER }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
           # 没配证书时禁止 electron-builder 自动搜寻本机签名身份;配了则按 config 内部逻辑签名
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ env.HAS_APPLE_CERTIFICATE == 'true' && '' || 'false' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ env.HAS_APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_API_KEY: ${{ runner.temp }}/apple-api-key.p8
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY }}
@@ -226,7 +228,8 @@ jobs:
           if (Test-Path $exePath) {
             $sig = Get-AuthenticodeSignature -FilePath $exePath
             if ($sig.SignerCertificate -eq $null -or $sig.Status -ne "Valid") {
-              $warnings += "NovaWay.exe is unsigned (status: $($sig.Status)) — Windows Defender will quarantine it on user machines. Configure AZURE_TRUSTED_SIGNING_* secrets."
+              if ($env:NOVAWAY_CHANNEL -eq "prod") { $errors += "Invalid NovaWay.exe signature" }
+              else { $warnings += "Unsigned beta executable" }
             } else {
               Write-Host "  Signature OK: $($sig.SignerCertificate.Subject)"
             }
@@ -237,6 +240,12 @@ jobs:
           if (-not $setup) {
             $errors += "No NSIS installer found in dist/ (expected novaway-desktop-win-*.exe)"
           } else {
+            if ($env:NOVAWAY_CHANNEL -eq "prod") {
+              $installerSig = Get-AuthenticodeSignature -LiteralPath $setup.FullName
+              if ($installerSig.Status -ne "Valid" -or $installerSig.SignerCertificate.Subject -ne $sig.SignerCertificate.Subject) {
+                $errors += "Invalid installer signature or publisher mismatch"
+              }
+            }
             Write-Host "NSIS installer: $($setup.Name) ($([math]::Round($setup.Length/1MB,2)) MB)"
             # NSIS 是自解压 archive,用 7z(win runner 预装)扫一下里面有没有主程序
             $7z = Get-Command 7z -ErrorAction SilentlyContinue
@@ -265,13 +274,50 @@ jobs:
           }
           Write-Host "Windows installer verification passed"
 
+      - name: Stage verified desktop artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-${{ strategy.job-index }}
+          path: |
+            packages/desktop/dist/novaway-desktop-*
+            packages/desktop/dist/latest*.yml
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  release:
+    needs: desktop
+    env:
+      RELEASE_TAG: v${{ inputs.version }}
+      PRERELEASE: ${{ inputs.channel != 'prod' && 'true' || 'false' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: desktop-*
+          path: packages/desktop/dist
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Validate asset hashes and combine architecture feeds
+        env:
+          NOVAWAY_VERSION: ${{ inputs.version }}
+        run: bun packages/desktop/scripts/stage-desktop-release.ts
+
       # 幂等:Release 可能已被 publish-npm(或上次重跑)创建,已有时也同步更新说明。
       - name: Create or update GitHub Release notes
         run: |
-          if gh release view "v${{ inputs.version }}" >/dev/null 2>&1; then
-            gh release edit "v${{ inputs.version }}" --notes-file packages/desktop/release-notes.md
+          if existing=$(gh release view "$RELEASE_TAG" --json isPrerelease --jq '.isPrerelease'); then
+            if [[ "$existing" != "$PRERELEASE" ]]; then
+              echo "Release channel mismatch for $RELEASE_TAG; use a different version." >&2
+              exit 1
+            fi
+            gh release edit "$RELEASE_TAG" --notes-file packages/desktop/release-notes.md
           else
-            gh release create "v${{ inputs.version }}" --title "v${{ inputs.version }}" --notes-file packages/desktop/release-notes.md ${{ inputs.channel != 'prod' && '--prerelease' || '' }}
+            gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --notes-file packages/desktop/release-notes.md --prerelease="$PRERELEASE"
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -282,12 +328,12 @@ jobs:
         run: |
           shopt -s nullglob
           files=()
-          for f in dist/novaway-desktop-*; do files+=("$f"); done
-          for f in dist/latest*.yml; do files+=("$f"); done
+          for f in dist/desktop-*/novaway-desktop-*; do files+=("$f"); done
           if [ ${#files[@]} -eq 0 ]; then
             echo "no desktop artifacts found in dist/" >&2
             exit 1
           fi
-          gh release upload "v${{ inputs.version }}" "${files[@]}" --clobber
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          gh release upload "$RELEASE_TAG" dist/latest*.yml --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

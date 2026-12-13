@@ -6,9 +6,8 @@
  * 与草稿不等价（diskNow ≠ snapshot）时，才需要弹框让用户决定 —— 否则直接写盘
  * 不会丢数据。
  */
-export function detectSaveConflict(baseline: string, diskNow: string | null, snapshot: string): boolean {
-  if (baseline === "") return false // 基线还没读进来，不做冲突判断
-  if (diskNow === null) return false // 磁盘读失败，保守放行（不阻塞保存）
+export function detectSaveConflict(baseline: string | null, diskNow: string | null, snapshot: string): boolean {
+  if (diskNow === null) return true // 无法核实版本，不允许直接覆盖
   if (diskNow === baseline) return false // 磁盘没被外部改过
   if (diskNow === snapshot) return false // 磁盘已经是草稿内容，写盘幂等
   return true

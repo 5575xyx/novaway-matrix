@@ -105,14 +105,15 @@ import {
   timelineRecoveryWindow,
   type TimelineViewportAnchor,
 } from "./message-timeline.viewport"
-import { reuseKeyedRows } from "./message-timeline.reuse"
+import { createTurnTime } from "./message-timeline.timing"
+import { createRowIndex, findTimelinePart, reuseKeyedRows } from "./message-timeline.reuse"
 import { collectEvidenceImages, isVerificationTool } from "./message-timeline.evidence"
 import type { WorkingActivity } from "./working-status"
 import { useWorkingPhrase } from "./use-working-phrase"
 import type { EvidenceImage, PreviewTarget } from "./message-timeline.data"
 import { ProviderAvatar } from "@/components/provider-avatar"
 import { MessageCommentCard } from "./message-comment-card"
-import { extractOfficeArtifact, visibleOfficeMessage } from "./office-artifact"
+import { canRenderOfficeArtifact, extractOfficeArtifact, visibleOfficeMessage } from "./office-artifact"
 
 const OfficeArtifactActions = lazy(() =>
   import("./office-artifact-actions").then((module) => ({ default: module.OfficeArtifactActions })),
@@ -342,10 +343,25 @@ const taskDescription = (part: PartType, sessionID: string) => {
   if (typeof value === "string" && value) return value
 }
 
-const officeArtifact = (part: PartType) => {
-  if (part.type !== "text") return
+const officeArtifact = (part: PartType, message: MessageType, latestAssistantID?: string) => {
+  if (part.type !== "text" || message.role !== "assistant") return
+  // Intermediate assistant replies can contain draft artifacts; expose only the final reply for this turn.
+  if (
+    !canRenderOfficeArtifact({
+      messageID: message.id,
+      latestAssistantID,
+      completed: message.time.completed,
+      synthetic: part.synthetic,
+      ignored: part.ignored,
+      error: message.error,
+    })
+  )
+    return
   return extractOfficeArtifact(part.text ?? "")
 }
+
+const officeArtifactCompletedAt = (message: MessageType) =>
+  message.role === "assistant" ? message.time.completed : undefined
 
 const visibleOfficePart = (part: PartType): PartType => {
   if (part.type !== "text" || !part.text?.includes("可沉淀记忆/可进化建议")) return part
@@ -970,6 +986,10 @@ export function MessageTimeline(props: {
     }
     return result
   })
+  const latestAssistantIDForMessage = (message: MessageType) => {
+    if (message.role !== "assistant") return
+    return assistantMessagesByParent().get(message.parentID)?.at(-1)?.id
+  }
   const pending = createMemo(() =>
     sessionMessages().findLast(
       (item): item is AssistantMessage => item.role === "assistant" && typeof item.time.completed !== "number",
@@ -981,40 +1001,49 @@ export function MessageTimeline(props: {
     return sync.data.session_status[id] ?? idle
   })
   const [turnSuggestions, setTurnSuggestions] = createSignal<string[]>([])
-  let suggestionsRequestedFor = ""
+  const suggestionTarget = createMemo(() => {
+    if (sessionStatus().type !== "idle") return
+    // A newly submitted user message invalidates suggestions immediately, even
+    // before the server sends its busy event.
+    const latest = sessionMessages().at(-1)
+    if (latest?.role !== "assistant" || latest.time.completed === undefined || latest.error) return
+    if (messageByID().get(latest.parentID)?.role !== "user") return
+    return latest.id
+  })
+  // Suggestions invoke a model. Skip transient tabs and reuse only the last
+  // successful response when a busy/idle event repeats for the same turn.
+  let cachedSuggestions: { client: typeof globalSDK.client; key: string; items: string[] } | undefined
   createEffect(() => {
     const id = sessionID()
-    if (!id || sessionStatus().type !== "idle") {
+    const target = suggestionTarget()
+    if (!id || !target) {
       setTurnSuggestions([])
       return
     }
-
-    const messages = sessionMessages()
-    const latestAssistant = messages.findLast((message) => message.role === "assistant")
-    if (!latestAssistant || latestAssistant.role !== "assistant") {
-      setTurnSuggestions([])
+    const directory = sdk.directory
+    const client = globalSDK.client
+    const key = JSON.stringify([directory, id, target])
+    if (cachedSuggestions?.client === client && cachedSuggestions.key === key) {
+      setTurnSuggestions(cachedSuggestions.items)
       return
     }
-    const parent = messages.find((message) => message.id === latestAssistant.parentID)
-    const key = `${id}:${latestAssistant.id}`
-    if (
-      latestAssistant.time.completed === undefined ||
-      latestAssistant.error ||
-      parent?.role !== "user" ||
-      suggestionsRequestedFor === key
-    ) {
-      return
-    }
-    suggestionsRequestedFor = key
     setTurnSuggestions([])
-    void globalSDK.client.session
-      .suggestions({ sessionID: id, directory: sdk.directory })
-      .then((result) => {
-        if (sessionID() === id && suggestionsRequestedFor === key) setTurnSuggestions(result.data ?? [])
-      })
-      .catch(() => {
-        if (sessionID() === id && suggestionsRequestedFor === key) setTurnSuggestions([])
-      })
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+      void client.session
+        .suggestions({ sessionID: id, directory }, { signal })
+        .then((result) => {
+          if (signal.aborted || !result.data) return
+          cachedSuggestions = { client, key, items: result.data }
+          setTurnSuggestions(result.data)
+        })
+        .catch(() => undefined)
+    }, 300)
+    onCleanup(() => {
+      clearTimeout(timer)
+      controller.abort()
+    })
   })
   const working = createMemo(() => sessionStatus().type !== "idle")
   // All elapsed labels share one clock; hidden windows catch up on visibility change.
@@ -1097,7 +1126,11 @@ export function MessageTimeline(props: {
   })
   const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? language.t("command.session.new"))
   const getMsgParts = (msgId: string) => sync.data.part[msgId] ?? emptyParts
-  const getMsgPart = (messageID: string, partID: string) => getMsgParts(messageID).find((part) => part.id === partID)
+  const runningBackgroundJobIDs = createMemo(() => {
+    const jobs = sync.data.backgroundJob[sessionID() ?? ""] ?? []
+    return new Set(jobs.filter((job) => job.status === "running").map((job) => job.id))
+  })
+  const getMsgPart = (messageID: string, partID: string) => findTimelinePart(getMsgParts(messageID), partID)
   const contextualTurn = (id?: string) => {
     const message = id ? messageByID().get(id) : undefined
     if (!message) return
@@ -1111,7 +1144,15 @@ export function MessageTimeline(props: {
   const contextualPreviewTargets = (id?: string) => {
     const turn = contextualTurn(id)
     if (!turn) return []
-    return previewCandidatesForTurn(turn.userMessage, turn.assistants, sdk.directory, getMsgParts)?.candidates ?? []
+    return (
+      previewCandidatesForTurn(
+        turn.userMessage,
+        turn.assistants,
+        sdk.directory,
+        getMsgParts,
+        runningBackgroundJobIDs(),
+      )?.candidates ?? []
+    )
   }
   const openContextualPreview = (target: PreviewTarget, axis: "right" | "below") => {
     if (target.kind === "file" && target.path) {
@@ -1195,10 +1236,14 @@ export function MessageTimeline(props: {
   const childTaskDescription = createMemo(() => {
     const id = sessionID()
     if (!id) return
-    return parentMessages()
-      .flatMap((message) => getMsgParts(message.id))
-      .map((part) => taskDescription(part, id))
-      .findLast((value): value is string => !!value)
+    const messages = parentMessages()
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const parts = getMsgParts(messages[i]!.id)
+      for (let j = parts.length - 1; j >= 0; j--) {
+        const description = taskDescription(parts[j]!, id)
+        if (description) return description
+      }
+    }
   })
   const childTitle = createMemo(() => {
     if (!parentID()) return titleLabel() ?? ""
@@ -1210,25 +1255,6 @@ export function MessageTimeline(props: {
   // 桌面端不渲染 sticky 标题栏(标题改名、父会话跳转、存为工作流都在这行),聊天内容顶到最上;
   // 网页端/移动端照旧。--session-title-height/--sticky-accordion-top 已随 showHeader() 一并归零。
   const showHeader = createMemo(() => platform.platform !== "desktop" && !!(titleValue() || parentID()))
-
-  const turnTimeByUserMessage = createMemo(() => {
-    const result = new Map<string, { start?: number; end?: number }>()
-    for (const [userMessageID, messages] of assistantMessagesByParent()) {
-      if (messages.length === 0) continue
-      let start: number | undefined
-      let end: number | undefined
-      const userCreated = messageByID().get(userMessageID)?.time?.created
-      if (typeof userCreated === "number") start = userCreated
-      for (const message of messages) {
-        if (typeof message.time.created === "number")
-          start = start === undefined ? message.time.created : Math.min(start, message.time.created)
-        if (typeof message.time.completed === "number")
-          end = end === undefined ? message.time.completed : Math.max(end, message.time.completed)
-      }
-      result.set(userMessageID, { start, end: end ?? undefined })
-    }
-    return result
-  })
 
   const lastUserMessageID = createMemo(() => props.userMessages.at(-1)?.id)
   const [verifiedPreviewPaths, setVerifiedPreviewPaths] = createStore<Record<string, ReadonlySet<string> | undefined>>(
@@ -1263,7 +1289,8 @@ export function MessageTimeline(props: {
           return reuseTimelineRows(previous, rows)
         })
         const preview = createMemo(
-          () => previewCandidatesForTurn(userMessage, assistants(), sdk.directory, getMsgParts),
+          () =>
+            previewCandidatesForTurn(userMessage, assistants(), sdk.directory, getMsgParts, runningBackgroundJobIDs()),
           undefined,
           { equals: (a, b) => a?.signature === b?.signature },
         )
@@ -1302,16 +1329,17 @@ export function MessageTimeline(props: {
           return [...body, ...(previewRow ? [previewRow] : []), ...(evidenceRow ? [evidenceRow] : [])]
         })
         const hasTodoTool = createMemo(() => TodoGrouping.hasTodoTool(withArtifacts(), getMsgPart))
+        const timing = createTurnTime(() => userMessage.time.created, assistants)
         const foldedRows = createMemo(() => {
           const body = withArtifacts()
           const isActive = active()
           return TurnFold.fold(body, {
             getPart: getMsgPart,
-            turnTime: (id) => turnTimeByUserMessage().get(id) ?? {},
+            turnTime: timing,
             isTurnActive: () => isActive && working(),
           })
         })
-        return { rows, preview, withArtifacts, hasTodoTool, foldedRows }
+        return { id: userMessage.id, timing, rows, preview, withArtifacts, hasTodoTool, foldedRows }
       },
     ),
   )
@@ -1394,13 +1422,28 @@ export function MessageTimeline(props: {
     return new Map(todos.map((todo) => [todo.content, todo.status] as const))
   })
 
-  // 每轮的起止时间(用户消息/首条助手消息 time.created → 最后 completed),
-  // 给按轮折叠的"已工作 X"和运行中的实时计时用。
+  const timingByID = createMemo(() => new Map(messageTurns().map((turn) => [turn.id, turn.timing] as const)))
+  // 会话停下来的时刻(最后一条 assistant 的完成时间)：任务被中断时用它给进行中的项定格，
+  // 而不是拿"现在"一直往前算(截图里的 110m08s 就是没停下来)。
+  const stoppedAt = createMemo(() => {
+    if (!sessionHasTodoTool()) return
+    let latest: number | undefined
+    for (const message of sessionMessages()) {
+      if (message.role !== "assistant") continue
+      const at = message.time.completed ?? message.time.created
+      if (typeof at === "number" && (latest === undefined || at > latest)) latest = at
+    }
+    return latest
+  })
 
   const timelineRows = createMemo((previous: TimelineRow.TimelineRow[] | undefined) => {
     const hasTodoTool = sessionHasTodoTool()
     const turns = messageTurns()
-    const rows = turns.flatMap((turn) => (hasTodoTool ? turn.withArtifacts() : turn.foldedRows()))
+    const rows: TimelineRow.TimelineRow[] = []
+    for (const turn of turns) {
+      const body = hasTodoTool ? turn.withArtifacts() : turn.foldedRows()
+      for (const row of body) rows.push(row)
+    }
     const last = props.userMessages.at(-1)
     const fallback = sessionDiffFallback()
     if (last && fallback.length > 0) {
@@ -1415,22 +1458,21 @@ export function MessageTimeline(props: {
       })
       folded = TurnFold.fold(grouped, {
         getPart: getMsgPart,
-        turnTime: (id) => turnTimeByUserMessage().get(id) ?? {},
+        turnTime: (id) => timingByID().get(id)?.() ?? {},
         isTurnActive: (id) => working() && activeMessageID() === id,
       })
     }
-    return reuseTimelineRows(previous, [...folded, new TimelineRow.BottomSpacer()])
+    const result = folded === rows ? rows : folded.slice()
+    result.push(new TimelineRow.BottomSpacer())
+    return reuseTimelineRows(previous, result)
   })
-  let indexedTimelineRows: TimelineRow.TimelineRow[] | undefined
-  let indexedTimelineRowByKey = new Map<string, TimelineRow.TimelineRow>()
-  const timelineRowByKey = createMemo(() => {
-    const rows = timelineRows()
-    if (rows === indexedTimelineRows) return indexedTimelineRowByKey
-    indexedTimelineRows = rows
-    indexedTimelineRowByKey = new Map(rows.map((row) => [TimelineRow.key(row), row] as const))
-    return indexedTimelineRowByKey
-  })
-  const timelineRowKeys = createMemo(() => [...timelineRowByKey().keys()], [] as string[], { equals: sameKeys })
+  const indexRows = createRowIndex(TimelineRow.key)
+  const rowIndex = createMemo(() => indexRows(timelineRows()))
+  const timelineRowKeys = createMemo(() => rowIndex().keys, [] as string[], { equals: sameKeys })
+  const timelineRowByKey = (key: string) => {
+    const index = rowIndex().positions.get(key)
+    return index === undefined ? undefined : timelineRows()[index]
+  }
   createEffect(
     on(sessionKey, () => {
       setVirtualFallback(false)
@@ -1457,9 +1499,10 @@ export function MessageTimeline(props: {
     const id = activeMessageID()
     const keys = timelineRowKeys()
     if (!id) return
-    const rows = untrack(timelineRowByKey)
+    const rows = untrack(timelineRows)
+    const positions = untrack(rowIndex).positions
     for (let index = keys.length - 1; index >= 0; index--) {
-      const row = rows.get(keys[index]!)
+      const row = rows[positions.get(keys[index]!)!]
       if (row && "userMessageID" in row && row.userMessageID === id) return [index]
     }
   })
@@ -2065,7 +2108,7 @@ export function MessageTimeline(props: {
   const turnDurationMs = (userMessageID: string) => {
     const message = messageByID().get(userMessageID)
     if (!message || message.role !== "user") return
-    const end = turnTimeByUserMessage().get(userMessageID)?.end
+    const end = timingByID().get(userMessageID)?.().end
     if (typeof end !== "number" || end < message.time.created) return
     return end - message.time.created
   }
@@ -2227,10 +2270,15 @@ export function MessageTimeline(props: {
                   onLinkOpen={openContentLink}
                   pluginRenderer={pluginPartRenderer(part(), sync.data.plugin_contributions)}
                 />
-                <Show when={officeArtifact(part())}>
+                <Show when={officeArtifact(part(), message(), latestAssistantIDForMessage(message()))}>
                   {(artifact) => (
                     <Suspense fallback={null}>
-                      <OfficeArtifactActions artifact={artifact()} agent={message().agent} sessionID={sessionID} />
+                      <OfficeArtifactActions
+                        artifact={artifact()}
+                        agent={message().agent}
+                        generatedAt={officeArtifactCompletedAt(message())}
+                        sessionID={sessionID}
+                      />
                     </Suspense>
                   )}
                 </Show>
@@ -2527,7 +2575,7 @@ export function MessageTimeline(props: {
   }
 
   function TimelineRowView(props: { rowKey: string }) {
-    return <Show when={timelineRowByKey().get(props.rowKey)}>{(item) => <TimelineRowDispatch row={item} />}</Show>
+    return <Show when={timelineRowByKey(props.rowKey)}>{(item) => <TimelineRowDispatch row={item} />}</Show>
   }
 
   // 清单项的展开状态:按 todoID 记录用户的手动选择;未动过的默认折叠
@@ -2630,17 +2678,6 @@ export function MessageTimeline(props: {
       items().some((item) => item.status === "in_progress" || item.status === "pending"),
     )
     const live = createMemo(() => working() && unfinished() && props.row().startedAt !== undefined)
-    // 会话停下来的时刻(最后一条 assistant 的完成时间)：任务被中断时用它给进行中的项定格，
-    // 而不是拿"现在"一直往前算(截图里的 110m08s 就是没停下来)。
-    const stoppedAt = createMemo(() => {
-      let latest: number | undefined
-      for (const message of sessionMessages()) {
-        if (message.role !== "assistant") continue
-        const at = message.time.completed ?? message.time.created
-        if (typeof at === "number" && (latest === undefined || at > latest)) latest = at
-      }
-      return latest
-    })
     /**
      * 展开某一项后把它顶到可视区上部。
      *

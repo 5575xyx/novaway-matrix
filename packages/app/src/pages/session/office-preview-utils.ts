@@ -295,6 +295,8 @@ export function isRichTextPath(path: string | undefined) {
 }
 
 export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const native = Uint8Array as typeof Uint8Array & { fromBase64?: (value: string) => Uint8Array<ArrayBuffer> }
+  if (native.fromBase64) return native.fromBase64(base64)
   const binary = atob(base64)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
@@ -303,11 +305,15 @@ export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
 
 /** 反向：把二进制交回主进程保存（PDF 拆分一次产出多个文件）。分块避免爆栈。 */
 export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ""
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
+  const native = bytes as Uint8Array & { toBase64?: () => string }
+  if (native.toBase64) return native.toBase64()
+  // Multiples of three avoid padding between chunks without materializing a full binary string.
+  const size = 3 * 8192
+  const chunks: string[] = []
+  for (let index = 0; index < bytes.length; index += size) {
+    chunks.push(btoa(String.fromCharCode(...bytes.subarray(index, index + size))))
   }
-  return btoa(binary)
+  return chunks.join("")
 }
 
 /** 二进制逐字节比较：保存前用它判断磁盘版本是否仍是编辑器打开时的那一份。 */

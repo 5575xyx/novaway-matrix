@@ -1,5 +1,7 @@
+import { claimPlatformWebviewRequest } from "./platform/webview-claims"
+import { restorePlatformWebviewCookies } from "./platform/webview-cookies"
 import { createResourceReportCache } from "./resource-report-cache"
-import { writeLocalFileBase64Atomically } from "./conditional-file-write"
+import { writeLocalFileAtomically, writeLocalFileBase64Atomically } from "./conditional-file-write"
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
@@ -34,7 +36,6 @@ import { getFileIconDataUrl, getInstalledEditors, getOfficeApps, openInEditor } 
 import type {
   InitStep,
   ServerReadyData,
-  SqliteMigrationProgress,
   TitlebarTheme,
   WindowConfig,
   WslConfig,
@@ -144,6 +145,7 @@ type Deps = {
   installerThemeDir: string
   managedTempDir?: string
   killSidecar: () => Promise<void> | void
+  relaunch: () => Promise<void>
   awaitInitialization: (sendStep: (step: InitStep) => void) => Promise<ServerReadyData>
   getWindowConfig: () => Promise<WindowConfig> | WindowConfig
   consumeInitialDeepLinks: () => Promise<string[]> | string[]
@@ -159,7 +161,6 @@ type Deps = {
   checkAppExists: (appName: string) => Promise<boolean> | boolean
   wslPath: (path: string, mode: "windows" | "linux" | null) => Promise<string>
   resolveAppPath: (appName: string) => Promise<string | null>
-  loadingWindowComplete: () => void
   runUpdater: (alertOnFail: boolean) => Promise<void> | void
   checkUpdate: (options?: { manual?: boolean }) => Promise<{
     updateAvailable: boolean
@@ -225,7 +226,7 @@ export function registerIpcHandlers(deps: Deps) {
   const nativeSpeechRoot = () => path.join(app.getPath("userData"), "speech-models")
   const nativeSpeechSessions = new Map<NativeSpeechModelId, NativeSpeechSession>()
   const nativeSpeechQueues = new Map<NativeSpeechModelId, Promise<unknown>>()
-  app.once("before-quit", () => {
+  app.once("will-quit", () => {
     for (const session of nativeSpeechSessions.values()) session.dispose()
     nativeSpeechSessions.clear()
     nativeSpeechQueues.clear()
@@ -334,7 +335,6 @@ export function registerIpcHandlers(deps: Deps) {
     deps.wslPath(path, mode),
   )
   ipcMain.handle("resolve-app-path", (_event: IpcMainInvokeEvent, appName: string) => deps.resolveAppPath(appName))
-  ipcMain.on("loading-window-complete", () => deps.loadingWindowComplete())
   ipcMain.handle("run-updater", (_event: IpcMainInvokeEvent, alertOnFail: boolean) => deps.runUpdater(alertOnFail))
   ipcMain.handle("check-update", (_event: IpcMainInvokeEvent, options?: { manual?: boolean }) =>
     deps.checkUpdate(options),
@@ -908,14 +908,11 @@ export function registerIpcHandlers(deps: Deps) {
     }
   })
 
-  ipcMain.handle("write-local-file-text", async (_event: IpcMainInvokeEvent, filePath: string, content: string) => {
-    try {
-      await writeFile(filePath, content, "utf8")
-      return true
-    } catch {
-      return false
-    }
-  })
+  ipcMain.handle(
+    "write-local-file-text",
+    (_event: IpcMainInvokeEvent, filePath: string, content: string, expectedBaselineSha256?: string) =>
+      writeLocalFileAtomically(filePath, content, expectedBaselineSha256),
+  )
 
   // 二进制写回（PDF 拆分后的多个文件等）：先写临时文件再 rename，
   // 和目标文件正被别的程序打开时也能落盘，不会留下写了一半的文件。
@@ -947,8 +944,7 @@ export function registerIpcHandlers(deps: Deps) {
             landscape: payload.landscape ?? false,
             margins: { marginType: "default" },
           })
-          await writeFile(payload.filePath, pdf)
-          return true
+          return await writeLocalFileAtomically(payload.filePath, pdf)
         } finally {
           window.destroy()
         }
@@ -969,7 +965,9 @@ export function registerIpcHandlers(deps: Deps) {
         defaultPath: opts?.defaultPath,
       })
       if (result.canceled || !result.filePath) return null
-      if (opts?.data) await writeFile(result.filePath, Buffer.from(opts.data))
+      if (opts?.data && !(await writeLocalFileAtomically(result.filePath, Buffer.from(opts.data)))) {
+        throw new Error("文件导出失败，请检查目标文件是否已变更或只读。")
+      }
       return result.filePath
     },
   )
@@ -1084,8 +1082,7 @@ export function registerIpcHandlers(deps: Deps) {
   })
 
   ipcMain.on("relaunch", () => {
-    app.relaunch()
-    app.exit(0)
+    void deps.relaunch().catch((error: unknown) => console.error("Failed to restart NovaWay", error))
   })
 
   ipcMain.handle("get-zoom-factor", (event: IpcMainInvokeEvent) => event.sender.getZoomFactor())
@@ -1107,58 +1104,8 @@ export function registerIpcHandlers(deps: Deps) {
   })
 
   // === Platform Management ===
-  ipcMain.handle("platform:create-webview", async (_event, data: { webViewId: number; cookies: Electron.Cookie[] }) => {
-    const wc = webContents.fromId(data.webViewId)
-    if (!wc || wc.isDestroyed()) {
-      console.error("[platform:create-webview] webContents not found or destroyed for id:", data.webViewId)
-      return { success: false, error: "webview not found" }
-    }
-    console.log(
-      `[platform:create-webview] Setting ${data.cookies.length} cookies, names:`,
-      data.cookies.map((c) => c.name).join(", "),
-    )
-    let setCount = 0
-    for (const c of data.cookies) {
-      // webview 可能在 await 间隙被 renderer 销毁，销毁后访问 session 会抛 "Object has been destroyed"
-      if (wc.isDestroyed()) return { success: true, setCount }
-      try {
-        const url = c.domain
-          ? c.domain.startsWith(".")
-            ? `https://www.${c.domain.slice(1)}`
-            : `https://${c.domain}`
-          : ""
-        await wc.session.cookies.set({
-          url,
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          path: c.path,
-          secure: c.secure,
-          httpOnly: c.httpOnly,
-        })
-        setCount++
-      } catch (err) {
-        console.error(`[platform:create-webview] Failed to set cookie "${c.name}":`, err)
-      }
-    }
-    console.log(`[platform:create-webview] Successfully set ${setCount}/${data.cookies.length} cookies`)
-    if (wc.isDestroyed()) return { success: true, setCount }
-
-    // Verify by reading back
-    try {
-      const savedCookies = await wc.session.cookies.get({})
-      console.log(`[platform:create-webview] Session now has ${savedCookies.length} cookies total`)
-    } catch {}
-    return { success: true, setCount }
-  })
-
-  ipcMain.handle("platform:destroy-webview", async (_event, webViewId: number) => {
-    const wc = webContents.fromId(webViewId)
-    if (wc && !wc.isDestroyed()) {
-      wc.removeAllListeners()
-    }
-    return { success: true }
-  })
+  ipcMain.handle("platform:claim-webview-request", claimPlatformWebviewRequest)
+  ipcMain.handle("platform:create-webview", restorePlatformWebviewCookies)
 
   ipcMain.handle("platform:get-accounts", async () => {
     return getAccounts()
@@ -1406,10 +1353,6 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("platform:get-publish-batches", async () => {
     return getPublishBatches()
   })
-}
-
-export function sendSqliteMigrationProgress(win: BrowserWindow, progress: SqliteMigrationProgress) {
-  win.webContents.send("sqlite-migration-progress", progress)
 }
 
 export function sendMenuCommand(win: BrowserWindow, id: string) {

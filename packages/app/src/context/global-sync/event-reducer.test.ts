@@ -314,6 +314,22 @@ describe("applyDirectoryEvent", () => {
     expect(store.session_status.ses_1).toBeUndefined()
   })
 
+  test("handles an archive event for a child that has not been loaded", () => {
+    const [store, setStore] = createStore(baseState({ session: [rootSession({ id: "root" })], sessionTotal: 1 }))
+    const info = rootSession({ id: "unseen-child", parentID: "root", archived: 10 })
+    applyDirectoryEvent({
+      event: { type: "session.updated", properties: { info } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+    })
+
+    expect(store.session.map((item) => item.id)).toEqual(["root"])
+    expect(store.sessionTotal).toBe(1)
+  })
+
   test("cleans session caches when deleted and decrements only root totals", () => {
     const cases = [
       { info: rootSession({ id: "ses_1" }), expectedTotal: 1 },

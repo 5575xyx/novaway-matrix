@@ -13,6 +13,7 @@ export type SshConfig = {
 
 export type ResolvedConnection = {
   id: string
+  revision?: number
   name: string
   type:
     | "postgres"
@@ -34,6 +35,8 @@ export type ResolvedConnection = {
   password?: string
   file?: string
   ssl?: boolean
+  /** Original database host before SSH rewrites the TCP endpoint. */
+  tlsHost?: string
   db?: number
   httpPath?: string
   /** 配置了 SSH 隧道时存在；驱动应连 `host`/`port`（已被改写成本地转发端口）。 */
@@ -58,5 +61,5 @@ export interface Driver {
   query(connection: ResolvedConnection, sql: string, options: QueryOptions): Promise<RawQueryResult>
   listTables(connection: ResolvedConnection): Promise<TableInfo[]>
   describeTable?(connection: ResolvedConnection, table: string): Promise<ColumnInfo[]>
-  close(connection: ResolvedConnection): Promise<void>
+  close(id: string): Promise<void>
 }

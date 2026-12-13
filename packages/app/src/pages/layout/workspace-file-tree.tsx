@@ -73,13 +73,15 @@ export function WorkspaceFileTree(props: {
     directory: string
     query: string
     entries: WorkspaceEntry[]
+    partial: boolean
   }>()
   const emptySearchResults: WorkspaceEntry[] = []
-  const searchResults = () => {
+  const currentSearch = () => {
     const snapshot = searchSnapshot()
-    if (snapshot?.directory === props.directory && snapshot.query === query().trim()) return snapshot.entries
-    return emptySearchResults
+    return snapshot?.directory === props.directory && snapshot.query === query().trim() ? snapshot : undefined
   }
+  const searchResults = () => currentSearch()?.entries ?? emptySearchResults
+  const searchPartial = () => currentSearch()?.partial === true
   const [searching, setSearching] = createSignal(false)
   const [searchFailed, setSearchFailed] = createSignal(false)
   const [changedOnly, setChangedOnly] = createSignal(false)
@@ -273,9 +275,10 @@ export function WorkspaceFileTree(props: {
             if (
               previous?.directory === directory &&
               previous.query === value &&
-              previous.entries.length === results.length &&
+              previous.partial === results.partial &&
+              previous.entries.length === results.entries.length &&
               previous.entries.every((entry, index) => {
-                const next: WorkspaceEntry = results[index]
+                const next = results.entries[index]
                 return (
                   entry.path === next.path &&
                   entry.name === next.name &&
@@ -286,8 +289,10 @@ export function WorkspaceFileTree(props: {
             ) {
               return previous
             }
-            return { directory, query: value, entries: results }
+            return { directory, query: value, ...results }
           })
+        } else {
+          setSearchSnapshot(undefined)
         }
         setSearching(false)
         setSearchFailed(results === undefined)
@@ -1086,8 +1091,8 @@ export function WorkspaceFileTree(props: {
       return {
         icon: "magnifying-glass" as const,
         spin: false,
-        title: language.t("sidebar.tree.noSearchResults"),
-        description: undefined,
+        title: language.t(searchPartial() ? "sidebar.tree.partialSearchNoResults" : "sidebar.tree.noSearchResults"),
+        description: searchPartial() ? language.t("sidebar.tree.partialSearchHint") : undefined,
       }
     }
     if (!props.directory) {
@@ -1251,6 +1256,11 @@ export function WorkspaceFileTree(props: {
           </Show>
         </div>
       </div>
+      <Show when={!searching() && searchPartial() && visibleRows().length > 0}>
+        <div role="status" class="shrink-0 px-3 pb-1 text-ui-xs text-foreground-subtle">
+          {language.t("sidebar.tree.partialSearchHint")}
+        </div>
+      </Show>
       <ContextMenu>
         <ContextMenu.Trigger
           as="div"

@@ -1,3 +1,4 @@
+import { recovery } from "./draft-recovery"
 /**
  * 标签切换之间的编辑器记忆。
  *
@@ -33,20 +34,43 @@ const LIMIT = 40
  *
  * 约束：
  * - 只持久化**草稿**（未保存的修改），视图位置不落盘（跨重启没有意义）；
- * - 单条超过 1 MB 不落盘（localStorage 的配额大约 5 MB，写不进去还会抛异常）；
+ * - 超过百万字符或同步存储配额不足时转入 IndexedDB；
  * - key 带上工作区目录，两个工作区里同名文件互不干扰。
  */
 const DRAFT_PREFIX = "novaway.draft.v1:"
 const DRAFT_MAX_CHARS = 1_000_000
 
+const normalizeScope = (directory: string) => directory.replace(/\\/g, "/").replace(/\/+$/, "")
 let draftScope = ""
 
-/** 由文件面板在挂载时报告当前工作区目录（用来隔离不同工作区的草稿）。 */
 export function setDraftScope(directory: string) {
-  draftScope = directory.replace(/\\/g, "/").replace(/\/+$/, "")
+  draftScope = normalizeScope(directory)
 }
 
-const draftKey = (path: string) => DRAFT_PREFIX + draftScope + "::" + path
+const draftKey = (path: string, scope: string) => DRAFT_PREFIX + scope + "::" + path
+
+// Bind once per editor. Neither a later mount nor a delayed save may redirect
+// another editor's reads, pending writes, or cleanup to the current workspace.
+export function createDraftScope(directory: string) {
+  const scope = normalizeScope(directory)
+  return {
+    key: (path: string) => draftKey(path, scope),
+    remember: (path: string, text: string, baseline: string | null = null) =>
+      rememberDraft(path, text, scope, baseline),
+    baseline: (path: string) =>
+      (drafts.get(draftKey(path, scope)) ?? unprotectedDrafts.get(draftKey(path, scope)))?.baseline ?? null,
+    read: (path: string) => draftOf(path, scope),
+    recover: (path: string) => {
+      const key = draftKey(path, scope)
+      if (!hasDatabase()) return Promise.resolve(undefined)
+      return recovery.read(key).catch(warn)
+    },
+    persisted: (path: string) => (staging.has(draftKey(path, scope)) ? undefined : persistedDraftOf(path, scope)),
+    restore: (path: string, text: string, source: keyof Backup = "database") =>
+      cacheDraft(draftKey(path, scope), text, null, { [source]: text }),
+    clear: (path: string, text?: string) => clearDraft(path, text, scope),
+  }
+}
 
 function storage(): Storage | undefined {
   try {
@@ -56,7 +80,36 @@ function storage(): Storage | undefined {
   }
 }
 
-const drafts = new Map<string, string>()
+// Never persist the original file contents alongside a draft. After a restart,
+// the old baseline is unknown and overwriting requires explicit confirmation.
+// Shared by consecutive edits so a late save can identify the backup it supersedes.
+// Keep the last committed value per backend, not every intermediate keystroke.
+type Backup = { local?: string; database?: string }
+type Draft = { text: string; baseline: string | null; backup: Backup }
+const drafts = new Map<string, Draft>()
+// Never evict the only copy when storage fails or a transaction is still pending.
+const unprotectedDrafts = new Map<string, Draft>()
+
+function guardDrafts(event: Event) {
+  flushDrafts()
+  if (!unprotectedDrafts.size) return
+  event.preventDefault()
+  if (event.type === "beforeunload") (event as BeforeUnloadEvent).returnValue = ""
+}
+
+function protect(key: string, draft?: Draft) {
+  const active = unprotectedDrafts.size > 0
+  if (draft) unprotectedDrafts.set(key, draft)
+  else unprotectedDrafts.delete(key)
+  if (typeof window === "undefined" || active === unprotectedDrafts.size > 0) return
+  if (unprotectedDrafts.size) {
+    window.addEventListener("beforeunload", guardDrafts)
+    window.addEventListener("novaway:check-office-dirty", guardDrafts)
+    return
+  }
+  window.removeEventListener("beforeunload", guardDrafts)
+  window.removeEventListener("novaway:check-office-dirty", guardDrafts)
+}
 const views = new Map<string, EditorViewState>()
 // 富文本设计视图 / 表格网格这类「没有光标但会滚动」的区域，只记滚动位置。
 const scrolls = new Map<string, { top: number; left: number }>()
@@ -70,20 +123,73 @@ const pendingDrafts = new Set<string>()
 let persistTimer: ReturnType<typeof setTimeout> | undefined
 let persistHooked = false
 
-function writePersisted(path: string) {
-  const store = storage()
-  if (!store) return
+let lastWarning = 0
+function warn(): undefined {
+  if (Date.now() - lastWarning > 30000 && typeof window !== "undefined") {
+    lastWarning = Date.now()
+    window.dispatchEvent(new Event("novaway:draft-storage-error"))
+  }
+  return undefined
+}
+
+function hasDatabase() {
   try {
-    const text = drafts.get(path)
-    if (text === undefined) store.removeItem(draftKey(path))
-    else if (text.length > DRAFT_MAX_CHARS) store.removeItem(draftKey(path))
-    else store.setItem(draftKey(path), text)
+    return !!globalThis.indexedDB
   } catch {
-    // 配额满 / 隐私模式：内存里的草稿仍然有效，只是重启后恢复不了。
+    warn()
+    return false
   }
 }
 
-/** 立刻把排队的草稿写进 localStorage（关窗/崩溃前也能调用）。 */
+// An older asynchronous commit must not remove a newer synchronous snapshot.
+const staging = new Map<string, symbol>()
+function writePersisted(key: string) {
+  const draft = unprotectedDrafts.get(key)
+  if (!draft) return
+  const text = draft.text
+  const backup = draft.backup
+  const store = storage()
+  if (store && text.length <= DRAFT_MAX_CHARS) {
+    try {
+      const cleanup = staging.has(key) || backup.database !== undefined
+      store.setItem(key, text)
+      backup.local = text
+      staging.delete(key)
+      protect(key)
+      if (cleanup && hasDatabase()) {
+        void recovery
+          .remove(key, (value) => value === backup.database)
+          .then(() => {
+            backup.database = undefined
+          })
+          .catch(warn)
+      }
+      return
+    } catch {
+      // Keep the previous snapshot until the fallback transaction commits.
+    }
+  }
+  if (!hasDatabase()) {
+    warn()
+    return
+  }
+  const token = Symbol()
+  staging.set(key, token)
+  void recovery
+    .write(key, text, () => {
+      backup.database = text
+      if (staging.get(key) !== token) return
+      if (backup.local !== undefined && store?.getItem(key) === backup.local) store.removeItem(key)
+      backup.local = undefined
+      if (!pendingDrafts.has(key)) protect(key)
+    })
+    .catch(warn)
+    .finally(() => {
+      if (staging.get(key) === token) staging.delete(key)
+    })
+}
+
+/** Flush small snapshots synchronously and start queued overflow transactions. */
 export function flushDrafts() {
   if (persistTimer !== undefined) {
     clearTimeout(persistTimer)
@@ -103,6 +209,9 @@ function schedulePersist(path: string) {
   // 关窗时把最后 400ms 内的输入也带出去。只挂一次，重复挂会泄漏。
   if (!persistHooked) {
     persistHooked = true
+    globalThis.document?.addEventListener("visibilitychange", () => {
+      if (document.hidden) flushDrafts()
+    })
     if (typeof globalThis.addEventListener === "function") globalThis.addEventListener("pagehide", flushDrafts)
   }
 }
@@ -119,18 +228,32 @@ function remember<T>(store: Map<string, T>, path: string, value: T) {
 }
 
 /** 记下还没写盘的草稿；稍后落盘一份，崩溃/重启后还能恢复。 */
-export function rememberDraft(path: string, text: string) {
-  remember(drafts, path, text)
-  schedulePersist(path)
+export function rememberDraft(path: string, text: string, scope = draftScope, baseline: string | null = null) {
+  const key = draftKey(path, scope)
+  cacheDraft(key, text, baseline)
+  protect(key, drafts.get(key))
+  schedulePersist(key)
 }
 
-/** 取回内存里的草稿；没有就是 undefined（调用方退回磁盘内容）。 */
-export function draftOf(path: string): string | undefined {
-  const value = drafts.get(path)
+function cacheDraft(
+  key: string,
+  text: string,
+  baseline: string | null,
+  backup = (drafts.get(key) ?? unprotectedDrafts.get(key))?.backup ?? {},
+) {
+  if (!drafts.has(key) && drafts.size >= LIMIT) {
+    const oldest = drafts.keys().next().value
+    if (oldest !== undefined && pendingDrafts.delete(oldest)) writePersisted(oldest)
+  }
+  remember(drafts, key, { text, baseline, backup })
+}
+
+export function draftOf(path: string, scope = draftScope): string | undefined {
+  const key = draftKey(path, scope)
+  const value = drafts.get(key) ?? unprotectedDrafts.get(key)
   if (value === undefined) return undefined
-  // 命中一次就挪到队尾，避免正在编辑的文件被别的文件挤掉。
-  remember(drafts, path, value)
-  return value
+  cacheDraft(key, value.text, value.baseline)
+  return value.text
 }
 
 /**
@@ -139,11 +262,11 @@ export function draftOf(path: string): string | undefined {
  * 和 `draftOf` 分开：内存缓存有 LRU 上限，落盘那份没有。恢复时先问内存，
  * 再问落盘；混在一起会让「被 LRU 挤掉」看起来像「草稿还在」，语义就糊了。
  */
-export function persistedDraftOf(path: string): string | undefined {
+export function persistedDraftOf(path: string, scope = draftScope): string | undefined {
   const store = storage()
   if (!store) return undefined
   try {
-    return store.getItem(draftKey(path)) ?? undefined
+    return store.getItem(draftKey(path, scope)) ?? undefined
   } catch {
     return undefined
   }
@@ -155,14 +278,27 @@ export function persistedDraftOf(path: string): string | undefined {
  * 传了 `text` 就比较一下：保存期间用户可能又敲了字，
  * 那种情况下里面已经是新内容，清掉会把新输入也丢了。
  */
-export function clearDraft(path: string, text?: string) {
-  if (text !== undefined && drafts.get(path) !== text) return
-  drafts.delete(path)
-  pendingDrafts.delete(path)
+export function clearDraft(path: string, text?: string, scope = draftScope) {
+  const key = draftKey(path, scope)
+  const current = drafts.get(key) ?? unprotectedDrafts.get(key)
+  if (text !== undefined && current && current.text !== text) return
+  const expected = text ?? current?.text
+  const backup = current?.backup
+  drafts.delete(key)
+  protect(key)
+  pendingDrafts.delete(key)
+  staging.delete(key)
+  if (hasDatabase()) {
+    void recovery
+      .remove(key, (value) => expected === undefined || value === expected || value === backup?.database)
+      .catch(warn)
+  }
   try {
-    storage()?.removeItem(draftKey(path))
+    const store = storage()
+    const value = store?.getItem(key)
+    if (expected === undefined || value === expected || value === backup?.local) store?.removeItem(key)
   } catch {
-    // 删不掉也不影响：下次保存成功时会再清一次。
+    warn()
   }
 }
 
@@ -262,6 +398,8 @@ export function persistedDrafts(): string[] {
  */
 export function resetEditorMemory(keepPersisted = false) {
   drafts.clear()
+  staging.clear()
+  for (const key of unprotectedDrafts.keys()) protect(key)
   views.clear()
   scrolls.clear()
   modes.clear()

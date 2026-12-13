@@ -1,6 +1,39 @@
 /** Runtime bridge from the file panel to mounted binary Office editors. */
+export function officeEditorKey(directory: string, path: string) {
+  return `${directory}\u0000${path}`
+}
+
 const officeSaves = new Map<string, { save: () => Promise<void>; snapshot?: () => Promise<Uint8Array | undefined> }>()
 const officeCloseGuards = new Map<string, () => Promise<boolean>>()
+const officeDirtyChecks = new Set<() => boolean>()
+const officeDirtyEvent = "novaway:check-office-dirty"
+
+const hasUnsavedOfficeEdits = () => [...officeDirtyChecks].some((dirty) => dirty())
+
+function guardOfficeUnload(event: BeforeUnloadEvent) {
+  if (!hasUnsavedOfficeEdits()) return
+  event.preventDefault()
+  event.returnValue = ""
+}
+
+function reportOfficeDirty(event: Event) {
+  if (hasUnsavedOfficeEdits()) event.preventDefault()
+}
+
+/** Include detached editors: switching tabs must not disable protection. */
+export function registerOfficeEditorDirty(dirty: () => boolean) {
+  if (officeDirtyChecks.size === 0) {
+    window.addEventListener("beforeunload", guardOfficeUnload)
+    window.addEventListener(officeDirtyEvent, reportOfficeDirty)
+  }
+  officeDirtyChecks.add(dirty)
+  return () => {
+    officeDirtyChecks.delete(dirty)
+    if (officeDirtyChecks.size > 0) return
+    window.removeEventListener("beforeunload", guardOfficeUnload)
+    window.removeEventListener(officeDirtyEvent, reportOfficeDirty)
+  }
+}
 
 export function registerOfficeEditorSave(
   path: string,
@@ -35,7 +68,7 @@ export async function saveOfficeEditor(path: string | undefined) {
   return true
 }
 
-export async function confirmOfficeEditorClose(path: string | undefined) {
+export async function confirmOfficeEditorClose(path: string | undefined, directory?: string) {
   if (!path) return true
-  return (await officeCloseGuards.get(path)?.()) ?? true
+  return (await officeCloseGuards.get(directory === undefined ? path : officeEditorKey(directory, path))?.()) ?? true
 }

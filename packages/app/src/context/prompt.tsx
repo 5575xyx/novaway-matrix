@@ -334,6 +334,7 @@ export const { use: usePrompt, provider: PromptProvider } = createSimpleContext(
       get goal() {
         return session().goal
       },
+      draft: pick,
       ready: () => session().ready,
       current: () => session().current(),
       cursor: () => session().cursor(),

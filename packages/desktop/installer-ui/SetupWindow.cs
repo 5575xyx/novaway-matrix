@@ -282,8 +282,8 @@ namespace NovaWay.Setup
             Action.Foreground = BrushFor(engine.IsRemoval ? "DangerText" : "ActionText");
             Show("Notice", error != null || engine.IsRemoval);
             if (error != null) SetText("NoticeText", error);
-            else if (engine.IsRemoval) SetText("NoticeText", T("NovaWay 程序、快捷方式和本机应用数据将被移除。请先备份需要保留的数据。",
-                "NovaWay, its shortcuts, and local app data will be removed. Back up anything you need to keep."));
+            else if (engine.IsRemoval) SetText("NoticeText", T("将移除 NovaWay 程序和快捷方式，保留本机应用数据。",
+                "NovaWay and its shortcuts will be removed. Local app data will be kept."));
             RenderSteps(0);
         }
 

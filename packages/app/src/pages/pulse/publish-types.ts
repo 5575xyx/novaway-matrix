@@ -4,7 +4,7 @@ import type { PublishKind } from "./publish-capabilities"
 
 export type { PublishKind }
 
-export type PublishStatus = "pending" | "running" | "success" | "failed" | "unsupported" | "cancelled"
+export type PublishStatus = "pending" | "running" | "success" | "failed" | "unsupported" | "cancelled" | "unconfirmed"
 
 export interface PublishBatchInput {
   kind: PublishKind
@@ -43,7 +43,9 @@ export interface PublishProgressEvent {
 
 /** 只返回需要重试的账号，成功账号不会被二次提交。 */
 export function retryablePublishAccountIds(results: PublishAccountResult[]): string[] {
-  return results.filter((item) => item.status === "failed" || item.status === "cancelled").map((item) => item.accountId)
+  return results
+    .filter((item) => (item.status === "failed" || item.status === "cancelled") && !item.error?.startsWith("unconfirmed:"))
+    .map((item) => item.accountId)
 }
 
 export type PrecheckLevel = "error" | "warning" | "hint"

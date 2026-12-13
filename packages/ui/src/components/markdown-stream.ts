@@ -18,7 +18,8 @@ function open(raw: string) {
   if (!mark) return false
   const char = mark[0]
   const size = mark.length
-  const last = raw.trimEnd().split("\n").at(-1)?.trim() ?? ""
+  const trimmed = raw.trimEnd()
+  const last = trimmed.slice(trimmed.lastIndexOf("\n") + 1).trim()
   return !new RegExp(`^[\\t ]{0,3}${char}{${size},}[\\t ]*$`).test(last)
 }
 
@@ -77,31 +78,27 @@ export function stream(text: string, live: boolean) {
   }
   // Check fenced code by line boundaries, matching Markdown's optional indentation
   // and closing marker before using the specialized code-block path.
-  const lines = text.split("\n")
-  let opening: { index: number; marker: string } | undefined
-  for (let index = 0; index < lines.length; index++) {
-    const match = /^[ 	]{0,3}(`{3,}|~{3,})(.*)$/.exec(lines[index]!)
-    if (!opening) {
-      if (match) opening = { index, marker: match[1]! }
+  let closing: RegExp | undefined
+  for (const match of text.matchAll(/^[ \t]{0,3}(`{3,}|~{3,})[^\r\n]*/gm)) {
+    if (closing) {
+      if (closing.test(match[0])) closing = undefined
       continue
     }
-    const mark = opening.marker[0]!
-    const size = opening.marker.length
-    if (new RegExp(`^[ 	]{0,3}${mark}{${size},}[ 	]*$`).test(lines[index]!)) opening = undefined
+    const marker = match[1]!
+    closing = new RegExp(`^[\\t ]{0,3}${marker[0]}{${marker.length},}[\\t ]*$`)
   }
-  if (!opening) {
+  if (!closing) {
     const paragraphs = plainParagraphs(text)
     if (paragraphs) return paragraphs
     return [{ raw: text, src: heal(text), mode: "live" }] satisfies Block[]
   }
-  const src = heal(text)
   const tokens = marked.lexer(text)
   const tail = tokens.findLastIndex((token) => token.type !== "space")
-  if (tail < 0) return [{ raw: text, src, mode: "live" }] satisfies Block[]
+  if (tail < 0) return [{ raw: text, src: heal(text), mode: "live" }] satisfies Block[]
   const last = tokens[tail]
-  if (!last || last.type !== "code") return [{ raw: text, src, mode: "live" }] satisfies Block[]
+  if (!last || last.type !== "code") return [{ raw: text, src: heal(text), mode: "live" }] satisfies Block[]
   const code = last as Tokens.Code
-  if (!open(code.raw)) return [{ raw: text, src, mode: "live" }] satisfies Block[]
+  if (!open(code.raw)) return [{ raw: text, src: heal(text), mode: "live" }] satisfies Block[]
   const head = tokens
     .slice(0, tail)
     .map((token) => token.raw)

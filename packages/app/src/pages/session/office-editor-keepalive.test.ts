@@ -1,22 +1,29 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createOfficeEditorLifecycle } from "./office-editor-lifecycle"
 import type { OfficeEditorContext } from "./office-editor-host"
-import { confirmOfficeEditorClose } from "./office-editor-session"
+import {
+  confirmOfficeEditorClose,
+  registerOfficeEditorSave,
+  saveOfficeEditor,
+  snapshotOfficeEditor,
+} from "./office-editor-session"
 import {
   detachOfficeEditor,
   disposeOfficeEditor,
   disposeOfficeEditorsForDirectory,
   officeEditorKey,
+  officeTabKey,
   peekOfficeEditor,
   putOfficeEditor,
   reconcileOfficeEditors,
   registerKeepAliveCloseGuard,
+  trimParked,
   type KeepAliveEntry,
 } from "./office-editor-keepalive"
 
 const DIR = "E:/keepalive-test"
 
-function entry(path: string, tabPath = path) {
+function entry(path: string, tabPath = path, save: () => Promise<Uint8Array> = async () => new Uint8Array([2])) {
   let context!: OfficeEditorContext
   let disposed = 0
   const container = document.createElement("div")
@@ -24,10 +31,11 @@ function entry(path: string, tabPath = path) {
     context: { container, name: path, bytes: new Uint8Array([1]) },
     mount: async (ctx) => {
       context = ctx
-      return { save: async () => new Uint8Array([2]), dispose: () => disposed++ }
+      return { save, dispose: () => disposed++ }
     },
     write: async () => {},
     onDirty: () => {},
+    onIdle: trimParked,
   })
   const e: KeepAliveEntry = {
     key: officeEditorKey(DIR, path),
@@ -78,6 +86,30 @@ describe("Office editor keep-alive cache", () => {
     expect(peekOfficeEditor(e.key)!.session.dirty()).toBe(true)
   })
 
+  test("unsaved detached documents block reload and restart until saved or disposed", async () => {
+    const { e, context } = entry("unsaved.docx")
+    await e.ready
+    putOfficeEditor(e)
+    const canUnload = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }))
+    const canRestart = () => window.dispatchEvent(new Event("novaway:check-office-dirty", { cancelable: true }))
+    expect(canUnload()).toBe(true)
+    expect(canRestart()).toBe(true)
+
+    context().onDirty(true)
+    detachOfficeEditor(e)
+    expect(canUnload()).toBe(false)
+    expect(canRestart()).toBe(false)
+
+    await e.session.save()
+    expect(canUnload()).toBe(true)
+    expect(canRestart()).toBe(true)
+
+    context().onDirty(true)
+    disposeOfficeEditor(e.key)
+    expect(canUnload()).toBe(true)
+    expect(canRestart()).toBe(true)
+  })
+
   test("dispose releases the editor and unregisters its close guard", async () => {
     const { e, context, disposed } = entry("close.docx")
     await e.ready
@@ -88,14 +120,14 @@ describe("Office editor keep-alive cache", () => {
       return false
     })
     context().onDirty(true)
-    expect(await confirmOfficeEditorClose("close.docx")).toBe(false)
+    expect(await confirmOfficeEditorClose("close.docx", DIR)).toBe(false)
     expect(confirmed).toBe(1)
 
     disposeOfficeEditor(e.key)
     expect(disposed()).toBe(1)
     expect(peekOfficeEditor(e.key)).toBeUndefined()
     // 守卫已注销：关闭不再拦截。
-    expect(await confirmOfficeEditorClose("close.docx")).toBe(true)
+    expect(await confirmOfficeEditorClose("close.docx", DIR)).toBe(true)
     expect(confirmed).toBe(1)
   })
 
@@ -108,7 +140,7 @@ describe("Office editor keep-alive cache", () => {
       confirmed++
       return false
     })
-    expect(await confirmOfficeEditorClose("clean.docx")).toBe(true)
+    expect(await confirmOfficeEditorClose("clean.docx", DIR)).toBe(true)
     expect(confirmed).toBe(0)
   })
 
@@ -129,6 +161,7 @@ describe("Office editor keep-alive cache", () => {
     const { e, disposed } = entry("report-edited-123.docx", "report.doc")
     await e.ready
     putOfficeEditor(e)
+    expect(officeTabKey(e)).toBe(officeEditorKey(DIR, "report.doc"))
     reconcileOfficeEditors(DIR, new Set(["report.doc"]))
     expect(peekOfficeEditor(e.key)).toBe(e)
     expect(disposed()).toBe(0)
@@ -146,4 +179,107 @@ describe("Office editor keep-alive cache", () => {
     expect(peekOfficeEditor(old.e.key)).toBeUndefined()
     expect(peekOfficeEditor(fresh.e.key)).toBe(fresh.e)
   })
+})
+
+test("only three idle detached editors remain; dirty and visible editors stay alive", async () => {
+  const visible = entry("visible.docx")
+  const dirty = entry("unsaved.docx")
+  const parked = Array.from({ length: 8 }, (_, i) => entry(`parked-${i}.docx`))
+  for (const item of [visible, dirty, ...parked]) {
+    await item.e.ready
+    item.e.attached = true
+    putOfficeEditor(item.e)
+  }
+  dirty.context().onDirty(true)
+  detachOfficeEditor(dirty.e)
+  for (const item of parked) detachOfficeEditor(item.e)
+  expect(parked.map((item) => item.disposed())).toEqual([1, 1, 1, 1, 1, 0, 0, 0])
+  expect(dirty.disposed()).toBe(0)
+  expect(visible.disposed()).toBe(0)
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false)
+})
+
+test("oversized clean editors release their resources when parked", async () => {
+  const item = entry("huge.xlsx")
+  await item.e.ready
+  item.e.base64 = "A".repeat(32 * 1024 * 1024 + 4)
+  putOfficeEditor(item.e)
+  detachOfficeEditor(item.e)
+  expect(item.disposed()).toBe(1)
+  expect(peekOfficeEditor(item.e.key)).toBeUndefined()
+})
+
+test("same relative paths retain independent editors and close guards in separate directories", async () => {
+  const a = entry("same.docx")
+  const b = entry("same.docx")
+  const other = DIR + "-other"
+  b.e.key = officeEditorKey(other, b.e.path)
+  try {
+    for (const item of [a, b]) {
+      await item.e.ready
+      registerKeepAliveCloseGuard(item.e, async () => false)
+      putOfficeEditor(item.e)
+    }
+    a.context().onDirty(true)
+    expect(a.disposed()).toBe(0)
+    expect(await confirmOfficeEditorClose(a.e.path, DIR)).toBe(false)
+    expect(await confirmOfficeEditorClose(b.e.path, other)).toBe(true)
+  } finally {
+    disposeOfficeEditorsForDirectory(other)
+  }
+})
+
+test("failed mounts are removed even after detach without invalidating a replacement", async () => {
+  const item = entry("failed.docx")
+  await item.e.ready
+  item.e.ready = Promise.reject(new Error("mount failed"))
+  putOfficeEditor(item.e)
+  detachOfficeEditor(item.e)
+  await expect(item.e.ready).rejects.toThrow("mount failed")
+  expect(peekOfficeEditor(item.e.key)).toBeUndefined()
+  expect(item.disposed()).toBe(1)
+  const stale = entry("same.docx")
+  const next = entry("same.docx")
+  stale.e.ready = Promise.reject(new Error("late"))
+  putOfficeEditor(stale.e)
+  putOfficeEditor(next.e)
+  await expect(stale.e.ready).rejects.toThrow("late")
+  expect(peekOfficeEditor(next.e.key)).toBe(next.e)
+})
+
+test("parking a busy editor defers eviction until Save As has returned its bytes", async () => {
+  const gate = Promise.withResolvers<Uint8Array>()
+  const item = entry("busy.pdf", "busy.pdf", () => gate.promise)
+  await item.e.ready
+  item.e.base64 = "A".repeat(32 * 1024 * 1024 + 4)
+  putOfficeEditor(item.e)
+  const pending = item.e.session.snapshot()
+  detachOfficeEditor(item.e)
+  expect(item.disposed()).toBe(0)
+  gate.resolve(new Uint8Array([42]))
+  expect(await pending).toEqual(new Uint8Array([42]))
+  expect(item.disposed()).toBe(1)
+})
+
+test("legacy Save and Save As target the converted editor for the requested workspace only", async () => {
+  const left = entry("report-1.docx", "report.doc", async () => new Uint8Array([1]))
+  const right = entry("report-2.docx", "report.doc", async () => new Uint8Array([2]))
+  const other = DIR + "-other"
+  right.e.key = officeEditorKey(other, right.e.path)
+  const cleanup = [left, right].map(({ e }) =>
+    registerOfficeEditorSave(officeTabKey(e), e.session.save, () => e.session.snapshot()),
+  )
+  try {
+    await Promise.all([left.e.ready, right.e.ready])
+    left.context().onDirty(true)
+    right.context().onDirty(true)
+    expect(await snapshotOfficeEditor(officeEditorKey(other, "report.doc"))).toEqual(new Uint8Array([2]))
+    expect(await saveOfficeEditor(officeEditorKey(DIR, "report.doc"))).toBe(true)
+    expect(left.e.session.dirty()).toBe(false)
+    expect(right.e.session.dirty()).toBe(true)
+  } finally {
+    for (const unregister of cleanup) unregister()
+    left.e.session.dispose()
+    right.e.session.dispose()
+  }
 })

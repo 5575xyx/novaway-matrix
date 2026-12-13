@@ -39,7 +39,7 @@ export function PreviewPanel(props: { files?: { count: () => number; open: () =>
    */
   const askAi = () =>
     void sideChat.open({
-      draft: `${language.t("preview.aiPrompt" as never)}
+      draft: `${language.t("preview.aiPrompt")}
 ${url()}
 
 `,
@@ -82,8 +82,8 @@ ${url()}
       return
     }
     setStore("invalid", false)
-    preview.setUrl(normalized)
-    setStore("reload", store.reload + 1)
+    if (normalized === url()) setStore("reload", store.reload + 1)
+    else preview.setUrl(normalized)
   }
 
   const refresh = () => {
@@ -125,61 +125,36 @@ ${url()}
    */
   const [frameLoaded, setFrameLoaded] = createSignal(false)
   const [slowHint, setSlowHint] = createSignal(false)
-  let slowTimer: ReturnType<typeof setTimeout> | undefined
-  let giveUpTimer: ReturnType<typeof setTimeout> | undefined
-  const beginLoading = () => {
+  // The keyed frame owns its timers and listeners. Removing the URL or switching between
+  // iframe and webview must release them even when the panel itself remains mounted.
+  const watchFrame = (element: HTMLElement, local: boolean) => {
+    const listeners = new AbortController()
     setFrameLoaded(false)
     setSlowHint(false)
-    if (slowTimer) clearTimeout(slowTimer)
-    if (giveUpTimer) clearTimeout(giveUpTimer)
-    slowTimer = setTimeout(() => setSlowHint(true), 4000)
-    giveUpTimer = setTimeout(() => setFrameLoaded(true), 20000)
-  }
-  const finishLoading = () => {
-    if (slowTimer) clearTimeout(slowTimer)
-    if (giveUpTimer) clearTimeout(giveUpTimer)
-    setFrameLoaded(true)
-  }
-
-  let webviewRef: any
-  let removeWebviewListeners: (() => void) | undefined
-  const setWebviewRef = (element: any) => {
-    removeWebviewListeners?.()
-    removeWebviewListeners = undefined
-    webviewRef = element
-    inspection.setFrame(undefined)
-    if (!element) return
-
-    const onFinish = () => finishLoading()
-    const onFail = (event: { isMainFrame?: boolean; errorDescription?: string }) => {
-      if (event.isMainFrame === false) return
-      console.warn("[PreviewPanel] embedded browser failed to load", event.errorDescription ?? url())
-      finishLoading()
+    const slow = setTimeout(() => setSlowHint(true), 4000)
+    const timeout = setTimeout(() => finish(), 20000)
+    function finish() {
+      clearTimeout(slow)
+      clearTimeout(timeout)
+      setFrameLoaded(true)
     }
-    element.addEventListener("did-finish-load", onFinish)
-    element.addEventListener("did-stop-loading", onFinish)
-    element.addEventListener("did-fail-load", onFail)
-    removeWebviewListeners = () => {
-      element.removeEventListener("did-finish-load", onFinish)
-      element.removeEventListener("did-stop-loading", onFinish)
-      element.removeEventListener("did-fail-load", onFail)
+    const options = { signal: listeners.signal }
+    if (local) element.addEventListener("load", finish, options)
+    else {
+      element.addEventListener("did-finish-load", finish, options)
+      element.addEventListener("did-stop-loading", finish, options)
+      element.addEventListener("did-fail-load", (event) => {
+        if ("isMainFrame" in event && event.isMainFrame === false) return
+        if ("errorCode" in event && event.errorCode === -3) return
+        finish()
+      }, options)
     }
+    onCleanup(() => {
+      listeners.abort()
+      clearTimeout(slow)
+      clearTimeout(timeout)
+    })
   }
-
-  createEffect(
-    on(
-      () => [embedUrl(), store.reload] as const,
-      () => beginLoading(),
-      { defer: true },
-    ),
-  )
-  onCleanup(() => {
-    if (slowTimer) clearTimeout(slowTimer)
-    if (giveUpTimer) clearTimeout(giveUpTimer)
-    removeWebviewListeners?.()
-    removeWebviewListeners = undefined
-    webviewRef = undefined
-  })
 
   return (
     <div
@@ -241,13 +216,13 @@ ${url()}
         <Tooltip value={language.t("preview.go")} placement="top">
           <IconButton icon="enter" variant="ghost" onClick={go} aria-label={language.t("preview.go")} />
         </Tooltip>
-        <Tooltip value={language.t("preview.aiOperate" as never)} placement="top">
+        <Tooltip value={language.t("preview.aiOperate")} placement="top">
           <IconButton
             icon="autopilot"
             variant="ghost"
             onClick={askAi}
             disabled={!url()}
-            aria-label={language.t("preview.aiOperate" as never)}
+            aria-label={language.t("preview.aiOperate")}
           />
         </Tooltip>
         <Tooltip value={language.t("preview.refresh")} placement="top">
@@ -280,7 +255,7 @@ ${url()}
             >
               {(frame) => (
                 <webview
-                  ref={setWebviewRef}
+                  ref={(element: HTMLElement) => watchFrame(element, false)}
                   src={frame.target}
                   title={frame.target}
                   class="absolute inset-0 h-full w-full border-0"
@@ -303,8 +278,11 @@ ${url()}
                   sandbox={IFRAME_SANDBOX}
                   allow={IFRAME_ALLOW}
                   referrerPolicy="no-referrer-when-downgrade"
-                  onLoad={finishLoading}
-                  ref={(element) => inspection.setFrame(element)}
+                  ref={(element) => {
+                    watchFrame(element, true)
+                    inspection.setFrame(element)
+                    onCleanup(() => inspection.setFrame(undefined))
+                  }}
                 />
               )}
             </Show>

@@ -3,6 +3,7 @@
  *
  * 连接池按「连接」缓存复用，避免每次查询重新握手；空闲 5 分钟后释放。
  */
+import { connectionKey, drain } from "./pool"
 import pg from "pg"
 import type { ColumnInfo, TableInfo } from "../schema"
 import { capRows, pageable, wrapForPage } from "./sql"
@@ -10,33 +11,36 @@ import type { QueryOptions, RawQueryResult, ResolvedConnection } from "./types"
 
 const pools = new Map<string, pg.Pool>()
 
-function poolKey(connection: ResolvedConnection) {
-  return [
-    connection.host ?? "127.0.0.1",
-    connection.port ?? 5432,
-    connection.database ?? "",
-    connection.user ?? "",
-  ].join("|")
-}
+export { connectionKey }
 
-function pool(connection: ResolvedConnection) {
-  const key = poolKey(connection)
-  const existing = pools.get(key)
-  if (existing) return existing
-  const created = new pg.Pool({
+export function configFor(connection: ResolvedConnection) {
+  return {
     host: connection.host ?? "127.0.0.1",
     port: connection.port ?? 5432,
     database: connection.database,
     user: connection.user,
     password: connection.password,
-    ssl: connection.ssl ? { rejectUnauthorized: false } : undefined,
+    ssl: connection.ssl
+      ? { rejectUnauthorized: true, ...(connection.tlsHost ? { servername: connection.tlsHost } : {}) }
+      : undefined,
     max: 4,
     idleTimeoutMillis: 5 * 60_000,
     connectionTimeoutMillis: 10_000,
     application_name: "novaway",
-  })
+  }
+}
+
+function pool(connection: ResolvedConnection) {
+  const key = connectionKey(connection)
+  const existing = pools.get(key)
+  if (existing) return existing
+  const created = new pg.Pool(configFor(connection))
   // 空闲连接报错不应拖垮进程；下次查询会重新建连。
-  created.on("error", () => pools.delete(key))
+  created.on("error", () => {
+    if (pools.get(key) !== created) return
+    pools.delete(key)
+    void created.end().catch(() => undefined)
+  })
   pools.set(key, created)
   return created
 }
@@ -135,10 +139,6 @@ export async function describeTable(connection: ResolvedConnection, table: strin
   }
 }
 
-export async function close(connection: ResolvedConnection) {
-  const key = poolKey(connection)
-  const existing = pools.get(key)
-  if (!existing) return
-  pools.delete(key)
-  await existing.end().catch(() => undefined)
+export function close(id: string) {
+  return drain(pools, id, (pool) => pool.end())
 }

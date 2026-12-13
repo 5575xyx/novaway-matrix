@@ -6,6 +6,8 @@
  * - 读取时只回传 `hasPassword`，密码永远不出现在 API 响应里；
  * - 写入用 tmp + rename 原子替换。
  */
+import { randomUUID } from "node:crypto"
+import { Flock } from "@novaway/core/util/flock"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { Global } from "@novaway/core/global"
@@ -50,22 +52,35 @@ type StoredFile = {
 export const databaseRoot = () => path.join(Global.Path.data, "database")
 const connectionsFile = (root: string) => path.join(root, "connections.json")
 
+const lockConnections = (dir: string) =>
+  Flock.acquire("database-connections", { dir, timeoutMs: 15_000, baseDelayMs: 10, maxDelayMs: 150 })
+
 async function readFile(root: string): Promise<StoredFile> {
+  const raw = await fs.readFile(connectionsFile(root), "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return undefined
+  })
+  if (raw === undefined) return { version: 1, connections: [] }
+  const invalid = new Error("数据库连接配置损坏或版本不兼容，已保留原文件，请检查 connections.json。")
   try {
-    const parsed = JSON.parse(await fs.readFile(connectionsFile(root), "utf8")) as StoredFile
-    if (Array.isArray(parsed?.connections)) return parsed
+    const parsed = JSON.parse(raw) as StoredFile
+    if (parsed.version !== 1 || !Array.isArray(parsed.connections)) throw invalid
+    if (parsed.connections.some((item) => typeof item?.id !== "string" || typeof item.name !== "string")) throw invalid
+    return parsed
   } catch {
-    // 文件不存在或损坏：当作空列表，下次写入会重建。
+    throw invalid
   }
-  return { version: 1, connections: [] }
 }
 
 async function writeFile(root: string, data: StoredFile) {
-  await fs.mkdir(root, { recursive: true })
   const file = connectionsFile(root)
-  const tmp = file + "." + process.pid + "." + Date.now() + ".tmp"
-  await fs.writeFile(tmp, JSON.stringify(data, null, 2), "utf8")
-  await fs.rename(tmp, file)
+  const tmp = `${file}.${randomUUID()}.tmp`
+  try {
+    await fs.writeFile(tmp, JSON.stringify(data, null, 2), { flag: "wx", mode: 0o600 })
+    await fs.rename(tmp, file)
+  } finally {
+    await fs.rm(tmp, { force: true })
+  }
 }
 
 function summary(item: StoredConnection): ConnectionSummary {
@@ -128,6 +143,7 @@ export async function resolveConnection(id: string, root = databaseRoot()) {
  * `password` 省略时保留旧密码；传空字符串表示清除密码。
  */
 export async function saveConnection(input: ConnectionInput, root = databaseRoot()): Promise<ConnectionSummary> {
+  await using _ = await lockConnections(root)
   const name = input.name.trim()
   if (!name) throw new Error("连接名不能为空")
   const data = await readFile(root)
@@ -135,12 +151,16 @@ export async function saveConnection(input: ConnectionInput, root = databaseRoot
   const now = Date.now()
   const existing = index === -1 ? undefined : data.connections[index]
 
+  const createKey = !data.connections.some((item) =>
+    item.secret || item.ssh?.secret || item.ssh?.privateKeySecret || item.ssh?.passphraseSecret,
+  )
+  const encrypt = (value: string) => encryptSecret(root, value, createKey)
   const secret =
     input.password === undefined
       ? existing?.secret
       : input.password === ""
         ? undefined
-        : await encryptSecret(root, input.password)
+        : await encrypt(input.password)
 
   // SSH：密码 / 私钥内容 / 口令都加密；字段未传时沿用旧值。
   const ssh = input.ssh
@@ -160,7 +180,7 @@ export async function saveConnection(input: ConnectionInput, root = databaseRoot
                 : {}
               : ssh.password === ""
                 ? {}
-                : { secret: await encryptSecret(root, ssh.password) }),
+                : { secret: await encrypt(ssh.password) }),
             ...(ssh.privateKeyPath?.trim() ? { privateKeyPath: ssh.privateKeyPath.trim() } : {}),
             ...(ssh.privateKey === undefined
               ? existing?.ssh?.privateKeySecret
@@ -168,14 +188,14 @@ export async function saveConnection(input: ConnectionInput, root = databaseRoot
                 : {}
               : ssh.privateKey === ""
                 ? {}
-                : { privateKeySecret: await encryptSecret(root, ssh.privateKey) }),
+                : { privateKeySecret: await encrypt(ssh.privateKey) }),
             ...(ssh.passphrase === undefined
               ? existing?.ssh?.passphraseSecret
                 ? { passphraseSecret: existing.ssh.passphraseSecret }
                 : {}
               : ssh.passphrase === ""
                 ? {}
-                : { passphraseSecret: await encryptSecret(root, ssh.passphrase) }),
+                : { passphraseSecret: await encrypt(ssh.passphrase) }),
           }
 
   const next: StoredConnection = {
@@ -193,7 +213,7 @@ export async function saveConnection(input: ConnectionInput, root = databaseRoot
     ...(nextSsh ? { ssh: nextSsh } : {}),
     ...(secret ? { secret } : {}),
     createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
+    updatedAt: Math.max(now, (existing?.updatedAt ?? 0) + 1),
   }
 
   if (index === -1) data.connections.push(next)
@@ -203,10 +223,15 @@ export async function saveConnection(input: ConnectionInput, root = databaseRoot
 }
 
 export async function removeConnection(id: string, root = databaseRoot()): Promise<boolean> {
+  return Boolean(await removeProfile(id, root))
+}
+
+export async function removeProfile(id: string, root = databaseRoot()) {
+  await using _ = await lockConnections(root)
   const data = await readFile(root)
-  const next = data.connections.filter((entry) => entry.id !== id && entry.name !== id)
-  if (next.length === data.connections.length) return false
-  data.connections = next
+  const item = data.connections.find((entry) => entry.id === id) ?? data.connections.find((entry) => entry.name === id)
+  if (!item) return undefined
+  data.connections = data.connections.filter((entry) => entry !== item)
   await writeFile(root, data)
-  return true
+  return item.id
 }

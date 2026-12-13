@@ -116,3 +116,11 @@ describe("markdown stream", () => {
     ])
   })
 })
+
+test("streaming fences respect longer markers, mismatched closers and CRLF", () => {
+  const head = "```ts\r\nlet x\r\n```\r\n\r\n"
+  const blocks = stream(head + "~~~~sh\r\n~~~\r\n```\r\necho ok", true)
+  expect(blocks).toHaveLength(2)
+  expect(blocks[1]?.src).toContain("echo ok")
+  expect(stream(head + "~~~~sh\r\necho ok\r\n~~~~~", true)).toHaveLength(1)
+})

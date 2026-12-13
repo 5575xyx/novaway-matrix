@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { chatGroups, chatTabGroup, measureChatPanes, openSplitChat, restoreChatPaneLayout, seedChatLayout } from "./chat-pane-layout"
+import { chatGroups, chatTabGroup, hasOpenChatTabs, measureChatPanes, openSplitChat, restoreChatPaneLayout, seedChatLayout } from "./chat-pane-layout"
 import { updatePaneLayout } from "./pane-layout"
 
 test("chat split migrates the old pair and preserves independent selected tabs", () => {
@@ -11,6 +11,13 @@ test("chat split migrates the old pair and preserves independent selected tabs",
   expect(next.groups[second]).toEqual({ tabs: ["b", "c"], active: "c" })
   expect(chatTabGroup(next, "a")).toBe(first)
   expect(chatTabGroup(next, "b")).toBe(second)
+})
+
+test("closing the last chat tab leaves no chat and should return to the new-session route", () => {
+  const initial = seedChatLayout("only-session")
+  expect(hasOpenChatTabs(initial)).toBe(true)
+  const closed = updatePaneLayout(initial, { type: "close", group: chatGroups(initial)[0], tab: "only-session" })
+  expect(hasOpenChatTabs(closed)).toBe(false)
 })
 
 test("splits a specific leaf, restores a mixed tree and collapses only the empty branch", () => {

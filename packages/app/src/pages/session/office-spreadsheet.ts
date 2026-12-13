@@ -11,7 +11,7 @@ function xmlEscape(value: string) {
     .replace(/'/g, "&apos;")
 }
 
-function columnName(index: number) {
+export function spreadsheetColumnName(index: number) {
   let value = ""
   let current = index + 1
   while (current > 0) {
@@ -23,11 +23,110 @@ function columnName(index: number) {
 }
 
 function cellXml(row: number, column: number, value: OfficeSpreadsheetCell) {
-  const ref = `${columnName(column)}${row + 1}`
+  const ref = `${spreadsheetColumnName(column)}${row + 1}`
   if (typeof value === "number" && Number.isFinite(value)) {
     return `<c r="${ref}"><v>${value}</v></c>`
   }
   return `<c r="${ref}" t="inlineStr"><is><t>${xmlEscape(String(value))}</t></is></c>`
+}
+
+export function parseOfficeMarkdownTable(body: string): OfficeSpreadsheetCell[][] {
+  const lines = body.replace(/\r\n?/g, "\n").split("\n")
+  const tables: string[][] = []
+  let current: string[] = []
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (trimmed.startsWith("|")) {
+      current.push(trimmed)
+      continue
+    }
+    if (current.length === 0) continue
+    tables.push(current)
+    current = []
+  }
+  if (current.length > 0) tables.push(current)
+  const parsed = tables
+    .map((table) => table.filter((line) => !/^\|[\s:\-|]+\|?$/.test(line)))
+    .map((table) => table.map(parseMarkdownTableRow))
+  return parsed.find((table) => table.length > 0) ?? [["", "", ""]]
+}
+
+function parseMarkdownTableRow(line: string) {
+  const source = line.replace(/^\|/, "").replace(/\|$/, "")
+  const cells: string[] = []
+  let cell = ""
+  for (const character of source) {
+    if (character !== "|") {
+      cell += character
+      continue
+    }
+    const escaped = (cell.match(/\\+$/)?.[0].length ?? 0) % 2 === 1
+    if (escaped) {
+      cell = cell.slice(0, -1) + character
+      continue
+    }
+    cells.push(cell.trim())
+    cell = ""
+  }
+  cells.push(cell.trim())
+  return cells
+}
+
+export function parseCsvRows(input: string): string[][] | undefined {
+  const result: string[][] = []
+  let row: string[] = []
+  let cell = ""
+  let quoted = false
+  let closedQuote = false
+  const pushRow = () => {
+    row.push(cell)
+    if (row.some((value) => value.trim().length > 0)) result.push(row)
+    row = []
+    cell = ""
+    closedQuote = false
+  }
+
+  for (let index = 0; index < input.length; index++) {
+    const character = input[index]
+    if (quoted) {
+      if (character !== '"') {
+        cell += character
+        continue
+      }
+      if (input[index + 1] === '"') {
+        cell += '"'
+        index++
+        continue
+      }
+      quoted = false
+      closedQuote = true
+      continue
+    }
+    if (character === '"') {
+      if (cell.length > 0 || closedQuote) return
+      quoted = true
+      continue
+    }
+    if (closedQuote && character !== "," && character !== "\n" && character !== "\r" && character !== " " && character !== "\t")
+      return
+    if (character === ",") {
+      row.push(cell)
+      cell = ""
+      closedQuote = false
+      continue
+    }
+    if (character === "\n" || character === "\r") {
+      if (character === "\r" && input[index + 1] === "\n") index++
+      pushRow()
+      continue
+    }
+    if (!closedQuote) cell += character
+  }
+
+  if (quoted) return
+  row.push(cell)
+  if (row.some((value) => value.trim().length > 0)) result.push(row)
+  return result
 }
 
 export function csvFromRows(rows: OfficeSpreadsheetCell[][]) {

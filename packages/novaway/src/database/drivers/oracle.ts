@@ -6,6 +6,7 @@
  * - 只支持数据库用户名/密码认证；不支持 Wallet、LDAP、OS 认证、厚模式特性；
  * - 分页要求 Oracle 12c+（OFFSET ... FETCH NEXT）。
  */
+import { connectionKey, drain } from "./pool"
 import oracledb from "oracledb"
 import type { Connection } from "oracledb"
 import type { ColumnInfo, TableInfo } from "../schema"
@@ -14,9 +15,7 @@ import type { QueryOptions, RawQueryResult, ResolvedConnection } from "./types"
 
 const connections = new Map<string, Promise<Connection>>()
 
-function connectionKey(connection: ResolvedConnection) {
-  return [connection.host ?? "", connection.port ?? 1521, connection.database ?? "", connection.user ?? ""].join("|")
-}
+export { connectionKey }
 
 /**
  * host/port/service 拼成 Easy Connect 串。用户如果把整串塞进 host（形如
@@ -42,7 +41,9 @@ function open(connection: ResolvedConnection) {
     connectString: connectString(connection),
   })
   connections.set(key, created)
-  created.catch(() => connections.delete(key))
+  created.catch(() => {
+    if (connections.get(key) === created) connections.delete(key)
+  })
   return created
 }
 
@@ -66,7 +67,8 @@ export function splitTable(table: string) {
 }
 
 async function run(connection: ResolvedConnection, sql: string, options: { maxRows?: number; commit?: boolean } = {}) {
-  const conn = await open(connection)
+  const pending = open(connection)
+  const conn = await pending
   try {
     const result = await conn.execute(sql, [], {
       outFormat: oracledb.OUT_FORMAT_ARRAY,
@@ -80,7 +82,11 @@ async function run(connection: ResolvedConnection, sql: string, options: { maxRo
     }
   } catch (error) {
     // 连接失效时摘掉缓存，下一次查询重新握手。
-    connections.delete(connectionKey(connection))
+    const key = connectionKey(connection)
+    if (connections.get(key) === pending) {
+      connections.delete(key)
+      await conn.close().catch(() => undefined)
+    }
     throw error
   }
 }
@@ -189,13 +195,6 @@ export async function describeTable(connection: ResolvedConnection, table: strin
   })
 }
 
-export async function close(connection: ResolvedConnection) {
-  const key = connectionKey(connection)
-  const pending = connections.get(key)
-  if (!pending) return
-  connections.delete(key)
-  await pending.then(
-    (conn) => conn.close(),
-    () => undefined,
-  )
+export function close(id: string) {
+  return drain(connections, id, async (pending) => (await pending).close())
 }

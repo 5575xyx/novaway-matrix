@@ -1,0 +1,12 @@
+diff --git a/packages/novaway/src/session/session.ts b/packages/novaway/src/session/session.ts
+index bf421918..5051f50b 100644
+--- a/packages/novaway/src/session/session.ts
++++ b/packages/novaway/src/session/session.ts
+@@ -316,6 +316,7 @@ export const CreateFields = {
+   /** 建会话时就带上团队选择：新会话的首条消息也能直接派发。 */
+   teamMode: Schema.optional(Schema.Literals(["off", "auto", "selected"])),
+   teamIDs: Schema.optional(Schema.Array(Schema.String)),
++  employeeID: Schema.optional(Schema.String),
+   workspaceID: Schema.optional(WorkspaceID),
+ }
+ export const CreateInput = Schema.optional(Schema.Struct(CreateFields))

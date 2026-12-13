@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { Database } from "bun:sqlite"
 import { listConnections, removeConnection, resolveConnection, saveConnection } from "@/database/store"
-import { decryptSecret } from "@/database/secrets"
+import { decryptSecret, encryptSecret } from "@/database/secrets"
 import { query as sqliteQuery, listTables, describeTable } from "@/database/drivers/sqlite"
 import { tokenizeCommand, flatten } from "@/database/drivers/redis"
 import { parseCommand, parseLiteral, toTable } from "@/database/drivers/mongodb"
@@ -69,8 +69,56 @@ describe("connection store", () => {
     const raw = JSON.parse(await fs.readFile(file, "utf8"))
     raw.connections[0].secret = raw.connections[0].secret.slice(0, -4) + "AAAA"
     await fs.writeFile(file, JSON.stringify(raw))
-    const resolved = await resolveConnection("a", root)
-    expect(resolved?.password).toBe("")
+    await expect(resolveConnection("a", root)).rejects.toThrow("无法解密")
+  })
+
+  test("concurrent first-use encryption shares one key", async () => {
+    const root = await tempDir()
+    const values = Array.from({ length: 12 }, (_, index) => `test-${index}`)
+    const encrypted = await Promise.all(values.map((value) => encryptSecret(root, value)))
+    expect(await Promise.all(encrypted.map((value) => decryptSecret(root, value)))).toEqual(values)
+  })
+
+  test("concurrent connection mutations retain all independent updates", async () => {
+    const root = await tempDir()
+    const names = Array.from({ length: 12 }, (_, index) => `db-${index}`)
+    await Promise.all(names.map((name) => saveConnection({ name, type: "mysql", password: name }, root)))
+    expect(await listConnections(root)).toHaveLength(names.length)
+    await Promise.all(names.map((name, index) => index % 2
+      ? saveConnection({ name, type: "mysql", host: "updated" }, root)
+      : removeConnection(name, root)))
+    expect(await listConnections(root)).toHaveLength(6)
+    for (const name of names.filter((_, index) => index % 2)) {
+      expect(await resolveConnection(name, root)).toMatchObject({ password: name, host: "updated" })
+    }
+  })
+
+  test("lost or damaged keys are never recreated over encrypted connections", async () => {
+    const root = await tempDir()
+    const file = path.join(root, "secret.key")
+    const input = { name: "db", type: "mysql" as const, password: "fixture" }
+    await saveConnection(input, root)
+    const original = await fs.readFile(file)
+    await fs.unlink(file)
+    await expect(resolveConnection("db", root)).rejects.toThrow("密钥缺失")
+    await expect(saveConnection({ ...input, name: "other" }, root)).rejects.toThrow("密钥缺失")
+    expect(await Bun.file(file).exists()).toBeFalse()
+    await fs.writeFile(file, "broken")
+    await expect(saveConnection(input, root)).rejects.toThrow("密钥损坏")
+    expect(await fs.readFile(file, "utf8")).toBe("broken")
+    await fs.writeFile(file, original)
+    expect((await resolveConnection("db", root))?.password).toBe("fixture")
+  })
+
+  test("malformed and newer stores survive failed mutations without being reset", async () => {
+    const root = await tempDir()
+    const file = path.join(root, "connections.json")
+    for (const raw of ["{broken", '{"version":2,"connections":[]}', '{"version":1,"connections":[null]}']) {
+      await fs.writeFile(file, raw)
+      await expect(saveConnection({ name: "db", type: "mysql" }, root)).rejects.toThrow("保留原文件")
+      await expect(removeConnection("db", root)).rejects.toThrow("保留原文件")
+      expect(await fs.readFile(file, "utf8")).toBe(raw)
+    }
   })
 
   test("encrypts SSH password, key contents and passphrase", async () => {

@@ -60,6 +60,40 @@ export type OfficeSlideChartOptions = {
   colors?: string[]
 }
 
+export function findSavedOfficeArtifact(input: {
+  artifacts?: readonly { kind: string; filename: string; path: string; modified: number | string }[]
+  kind: string
+  filename: string
+  generatedAt?: number
+}) {
+  const generatedAt = input.generatedAt
+  if (typeof generatedAt !== "number") return
+  return input.artifacts?.find(
+    (artifact) =>
+      artifact.kind === input.kind &&
+      artifact.filename === input.filename &&
+      typeof artifact.modified === "number" &&
+      artifact.modified >= generatedAt,
+  )
+}
+
+export function canRenderOfficeArtifact(input: {
+  messageID: string
+  latestAssistantID?: string
+  completed?: number
+  synthetic?: boolean
+  ignored?: boolean
+  error?: unknown
+}) {
+  return (
+    input.messageID === input.latestAssistantID &&
+    typeof input.completed === "number" &&
+    !input.synthetic &&
+    !input.ignored &&
+    !input.error
+  )
+}
+
 export function visibleOfficeMessage(input: string) {
   return (
     input

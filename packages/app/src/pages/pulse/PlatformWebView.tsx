@@ -1,5 +1,6 @@
 import { Show, createSignal, onCleanup, onMount } from "solid-js"
 import { PLATFORM_LIST } from "@/context/platform-accounts"
+import { createGuestNavigation } from "./guest-navigation"
 import { registerWebview } from "./platform-webview-registry"
 import { PlatformIcon } from "@/components/platform-icon"
 
@@ -20,9 +21,14 @@ export function PlatformWebView(props: PlatformWebViewProps) {
   const [error, setError] = createSignal("")
   const [webviewSrc, setWebviewSrc] = createSignal("about:blank")
   let webviewRef: any
-  let webViewId: number | null = null
+  const lifetime = new AbortController()
+  let navigation: ReturnType<typeof createGuestNavigation> | undefined
+  let cancelSetup: (() => void) | undefined
+  let generation = 0
   let loadTimer: number | undefined
 
+  // Keyed account mounts select separate in-memory sessions before the guest navigates.
+  const partition = `novaway-platform:${encodeURIComponent(props.platform)}:${encodeURIComponent(props.accountId)}`
   const info = () => PLATFORM_LIST.find((p) => p.id === props.platform)
   const clearLoadTimer = () => {
     if (loadTimer !== undefined) {
@@ -43,21 +49,25 @@ export function PlatformWebView(props: PlatformWebViewProps) {
   const isDouyin = () => props.platform === "douyin"
 
   const retry = () => {
+    generation++
+    cancelSetup?.()
+    navigation?.cancel()
     setError("")
     setLoading(true)
     startLoadTimer()
 
     // 保留同一个 webview 实例，避免错误后重新挂载时丢失 Electron 事件监听。
     // 先回到 about:blank，再切回目标地址，确保失败页面也能真正重试。
-    setWebviewSrc("about:blank")
-    window.setTimeout(() => {
-      if (webviewRef) setWebviewSrc(info()?.viewUrl || "")
-    }, 0)
+    if (webviewSrc() === "about:blank") webviewRef?.reload()
+    else setWebviewSrc("about:blank")
   }
 
   onMount(() => {
     const wv = webviewRef
     if (!wv) return
+    const controller = createGuestNavigation(wv)
+    navigation = controller
+    const listeners = { signal: lifetime.signal }
 
     // 让服务端的 webview_* 工具找到这块页面：登记表只装"用户眼前正显示着"的 webview，
     // 组件卸载即注销，模型因此不会操作一个看不见的后台页面。
@@ -65,32 +75,14 @@ export function PlatformWebView(props: PlatformWebViewProps) {
       platform: props.platform,
       accountId: props.accountId,
       nickname: props.nickname,
-      ready: () => !loading() && !!webviewRef,
+      ready: () => !loading() && !error() && !!webviewRef && !wv.isLoading() && wv.getURL() !== "about:blank",
       getURL: () => String(webviewRef?.getURL?.() ?? ""),
       getTitle: () => String(webviewRef?.getTitle?.() ?? ""),
       execute: async (script) => {
         if (!webviewRef) throw new Error("平台页面还没有打开")
         return await webviewRef.executeJavaScript(script, true)
       },
-      navigate: (url, timeoutMs) =>
-        new Promise((resolve, reject) => {
-          const target = webviewRef
-          if (!target) {
-            reject(new Error("平台页面还没有打开"))
-            return
-          }
-          let timer = 0
-          const finish = () => {
-            clearTimeout(timer)
-            target.removeEventListener("did-finish-load", finish)
-            target.removeEventListener("did-fail-load", finish)
-            resolve({ url: String(target.getURL?.() ?? url), title: String(target.getTitle?.() ?? "") })
-          }
-          timer = window.setTimeout(finish, timeoutMs)
-          target.addEventListener("did-finish-load", finish)
-          target.addEventListener("did-fail-load", finish)
-          void Promise.resolve(target.loadURL(url)).catch(() => finish())
-        }),
+      navigate: (url, timeout) => controller.navigate(url, timeout),
       capture: async () => {
         const target = webviewRef
         if (!target?.capturePage) return undefined
@@ -114,82 +106,107 @@ export function PlatformWebView(props: PlatformWebViewProps) {
     onCleanup(unregister)
     startLoadTimer()
 
-    wv.addEventListener("dom-ready", async () => {
-      const currentUrl = wv.getURL()
-      console.log(`[PlatformWebView] dom-ready: ${currentUrl} (platform=${props.platform})`)
-      if (currentUrl !== "about:blank") return
+    wv.addEventListener(
+      "dom-ready",
+      async () => {
+        const currentUrl = wv.getURL()
+        if (currentUrl !== "about:blank") return
+        cancelSetup?.()
+        const version = ++generation
 
-      const api = (window as any).api?.platform
-      if (api?.createWebview) {
-        const id = wv.getWebContentsId()
-        console.log(`[PlatformWebView] got webContentsId: ${id}`)
-        webViewId = id
-        let cookies: any[] = []
-        try {
-          cookies = JSON.parse(props.cookies)
-        } catch {}
-        console.log(`[PlatformWebView] parsed ${cookies.length} cookies`)
-        if (cookies.length > 0) {
-          try {
-            // Cookie 写入属于增强步骤，不能无限阻塞页面导航。某些 Electron
-            // guest webContents 在 session.cookies.get() 上可能迟迟不返回，
-            // 如果一直 await，用户最终只会看到 about:blank 超时。
-            const setup = Promise.resolve(api.createWebview(id, cookies))
-            const timeout = new Promise<{ success: false; error: string }>((resolve) =>
-              window.setTimeout(() => resolve({ success: false, error: "登录态写入超时" }), 2_000),
-            )
-            const result = await Promise.race([setup, timeout])
-            console.log(`[PlatformWebView] createWebview result:`, result)
-          } catch (cause) {
-            console.warn("[PlatformWebView] createWebview failed; continuing with page navigation", cause)
+        const api = window.api?.platform
+        if (api?.createWebview) {
+          const id = wv.getWebContentsId()
+          const cookies: unknown = await Promise.resolve(props.cookies || "[]")
+            .then((value) => JSON.parse(value))
+            .catch(() => undefined)
+          if (version !== generation || lifetime.signal.aborted) return
+          const restoreFailed = () => {
+            clearLoadTimer()
+            setError("无法恢复这个账号的登录状态，请重试或重新检测账号登录状态。")
+            setLoading(false)
           }
-        }
-        if (isDouyin()) {
-          try {
-            wv.executeJavaScript(`
+          if (!Array.isArray(cookies)) return restoreFailed()
+          if (cookies.length > 0) {
+            const setup = api.createWebview(id, cookies).then(
+              (result) => result.success,
+              () => false,
+            )
+            const canceled = Promise.withResolvers<boolean>()
+            const timer = window.setTimeout(() => canceled.resolve(false), 5_000)
+            cancelSetup = () => canceled.resolve(false)
+            const cancel = cancelSetup
+            const ready = await Promise.race([setup, canceled.promise])
+            window.clearTimeout(timer)
+            if (cancelSetup === cancel) cancelSetup = undefined
+            if (version !== generation || lifetime.signal.aborted) return
+            if (!ready) return restoreFailed()
+          }
+          if (version !== generation || lifetime.signal.aborted) return
+          if (isDouyin()) {
+            try {
+              const profile = JSON.stringify({ uid: props.uid, nickname: props.nickname, avatarUrl: props.avatar })
+              await wv.executeJavaScript(`
               localStorage.setItem('douyin_web_hide_guide', '1');
-              localStorage.setItem('user_info', '{"uid":"${props.uid}","nickname":"${props.nickname}","avatarUrl":"${props.avatar}"}');
+              localStorage.setItem('user_info', ${JSON.stringify(profile)});
               localStorage.setItem('useShortcut2', '{"Wed Mar 12 2025":false}');
             `)
-            console.log(`[PlatformWebView] douyin localStorage injected`)
-          } catch (e) {
-            console.error(`[PlatformWebView] douyin localStorage injection failed:`, e)
+            } catch (e) {
+              console.error(`[PlatformWebView] douyin localStorage injection failed:`, e)
+            }
           }
         }
-      }
 
-      // about:blank 只负责注入登录态，真正的加载状态由目标平台的
-      // did-finish-load / did-fail-load 决定，避免过早结束 loading。
-      setWebviewSrc(info()?.viewUrl || "")
-    })
+        // about:blank 只负责注入登录态，真正的加载状态由目标平台的
+        // did-finish-load / did-fail-load 决定，避免过早结束 loading。
+        if (version !== generation || lifetime.signal.aborted) return
+        setWebviewSrc(info()?.viewUrl || "")
+      },
+      listeners,
+    )
 
-    wv.addEventListener("did-finish-load", () => {
-      const currentUrl = wv.getURL()
-      console.log(`[PlatformWebView] did-finish-load: ${currentUrl}`)
-      if (currentUrl === "about:blank") return
-      clearLoadTimer()
-      setError("")
-      setLoading(false)
-    })
+    // Chromium may finish rendering an error page after did-fail-load.
+    let failed = false
+    wv.addEventListener(
+      "did-start-navigation",
+      (event: { isMainFrame: boolean; isInPlace: boolean }) => {
+        if (event.isMainFrame && !event.isInPlace) failed = false
+      },
+      listeners,
+    )
+    wv.addEventListener(
+      "did-finish-load",
+      () => {
+        if (failed) return
+        const currentUrl = wv.getURL()
+        if (currentUrl === "about:blank" || currentUrl.startsWith("chrome-error:") || webviewSrc() === "about:blank")
+          return
+        clearLoadTimer()
+        setError("")
+        setLoading(false)
+      },
+      listeners,
+    )
 
-    wv.addEventListener("did-fail-load", (e: any) => {
-      console.log(
-        `[PlatformWebView] did-fail-load: code=${e.errorCode}, desc=${e.errorDescription}, url=${wv.getURL()}`,
-      )
-      // Electron may emit ERR_ABORTED while replacing about:blank; that is not a user-facing failure.
-      if (e.errorCode === -3) return
-      clearLoadTimer()
-      setError(e.errorDescription || "平台页面加载失败，请重试。")
-      setLoading(false)
-    })
+    wv.addEventListener(
+      "did-fail-load",
+      (event: { errorCode: number; errorDescription?: string; isMainFrame?: boolean }) => {
+        if (event.errorCode === -3 || event.isMainFrame === false) return
+        failed = true
+        clearLoadTimer()
+        setError(event.errorDescription || "平台页面加载失败，请重试。")
+        setLoading(false)
+      },
+      listeners,
+    )
   })
 
   onCleanup(() => {
+    lifetime.abort()
+    cancelSetup?.()
+    navigation?.dispose()
     clearLoadTimer()
-    if (webViewId !== null) {
-      const api = (window as any).api?.platform
-      api?.destroyWebview(webViewId)
-    }
+    webviewRef = undefined
   })
 
   return (
@@ -219,6 +236,7 @@ export function PlatformWebView(props: PlatformWebViewProps) {
           ref={(el: any) => {
             webviewRef = el
           }}
+          partition={partition}
           disablewebsecurity={true}
           webpreferences="sandbox"
           allowpopups={isWxGzh() || isXianyu()}

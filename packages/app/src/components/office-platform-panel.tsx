@@ -1,4 +1,5 @@
-import { createResource, createSignal, For, Show } from "solid-js"
+import { feishuUpdate, savedCredential } from "./feishu-update"
+import { createResource, createSignal, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Dialog } from "@novaway/ui/dialog"
 import { useDialog } from "@novaway/ui/context/dialog"
@@ -833,7 +834,14 @@ export function OfficePlatformPanel() {
     }
   }
 
+  const [guide, setGuide] = createStore({ appId: "", saving: false })
+
+  let guideVersion = 0
+  onCleanup(() => { guideVersion++ })
+
   async function openConnectorGuide(id: string) {
+    const version = ++guideVersion
+    setGuide("saving", false)
     const isFeishu = id === "feishu"
     const title = isFeishu ? "配置飞书通知" : "配置腾讯文档"
     setFeishuWebhookDraft("")
@@ -847,10 +855,16 @@ export function OfficePlatformPanel() {
         .get()
         .then((result) => result.data)
         .catch(() => undefined)
-      setFeishuWebhookDraft(config?.feishuWebhookUrl ?? "")
+      if (version !== guideVersion) return
+      if (!config) {
+        showToast({ title: "无法读取飞书配置", description: "请检查连接后重试。" })
+        return
+      }
+      setGuide("appId", config.feishuAppId ?? "")
+      setFeishuWebhookDraft(config?.feishuWebhookUrl ? savedCredential : "")
       setFeishuKeywordDraft(config?.feishuKeyword?.trim() || "NovaWay")
       setFeishuAppIdDraft(config?.feishuAppId ?? "")
-      setFeishuAppSecretDraft(config?.feishuAppSecret ?? "")
+      setFeishuAppSecretDraft(config?.feishuAppSecret ? savedCredential : "")
     }
     dialog.show(
       () => (
@@ -898,6 +912,9 @@ export function OfficePlatformPanel() {
                   <ConnectorHelpTip id="feishu" />
                 </span>
                 <input
+                  onFocus={(event) => { if (event.currentTarget.value === savedCredential) event.currentTarget.select() }}
+                  type="password"
+                  autocomplete="new-password"
                   value={feishuWebhookDraft()}
                   onInput={(event) => setFeishuWebhookDraft(event.currentTarget.value)}
                   placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
@@ -932,6 +949,8 @@ export function OfficePlatformPanel() {
                 </span>
                 <input
                   type="password"
+                  onFocus={(event) => { if (event.currentTarget.value === savedCredential) event.currentTarget.select() }}
+                  autocomplete="new-password"
                   value={feishuAppSecretDraft()}
                   onInput={(event) => setFeishuAppSecretDraft(event.currentTarget.value)}
                   placeholder="请输入 App Secret"
@@ -946,6 +965,8 @@ export function OfficePlatformPanel() {
                   <ConnectorHelpTip id="tencent-docs" />
                 </span>
                 <input
+                  type="password"
+                  autocomplete="new-password"
                   value={tencentTokenDraft()}
                   onInput={(event) => setTencentTokenDraft(event.currentTarget.value)}
                   placeholder="粘贴从 docs.qq.com/open/auth/mcp.html 获取的 Token"
@@ -964,34 +985,46 @@ export function OfficePlatformPanel() {
               <button
                 type="button"
                 class="h-9 rounded-[7px] border border-interactive-base/45 bg-surface-interactive-weak px-4 text-12-medium text-interactive-base"
-                onClick={() => void saveConnectorGuide(id)}
+                disabled={guide.saving}
+                onClick={() => {
+                  setGuide("saving", true)
+                  void saveConnectorGuide(id, version)
+                    .catch(() => {
+                      if (version === guideVersion) setConnectorGuideError("保存失败，请检查连接及凭据后重试。")
+                    })
+                    .finally(() => {
+                      if (version === guideVersion) setGuide("saving", false)
+                    })
+                }}
               >
-                保存并连接
+                {guide.saving ? "正在保存…" : "保存并连接"}
               </button>
             </div>
           </div>
         </Dialog>
       ),
-      () => dialog.close(),
+      () => {
+        if (version !== guideVersion) return
+        guideVersion++
+        setTencentTokenDraft("")
+        setFeishuAppSecretDraft("")
+        setFeishuWebhookDraft("")
+      },
     )
   }
 
-  async function saveConnectorGuide(id: string) {
+  async function saveConnectorGuide(id: string, version: number) {
     if (id === "feishu") {
-      const webhook = feishuWebhookDraft().trim()
-      const appId = feishuAppIdDraft().trim()
-      const appSecret = feishuAppSecretDraft().trim()
-      if (!webhook && (!appId || !appSecret)) {
-        setConnectorGuideError("请填写飞书 Webhook，或同时填写企业自建应用的 App ID 和 App Secret。")
-        return
-      }
-      await globalSDK.client.office.platform.connector.config.update({
-        feishuWebhookUrl: webhook || undefined,
-        feishuKeyword: feishuKeywordDraft().trim() || "NovaWay",
-        feishuAppId: appId || undefined,
-        feishuAppSecret: appSecret || undefined,
-        feishuUserId: connectorConfig()?.feishuUserId || undefined,
+      const update = feishuUpdate({
+        webhook: feishuWebhookDraft(),
+        appId: feishuAppIdDraft(),
+        secret: feishuAppSecretDraft(),
+        keyword: feishuKeywordDraft(),
+        savedAppId: guide.appId,
       })
+      if (!update.payload) return setConnectorGuideError(update.error)
+      await globalSDK.client.office.platform.connector.config.update(update.payload)
+      if (version !== guideVersion) return
       void refetchConnectors()
       void refetchConnectorConfig()
       void refetchStatus()
@@ -1005,6 +1038,7 @@ export function OfficePlatformPanel() {
     }
     await globalSDK.client.office.platform.connector.config.update({ tencentDocsToken: token })
     const next = await globalSDK.client.office.platform.connector.list()
+    if (version !== guideVersion) return
     const tencent = next.data?.find((item) => item.id === "tencent-docs")
     if (tencent?.status === "failed") {
       setConnectorGuideError(

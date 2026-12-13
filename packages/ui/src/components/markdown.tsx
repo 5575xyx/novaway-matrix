@@ -1,3 +1,4 @@
+import { createMarkdownCache } from "./markdown-cache"
 import { useMarked } from "../context/marked"
 import { useI18n } from "../context/i18n"
 import { useDialog } from "../context/dialog"
@@ -17,13 +18,7 @@ import { fileIconArtwork } from "./file-icon"
 type MarkdownPaint = { html: string; head?: string; tail?: string }
 const emptyPaint: MarkdownPaint = { html: "" }
 
-type Entry = {
-  hash: string
-  html: string
-}
-
-const max = 200
-const cache = new Map<string, Entry>()
+const cache = createMarkdownCache()
 
 if (typeof window !== "undefined" && DOMPurify.isSupported) {
   DOMPurify.addHook("afterSanitizeAttributes", (node: Element) => {
@@ -529,17 +524,6 @@ function setupMediaActions(root: HTMLDivElement, labels: CopyLabels) {
   for (const video of videos) wrapMediaElement(video, labels)
 }
 
-function touch(key: string, value: Entry) {
-  cache.delete(key)
-  cache.set(key, value)
-
-  if (cache.size <= max) return
-
-  const first = cache.keys().next().value
-  if (!first) return
-  cache.delete(first)
-}
-
 export function Markdown(
   props: ComponentProps<"div"> & {
     text: string
@@ -627,15 +611,12 @@ export function Markdown(
             const key = base ? `${base}:${index}:${block.mode}` : hash
 
             if (key && hash) {
-              const cached = cache.get(key)
-              if (cached && cached.hash === hash) {
-                touch(key, cached)
-                return cached.html
-              }
+              const cached = cache.get(key, hash)
+              if (cached !== undefined) return cached
             }
 
             const safe = await parsePending(block.src)
-            if (key && hash) touch(key, { hash, html: safe })
+            if (key && hash) cache.set(key, hash, safe)
             return safe
           }),
         )

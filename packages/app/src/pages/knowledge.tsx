@@ -1,3 +1,4 @@
+import { watchKnowledgeImport } from "./knowledge-import-watch"
 import type {
   KnowledgeCollection,
   KnowledgeCollectionTemplate,
@@ -138,14 +139,21 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
     }
     void globalSDK.client.knowledge
       .recentQueries({ directory: directory(), collectionID })
-      .then((result) => setRecent(result.data ?? []))
-      .catch(() => setRecent([]))
+      .then((result) => {
+        if (collectionID === selected()) setRecent(result.data ?? [])
+      })
+      .catch(() => {
+        if (collectionID === selected()) setRecent([])
+      })
   }
 
+  let collectionsRequest = 0
   const loadCollections = async (keep?: string) => {
+    const request = ++collectionsRequest
     void loadOverview()
     const result = await globalSDK.client.knowledge.collections({ directory: directory() })
     const list = result.data ?? []
+    if (request !== collectionsRequest) return list
     setCollections(list)
     const next = keep ?? selected() ?? list[0]?.id
     setSelected(list.some((item) => item.id === next) ? next : list[0]?.id)
@@ -155,12 +163,19 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const loadStats = (collectionID: string) =>
     globalSDK.client.knowledge
       .stats({ directory: directory(), collectionID })
-      .then((result) => setStats(result.data ?? undefined))
-      .catch(() => setStats(undefined))
+      .then((result) => {
+        if (collectionID === selected()) setStats(result.data ?? undefined)
+      })
+      .catch(() => {
+        if (collectionID === selected()) setStats(undefined)
+      })
 
   const DOC_PAGE_SIZE = 100
 
+  let documentsRequest = 0
   const loadDocuments = async (collectionID: string, offset = 0) => {
+    const request = ++documentsRequest
+    const scope = directory()
     const result = await globalSDK.client.knowledge.documentsPage({
       directory: directory(),
       collectionID,
@@ -169,6 +184,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       limit: String(DOC_PAGE_SIZE),
       offset: String(offset),
     })
+    if (request !== documentsRequest || directory() !== scope || selected() !== collectionID) return
     const page = result.data
     setDocTotal(num(page?.total))
     setDocuments(offset === 0 ? (page?.items ?? []) : [...documents(), ...(page?.items ?? [])])
@@ -215,26 +231,32 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   })
 
   // 搜索防抖：输入停顿 250ms 再请求，避免每个字符打一次 HTTP。
-  let searchTimer: number | undefined
   createEffect(() => {
     const text = query().trim()
-    if (!text) {
-      setHits([])
-      setSearching(false)
-      return
-    }
-    setSearching(true)
-    if (searchTimer !== undefined) window.clearTimeout(searchTimer)
-    searchTimer = window.setTimeout(() => {
+    const collectionID = selected()
+    const scope = directory()
+    setHits([])
+    setSearching(!!text)
+    if (!text) return
+    const controller = new AbortController()
+    const signal = controller.signal
+    const timer = window.setTimeout(() => {
       void globalSDK.client.knowledge
-        .search({ directory: directory(), q: text, collectionID: selected(), limit: "20" })
-        .then((result) => setHits(result.data ?? []))
-        .catch((error) => showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) }))
-        .finally(() => setSearching(false))
+        .search({ directory: scope, q: text, collectionID, limit: "20" }, { signal })
+        .then((result) => {
+          if (!signal.aborted) setHits(result.data ?? [])
+        })
+        .catch((error) => {
+          if (!signal.aborted) showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) })
+        })
+        .finally(() => {
+          if (!signal.aborted) setSearching(false)
+        })
     }, 250)
-  })
-  onCleanup(() => {
-    if (searchTimer !== undefined) window.clearTimeout(searchTimer)
+    onCleanup(() => {
+      window.clearTimeout(timer)
+      controller.abort()
+    })
   })
 
   // 返回的兜底入口：桌面壳里顶行可能和窗口拖拽区重叠，Esc 永远可用。
@@ -605,59 +627,67 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   }
 
   // 后台导入：轮询任务进度，完成/失败后刷新列表。
-  let importTimer: number | undefined
-  const stopImportPolling = () => {
-    if (importTimer !== undefined) window.clearInterval(importTimer)
-    importTimer = undefined
-  }
-  onCleanup(stopImportPolling)
+  let watcher: ReturnType<typeof watchKnowledgeImport> | undefined
+  const importScope = new AbortController()
+  onCleanup(() => {
+    importScope.abort()
+    watcher?.stop()
+  })
 
   const trackImport = (jobID: string, collectionID: string) => {
-    stopImportPolling()
-    const tick = () => {
-      void globalSDK.client.knowledge
-        .importJob({ directory: directory(), jobID })
-        .then((result) => {
-          const job = result.data ?? undefined
-          setImportJob(job)
-          if (!job) return stopImportPolling()
-          if (job.status === "running") return
-          stopImportPolling()
-          void loadDocuments(collectionID)
-          void loadCollections(collectionID)
+    watcher?.stop()
+    setImportJob(undefined)
+    const scope = directory()
+    const active = watchKnowledgeImport({
+      read: async (signal) => {
+        const result = await globalSDK.client.knowledge.importJob({ directory: scope, jobID }, { signal })
+        return result.data ?? undefined
+      },
+      failed: () => {
+        setImportJob(undefined)
+        showToast({ title: language.t("common.requestFailed"), actions: [
+          { label: language.t("run.action.retry"), onClick: () => {
+            if (watcher === active && scope === directory() && !importScope.signal.aborted) trackImport(jobID, collectionID)
+          } },
+        ] })
+      },
+      update: (job) => {
+        setImportJob(job)
+        if (job.status === "running") return
+        void loadCollections().catch(() => showToast({ title: language.t("common.requestFailed") }))
+        if (selected() === collectionID) {
+          void loadDocuments(collectionID).catch(() => showToast({ title: language.t("common.requestFailed") }))
           void loadStats(collectionID)
-          const failed = job.progress.failed
-          // 队列里有失败且本机没有 OCR 时，顺手给出一键安装入口。
-          const needsOcr = Number(failed) > 0 && ocr()?.kind === "none"
-          showToast({
-            variant: job.status === "completed" && failed === 0 ? "success" : undefined,
-            icon: job.status === "completed" && failed === 0 ? "circle-check" : undefined,
-            title:
-              job.status === "cancelled"
-                ? language.t("knowledge.import.cancelled")
-                : language.t("knowledge.import.finished"),
-            description: language.t("knowledge.import.progress", {
-              imported: job.progress.imported,
-              updated: job.progress.updated,
-              duplicates: job.progress.duplicates,
-              failed,
-            }),
-            actions: needsOcr
-              ? [
-                  { label: language.t("knowledge.ocr.install.action"), onClick: () => openOcrInstall() },
-                  {
-                    label: language.t("knowledge.ocr.install.askAi"),
-                    onClick: () => askAiToInstall({}),
-                  },
-                ]
-              : undefined,
-          })
+        }
+        const failed = job.progress.failed
+        // 队列里有失败且本机没有 OCR 时，顺手给出一键安装入口。
+        const needsOcr = Number(failed) > 0 && ocr()?.kind === "none"
+        showToast({
+          variant: job.status === "completed" && failed === 0 ? "success" : undefined,
+          icon: job.status === "completed" && failed === 0 ? "circle-check" : undefined,
+          title:
+            job.status === "error" ? language.t("knowledge.document.add.failed") : job.status === "cancelled"
+              ? language.t("knowledge.import.cancelled")
+              : language.t("knowledge.import.finished"),
+          description: language.t("knowledge.import.progress", {
+            imported: job.progress.imported,
+            updated: job.progress.updated,
+            duplicates: job.progress.duplicates,
+            failed,
+          }),
+          actions: needsOcr
+            ? [
+                { label: language.t("knowledge.ocr.install.action"), onClick: () => openOcrInstall() },
+                {
+                  label: language.t("knowledge.ocr.install.askAi"),
+                  onClick: () => askAiToInstall({}),
+                },
+              ]
+            : undefined,
         })
-        .catch(() => stopImportPolling())
-        .finally(() => setBusy(false))
-    }
-    tick()
-    importTimer = window.setInterval(tick, 1200)
+      },
+    })
+    watcher = active
   }
 
   const runningImport = () => {
@@ -667,11 +697,14 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
 
   const cancelImport = () => {
     const job = importJob()
-    if (!job) return
+    const active = watcher
+    if (!job || !active || active.signal.aborted) return
     void globalSDK.client.knowledge
-      .cancelImportJob({ directory: directory(), jobID: job.id })
-      .then((result) => setImportJob(result.data ?? undefined))
-      .catch(() => undefined)
+      .cancelImportJob({ directory: directory(), jobID: job.id }, { signal: active.signal })
+      .then(() => active.refresh())
+      .catch(() => {
+        if (!active.signal.aborted) showToast({ title: language.t("common.requestFailed") })
+      })
   }
 
   /**
@@ -690,16 +723,20 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
 
   /** 单个二进制文件走服务端导入（抽取 PDF/DOCX/PPTX/XLSX/图片正文）。 */
   const importSingleFile = async (file: File, collectionID: string) => {
+    const signal = importScope.signal
+    const scope = directory()
     setBusy(true)
     try {
       const payload = [{ name: file.name, data: await toBase64(file) }]
       const background = file.size > 2 * 1024 * 1024
+      if (signal.aborted) return false
       const result = await globalSDK.client.knowledge.import({
-        directory: directory(),
+        directory: scope,
         collectionID,
         files: payload,
         background,
       })
+      if (signal.aborted) return false
       if (result.data?.jobID) {
         // 交给顶部进度条：解析大文件期间界面保持可交互。
         trackImport(result.data.jobID, collectionID)
@@ -725,10 +762,11 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       })
       return true
     } catch (error) {
+      if (signal.aborted) return false
       showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) })
       return false
     } finally {
-      setBusy(false)
+      if (!signal.aborted) setBusy(false)
     }
   }
 
@@ -752,6 +790,8 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const importFiles = async (files: File[]) => {
     const collection = current()
     if (!collection || files.length === 0) return
+    const signal = importScope.signal
+    const scope = directory()
     setBusy(true)
     try {
       const payload = await Promise.all(files.map(async (file) => ({ name: file.name, data: await toBase64(file) })))
@@ -759,12 +799,14 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       // 之前只按数量判断，一个 50MB 的 PDF 会同步解析几十秒，界面像卡死。
       const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
       const background = files.length > 3 || totalBytes > 2 * 1024 * 1024
+      if (signal.aborted) return
       const result = await globalSDK.client.knowledge.import({
-        directory: directory(),
+        directory: scope,
         collectionID: collection.id,
         files: payload,
         background,
       })
+      if (signal.aborted) return
       if (result.data?.jobID) {
         trackImport(result.data.jobID, collection.id)
         return
@@ -809,6 +851,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         }),
       })
     } catch (error) {
+      if (signal.aborted) return
       showToast({ title: language.t("common.requestFailed"), description: errorMessage(error) })
     } finally {
       setBusy(false)

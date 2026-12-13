@@ -1,6 +1,7 @@
 import { captureSessionStatusSnapshot } from "./global-sync/session-status-snapshot"
 import type {
   Config,
+  Event,
   NovawayClient,
   Path,
   Project,
@@ -23,6 +24,7 @@ import {
 } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
+import { usePlatform } from "./platform"
 import type { InitError } from "../pages/error"
 import { useGlobalSDK } from "./global-sdk"
 import { useServer } from "./server"
@@ -43,14 +45,18 @@ import { createChildStoreManager } from "./global-sync/child-store"
 import { applyDirectoryEvent, applyGlobalEvent, cleanupDroppedSessionCaches } from "./global-sync/event-reducer"
 import { invalidateMemoryEvolutionQueries } from "./global-sync/memory-evolution-events"
 import { clearSessionPrefetchDirectory } from "./global-sync/session-prefetch"
-import { estimateRootSessionTotal, loadRootSessionsWithFallback, SessionListError } from "./global-sync/session-load"
-import { loadWorkspaceHistory, type WorkspaceHistoryProgress } from "./global-sync/startup-history"
+import {
+  estimateRootSessionTotal,
+  loadRootSessionsWithFallback,
+  unseenSessionChildren,
+  SessionListError,
+} from "./global-sync/session-load"
 import { trimSessions } from "./global-sync/session-trim"
 import type { ProjectMeta } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
-import { directoryKey } from "./global-sync/utils"
+import { cmp, directoryKey } from "./global-sync/utils"
 import { PathKey } from "@/utils/path-key"
 import { sessionLibraryOf } from "@/utils/server-health"
 
@@ -103,13 +109,15 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   const owner = getOwner()
   if (!owner) throw new Error("GlobalSync must be created within owner")
 
-  let startupHistory: Awaited<ReturnType<typeof loadWorkspaceHistory>>["history"] | undefined
+  const desktop = usePlatform().platform === "desktop"
   const sdkCache = new Map<string, NovawayClient>()
   const booting = new Map<string, Promise<void>>()
   const sessionLoads = new Map<string, Promise<void>>()
   const activityLoads = new Map<string, Promise<void>>()
   const activityLoaded = new Set<string>()
   const sessionMeta = new Map<string, { limit: number; loadedAt: number }>()
+  const childListKey = ["sidebar-session-children", sessionCacheIdentity] as const
+  const pendingChildren = new Map<string, Set<string>>()
   // SSE 是实时更新的主路径，但不能成为会话列表一致性的唯一保障：
   // 连接重连、后台进程重启或事件丢失后，单纯按 limit 跳过刷新会让昨天新建的会话永远不出现在侧栏。
   const SESSION_REFRESH_TTL = 15_000
@@ -332,6 +340,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       const key = directoryKey(directory)
       queue.clear(key)
       sessionMeta.delete(key)
+      queryClient.removeQueries({ queryKey: [...childListKey, key] })
       activityLoaded.delete(key)
       sdkCache.delete(key)
       clearSessionPrefetchDirectory(key)
@@ -414,18 +423,12 @@ function createGlobalSync(sessionCacheIdentity?: string) {
                 },
               }),
           })
-          const nonArchived = result.data
-            .filter((s) => s?.id && !s.time?.archived)
-            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          const active = result.data.filter((s) => s?.id && !s.time?.archived)
           const childSessions = store.session.filter((s) => !!s.parentID)
           applySessionList(
             directory,
-            [...nonArchived, ...childSessions],
-            estimateRootSessionTotal({
-              count: nonArchived.length,
-              limit: result.limit,
-              limited: result.limited,
-            }),
+            [...active, ...childSessions],
+            estimateRootSessionTotal({ count: active.length, limit: result.limit, limited: result.limited }),
             visibleLimit,
           )
         } catch (error) {
@@ -439,6 +442,47 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       })
     sessionLoads.set(key, promise)
     return promise
+  }
+
+  async function loadSessionChildren(parent: Session) {
+    const key = directoryKey(parent.directory)
+    if (!desktop || !key || key === "global-chat" || parent.parentID || parent.time.archived) return
+    await queryClient.fetchQuery({
+      queryKey: [...childListKey, key, parent.id],
+      staleTime: SESSION_REFRESH_TTL,
+      gcTime: 60_000,
+      retry: false,
+      queryFn: async ({ signal }) => {
+        const changed = new Set<string>()
+        pendingChildren.set(parent.id, changed)
+        children.pin(key)
+        try {
+          const result = await globalSDK.client.session.children(
+            { sessionID: parent.id, directory: parent.directory },
+            { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) },
+          )
+          signal.throwIfAborted()
+          if (!Array.isArray(result.data)) throw new SessionListError(result.response.status)
+          const rows = unseenSessionChildren(parent.id, result.data, changed)
+          const byDirectory = Map.groupBy(rows, (row) => directoryKey(row.directory))
+          batch(() => {
+            for (const [directory, additions] of byDirectory) {
+              const [store, setStore] = children.ensureChild(directory)
+              // Prefer newer SSE data and local edits; this read only fills missing rows.
+              const known = new Set(store.session.map((row) => row.id))
+              const missing = additions.filter((row) => !known.has(row.id))
+              if (!missing.length) continue
+              const next = [...store.session, ...missing].sort((a, b) => cmp(a.id, b.id))
+              setStore("session", reconcile(next, { key: "id" }))
+            }
+          })
+          return true
+        } finally {
+          pendingChildren.delete(parent.id)
+          children.unpin(key)
+        }
+      },
+    })
   }
 
   /**
@@ -491,8 +535,12 @@ function createGlobalSync(sessionCacheIdentity?: string) {
         const sdk = sdkFor(directory)
         if (key === "global-chat") {
           const guard = captureSessionStatusSnapshot(setStore)
-          const status = (await sdk.session.status()).data ?? {}
-          setStore("session_status", reconcile(guard.merge(store.session_status, status)))
+          try {
+            const status = (await sdk.session.status(undefined, { signal: AbortSignal.timeout(15_000) })).data ?? {}
+            setStore("session_status", reconcile(guard.merge(store.session_status, status)))
+          } finally {
+            guard.dispose()
+          }
         } else {
           await loadSessionActivity({ sdk, store, setStore })
         }
@@ -600,24 +648,19 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     return promise
   }
 
-  const processEvent = (directory: string, event: { type: string; properties?: unknown }) => {
+  const processEvent = (directory: string, event: Event) => {
     const key = directoryKey(directory)
     const recent = bootingRoot || Date.now() - bootedAt < 1500
 
-    // Do not seed an unopened session from the startup snapshot after a live edit or deletion.
-    if (startupHistory?.size && (event.type.startsWith("message.") || event.type === "session.deleted")) {
-      const props = event.properties as {
-        sessionID?: string
-        info?: { id?: string; sessionID?: string }
-        part?: { sessionID?: string }
-      }
-      const id =
-        event.type === "session.deleted"
-          ? props.info?.id
-          : (props.sessionID ?? props.info?.sessionID ?? props.part?.sessionID)
-      if (id) startupHistory.delete(id)
+    // A slow children lookup must not reinsert a live deletion/archive (or replace a live update).
+    if (
+      pendingChildren.size &&
+      (event.type === "session.created" || event.type === "session.updated" || event.type === "session.deleted")
+    ) {
+      const info = event.properties.info
+      if (info.parentID) pendingChildren.get(info.parentID)?.add(info.id)
+      if (event.type === "session.deleted" || info.time.archived) pendingChildren.get(info.id)?.add(info.id)
     }
-
     invalidateMemoryEvolutionQueries(queryClient, event)
 
     if (event.type === "evolution.autoApplyFileFailed") {
@@ -762,6 +805,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   onCleanup(unsub)
   onCleanup(() => {
     queue.dispose()
+    void queryClient.cancelQueries({ queryKey: childListKey })
   })
   onCleanup(() => {
     for (const directory of Object.keys(children.children)) {
@@ -888,45 +932,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     updateConfig: updateConfigMutation.mutateAsync,
     project: projectApi,
     session: {
-      async preloadWorkspaceHistory(
-        directories: readonly string[],
-        signal: AbortSignal,
-        onProgress?: (progress: WorkspaceHistoryProgress) => void,
-      ) {
-        const { history, lists } = await loadWorkspaceHistory({
-          client: globalSDK.client.session,
-          directories,
-          signal,
-          onProgress,
-        })
-        signal.throwIfAborted()
-
-        // The ordinary foreground request runs alongside this full enumeration. Let it
-        // settle first, then publish the verified full workspace snapshot once while the
-        // startup screen is still up; otherwise a late response visibly replaces the list.
-        const pending = directories
-          .map((directory) => sessionLoads.get(directoryKey(directory)))
-          .filter((request): request is Promise<void> => !!request)
-        await Promise.all(pending)
-        signal.throwIfAborted()
-        onProgress?.({ phase: "sessions", completed: history.size, total: history.size })
-
-        startupHistory = history
-        batch(() => {
-          for (const [directory, rows] of lists) {
-            const [store] = children.ensureChild(directory)
-            applySessionList(directory, rows, rows.filter((row) => !row.parentID).length, store.limit)
-          }
-        })
-      },
-      hasStartupHistory(id: string) {
-        return startupHistory?.has(id) ?? false
-      },
-      takeStartupHistory(id: string) {
-        const history = startupHistory?.get(id)
-        startupHistory?.delete(id)
-        return history
-      },
+      loadChildren: loadSessionChildren,
       pin(id: string) {
         if (id) pinnedSessions.add(id)
       },

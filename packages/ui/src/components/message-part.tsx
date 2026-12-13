@@ -1,3 +1,5 @@
+import { useElapsedClock } from "./elapsed-clock"
+import { reasoningPreview } from "./reasoning-preview"
 import {
   Component,
   createEffect,
@@ -2027,7 +2029,10 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
   const numfmt = createMemo(() => new Intl.NumberFormat(i18n.locale()))
   const part = () => props.part as ReasoningPart
   const streaming = createMemo(
-    () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
+    () =>
+      props.message.role === "assistant" &&
+      typeof props.message.time.completed !== "number" &&
+      typeof part().time?.end !== "number",
   )
   const text = () => (data.store.part_text_accum_delta?.[part().id] ?? part().text).trim()
   const chunks = () => data.store.part_text_accum_chunks?.[part().id]
@@ -2037,13 +2042,7 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
   const [open, setOpen] = createSignal(false)
 
   // 只在本条思考仍在输出时计时；结束后用服务端给的 time.end 定格。
-  const [now, setNow] = createSignal(Date.now())
-  onMount(() => {
-    const timer = setInterval(() => {
-      if (streaming()) setNow(Date.now())
-    }, 1000)
-    onCleanup(() => clearInterval(timer))
-  })
+  const now = useElapsedClock(() => streaming() && typeof part().time?.start === "number")
 
   const elapsed = createMemo(() => {
     const start = part().time?.start
@@ -2065,15 +2064,7 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
   })
 
   /** 运行中折叠态的实时预览：最后一行有内容的思考文本，浅色单行。 */
-  const preview = createMemo(() => {
-    const value =
-      text()
-        .split(/[\r\n]+/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .at(-1) ?? ""
-    return value.length > 220 ? `${value.slice(0, 220)}…` : value
-  })
+  const preview = createMemo(() => (streaming() && !open() ? reasoningPreview(text()) : ""))
 
   return (
     <Show when={text()}>

@@ -3,16 +3,17 @@ param(
   [string[]] $Path
 )
 
-# 用 Continue 而不是 Stop:任何签名/证书相关异常都转 warning,绝不 throw,
-# 避免 electron-builder 把单文件签名失败升级成整个 build 失败(用户连 setup.exe 都拿不到)
-$ErrorActionPreference = "Continue"
+$production = $env:NOVAWAY_CHANNEL -eq "prod"
+$ErrorActionPreference = if ($production) { "Stop" } else { "Continue" }
 
 if (-not $Path -or $Path.Count -eq 0) {
+  if ($production) { throw "Production signing requires at least one file" }
   Write-Warning "No paths provided to sign-windows.ps1, nothing to sign"
   exit 0
 }
 
 if ($env:GITHUB_ACTIONS -ne "true") {
+  if ($production) { throw "Production signing requires CI" }
   Write-Host "Skipping Windows signing because this is not running on GitHub Actions"
   exit 0
 }
@@ -30,7 +31,8 @@ if (-not $files -or $files.Count -eq 0) {
 }
 
 # 1) 首选 Azure Trusted Signing(Azure 上买证书后填这几个 Secret)
-if ($vars.Values | Where-Object { -not $_ }) {
+if (@($vars.Values | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+  if ($production) { throw "Missing Azure Trusted Signing configuration" }
   Write-Host "Azure Trusted Signing not configured, will fall back to self-signed"
 } else {
   $moduleVersion = "0.5.8"
@@ -70,6 +72,14 @@ if ($vars.Values | Where-Object { -not $_ }) {
   }
 
   Invoke-TrustedSigning @params
+  if ($production) {
+    foreach ($file in $files) {
+      $sig = Get-AuthenticodeSignature -LiteralPath $file
+      if ($sig.Status -ne "Valid" -or -not $sig.SignerCertificate) { throw "Invalid production signature: $file" }
+      $name = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+      if ($name -cne $env:NOVAWAY_WINDOWS_PUBLISHER) { throw "Unexpected publisher for $file" }
+    }
+  }
   Write-Host "Azure Trusted Signing complete"
   exit 0
 }

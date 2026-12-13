@@ -2669,3 +2669,28 @@ test("parseManagedPlist handles empty config", async () => {
   )
   expect(config.$schema).toBe("https://novaway.ai/config.json")
 })
+
+test("office placeholders stay local to each workspace without changing process credentials", async () => {
+  const before = [process.env.FEISHU_APP_SECRET, process.env.TENCENT_DOCS_TOKEN]
+  for (const name of ["first", "second"]) {
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        await writeConfig(dir, {
+          $schema: "https://novaway.ai/config.json",
+          username: "{env:FEISHU_APP_SECRET}:{env:TENCENT_DOCS_TOKEN}",
+        })
+        await Bun.write(
+          path.join(dir, ".novaway", "office", "platform.json"),
+          JSON.stringify({ connectorConfig: { feishuAppSecret: name, tencentDocsToken: `Bearer ${name}` } }),
+        )
+      },
+    })
+    await withTestInstance({
+      directory: tmp.path,
+      fn: async (ctx) => {
+        expect((await load(ctx)).username).toBe(`${name}:${name}`)
+        expect([process.env.FEISHU_APP_SECRET, process.env.TENCENT_DOCS_TOKEN]).toEqual(before)
+      },
+    })
+  }
+})

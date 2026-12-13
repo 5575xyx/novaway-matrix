@@ -56,7 +56,6 @@ import { showToast, Toast, toaster } from "@novaway/ui/toast"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { clearWorkspaceTerminals, getTerminalServerScope } from "@/context/terminal"
 import { dropSessionCaches, pickSessionCacheEvictions } from "@/context/global-sync/session-cache"
-import { workspaceHistoryDirectories } from "@/context/global-sync/startup-history"
 import {
   clearSessionPrefetchInflight,
   clearSessionPrefetch,
@@ -1146,9 +1145,16 @@ export default function Layout(props: ParentProps) {
     navigateWithSidebarReset(target)
   })
 
+  let acceptRuntimeDeepLinks = platform.platform !== "desktop"
   const [autoselecting] = createResource(async () => {
     await ready.promise
     await layout.ready.promise
+    // Resolve a cold project link before the default inbox mounts or releases the splash.
+    if (!acceptRuntimeDeepLinks) {
+      acceptRuntimeDeepLinks = true
+      const navigation = handleDeepLinks(drainPendingDeepLinks(window))
+      if (navigation) return navigation
+    }
     if (isGlobalChatRoute()) return
     if (!untrack(() => state.autoselect)) return
 
@@ -1250,6 +1256,11 @@ export default function Layout(props: ParentProps) {
   const prefetchPendingLimit = 10
   const span = 4
   const prefetchToken = { value: 0 }
+  onCleanup(() => {
+    prefetchToken.value++
+    clearSessionPrefetchInflight()
+    prefetchQueues.clear()
+  })
   const prefetchQueues = new Map<string, PrefetchQueue>()
 
   const PREFETCH_MAX_SESSIONS_PER_DIR = 10
@@ -1330,22 +1341,21 @@ export default function Layout(props: ParentProps) {
   }
 
   async function prefetchMessages(directory: string, sessionID: string, token: number) {
-    if (globalSync.session.hasStartupHistory(sessionID)) return
     const [store, setStore] = globalSync.child(directory, { bootstrap: false })
 
     return runSessionPrefetch({
       directory,
       sessionID,
-      task: (rev) =>
+      task: (signal) =>
         retry(() =>
           globalSDK.client.session.messages(
             { directory, sessionID, limit: prefetchChunk },
-            { signal: AbortSignal.timeout(15_000) },
+            { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) },
           ),
         )
           .then((messages) => {
             if (prefetchToken.value !== token) return
-            if (!isSessionPrefetchCurrent(directory, sessionID, rev)) return
+            if (!isSessionPrefetchCurrent(directory, sessionID, signal)) return
 
             const items = (messages.data ?? []).filter((x) => !!x?.info?.id)
             const next = items.map((x) => x.info).filter((m): m is Message => !!m?.id)
@@ -1372,7 +1382,7 @@ export default function Layout(props: ParentProps) {
               sorted,
             )
 
-            if (!isSessionPrefetchCurrent(directory, sessionID, rev)) return
+            if (!isSessionPrefetchCurrent(directory, sessionID, signal)) return
 
             batch(() => {
               if (stale.length > 0) {
@@ -1424,7 +1434,7 @@ export default function Layout(props: ParentProps) {
       .finally(() => {
         q.running -= 1
         q.inflight.delete(sessionID)
-        pumpPrefetch(directory)
+        if (prefetchToken.value === token) pumpPrefetch(directory)
       })
   }
 
@@ -2133,7 +2143,7 @@ export default function Layout(props: ParentProps) {
     }
 
     // Prefer the cached directory lists. On a cold target, reuse the one
-    // bounded request already started above, not a full scan of all worktrees.
+    // list request already started above, not a scan of all worktrees.
     const latest = () =>
       latestRootSession(
         dirs.map((item) => globalSync.child(item, { bootstrap: false })[0]),
@@ -2183,14 +2193,13 @@ export default function Layout(props: ParentProps) {
     else void chooseProject()
   }
 
-  const handleDeepLinks = (urls: string[]) => {
+  function handleDeepLinks(urls: string[]) {
     if (!server.isLocal()) return
 
-    for (const directory of collectOpenProjectDeepLinks(urls)) {
-      void openProject(directory)
-    }
-
-    for (const link of collectNewSessionDeepLinks(urls)) {
+    const projects = collectOpenProjectDeepLinks(urls)
+    const navigation = projects.map((directory) => openProject(directory)).at(-1)
+    const sessions = collectNewSessionDeepLinks(urls)
+    for (const link of sessions) {
       void openProject(link.directory, false)
       const slug = base64Encode(link.directory)
       if (link.prompt) {
@@ -2199,6 +2208,7 @@ export default function Layout(props: ParentProps) {
       const href = link.prompt ? `/${slug}/session?prompt=${encodeURIComponent(link.prompt)}` : `/${slug}/session`
       navigateWithSidebarReset(href)
     }
+    return sessions.length ? Promise.resolve() : navigation
   }
 
   /**
@@ -2214,13 +2224,13 @@ export default function Layout(props: ParentProps) {
 
   onMount(() => {
     const handler = (event: Event) => {
+      if (!acceptRuntimeDeepLinks) return
       const detail = (event as CustomEvent<{ urls: string[] }>).detail
-      const urls = detail?.urls ?? []
-      if (urls.length === 0) return
-      handleDeepLinks(urls)
+      const pending = drainPendingDeepLinks(window)
+      void handleDeepLinks(pending.length ? pending : (detail?.urls ?? []))
     }
 
-    handleDeepLinks(drainPendingDeepLinks(window))
+    if (platform.platform !== "desktop") void handleDeepLinks(drainPendingDeepLinks(window))
     makeEventListener(window, deepLinkEvent, handler as EventListener)
 
     const files = (event: Event) => {
@@ -2737,13 +2747,18 @@ export default function Layout(props: ParentProps) {
     document.documentElement.style.setProperty("--dialog-left-margin", `${dialogLeft}px`)
   })
 
-  // The active workspace gets the foreground lane; at home, show the most
-  // recently opened workspace alongside global chat before speculative work.
+  // The active workspace gets the foreground lane. Desktop can open the inbox
+  // independently; the Web sidebar still verifies its first workspace alongside it.
   const sessionDirectory = () => (isGlobalChatRoute() ? "global-chat" : currentDir())
   const foregroundDirectories = createMemo(
     () => {
       const active = sessionDirectory()
-      const root = active && active !== "global-chat" ? currentProject()?.worktree : layout.projects.list()[0]?.worktree
+      const root =
+        active && active !== "global-chat"
+          ? currentProject()?.worktree
+          : platform.platform === "desktop"
+            ? undefined
+            : layout.projects.list()[0]?.worktree
       return [...new Set([active, root].filter((dir): dir is string => !!dir).map(pathKey))]
     },
     [],
@@ -2769,93 +2784,29 @@ export default function Layout(props: ParentProps) {
     if (!directory || !/\/session(?:\/|$)/.test(location.pathname)) return true
     return globalSync.isSessionViewVisible(directory, id) || (!!id && globalSync.messageLoadFailed(directory, id))
   })
-  createEffect(() => globalSync.background.setOpen(firstScreenReady() && interactionIdle()))
-
   const isSessionRoute = () => /\/session(?:\/|$)/.test(location.pathname)
-  const [startup, setStartup] = createStore({
-    released: false,
-    scope: "",
-    attempt: 0,
-    phase: "loading" as "loading" | "ready" | "error",
-  })
-  // all() is the persisted open set, not the current mode's filtered sidebar.
-  const startupDirectories = createMemo(() =>
-    workspaceHistoryDirectories(layout.projects.all(), isGlobalChatRoute() ? undefined : currentDir()),
+  const foregroundListsSettled = createMemo(() =>
+    foregroundDirectories().every((directory) => {
+      const [child] = globalSync.child(directory, { bootstrap: false })
+      return child.sessionList === "ready" || child.sessionList === "error"
+    }),
   )
-  const needsWorkspaceHistory = () =>
-    platform.platform === "desktop" &&
-    !startup.released &&
-    isSessionRoute() &&
-    startupDirectories().length > 0 &&
-    (!!startup.scope || !!document.getElementById("startup-splash"))
-  const startupHistoryScope = createMemo(() => {
-    if (!needsWorkspaceHistory() || autoselecting.loading || !pageReady() || !layoutReady() || !globalSync.ready)
-      return ""
-    return JSON.stringify(startupDirectories())
-  })
+  const startupSessionReady = createMemo(
+    () => !autoselecting.loading && isSessionRoute() && firstScreenReady() && foregroundListsSettled(),
+  )
   createEffect(() => {
-    if (
-      platform.platform !== "desktop" ||
-      startup.released ||
-      !isSessionRoute() ||
-      !document.getElementById("startup-splash")
-    )
-      return
-    const hasWorkspaces = startupDirectories().length > 0
+    if (platform.platform !== "desktop" || !isSessionRoute() || !document.getElementById("startup-splash")) return
     const status =
       autoselecting.loading || !pageReady() || !layoutReady() || !globalSync.ready
         ? "workspace"
-        : hasWorkspaces && startup.phase !== "ready"
-          ? "history"
+        : foregroundListsSettled()
+          ? "session"
           : "session-list"
-    document.dispatchEvent(new CustomEvent("novaway-startup-progress", { detail: { phase: "status", status } }))
+    document.dispatchEvent(new CustomEvent("novaway-startup-progress", { detail: status }))
   })
-  createEffect(
-    on(
-      () => [startupHistoryScope(), startup.attempt] as const,
-      ([scope]) => {
-        if (!scope) return
-        const abort = new AbortController()
-        onCleanup(() => abort.abort())
-        setStartup({ scope, phase: "loading" })
-        const directories: string[] = JSON.parse(scope)
-        void globalSync.session
-          .preloadWorkspaceHistory(directories, abort.signal, (progress) => {
-            document.dispatchEvent(new CustomEvent("novaway-startup-progress", { detail: progress }))
-          })
-          .then(
-            () => {
-              if (!abort.signal.aborted) setStartup("phase", "ready")
-            },
-            (error) => {
-              if (abort.signal.aborted) return
-              console.warn("Could not preload workspace history", error)
-              setStartup("phase", "error")
-            },
-          )
-      },
-    ),
-  )
-  const startupHistoryPending = () => {
-    if (!needsWorkspaceHistory()) return false
-    return !startupHistoryScope() || startup.scope !== startupHistoryScope() || startup.phase !== "ready"
-  }
-  const startupHistoryFailed = () => startup.phase === "error" && startup.scope === startupHistoryScope()
-
-  const startupSessionReady = createMemo(() => {
-    if (autoselecting.loading || !isSessionRoute() || startupHistoryPending() || !firstScreenReady()) return false
-    // Cached sidebar rows can be rendered early, but they do not complete the initial list request.
-    const directories = needsWorkspaceHistory()
-      ? [...startupDirectories(), ...foregroundDirectories()]
-      : foregroundDirectories()
-    return directories.every((directory) => {
-      const [child] = globalSync.child(directory, { bootstrap: false })
-      return child.sessionList === "ready" || child.sessionList === "error"
-    })
-  })
-
   createEffect(() => {
-    if (startupSessionReady()) setStartup("released", true)
+    const ready = platform.platform === "desktop" && isSessionRoute() ? startupSessionReady() : firstScreenReady()
+    globalSync.background.setOpen(ready && interactionIdle())
   })
 
   const pendingSidebarLists = new Set<string>()
@@ -3230,6 +3181,12 @@ export default function Layout(props: ParentProps) {
         firstScreenReady() &&
         !!branchChannel() &&
         projectList().length > 0 &&
+        (platform.platform !== "desktop" ||
+          projectList().every((project) =>
+            [project.worktree, ...(project.sandboxes ?? [])].every(
+              (directory) => globalSync.child(directory, { bootstrap: false })[0].sessionList === "ready",
+            ),
+          )) &&
         taskCounts().all === 0 &&
         taskCounts().archived === 0,
     )
@@ -4480,36 +4437,7 @@ export default function Layout(props: ParentProps) {
                   }
                 >
                   <Show when={!autoselecting.loading} fallback={<div class="size-full" />}>
-                    <Show
-                      when={!startupHistoryPending()}
-                      fallback={
-                        <Show
-                          when={startupHistoryFailed()}
-                          fallback={
-                            <div
-                              class="grid size-full place-items-center"
-                              role="status"
-                              aria-label={language.t("common.loading")}
-                            >
-                              <Icon
-                                name="lu-loader"
-                                size="small"
-                                class="animate-spin text-foreground-subtle"
-                                aria-hidden="true"
-                              />
-                            </div>
-                          }
-                        >
-                          <div data-app-startup-screen class="grid size-full place-items-center" role="alert">
-                            <Button variant="ghost" onClick={() => setStartup("attempt", (attempt) => attempt + 1)}>
-                              {language.t("session.history.workspaceRetry")}
-                            </Button>
-                          </div>
-                        </Show>
-                      }
-                    >
-                      {props.children}
-                    </Show>
+                    {props.children}
                   </Show>
                 </Suspense>
               </main>
@@ -4543,7 +4471,9 @@ export default function Layout(props: ParentProps) {
                     inert={knowledgeTransition.closing()}
                   >
                     <div class="flex-1 min-h-0">
-                      <KnowledgePage onBack={closeKnowledgePage} />
+                      <Show when={params.dir || "global"} keyed>
+                        {(_directory) => <KnowledgePage onBack={closeKnowledgePage} />}
+                      </Show>
                     </div>
                   </section>
                 </Show>

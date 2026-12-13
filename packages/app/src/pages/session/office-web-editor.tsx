@@ -5,11 +5,17 @@ import { useSDK } from "@/context/sdk"
 import type { OfficeArtifact } from "./office-artifact"
 import { bytesToBase64 } from "./office-export"
 
-export function OfficeWebEditor(props: { artifact: OfficeArtifact; onClose: () => void }) {
+export function OfficeWebEditor(props: {
+  artifact: OfficeArtifact
+  onClose: () => void
+  onSaved?: (path: string) => void
+}) {
   const globalSDK = useGlobalSDK()
   const sdk = useSDK()
   const [html, setHtml] = createSignal(extractHtml(props.artifact.body))
   const [message, setMessage] = createSignal("")
+  const [messageKind, setMessageKind] = createSignal<"success" | "error">("success")
+  const [saving, setSaving] = createSignal(false)
   const preview = createMemo(() => html())
 
   async function save() {
@@ -22,7 +28,27 @@ export function OfficeWebEditor(props: { artifact: OfficeArtifact; onClose: () =
       mime: "text/html",
       contentBase64: bytesToBase64(bytes),
     })
-    setMessage(`已保存：${result.data?.path ?? filename}`)
+    const path = result.data?.path ?? filename
+    props.onSaved?.(path)
+    return path
+  }
+
+  function saveFile() {
+    if (saving()) return
+    setSaving(true)
+    setMessage("")
+    void save().then(
+      (path) => {
+        setSaving(false)
+        setMessageKind("success")
+        setMessage(`已保存：${path}`)
+      },
+      () => {
+        setSaving(false)
+        setMessageKind("error")
+        setMessage("保存失败，请检查连接后重试")
+      },
+    )
   }
 
   return (
@@ -36,9 +62,10 @@ export function OfficeWebEditor(props: { artifact: OfficeArtifact; onClose: () =
           <button
             type="button"
             class="h-8 rounded-[7px] border border-interactive-base/40 bg-surface-interactive-weak px-3 text-12-medium text-interactive-base"
-            onClick={() => void save()}
+            disabled={saving()}
+            onClick={saveFile}
           >
-            保存 HTML
+            {saving() ? "保存中…" : "保存 HTML"}
           </button>
           <button
             type="button"
@@ -63,13 +90,20 @@ export function OfficeWebEditor(props: { artifact: OfficeArtifact; onClose: () =
           <div class="flex items-center justify-between gap-2">
             <span class="text-12-medium text-foreground">实时预览</span>
             <Show when={message()}>
-              <span class="text-11-regular text-interactive-base">{message()}</span>
+              <span
+                role={messageKind() === "error" ? "alert" : "status"}
+                aria-live={messageKind() === "error" ? "assertive" : "polite"}
+                class={`text-11-regular ${messageKind() === "error" ? "text-critical-base" : "text-interactive-base"}`}
+              >
+                {message()}
+              </span>
             </Show>
           </div>
           {/* iframe 展示网页文档本身，白底与内嵌 HTML 的纸面内容一致，不跟随 App 主题。 */}
           <iframe
             title="网页看板预览"
-            sandbox="allow-scripts"
+            sandbox=""
+            referrerPolicy="no-referrer"
             class="min-h-[480px] w-full flex-1 rounded-[8px] border border-border bg-white"
             srcdoc={preview()}
           />

@@ -159,7 +159,7 @@ export interface PlatformPublishResult {
 
 export type PublishKind = "video" | "image_text" | "article"
 
-export type PublishStatus = "pending" | "running" | "success" | "failed" | "unsupported" | "cancelled"
+export type PublishStatus = "pending" | "running" | "success" | "failed" | "unsupported" | "cancelled" | "unconfirmed"
 
 export interface PublishBatchInput {
   kind: PublishKind
@@ -237,8 +237,8 @@ export interface PlatformAPI {
   getPublishBatches: () => Promise<PublishBatch[]>
   onPublishProgress: (cb: (event: PublishProgressEvent) => void) => () => void
   onPublishFinished: (cb: (batch: PublishBatch | { error: string }) => void) => () => void
+  claimWebviewRequest: (id: string, timeoutMs: number) => Promise<boolean>
   createWebview: (webViewId: number, cookies: ElectronCookie[]) => Promise<{ success: boolean; error?: string }>
-  destroyWebview: (webViewId: number) => Promise<{ success: boolean }>
   getGroups: () => Promise<PlatformAccountGroup[]>
   addGroup: (data: { name: string }) => Promise<PlatformAccountGroup>
   editGroup: (data: { id: number; name: string }) => Promise<{ success: boolean }>
@@ -485,7 +485,6 @@ export type ElectronAPI = {
   onAppAppearanceChange: (cb: (state: AppAppearanceState) => void) => () => void
 
   getWindowCount: () => Promise<number>
-  onSqliteMigrationProgress: (cb: (progress: SqliteMigrationProgress) => void) => () => void
   onMenuCommand: (cb: (id: string) => void) => () => void
   onUpdateAvailable: (cb: (info: { version?: string }) => void) => () => void
   /** 更新状态流：检查中 → 有新版本 → 下载中(percent) → 已下载。主进程是唯一事实来源。 */
@@ -526,7 +525,7 @@ export type ElectronAPI = {
   /** 把一份自包含 HTML 打印成 PDF 并写到 filePath；仅桌面端。 */
   printToPdf: (payload: { html: string; filePath: string; landscape?: boolean }) => Promise<boolean>
   /** 写回本地文本文件(utf-8);成功返回 true。 */
-  writeLocalFileText: (path: string, content: string) => Promise<boolean>
+  writeLocalFileText: (path: string, content: string, expectedBaselineSha256?: string) => Promise<boolean>
   writeLocalFileBase64: (path: string, data: string, expectedBaselineSha256?: string) => Promise<boolean>
   saveFilePicker: (opts?: { title?: string; defaultPath?: string; data?: Uint8Array }) => Promise<string | null>
   copyFileToClipboard: (opts?: { url?: string; filename?: string }) => Promise<boolean>
@@ -552,7 +551,6 @@ export type ElectronAPI = {
   closeWindow: () => Promise<void>
   isWindowMaximized: () => Promise<boolean>
   onWindowMaximizedChange: (cb: (maximized: boolean) => void) => () => void
-  loadingWindowComplete: () => void
   runUpdater: (alertOnFail: boolean) => Promise<void>
   checkUpdate: (options?: { manual?: boolean }) => Promise<{
     updateAvailable: boolean

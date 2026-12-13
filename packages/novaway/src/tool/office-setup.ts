@@ -40,20 +40,30 @@ export type FeishuConfigView = {
   keyword?: string
 }
 
+// Never combine a workspace app ID with a different account's process secret or recipient.
+function feishuAccount(config: OfficeConnectorConfig | undefined, env: NodeJS.ProcessEnv) {
+  const appId = config?.feishuAppId?.trim()
+  const appSecret = config?.feishuAppSecret?.trim()
+  if (appId || appSecret) return { appId, appSecret, userId: config?.feishuUserId?.trim() }
+  return {
+    appId: env.FEISHU_APP_ID?.trim(),
+    appSecret: env.FEISHU_APP_SECRET?.trim(),
+    userId: env.FEISHU_USER_ID?.trim(),
+  }
+}
+
 /** 从已保存配置与环境变量合并出「到底配了什么」，不含任何密钥内容。 */
 export function feishuView(
   config: OfficeConnectorConfig | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): FeishuConfigView {
   const webhook = config?.feishuWebhookUrl?.trim() || env.FEISHU_WEBHOOK_URL?.trim()
-  const appId = config?.feishuAppId?.trim() || env.FEISHU_APP_ID?.trim()
-  const appSecret = config?.feishuAppSecret?.trim() || env.FEISHU_APP_SECRET?.trim()
-  const userId = config?.feishuUserId?.trim() || env.FEISHU_USER_ID?.trim()
+  const account = feishuAccount(config, env)
   return {
     hasWebhook: Boolean(webhook),
-    hasAppId: Boolean(appId),
-    hasAppSecret: Boolean(appSecret),
-    hasUserId: Boolean(userId),
+    hasAppId: Boolean(account.appId),
+    hasAppSecret: Boolean(account.appSecret),
+    hasUserId: Boolean(account.userId),
     keyword: config?.feishuKeyword?.trim() || env.FEISHU_KEYWORD?.trim() || undefined,
   }
 }
@@ -292,9 +302,8 @@ export const OfficeSetupTool = Tool.define(
             metadata: { action: "verify", platform: "feishu" },
           })
 
-          const appId = config.feishuAppId?.trim() || process.env.FEISHU_APP_ID?.trim() || ""
-          const appSecret = config.feishuAppSecret?.trim() || process.env.FEISHU_APP_SECRET?.trim() || ""
-          const result = yield* Effect.promise(() => verifyFeishuApp(appId, appSecret))
+          const account = feishuAccount(config, process.env)
+          const result = yield* Effect.promise(() => verifyFeishuApp(account.appId ?? "", account.appSecret ?? ""))
           const explanation = explainFeishuCode(result.code)
 
           if (!result.ok) {

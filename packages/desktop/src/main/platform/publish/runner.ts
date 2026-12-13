@@ -8,7 +8,6 @@
 import type { PublishAccountResult, PublishBatch, PublishInput, PublishProgressEvent, PublishStatus } from "./types"
 import { getDriver, type PublishDriver } from "./drivers"
 import { precheckPublish } from "./precheck"
-import { findOpenSurface } from "./surface"
 import {
   attrOf,
   clickAt,
@@ -158,14 +157,15 @@ async function waitUploadDone(
 }
 
 /** 点一次提交按钮，返回是否真的点到了。 */
-async function submitOnce(win: PublishSurface, driver: PublishDriver): Promise<string | undefined> {
+async function submitOnce(win: PublishSurface, driver: PublishDriver, signal: AbortSignal): Promise<string | undefined> {
   if (driver.submitClick) {
     const { host, waitAttr, xRatio = 0.8, yOffset = 26 } = driver.submitClick
     if (waitAttr) {
-      await waitUntil(win, async () => (await attrOf(win, host, waitAttr.name)) === waitAttr.value, 10_000, 500)
+      const ready = await waitUntil(win, async () => (await attrOf(win, host, waitAttr.name)) === waitAttr.value, 10_000, 500)
+      if (!ready) return undefined
     }
     const box = await rectOf(win, host)
-    if (!box) return undefined
+    if (!box || signal.aborted) return undefined
     // 按钮在 closed shadow root 里，只能按坐标点；取宿主右半边（发布在右、暂存在左）。
     const x = box.x + box.width * xRatio
     const y = box.y + Math.min(yOffset, box.height > 0 ? box.height * 0.5 : yOffset)
@@ -173,10 +173,10 @@ async function submitOnce(win: PublishSurface, driver: PublishDriver): Promise<s
     return `coordinate:${host}`
   }
   if (driver.submitSelector?.length) {
-    // 快手这类平台在上传没完时点发布会弹「请等待上传完成」，所以交给外面轮询重试。
     const clicked = await clickBySelector(win, driver.submitSelector)
-    if (clicked && (await canSubmit(win, driver))) return clicked
+    if (clicked) return clicked
   }
+  if (signal.aborted) return undefined
   return clickByText(win, driver.submitText)
 }
 
@@ -187,7 +187,7 @@ async function confirmDone(win: PublishSurface, driver: PublishDriver): Promise<
 }
 
 /**
- * 发布单个账号。任何一步失败都返回 `failed` 结果，不抛给批次循环 ——
+ * 发布单个账号。区分提交前失败与提交后待核实，不因单个账号中断整个批次 ——
  * 「发到 5 个平台，4 个成功 1 个失败」是常态，批次不该被一个平台打断。
  */
 export async function publishToAccount(
@@ -231,20 +231,17 @@ export async function publishToAccount(
 
   if (signal.aborted) return step("cancelled", 0, "已取消")
 
-  // 优先复用运营工作台里已经打开、用户看得见的页面；没有才开隐藏窗口。
-  const reused = findOpenSurface(account.platform)
-  let handle: PublishSurface | undefined = reused
+  // 已打开的工作台只知道平台，不知道当前登录的是哪个账号，不能作为发布身份。
+  const cookies = parseCookies(account.cookies)
+  if (cookies.length === 0) return step("failed", 0, "登录信息缺失，请重新登录", { error: "no-cookies" })
+  let handle: PublishSurface | undefined
+  let submitted = false
+  const unconfirmed = () =>
+    step("unconfirmed", 92, "结果未确认，请到平台后台核实，避免重复发布或创建草稿。")
   try {
-    if (handle) {
-      step("running", 5, "复用运营工作台里已打开的页面…")
-      // 页面可能是别的子路径（比如首页），下面的导航会把它带到发布页。
-    } else {
-      const cookies = parseCookies(account.cookies)
-      if (cookies.length === 0) return step("failed", 0, "登录信息缺失，请重新登录", { error: "no-cookies" })
-      step("running", 5, "打开发布页…")
-      handle = await openPublishWindow(cookies, url)
-    }
-    const win = handle
+    step("running", 5, "打开账号独立发布页…")
+    const win = await openPublishWindow(cookies, url)
+    handle = win
     if (signal.aborted) return step("cancelled", 5, "已取消")
 
     // 0) 公众号：直接调后台的「保存为草稿」接口，不碰编辑器 DOM。
@@ -255,9 +252,12 @@ export async function publishToAccount(
       step("running", 10, "准备公众号后台…")
       if (!(await readWechatToken(win))) {
         await navigate(win, url)
-        await waitUntil(win, async () => Boolean(await readWechatToken(win)), 15_000, 800)
+        const token = await waitUntil(win, () => readWechatToken(win), 15_000, 800)
+        if (!token) return step("failed", 10, "没拿到公众号登录 token，请重新登录", { error: "no-token" })
       }
       step("running", 45, "生成草稿…")
+      if (signal.aborted) return step("cancelled", 45, "已取消")
+      submitted = true
       const draft = await createWechatDraft(win, {
         title: input.title,
         html: textToHtml(buildDescription(input)),
@@ -339,7 +339,20 @@ export async function publishToAccount(
 
     // 5) 提交
     step("running", 82, "提交发布…")
-    const clicked = await waitUntil(win, () => submitOnce(win, driver), SUBMIT_TIMEOUT_MS, 1500)
+    const clicked = await waitUntil(
+      win,
+      async () => {
+        if (signal.aborted) return { state: "cancelled" as const }
+        return submitOnce(win, driver, signal)
+          .then((clicked) => (clicked ? { state: "submitted" as const } : undefined))
+          .catch(() => ({ state: "unconfirmed" as const }))
+      },
+      SUBMIT_TIMEOUT_MS,
+      1500,
+    )
+    if (clicked?.state === "cancelled") return step("cancelled", 82, "已取消")
+    if (clicked?.state === "unconfirmed") return unconfirmed()
+    submitted = Boolean(clicked)
     if (!clicked) {
       const text = await pageText(win, 120)
       return step("failed", 82, "找不到可点的发布按钮（平台可能改版）", { error: `submit-not-found:${text}` })
@@ -347,22 +360,22 @@ export async function publishToAccount(
 
     // 6) 确认结果
     step("running", 92, "等待平台确认…")
-    const ok = await waitUntil(win, () => confirmDone(win, driver), SUCCESS_TIMEOUT_MS, 1200)
-    if (!ok) {
-      const text = await pageText(win, 120)
-      return step("failed", 92, "点击发布后未确认到成功提示，请到后台确认是否已发出", {
-        error: `unconfirmed:${text}`,
-      })
-    }
+    const confirmation = await waitUntil(
+      win,
+      async () => (signal.aborted ? "cancelled" : await confirmDone(win, driver)),
+      SUCCESS_TIMEOUT_MS,
+      1200,
+    )
+    if (confirmation !== true) return unconfirmed()
 
     return step("success", 100, driver.successMessage ?? "发布成功", { url: contentsOf(win).getURL() })
   } catch (error) {
+    if (submitted) return unconfirmed()
     return step("failed", 0, error instanceof Error ? error.message : String(error), {
       error: error instanceof Error ? error.message : String(error),
     })
   } finally {
-    // 复用的是用户的页面：跑完关掉会直接把人在看的东西弄没，所以只有临时窗口才清理。
-    if (handle?.origin === "hidden") await handle.close()
+    await handle?.close().catch(() => undefined)
   }
 }
 

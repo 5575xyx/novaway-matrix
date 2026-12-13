@@ -1,55 +1,100 @@
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createOfficeGrid } from "./office-data-grid"
+import { unwrap } from "solid-js/store"
+import { createSignal, For, Show, onCleanup } from "solid-js"
 import { Icon } from "@novaway/ui/icon"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useSDK } from "@/context/sdk"
 import type { OfficeArtifact } from "./office-artifact"
-import { bytesToBase64 } from "./office-export"
-import { csvFromRows, xlsxFromRows, type OfficeSpreadsheetCell } from "./office-spreadsheet"
+import { parseCsvRows, parseOfficeMarkdownTable, spreadsheetColumnName } from "./office-spreadsheet"
+import { runSheetTask, type SheetTask } from "./office-sheet-task"
 
-type TableRow = OfficeSpreadsheetCell[]
-
-export function OfficeDataEditor(props: { artifact: OfficeArtifact; onClose: () => void }) {
+export function OfficeDataEditor(props: {
+  artifact: OfficeArtifact
+  onClose: () => void
+  onSaved?: (path: string) => void
+}) {
   const globalSDK = useGlobalSDK()
   const sdk = useSDK()
-  const [rows, setRows] = createSignal<TableRow[]>(parseMarkdownTables(props.artifact.body))
+  const grid = createOfficeGrid(parseOfficeMarkdownTable(props.artifact.body))
+  let viewport: HTMLDivElement | undefined
   const [csvInput, setCsvInput] = createSignal("")
   const [message, setMessage] = createSignal("")
-  const columnCount = createMemo(() => Math.max(1, ...rows().map((row) => row.length)))
+  const [messageKind, setMessageKind] = createSignal<"success" | "error">("success")
+  const [operation, setOperation] = createSignal<{ kind: SheetTask["kind"]; controller?: AbortController }>()
+  onCleanup(() => operation()?.controller?.abort())
 
-  function updateCell(rowIndex: number, columnIndex: number, value: string) {
-    setRows((current) =>
-      current.map((row, index) =>
-        index === rowIndex ? row.map((cell, cellIndex) => (cellIndex === columnIndex ? value : cell)) : row,
-      ),
-    )
+  function resetScroll(rows: boolean) {
+    if (!viewport) return
+    if (rows) viewport.scrollTop = 0
+    else viewport.scrollLeft = 0
   }
 
   function addRow() {
-    setRows((current) => [...current, Array.from({ length: columnCount() }, () => "")])
+    grid.add()
+    setMessage("")
+    queueMicrotask(() => viewport?.querySelector<HTMLInputElement>("tbody tr:last-child input")?.focus())
   }
 
-  function removeRow(rowIndex: number) {
-    setRows((current) => current.filter((_, index) => index !== rowIndex))
+  function notify(kind: "error" | "success", text: string) {
+    setMessageKind(kind)
+    setMessage(text)
   }
 
-  function importCsv() {
-    setRows(parseCsvText(csvInput()))
-    setMessage("CSV 已导入")
-  }
-
-  async function save(kind: "csv" | "xlsx") {
-    const data = rows()
-    if (data.length === 0) return
-    const bytes = kind === "csv" ? new TextEncoder().encode(csvFromRows(data)) : await xlsxFromRows(data)
-    const filename = `${props.artifact.title || "数据分析"}.${kind}`
-    const result = await globalSDK.client.office.artifact.save({
-      directory: sdk.directory,
-      kind: "data",
-      filename,
-      mime: kind === "csv" ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      contentBase64: bytesToBase64(bytes),
-    })
-    setMessage(`已保存：${result.data?.path ?? filename}`)
+  async function process(kind: SheetTask["kind"]) {
+    if (operation()) return
+    if (kind !== "import" && !grid.state.rows.length) return notify("error", "表格为空，请先添加数据")
+    const directory = sdk.directory
+    const client = globalSDK.client
+    const revision = grid.state.revision
+    const controller = new AbortController()
+    const signal = controller.signal
+    setOperation({ kind, controller })
+    setMessage("")
+    try {
+      if (kind === "import") {
+        const text = csvInput()
+        const result =
+          text.length < 32_768
+            ? { kind: "import" as const, rows: parseCsvRows(text) }
+            : await runSheetTask({ kind, text }, signal)
+        if (signal.aborted) return
+        if (grid.state.revision !== revision || csvInput() !== text) {
+          return notify("error", "导入期间数据已修改，已保留当前内容。请确认后重新导入。")
+        }
+        if (result.kind !== "import" || !result.rows) return notify("error", "CSV 格式错误，请检查引号是否成对")
+        if (!result.rows.length) return notify("error", "CSV 为空，请先粘贴数据")
+        grid.replace(result.rows)
+        viewport?.scrollTo(0, 0)
+        notify("success", "CSV 已导入")
+        return
+      }
+      const filename = `${props.artifact.title || "数据分析"}.${kind}`
+      const file = await runSheetTask({ kind, rows: unwrap(grid.state.rows) }, signal)
+      if (signal.aborted) return
+      if (file.kind !== "export") return notify("error", "文件生成失败，请重试")
+      if (directory !== sdk.directory || client !== globalSDK.client) {
+        return notify("error", "工作区已切换，未提交保存。请返回原工作区重试。")
+      }
+      // Once submitted, a server write cannot be reliably cancelled.
+      setOperation({ kind })
+      const result = await client.office.artifact.save({
+        directory,
+        kind: "data",
+        filename,
+        mime: kind === "csv" ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        contentBase64: file.content,
+      })
+      const path = result.data?.path
+      if (!path) return notify("error", "未能确认保存结果，请先检查项目文件夹。")
+      if (directory === sdk.directory && client === globalSDK.client) props.onSaved?.(path)
+      notify("success", revision === grid.state.revision ? `已保存：${path}` : `已保存：${path}，后续编辑尚未保存`)
+    } catch {
+      if (signal.aborted) return notify("success", "已取消处理，表格内容已保留")
+      if (!operation()?.controller) return notify("error", "未能确认保存结果，请先检查项目文件夹。")
+      notify("error", kind === "import" ? "导入失败，已保留原表格，请重试" : "文件生成失败，未提交保存，请重试")
+    } finally {
+      setOperation(undefined)
+    }
   }
 
   return (
@@ -63,16 +108,18 @@ export function OfficeDataEditor(props: { artifact: OfficeArtifact; onClose: () 
           <button
             type="button"
             class="h-8 rounded-[7px] border border-interactive-base/40 bg-surface-interactive-weak px-3 text-12-medium text-interactive-base"
-            onClick={() => void save("csv")}
+            disabled={!!operation()}
+            onClick={() => void process("csv")}
           >
-            导出 CSV
+            {operation()?.kind === "csv" ? (operation()?.controller ? "生成中…" : "保存中…") : "保存 CSV"}
           </button>
           <button
             type="button"
             class="h-8 rounded-[7px] border border-interactive-base/40 bg-surface-interactive-weak px-3 text-12-medium text-interactive-base"
-            onClick={() => void save("xlsx")}
+            disabled={!!operation()}
+            onClick={() => void process("xlsx")}
           >
-            导出 XLSX
+            {operation()?.kind === "xlsx" ? (operation()?.controller ? "生成中…" : "保存中…") : "保存 XLSX"}
           </button>
           <button
             type="button"
@@ -84,14 +131,15 @@ export function OfficeDataEditor(props: { artifact: OfficeArtifact; onClose: () 
         </div>
       </div>
 
-      <div class="overflow-auto rounded-[8px] border border-border bg-background">
+      <div ref={viewport} class="min-h-0 overflow-auto rounded-[8px] border border-border bg-background">
         <table class="w-full min-w-[640px] border-collapse text-12-regular">
-          <thead>
+          <thead class="sticky top-0 z-10">
             <tr class="bg-surface">
-              <For each={Array.from({ length: columnCount() })}>
-                {(_, index) => (
+              <th class="px-2 text-foreground-subtle">#</th>
+              <For each={grid.columns.indices()}>
+                {(index) => (
                   <th class="border-b border-border px-2 py-2 text-left font-medium text-foreground">
-                    {String.fromCharCode(65 + index())}
+                    {spreadsheetColumnName(index)}
                   </th>
                 )}
               </For>
@@ -99,15 +147,20 @@ export function OfficeDataEditor(props: { artifact: OfficeArtifact; onClose: () 
             </tr>
           </thead>
           <tbody>
-            <For each={rows()}>
-              {(row, rowIndex) => (
+            <For each={grid.rows.indices()}>
+              {(rowIndex) => (
                 <tr>
-                  <For each={Array.from({ length: columnCount() })}>
-                    {(_, columnIndex) => (
+                  <th class="border-b border-border px-2 font-normal text-foreground-subtle">{rowIndex + 1}</th>
+                  <For each={grid.columns.indices()}>
+                    {(columnIndex) => (
                       <td class="border-b border-border px-1 py-1">
                         <input
-                          value={String(row[columnIndex()] ?? "")}
-                          onInput={(event) => updateCell(rowIndex(), columnIndex(), event.currentTarget.value)}
+                          aria-label={`${spreadsheetColumnName(columnIndex)}${rowIndex + 1}`}
+                          value={String(grid.state.rows[rowIndex]?.[columnIndex] ?? "")}
+                          onInput={(event) => {
+                            grid.edit(rowIndex, columnIndex, event.currentTarget.value)
+                            setMessage("")
+                          }}
                           class="h-8 w-full min-w-20 rounded-[5px] bg-transparent px-2 text-12-regular text-foreground outline-none focus:bg-surface"
                         />
                       </td>
@@ -118,7 +171,10 @@ export function OfficeDataEditor(props: { artifact: OfficeArtifact; onClose: () 
                       type="button"
                       class="grid size-7 place-items-center rounded-[6px] text-foreground-subtle hover:text-icon-critical-base"
                       title="删除行"
-                      onClick={() => removeRow(rowIndex())}
+                      onClick={() => {
+                        grid.remove(rowIndex)
+                        setMessage("")
+                      }}
                     >
                       <Icon name="trash" size="small" />
                     </button>
@@ -130,7 +186,7 @@ export function OfficeDataEditor(props: { artifact: OfficeArtifact; onClose: () 
         </table>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
           class="h-8 rounded-[7px] border border-border px-3 text-12-medium text-foreground-subtle"
@@ -138,8 +194,73 @@ export function OfficeDataEditor(props: { artifact: OfficeArtifact; onClose: () 
         >
           添加行
         </button>
+        <For each={[grid.rows, grid.columns]}>
+          {(page) => (
+            <Show when={page.start() || page.end() < page.count()}>
+              <div class="flex items-center gap-2 text-12-regular text-foreground-subtle">
+                <button
+                  type="button"
+                  class="disabled:opacity-40"
+                  disabled={!page.start()}
+                  onClick={() => {
+                    page.previous()
+                    resetScroll(page === grid.rows)
+                  }}
+                >
+                  上一页
+                </button>
+                <span>
+                  {page === grid.rows ? "行" : "列"}{" "}
+                  <input
+                    type="number"
+                    aria-label={page === grid.rows ? "跳转到行所在页" : "跳转到列所在页"}
+                    min={1}
+                    max={page.count()}
+                    value={page.start() + 1}
+                    class="w-16 rounded border border-border bg-background px-1"
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return
+                      event.preventDefault()
+                      event.currentTarget.blur()
+                    }}
+                    onChange={(event) => {
+                      page.jump(event.currentTarget.valueAsNumber)
+                      event.currentTarget.value = String(page.start() + 1)
+                      resetScroll(page === grid.rows)
+                    }}
+                  />
+                  –{page.end()} / {page.count()}
+                </span>
+                <button
+                  type="button"
+                  class="disabled:opacity-40"
+                  disabled={page.end() === page.count()}
+                  onClick={() => {
+                    page.next()
+                    resetScroll(page === grid.rows)
+                  }}
+                >
+                  下一页
+                </button>
+              </div>
+            </Show>
+          )}
+        </For>
+        <Show when={operation()?.controller}>
+          {(controller) => (
+            <button type="button" class="text-12-medium text-interactive-base" onClick={() => controller().abort()}>
+              {operation()?.kind === "import" ? "取消导入" : "取消生成"}
+            </button>
+          )}
+        </Show>
         <Show when={message()}>
-          <span class="text-11-regular text-interactive-base">{message()}</span>
+          <span
+            role={messageKind() === "error" ? "alert" : "status"}
+            aria-live={messageKind() === "error" ? "assertive" : "polite"}
+            class={`text-11-regular ${messageKind() === "error" ? "text-critical-base" : "text-interactive-base"}`}
+          >
+            {message()}
+          </span>
         </Show>
       </div>
 
@@ -154,76 +275,12 @@ export function OfficeDataEditor(props: { artifact: OfficeArtifact; onClose: () 
         <button
           type="button"
           class="mt-2 h-8 rounded-[7px] border border-interactive-base/35 bg-surface-interactive-weak px-3 text-12-medium text-interactive-base"
-          onClick={importCsv}
+          disabled={!!operation()}
+          onClick={() => void process("import")}
         >
-          导入 CSV
+          {operation()?.kind === "import" ? "导入中…" : "导入 CSV"}
         </button>
       </div>
     </div>
   )
-}
-
-function parseMarkdownTables(body: string): TableRow[] {
-  const lines = body.replace(/\r\n?/g, "\n").split("\n")
-  const tables: string[][] = []
-  let current: string[] = []
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (trimmed.startsWith("|")) {
-      current.push(trimmed)
-      continue
-    }
-    if (current.length > 0) {
-      tables.push(current)
-      current = []
-    }
-  }
-  if (current.length > 0) tables.push(current)
-  const parsed = tables
-    .map((table) => table.filter((line) => !/^\|[\s:\-|]+\|?$/.test(line)))
-    .map((table) =>
-      table.map((line) =>
-        line
-          .replace(/^\|/, "")
-          .replace(/\|$/, "")
-          .split("|")
-          .map((cell) => cell.trim()),
-      ),
-    )
-  return parsed.find((table) => table.length > 0) ?? [["", "", ""]]
-}
-
-function parseCsvText(input: string): TableRow[] {
-  const result: TableRow[] = []
-  let row: string[] = []
-  let cell = ""
-  let quoted = false
-  for (let index = 0; index < input.length; index++) {
-    const char = input[index]
-    if (char === '"') {
-      if (quoted && input[index + 1] === '"') {
-        cell += '"'
-        index++
-      } else {
-        quoted = !quoted
-      }
-      continue
-    }
-    if (!quoted && char === ",") {
-      row.push(cell)
-      cell = ""
-      continue
-    }
-    if (!quoted && (char === "\n" || char === "\r")) {
-      row.push(cell)
-      if (row.some((value) => value.trim().length > 0)) result.push(row)
-      row = []
-      cell = ""
-      continue
-    }
-    cell += char
-  }
-  row.push(cell)
-  if (row.some((value) => value.trim().length > 0)) result.push(row)
-  return result.length > 0 ? result : [["", "", ""]]
 }

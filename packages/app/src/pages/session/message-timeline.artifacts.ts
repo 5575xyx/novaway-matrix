@@ -27,6 +27,7 @@ export function previewCandidatesForTurn(
   assistants: readonly AssistantMessage[],
   directory: string,
   partsOf: (id: string) => readonly Part[],
+  runningJobIDs: ReadonlySet<string>,
 ) {
   // Do not create transient server cards from a URL that appears only in a running tool output.
   if (!assistants.length) return
@@ -36,8 +37,16 @@ export function previewCandidatesForTurn(
   const urls = new Set<string>()
   for (const part of parts) {
     if (part.type === "text" && !part.synthetic && !part.ignored && part.text) text.push(part.text)
-    if (part.type !== "tool" || !("output" in part.state) || typeof part.state.output !== "string") continue
-    if (!part.state.output) continue
+    if (
+      part.type !== "tool" ||
+      (part.tool !== "bash" && part.tool !== "powershell") ||
+      !("output" in part.state) ||
+      typeof part.state.output !== "string"
+    )
+      continue
+    if (!part.state.output || part.state.metadata?.background !== true) continue
+    const jobID = part.state.metadata.jobID
+    if (typeof jobID !== "string" || !runningJobIDs.has(jobID)) continue
     for (const url of previewUrlsForTool(part, part.state.output)) urls.add(url)
   }
 
@@ -56,7 +65,11 @@ export function previewCandidatesForTurn(
       changedFilePaths,
       bashUrls: [...urls],
     }),
-  ).filter((candidate) => !candidate.path || !isExcludedPath(candidate.path))
+  ).filter(
+    (candidate) =>
+      (!candidate.path || !isExcludedPath(candidate.path)) &&
+      (candidate.kind !== "server" || urls.has(normalizeLocalUrl(candidate.url) ?? candidate.url)),
+  )
   if (!candidates.length) return
   return { signature: JSON.stringify([directory, candidates]), candidates }
 }

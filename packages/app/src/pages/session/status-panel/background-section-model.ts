@@ -8,6 +8,16 @@ const num = (input: unknown): number => {
 
 export type BackgroundJob = BackgroundJobInfo
 
+// Live updates win over the initial GET. The event reducer binary-searches this list by id.
+export function mergeBackgroundSnapshot(
+  snapshot: readonly BackgroundJob[],
+  live: readonly BackgroundJob[],
+): BackgroundJob[] {
+  const jobs = new Map(snapshot.map((job) => [job.id, job]))
+  for (const job of live) jobs.set(job.id, job)
+  return [...jobs.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
 /**
  * 卡片只列「正在跑」的任务：结束（完成 / 失败 / 取消）的一律从列表里消失，
  * 不再留 90 秒尾巴。结束后的结果走会话时间线与任务详情，不靠这张卡兜底。

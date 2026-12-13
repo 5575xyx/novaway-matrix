@@ -14,7 +14,8 @@ describe("sidebar selection avoids repeated route decoding", () => {
     expect(tasksSource).toContain("const selectedRoute = createMemo(() => {")
     expect(tasksSource).toContain("return { id: params.id, directory: pathKey(directory) }")
     expect(tasksSource).toContain("const sessionDirectory = pathKey(session.directory)")
-    expect(tasksSource).toContain("route?.id === session.id && route.directory === sessionDirectory")
+    expect(tasksSource).toContain("const selected = selectedTask()")
+    expect(tasksSource).toContain("selected?.id === session.id && selected.directory === sessionDirectory")
   })
 })
 
@@ -89,6 +90,20 @@ const session = (id: string, directory: string, parentID?: string): Session => (
 })
 
 describe("sidebar child index", () => {
+  test("includes children loaded into another worktree without a visible root there", () => {
+    const root = session("root", "/workspace")
+    const child = session("child", "/sandbox", root.id)
+    createRoot((dispose) => {
+      const indexed = createSidebarChildIndex(
+        () => [root],
+        (directory) => (directory === child.directory ? [child] : [root]),
+        () => ["/workspace", "/sandbox"],
+      )
+      expect(indexed().get(root.id)).toEqual([child])
+      dispose()
+    })
+  })
+
   test("reads each normalized directory once for 200 root tasks and preserves parent and child order", () => {
     const workspace = "C:/workspace"
     const sandbox = "/workspace-sandbox"

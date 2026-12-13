@@ -18,8 +18,11 @@ import { render } from "solid-js/web"
 import pkg from "../../package.json"
 import { initI18n, t } from "./i18n"
 import { createPlatform, listenForDeepLinks, listenForOpenFiles } from "./platform"
+import { initializeSidecar } from "./startup-sidecar"
 import "./styles.css"
 import { useTheme } from "@novaway/ui/theme"
+
+performance.mark("novaway:renderer-entry")
 
 const root = document.getElementById("root")
 if (import.meta.env.DEV && !(root instanceof HTMLElement)) {
@@ -62,7 +65,7 @@ if (window.api) {
 } else {
   console.error("preload 脚本未正确暴露 window.api，部分桌面功能将不可用")
 }
-listenForDeepLinks()
+const initialDeepLinks = listenForDeepLinks().catch(() => undefined)
 listenForOpenFiles()
 
 render(() => {
@@ -77,13 +80,8 @@ render(() => {
     return next satisfies Locale
   }
 
-  // Forward real main-process startup milestones to the static splash while the
-  // sidecar (and optional database migration) is still initializing.
-  const [sidecar] = createResource(() =>
-    window.api.awaitInitialization((step) => {
-      document.dispatchEvent(new CustomEvent("novaway-desktop-init", { detail: step }))
-    }),
-  )
+  const [deepLinks] = createResource(() => initialDeepLinks)
+  const [sidecar] = createResource(initializeSidecar)
 
   const [defaultServer] = createResource(() =>
     platform.getDefaultServer?.().then((url) => {
@@ -146,7 +144,7 @@ render(() => {
   return (
     <PlatformProvider value={platform}>
       <AppBaseProviders locale={locale.latest}>
-        <Show when={!defaultServer.loading && !sidecar.loading && !locale.loading}>
+        <Show when={!defaultServer.loading && !sidecar.loading && !locale.loading && !deepLinks.loading}>
           {(_) => {
             return (
               <AppInterface

@@ -153,8 +153,12 @@ export async function loadSessionActivity(input: {
   setStore: SetStoreFunction<State>
 }) {
   const guard = captureSessionStatusSnapshot(input.setStore)
-  const status = await retry(() => input.sdk.session.status().then((x) => x.data ?? {}))
-  input.setStore("session_status", reconcile(guard.merge(input.store.session_status, status)))
+  try {
+    const status = await retry(() => input.sdk.session.status(undefined, { signal: AbortSignal.timeout(15_000) }).then((x) => x.data ?? {}))
+    input.setStore("session_status", reconcile(guard.merge(input.store.session_status, status)))
+  } finally {
+    guard.dispose()
+  }
   const permissions = await retry(() => input.sdk.permission.list().then((x) => x.data ?? []))
   const grouped = groupBySession(permissions.filter((p): p is PermissionRequest => !!p?.id && !!p.sessionID))
   batch(() => {

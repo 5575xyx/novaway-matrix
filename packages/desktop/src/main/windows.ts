@@ -7,6 +7,7 @@ import type { TitlebarTheme } from "../preload/types"
 import { LOCAL_FILE_HOST, LOCAL_FILE_PROTOCOL, RENDERER_HOST, RENDERER_PROTOCOL } from "../shared/protocol"
 import { appDisplayName, currentAppIcon } from "./appearance"
 import { getLogger } from "./logging"
+import { trackOfficeEditorWindow } from "./office-unload"
 import { INSPECTOR_PATH, INSPECTOR_SOURCE } from "./preview-inspector"
 
 const root = dirname(fileURLToPath(import.meta.url))
@@ -72,7 +73,7 @@ export function updateTitlebar(win: BrowserWindow) {
   win.setTitleBarOverlay(overlay(titlebarThemes.get(win), win.webContents.getZoomFactor()))
 }
 
-export function createMainWindow() {
+export function createMainWindow(onUnloadCanceled?: () => void) {
   const state = windowState({
     defaultWidth: 1280,
     defaultHeight: 800,
@@ -116,6 +117,8 @@ export function createMainWindow() {
     },
   })
 
+  trackOfficeEditorWindow(win, isTrustedRendererUrl, onUnloadCanceled)
+
   // 最大化/还原要通知渲染层换图标。
   // 这里直接 send 而不复用 ipc.ts 的 helper —— ipc.ts 已经 import 了本文件，
   // 反向 import 会形成循环依赖。
@@ -153,42 +156,6 @@ export function createMainWindow() {
   win.once("ready-to-show", () => {
     win.show()
   })
-
-  return win
-}
-
-export function createLoadingWindow() {
-  const mode = tone()
-  const appIcon = currentAppIcon()
-  const win = new BrowserWindow({
-    width: 640,
-    height: 480,
-    resizable: false,
-    center: true,
-    show: true,
-    autoHideMenuBar: true,
-    title: appDisplayName(),
-    icon: appIcon,
-    backgroundColor,
-    ...(process.platform === "darwin" ? { titleBarStyle: "hidden" as const } : {}),
-    ...(process.platform === "win32"
-      ? {
-          frame: false,
-          titleBarStyle: "hidden" as const,
-          titleBarOverlay: overlay({ mode }),
-        }
-      : {}),
-    webPreferences: {
-      preload: join(root, "../preload/index.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      spellcheck: false,
-    },
-  })
-
-  allowRendererPermissions(win)
-
-  loadWindow(win, "loading.html")
 
   return win
 }

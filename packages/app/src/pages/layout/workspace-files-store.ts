@@ -191,7 +191,8 @@ const REFRESH_INTERVAL = 5000
 /** watcher 事件通常成串到达（保存一次可能 add+change），合并成一帧再刷。 */
 const WATCH_DEBOUNCE_MS = 120
 const SEARCH_REQUEST_TIMEOUT_MS = 30_000
-const fsFindInFlight = new Map<string, Promise<{ data?: Array<{ path: string; type: "file" | "directory" }> }>>()
+type FsFindResult = { data?: Array<{ path: string; type: "file" | "directory" }>; partial?: boolean }
+const fsFindInFlight = new Map<string, Promise<FsFindResult>>()
 
 const norm = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase()
 
@@ -222,8 +223,6 @@ export function createWorkspaceFiles(
   const polling = () =>
     (options?.active?.() ?? true) && (typeof document === "undefined" || document.visibilityState === "visible")
 
-  type FsFindEntry = { path: string; type: "file" | "directory" }
-  type FsFindResult = { data?: FsFindEntry[] }
   const requestFsFind = async (
     input: { path?: string; query: string; recursive?: "true" | "false"; limit: number },
     signal?: AbortSignal,
@@ -560,7 +559,7 @@ export function createWorkspaceFiles(
 
   const searchFiles = async (query: string, signal: AbortSignal) => {
     const value = query.trim()
-    if (!value || signal.aborted) return []
+    if (!value || signal.aborted) return undefined
 
     // The find index is optional in the web host and can be unavailable while a
     // workspace is still bootstrapping. Keep search useful by searching the
@@ -583,7 +582,7 @@ export function createWorkspaceFiles(
       }
       const cached = localMatches(cachedEntries())
       if (cached.length > 0) return cached
-      if (signal.aborted) return []
+      if (signal.aborted) return undefined
 
       // A failed initial directory request should not make search permanently
       // unusable. Retry the root listing once; this is cheap and covers the
@@ -593,10 +592,10 @@ export function createWorkspaceFiles(
           { path: "" },
           { signal: AbortSignal.any([signal, AbortSignal.timeout(SEARCH_REQUEST_TIMEOUT_MS)]) },
         )
-        if (signal.aborted) return []
+        if (signal.aborted || !root.data) return undefined
         return localMatches(entriesOf(root.data))
       } catch {
-        return []
+        return undefined
       }
     }
 
@@ -609,13 +608,17 @@ export function createWorkspaceFiles(
         { query: value, limit: 200 },
         AbortSignal.any([signal, AbortSignal.timeout(SEARCH_REQUEST_TIMEOUT_MS)]),
       )
-      if (signal.aborted) return []
-      return (result.data ?? []).map((entry) => {
+      if (signal.aborted) return undefined
+      if (!Array.isArray(result.data)) throw new Error("filesystem search returned an invalid response")
+      const entries = result.data.map((entry) => {
         const path = entry.path.includes("\\") ? entry.path.replaceAll("\\", "/") : entry.path
         return stableEntry(entry.type === "directory" ? "dir" : "file", path, path.split("/").pop() ?? path)
       })
+      return { entries, partial: result.partial === true }
     } catch {
-      return signal.aborted ? [] : localFallback()
+      if (signal.aborted) return undefined
+      const entries = await localFallback()
+      return entries ? { entries, partial: true } : undefined
     }
   }
 

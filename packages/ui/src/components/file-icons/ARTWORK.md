@@ -4,6 +4,11 @@ The shared sprite retains original artwork colors. For file formats without a
 canonical language/project icon, keep a recognizable file-type pictogram rather
 than describing community artwork as official.
 
+The sprite is the source of truth. Production Desktop builds keep mapped,
+theme-dependent symbols inline and emit fixed-color symbols as local SVGs that
+load when displayed. The Desktop catalog includes closed and expanded folder
+variants from `choose.ts`; keep both variants in the sprite when adding mappings.
+
 Upstream artwork embedded in `sprite.svg`:
 
 - `Word`, `Excel`, `Powerpoint`, `Pdf`: Microsoft 365 file-type artwork

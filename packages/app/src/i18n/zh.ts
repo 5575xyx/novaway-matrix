@@ -1981,6 +1981,7 @@ export const dict = {
   "database.query.danger.description": "这条语句包含 {{keyword}}，可能删除或不可逆地修改数据。请确认目标连接与库。",
   "database.query.danger.confirm": "仍然执行",
   "database.query.multiWarning": "注意：本次会依次执行 {{count}} 条语句。",
+  "database.query.targetChanged": "数据库连接或工作区已变更，请核对目标后重新执行。",
   "database.query.failed": "查询失败",
   "database.result.rowLimit":
     "最多显示 {{limit}} 行（由底层数据库桥接限制）。需要更多数据请用 LIMIT / OFFSET 分批查询。",
@@ -2086,6 +2087,7 @@ export const dict = {
   "prompt.toast.shellSendFailed.title": "发送 shell 命令失败",
   "prompt.toast.commandSendFailed.title": "发送命令失败",
   "prompt.toast.promptSendFailed.title": "发送提示失败",
+  "prompt.toast.copyUnsentText": "复制未发送的文本",
   "prompt.toast.promptSendFailed.description": "无法获取任务",
 
   "dialog.mcp.title": "MCPs",
@@ -2899,7 +2901,6 @@ export const dict = {
   // 自定义分组（手动归类）。
   "sidebar.sessions.retry": "任务列表加载失败，点击重试",
   "session.history.retry": "会话历史加载失败，点击重试",
-  "session.history.workspaceRetry": "工作区历史记录加载失败，点击重试",
   "sidebar.task.group.move": "移动到组",
   "sidebar.task.group.unassigned": "未分组",
   "sidebar.task.group.manage": "管理分组",
@@ -2954,6 +2955,8 @@ export const dict = {
   "sidebar.tree.searchPlaceholder": "搜索工作区文件",
   "sidebar.tree.clearSearch": "清空搜索",
   "sidebar.tree.noSearchResults": "没有匹配的文件",
+  "sidebar.tree.partialSearchNoResults": "已搜索的目录中没有匹配项",
+  "sidebar.tree.partialSearchHint": "仅搜索了部分工作区。可直接打开目标目录查看。",
   "sidebar.tree.searchFailed": "搜索文件失败",
   "sidebar.tree.openInPane": "在右侧面板打开文件树",
   "sidePane.tree.show": "展开文件树",

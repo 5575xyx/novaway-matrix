@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, onCleanup, on, createSignal } from "solid-js"
+import { createAdaptivePoll } from "@/utils/adaptive-poll"
 import { createStore } from "solid-js/store"
 import { Icon } from "@novaway/ui/icon"
 import { Tag } from "@novaway/ui/tag"
@@ -16,6 +17,7 @@ import {
   jobKind,
   jobKindLabelKey,
   jobSessionID,
+  mergeBackgroundSnapshot,
   visibleBackgroundJobs,
   type BackgroundJob,
 } from "./background-section-model"
@@ -53,27 +55,25 @@ export function useBackgroundSection(
   })
 
   // 初始引导：切换会话时拉一次全量，事件后续增量更新由 global-sync 的 event-reducer 负责。
-  const bootstrap = () => {
-    const id = sessionID()
-    if (!id || sdk.directory === "global-chat") return
-    void sdk.client.session
-      .background({ directory: sdk.directory, sessionID: id })
-      .then((result) => {
-        const jobs = result.data ?? []
-        const setStore = sync.set
-        setStore("backgroundJob", id, jobs)
-      })
-      .catch((err: unknown) => setStore("error", messageOf(err)))
-  }
-
   createEffect(
-    on(sessionID, (id) => {
+    on([sessionID, () => sdk.directory, () => sdk.client] as const, ([id, directory, client]) => {
       setStore("error", "")
-      if (id) {
-        // 清掉旧会话的缓存，防止上一会话的任务残留。
-        sync.set("backgroundJob", id, [])
-        bootstrap()
-      }
+      if (!id || directory === "global-chat") return
+      const controller = new AbortController()
+      onCleanup(() => controller.abort())
+      // The reducer writes live events into this slot while the snapshot is in flight.
+      sync.set("backgroundJob", id, [])
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+      void client.session
+        .background({ directory, sessionID: id }, { signal })
+        .then((result) => {
+          if (controller.signal.aborted) return
+          const live = sync.data.backgroundJob[id] ?? []
+          sync.set("backgroundJob", id, mergeBackgroundSnapshot(result.data ?? [], live))
+        })
+        .catch((err: unknown) => {
+          if (!controller.signal.aborted) setStore("error", messageOf(err))
+        })
     }),
   )
 
@@ -88,24 +88,11 @@ export function useBackgroundSection(
   // 数字，每秒写一次 signal 只会白触发重渲染。已完成任务的时长仍定格在 completed_at
   // （formatElapsed 拿到结束时间就不读 now），显示不受影响。
   const [now, setNow] = createSignal(Date.now())
-  let clock: ReturnType<typeof setInterval> | undefined
-  createEffect(() => {
-    void remaining()
-    void now()
-    if (remaining().some((job) => job.status === "running")) {
-      if (!clock) clock = setInterval(() => setNow(Date.now()), 1000)
-      return
-    }
-    if (clock) {
-      clearInterval(clock)
-      clock = undefined
-    }
-  })
-  onCleanup(() => {
-    if (clock) clearInterval(clock)
-  })
-
   const visible = createMemo(() => visibleBackgroundJobs(remaining()))
+  createAdaptivePoll(() => setNow(Date.now()), {
+    fast: 1000,
+    active: () => visible().length > 0,
+  })
 
   const stop = (job: BackgroundJob) => {
     const id = sessionID()

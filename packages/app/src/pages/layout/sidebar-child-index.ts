@@ -6,10 +6,22 @@ import { pathKey } from "@/utils/path-key"
 export function createSidebarChildIndex(
   roots: Accessor<readonly Session[]>,
   sessionsIn: (directory: string) => readonly Session[] | undefined,
+  additionalDirectories?: Accessor<readonly string[]>,
 ) {
-  const directories = createMemo(() => [...new Set(roots().map((root) => pathKey(root.directory)))], [], {
-    equals: (a, b) => a.length === b.length && a.every((dir, index) => dir === b[index]),
-  })
+  const directories = createMemo(
+    () => {
+      const visible = roots()
+      if (!visible.length) return []
+      return [
+        ...new Set([
+          ...visible.map((root) => pathKey(root.directory)),
+          ...(additionalDirectories?.() ?? []).map(pathKey),
+        ]),
+      ]
+    },
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((dir, index) => dir === b[index]) },
+  )
   return createMemo(() => indexSidebarChildren(directories(), sessionsIn))
 }
 

@@ -4,9 +4,10 @@ import { File } from "@/file"
 import * as InstanceState from "@/effect/instance-state"
 import { InstanceHttpApi } from "../../api"
 
-// @ 文件搜索(/api/fs/find)的处理器。File.Service.search 返回的是纯路径字符串,
-// 这里用一次混合搜索拿全局相关度排序,再用一次目录搜索给每条标上类型;
-// 响应里的 location 让 SDK 侧知道结果相对哪个目录(自动补全用它拼绝对路径)。
+const directoryBudget = 2048
+
+// Walk the requested workspace scope without building the full fuzzy index.
+// The location tells clients which workspace the returned paths are relative to.
 export const fsHandlers = HttpApiBuilder.group(InstanceHttpApi, "v2.fs", (handlers) =>
   Effect.gen(function* () {
     const svc = yield* File.Service
@@ -29,18 +30,23 @@ export const fsHandlers = HttpApiBuilder.group(InstanceHttpApi, "v2.fs", (handle
       const query = ctx.query.query.trim().toLowerCase()
       const results: Array<{ path: string; type: "file" | "directory" }> = []
       const pending = [ctx.query.path ?? ""]
-      const visited = new Set<string>()
+      const queued = new Set(pending)
+      let scanned = 0
+      let partial = false
       const recursive = ctx.query.recursive !== "false"
 
       // Do not use File.search here. Its fuzzy index performs a full workspace
       // scan on a cold instance, which can block the UI while large workspaces
       // are still bootstrapping. The directory API already respects .gitignore;
       // walk only non-ignored directories and stop once the result limit is met.
-      while (pending.length > 0 && visited.size < 2048 && results.length < limit) {
-        const dir = pending.shift()!
-        if (visited.has(dir)) continue
-        visited.add(dir)
-        const nodes = yield* svc.list(dir).pipe(Effect.catch(() => Effect.succeed([])))
+      while (scanned < pending.length && scanned < directoryBudget && results.length < limit) {
+        const dir = pending[scanned++]
+        const nodes = yield* svc.list(dir).pipe(
+          Effect.catch(() => {
+            partial = true
+            return Effect.succeed([])
+          }),
+        )
         for (const node of nodes) {
           if (node.ignored) continue
           const matches = !query || node.path.toLowerCase().includes(query)
@@ -48,10 +54,14 @@ export const fsHandlers = HttpApiBuilder.group(InstanceHttpApi, "v2.fs", (handle
             results.push({ path: node.path, type: node.type })
             if (results.length >= limit) break
           }
-          if (recursive && node.type === "directory") pending.push(node.path)
+          if (recursive && node.type === "directory" && !queued.has(node.path)) {
+            queued.add(node.path)
+            pending.push(node.path)
+          }
         }
       }
-      const all = results
+      // Reaching the requested result limit is normal, not a scan failure.
+      partial ||= results.length < limit && scanned < pending.length
       return {
         location: {
           directory: instance.directory,
@@ -61,10 +71,8 @@ export const fsHandlers = HttpApiBuilder.group(InstanceHttpApi, "v2.fs", (handle
             directory: instance.project.worktree,
           },
         },
-        data: all.map((entry) => ({
-          path: entry.path,
-          type: entry.type,
-        })),
+        data: results,
+        ...(partial ? { partial } : {}),
       }
     })
 

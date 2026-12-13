@@ -37,8 +37,14 @@
 }
 
 /* Carry both panel edges through the titlebar with the same corner radius as the pane frames. */
-:is([data-component="workspace-titlebar-right"][data-side-pane-open="true"], [data-component="chat-pane-divider"][data-top-edge="true"])::before,
-:is([data-component="workspace-titlebar-right"][data-side-pane-open="true"], [data-component="chat-pane-divider"][data-top-edge="true"])::after {
+:is(
+  [data-component="workspace-titlebar-right"][data-side-pane-open="true"],
+  [data-component="chat-pane-divider"][data-top-edge="true"]
+)::before,
+:is(
+  [data-component="workspace-titlebar-right"][data-side-pane-open="true"],
+  [data-component="chat-pane-divider"][data-top-edge="true"]
+)::after {
   content: "";
   position: absolute;
   top: calc(-1 * var(--spacing));
@@ -49,12 +55,18 @@
   pointer-events: none;
 }
 
-:is([data-component="workspace-titlebar-right"][data-side-pane-open="true"], [data-component="chat-pane-divider"][data-top-edge="true"])::before {
+:is(
+  [data-component="workspace-titlebar-right"][data-side-pane-open="true"],
+  [data-component="chat-pane-divider"][data-top-edge="true"]
+)::before {
   border-left: 1px solid var(--border);
   border-top-left-radius: var(--workspace-panel-radius);
 }
 
-:is([data-component="workspace-titlebar-right"][data-side-pane-open="true"], [data-component="chat-pane-divider"][data-top-edge="true"])::after {
+:is(
+  [data-component="workspace-titlebar-right"][data-side-pane-open="true"],
+  [data-component="chat-pane-divider"][data-top-edge="true"]
+)::after {
   border-right: 1px solid var(--border);
   border-top-right-radius: var(--workspace-panel-radius);
 }
@@ -86,7 +98,9 @@
   border-top-right-radius: 0;
 }
 
-[data-component="chat-pane-layout"][data-chat-axis="right"] > [data-chat-slot="secondary"] [data-component="conv-frame"] {
+[data-component="chat-pane-layout"][data-chat-axis="right"]
+  > [data-chat-slot="secondary"]
+  [data-component="conv-frame"] {
   border-top-left-radius: 0;
 }
 
@@ -1873,12 +1887,9 @@
 /* 产物类别取文件分类色，不复用 Agent 身份色或状态色。 */
 [data-component="session-turn-preview"] [data-preview-tone] {
   --preview-tone: var(--icon-file-category-0);
-  border-color: color-mix(in oklab, var(--preview-tone) 18%, var(--border));
-  background: linear-gradient(
-    135deg,
-    color-mix(in oklab, var(--preview-tone) 7%, var(--surface)) 0%,
-    var(--surface) 58%
-  );
+  /* Keep the card surface calm; file type color belongs on the icon, not the whole tile. */
+  border-color: var(--border);
+  background: var(--surface);
   box-shadow: var(--shadow-xs);
 }
 
@@ -1912,9 +1923,8 @@
 }
 
 [data-component="session-turn-preview"] [data-preview-tone]:hover {
-  /* 悬停只把描边加深 + 抬一层中性阴影。原来是 22px 的类型色光晕，
-     一屏四个产物卡时每种颜色都在发光，读起来像贴纸而不是列表。 */
-  border-color: color-mix(in oklab, var(--preview-tone) 42%, var(--border));
+  border-color: color-mix(in oklab, var(--preview-tone) 22%, var(--border));
+  background: color-mix(in oklab, var(--surface) 96%, var(--preview-tone));
   box-shadow: var(--shadow-xs);
 }
 

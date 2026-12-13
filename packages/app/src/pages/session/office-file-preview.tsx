@@ -139,7 +139,7 @@ export const OfficeFilePreview: Component<OfficeFilePreviewProps> = (props) => {
             <LegacyEditorFrame
               base64={props.base64}
               path={props.path}
-              prepare={prepare()!}
+              prepare={prepare()}
               onDirty={props.onDirty}
               beforeSave={props.beforeOfficeSave}
               writeBytes={props.writeOfficeBytes}
@@ -223,10 +223,8 @@ const LegacyEditorFrame: Component<{
               path={document().path}
               base64={bytesToBase64(document().bytes)}
               onDirty={props.onDirty}
-              beforeSave={props.beforeSave ? (baseline) => props.beforeSave!(baseline, document().path) : undefined}
-              writeBytes={
-                props.writeBytes ? (bytes, expected) => props.writeBytes!(bytes, expected, document().path) : undefined
-              }
+              beforeSave={props.beforeSave}
+              writeBytes={props.writeBytes}
               closeGuardPath={props.closeGuardPath ?? props.path}
             />
           </div>
@@ -532,6 +530,10 @@ export const PdfPageTools: Component<{
   const platform = usePlatform()
   const [extractRange, setExtractRange] = createSignal("1-3")
   const [splitEvery, setSplitEvery] = createSignal("1")
+  const annotationKinds = [
+    ["text", "文本框"], ["square", "矩形"], ["circle", "圆形"], ["line", "线条"],
+    ["highlight", "高亮"], ["underline", "下划线"], ["squiggly", "波浪线"], ["strikeOut", "删除线"],
+  ] as const
   const [annotateKind, setAnnotateKind] = createSignal<Extract<PdfPageOp, { op: "annotatePage" }>["kind"]>("text")
   const [annotateId, setAnnotateId] = createSignal("")
   const [replyTo, setReplyTo] = createSignal("")
@@ -767,13 +769,17 @@ export const PdfPageTools: Component<{
           if (!dir) return
           let written = 0
           for (const [index, part] of parts.entries()) {
-            const ok = await platform.writeLocalFileBase64(joinPath(dir, names[index]!), bytesToBase64(part))
+            const ok = await platform.writeLocalFileBase64(joinPath(dir, names[index]), bytesToBase64(part))
             if (ok) written += 1
+          }
+          if (written !== parts.length) {
+            showToast({ variant: "error", title: `仅保存了 ${written}/${parts.length} 份 PDF`, description: `请检查目录权限和剩余空间：${dir}` })
+            return
           }
           showToast({ title: `已拆分成 ${written} 份`, description: dir })
           return
         }
-        parts.forEach((part, index) => downloadBytes(part, names[index]!))
+        parts.forEach((part, index) => downloadBytes(part, names[index]))
       } catch (error) {
         showToast({ title: "拆分失败", description: error instanceof Error ? error.message : String(error) })
       } finally {
@@ -1144,18 +1150,13 @@ export const PdfPageTools: Component<{
             data-action="pdf-annotate-kind"
             class={INSPECTOR_INPUT}
             value={annotateKind()}
-            onChange={(event) =>
-              setAnnotateKind(event.currentTarget.value as Extract<PdfPageOp, { op: "annotatePage" }>["kind"])
-            }
+            onChange={(event) => {
+              const value = event.currentTarget.value
+              const kind = annotationKinds.find((item) => item[0] === value)
+              if (kind) setAnnotateKind(kind[0])
+            }}
           >
-            <option value="text">文本框</option>
-            <option value="square">矩形</option>
-            <option value="circle">圆形</option>
-            <option value="line">线条</option>
-            <option value="highlight">高亮</option>
-            <option value="underline">下划线</option>
-            <option value="squiggly">波浪线</option>
-            <option value="strikeOut">删除线</option>
+            <For each={annotationKinds}>{(item) => <option value={item[0]}>{item[1]}</option>}</For>
           </select>
         </InspectorField>
         <InspectorField label="批注 id" title="给这条批注起个名字，方便别人用 id 回复">

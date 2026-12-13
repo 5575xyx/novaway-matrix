@@ -36,6 +36,16 @@ describe("office_setup config view", () => {
     expect(view.hasUserId).toBe(true)
   })
 
+  test("does not mix a local app ID with a process secret or recipient", () => {
+    const view = feishuView({ feishuAppId: "local" }, {
+      FEISHU_APP_ID: "global",
+      FEISHU_APP_SECRET: "global-secret",
+      FEISHU_USER_ID: "global-user",
+    } as NodeJS.ProcessEnv)
+    expect(feishuMode(view)).toBe("incomplete")
+    expect(view.hasUserId).toBeFalse()
+  })
+
   test("never exposes secret values", () => {
     const view = feishuView({ feishuAppId: "cli_x", feishuAppSecret: "super-secret" }, env)
     expect(JSON.stringify(view)).not.toContain("super-secret")

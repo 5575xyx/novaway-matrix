@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test"
 import {
   clearSessionPrefetch,
   clearSessionPrefetchDirectory,
+  clearSessionPrefetchInflight,
+  getSessionPrefetchPromise,
+  isSessionPrefetchCurrent,
   getSessionPrefetch,
   runSessionPrefetch,
   setSessionPrefetch,
@@ -93,4 +96,45 @@ describe("session prefetch", () => {
       }),
     ).toBe(true)
   })
+})
+
+test("cleared prefetch cannot replace or unregister a newer request for the same session", async () => {
+  const input = { directory: "/test/race", sessionID: "session" }
+  const old = Promise.withResolvers<undefined>()
+  const next = Promise.withResolvers<undefined>()
+  const started = Promise.withResolvers<AbortSignal>()
+  const first = runSessionPrefetch({
+    ...input,
+    task: (signal) => {
+      started.resolve(signal)
+      return old.promise
+    },
+  })
+  const signal = await started.promise
+  clearSessionPrefetchDirectory(input.directory)
+  expect(signal.aborted).toBeTrue()
+  const second = runSessionPrefetch({ ...input, task: () => next.promise })
+  old.resolve(undefined)
+  await first
+  expect(isSessionPrefetchCurrent(input.directory, input.sessionID, signal)).toBeFalse()
+  expect(getSessionPrefetchPromise(input.directory, input.sessionID)).toBe(second)
+  clearSessionPrefetchInflight()
+  expect(getSessionPrefetchPromise(input.directory, input.sessionID)).toBeUndefined()
+  next.resolve(undefined)
+  await second
+})
+
+test("prefetch invalidated before dispatch never sends a request", async () => {
+  let calls = 0
+  const pending = runSessionPrefetch({
+    directory: "discard",
+    sessionID: "old",
+    task: async () => {
+      calls++
+      return undefined
+    },
+  })
+  clearSessionPrefetch("discard", ["old"])
+  await pending
+  expect(calls).toBe(0)
 })

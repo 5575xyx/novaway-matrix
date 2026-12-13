@@ -134,21 +134,11 @@
   ${endIf}
 !macroend
 
-# Clean NovaWay user data on uninstall, but not during a standard update.
+# Match electron-builder's explicit cleanup mode for our app-id profile.
 !macro customUnInstall
-  StrCpy $R1 "0"
-  ClearErrors
-  ${GetParameters} $R0
-  ${GetOptions} $R0 "--delete-app-data" $R2
-  ${ifNot} ${Errors}
-    StrCpy $R1 "1"
-  ${else}
-    ${ifNot} ${isUpdated}
-      StrCpy $R1 "1"
-    ${endif}
-  ${endif}
-
-  ${if} $R1 == "1"
+  ${StdUtils.TestParameter} $R1 "delete-app-data"
+  ${if} $R1 == "true"
+  ${andIfNot} ${isUpdated}
     ${if} $installMode == "all"
       SetShellVarContext current
     ${endif}

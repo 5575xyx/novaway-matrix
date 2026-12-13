@@ -206,7 +206,7 @@ function SidePaneAssistantTurn(props: {
  *
  * 这里复用主时间线的过程分组、思考和工具卡片渲染，只保留右侧面板需要的历史窗口与只读行为。
  */
-export function SidePaneSessionPanel(props: { tab: SidePaneSessionTab }) {
+export function SidePaneSessionPanel(props: { tab: SidePaneSessionTab; visible: boolean }) {
   const language = useLanguage()
   const sdk = useSDK()
   const sync = useSync()
@@ -343,7 +343,7 @@ export function SidePaneSessionPanel(props: { tab: SidePaneSessionTab }) {
    * 所以只在面板真的展开时才跑：侧栏是"常驻 + 宽度归 0"的收起方式，DOM 一直挂着，
    * 不门控的话关掉侧栏之后还在每 2 秒重拉一遍整段会话。
    */
-  const isVisible = () => layout.sidePane.opened() && layout.sidePane.activeSessionTab()?.id === props.tab.id
+  const isVisible = () => layout.sidePane.opened() && props.visible
   const poll = createAdaptivePoll(
     () => void sync.session.sync(props.tab.sessionID, { force: true }).catch(() => undefined),
     {
@@ -378,10 +378,9 @@ export function SidePaneSessionPanel(props: { tab: SidePaneSessionTab }) {
 
   // 与主聊天区一致:工作中一直显示实时耗时(工作中 · X 秒)。
   const [now, setNow] = createSignal(Date.now())
-  createEffect(() => {
-    if (!working() || !isVisible()) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    onCleanup(() => clearInterval(timer))
+  createAdaptivePoll(() => setNow(Date.now()), {
+    fast: 1000,
+    active: () => working() && isVisible(),
   })
   const thinkingStartedAt = createMemo(() => {
     const turn = turns().at(-1)

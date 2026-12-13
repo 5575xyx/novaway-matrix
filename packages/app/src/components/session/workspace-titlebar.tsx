@@ -60,6 +60,19 @@ export function WorkspaceTitlebar(props: ParentProps<{
       </div>
       <div ref={props.companionTabsRef} class="min-w-0 empty:hidden" data-window-interactive />
       <div class="min-w-0 flex-1" />
+      <Show when={props.sidePaneAvailable && props.sidePaneOpen}>
+        <IconButton
+          icon="layout-right-partial"
+          variant="ghost"
+          class="mr-2 shrink-0"
+          title={sidePaneLabel()}
+          aria-label={sidePaneLabel()}
+          aria-controls="side-pane"
+          aria-expanded={props.sidePaneOpen}
+          data-action="toggle-right-panel"
+          onClick={() => layout.sidePane.close()}
+        />
+      </Show>
       <div
         data-component="workspace-titlebar-right"
         class="relative flex min-w-max shrink-0 items-center gap-1 self-stretch pr-2 transition-[flex-basis] motion-reduce:transition-none"
@@ -72,18 +85,6 @@ export function WorkspaceTitlebar(props: ParentProps<{
       >
         <div ref={props.sidePaneTabsRef} class="w-0 min-w-0 flex-1 empty:hidden" data-window-interactive />
         <div class="ml-auto flex shrink-0 items-center gap-1">
-          <Show when={props.sidePaneAvailable}>
-            <IconButton
-              icon="layout-right"
-              variant="ghost"
-              title={sidePaneLabel()}
-              aria-label={sidePaneLabel()}
-              aria-controls="side-pane"
-              aria-expanded={props.sidePaneOpen}
-              data-action="toggle-right-panel"
-              onClick={() => layout.sidePane.toggle()}
-            />
-          </Show>
           <Show when={settings.general.showSearch()}>
             <IconButton
               icon="magnifying-glass"
@@ -92,6 +93,18 @@ export function WorkspaceTitlebar(props: ParentProps<{
               title={language.t("session.header.searchFiles")}
               aria-label={language.t("session.header.searchFiles")}
               onClick={() => command.trigger("file.open")}
+            />
+          </Show>
+          <Show when={props.sidePaneAvailable}>
+            <IconButton
+              icon={props.sidePaneOpen ? "layout-right-partial" : "layout-right"}
+              variant="ghost"
+              title={sidePaneLabel()}
+              aria-label={sidePaneLabel()}
+              aria-controls="side-pane"
+              aria-expanded={props.sidePaneOpen}
+              data-action="toggle-right-panel"
+              onClick={() => layout.sidePane.toggle()}
             />
           </Show>
           <WindowControls />

@@ -1,3 +1,4 @@
+import { Filesystem } from "@/util/filesystem"
 import * as Log from "@novaway/core/util/log"
 import path from "path"
 import { pathToFileURL } from "url"
@@ -544,11 +545,12 @@ export const layer = Layer.effect(
     const loadConfig = Effect.fnUntraced(function* (
       text: string,
       options: { path: string } | { dir: string; source: string },
+      overrides?: ReadonlyMap<string, string>,
     ) {
       const source = "path" in options ? options.path : options.source
       const expanded = yield* Effect.promise(() =>
         ConfigVariable.substitute(
-          "path" in options ? { text, type: "path", path: options.path } : { text, type: "virtual", ...options },
+          "path" in options ? { text, type: "path", path: options.path, overrides } : { text, type: "virtual", ...options },
         ),
       )
       const parsed = ConfigParse.jsonc(expanded, source)
@@ -564,11 +566,11 @@ export const layer = Layer.effect(
       return data
     })
 
-    const loadFile = Effect.fnUntraced(function* (filepath: string) {
+    const loadFile = Effect.fnUntraced(function* (filepath: string, overrides?: ReadonlyMap<string, string>) {
       log.info("loading", { path: filepath })
       const text = yield* readConfigFile(filepath)
       if (!text) return {} as Info
-      return yield* loadConfig(text, { path: filepath })
+      return yield* loadConfig(text, { path: filepath }, overrides)
     })
 
     const loadGlobal = Effect.fnUntraced(function* () {
@@ -670,40 +672,26 @@ export const layer = Layer.effect(
         const officePlatformRaw = yield* Effect.promise(() =>
           fsNode.readFile(officePlatformFile, "utf8").catch(() => ""),
         )
+        // Local config placeholders must never export project secrets to other instances or child processes.
+        const office = new Map<string, string>()
         if (officePlatformRaw) {
-          try {
-            const parsed = JSON.parse(officePlatformRaw) as {
-              connectorConfig?: {
-                feishuWebhookUrl?: string
-                feishuKeyword?: string
-                feishuAppId?: string
-                feishuAppSecret?: string
-                feishuUserId?: string
-                tencentDocsToken?: string
-              }
-            }
-            if (parsed.connectorConfig?.feishuWebhookUrl) {
-              process.env.FEISHU_WEBHOOK_URL = parsed.connectorConfig.feishuWebhookUrl
-            }
-            const feishuKeyword = parsed.connectorConfig?.feishuKeyword?.trim() || "NovaWay"
-            process.env.FEISHU_KEYWORD = feishuKeyword
-            if (parsed.connectorConfig?.feishuAppId?.trim()) {
-              process.env.FEISHU_APP_ID = parsed.connectorConfig.feishuAppId.trim()
-            }
-            if (parsed.connectorConfig?.feishuAppSecret?.trim()) {
-              process.env.FEISHU_APP_SECRET = parsed.connectorConfig.feishuAppSecret.trim()
-            }
-            if (parsed.connectorConfig?.feishuUserId?.trim()) {
-              process.env.FEISHU_USER_ID = parsed.connectorConfig.feishuUserId.trim()
-            }
-            const tencentDocsToken = parsed.connectorConfig?.tencentDocsToken?.trim() ?? ""
-            if (tencentDocsToken) {
-              process.env.TENCENT_DOCS_TOKEN = tencentDocsToken.toLowerCase().startsWith("bearer ")
-                ? tencentDocsToken.slice(7).trim()
-                : tencentDocsToken
-            }
-          } catch {
-            // 閰嶇疆鏂囦欢鎹熷潖鏃朵笉闃绘柇鍔炲叕骞冲彴鍚姩
+          const config = yield* Effect.sync(() => {
+            const parsed = JSON.parse(officePlatformRaw) as { connectorConfig?: Record<string, unknown> }
+            return parsed.connectorConfig
+          }).pipe(
+            Effect.catchCause(() => Effect.succeed(undefined)),
+          )
+          const fields = {
+            FEISHU_WEBHOOK_URL: config?.feishuWebhookUrl,
+            FEISHU_KEYWORD: config?.feishuKeyword ?? "NovaWay",
+            FEISHU_APP_ID: config?.feishuAppId,
+            FEISHU_APP_SECRET: config?.feishuAppSecret,
+            FEISHU_USER_ID: config?.feishuUserId,
+            TENCENT_DOCS_TOKEN: config?.tencentDocsToken,
+          }
+          for (const [key, value] of Object.entries(fields)) {
+            if (typeof value !== "string" || !value.trim()) continue
+            office.set(key, key === "TENCENT_DOCS_TOKEN" ? value.trim().replace(/^Bearer\s+/i, "") : value.trim())
           }
         }
         const auth = yield* authSvc.all().pipe(Effect.orDie)
@@ -795,7 +783,7 @@ export const layer = Layer.effect(
 
         if (!Flag.NOVAWAY_DISABLE_PROJECT_CONFIG) {
           for (const file of yield* ConfigPaths.files("novaway", ctx.directory, ctx.worktree).pipe(Effect.orDie)) {
-            yield* merge(file, yield* loadFile(file), "local")
+            yield* merge(file, yield* loadFile(file, office), "local")
           }
         }
 
@@ -819,7 +807,7 @@ export const layer = Layer.effect(
             for (const file of ["novaway.json", "novaway.jsonc"]) {
               const source = path.join(dir, file)
               log.debug(`loading config from ${source}`)
-              yield* merge(source, yield* loadFile(source))
+              yield* merge(source, yield* loadFile(source, Filesystem.contains(workspace, source) ? office : undefined))
               result.agent ??= {}
               result.mode ??= {}
               result.plugin ??= []

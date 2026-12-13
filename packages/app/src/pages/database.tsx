@@ -20,6 +20,7 @@ import { decode64 } from "@/utils/base64"
 import { Persist, persisted } from "@/utils/persist"
 import { sqlRisk, sqlRiskKeyword, sqlStatementCount } from "@/utils/sql-guard"
 import { useGlobalSDK } from "@/context/global-sdk"
+import { matchesDatabaseQueryTarget, nextDatabaseQueryPage, type DatabaseQueryTarget } from "./database-query"
 
 type Connection = {
   /** 后端生成的连接 id（增删改查都用它）。 */
@@ -327,7 +328,7 @@ function QueryResultTable(props: { result: QueryResult; loading?: boolean; onLoa
           </tbody>
         </table>
 
-        <Show when={props.result.truncated}>
+        <Show when={props.result.truncated && props.onLoadMore}>
           <div class="flex justify-center pt-1">
             <Button size="small" variant="secondary" disabled={props.loading} onClick={() => props.onLoadMore?.()}>
               {props.loading ? language.t("common.loading") : language.t("database.result.loadMore")}
@@ -436,7 +437,9 @@ export function DatabasePage(props: { onBack: () => void }) {
   const [selectedTable, setSelectedTable] = createSignal<{ connection: string; database: string; table: string }>()
   const [activeTab, setActiveTab] = createSignal<"data" | "structure">("data")
   const [query, setQuery] = createSignal("")
-  const [result, setResult] = createSignal<QueryResult>()
+  type Target = DatabaseQueryTarget<Connection, ReturnType<typeof currentServer>>
+  const [queryState, setQueryState] = createSignal<{ target: Target; result?: QueryResult }>()
+  const result = () => queryState()?.result
   const dialog = useDialog()
   const [running, setRunning] = createSignal(false)
   const [connectionContextMenu, setConnectionContextMenu] = createSignal<{
@@ -461,7 +464,8 @@ export function DatabasePage(props: { onBack: () => void }) {
     setExpandedDatabases(new Set<string>())
     setSelectedTable(undefined)
     setQuery("")
-    setResult(undefined)
+    setQueryState(undefined)
+    setRunning(false)
     void loadConnections()
   }
 
@@ -878,26 +882,22 @@ export function DatabasePage(props: { onBack: () => void }) {
     void loadTableData(connectionName, database, table)
   }
 
-  const loadTableData = async (connectionName: string, database: string, table: string) => {
+  const loadTableData = (connectionName: string, database: string, table: string) => {
     const connection = connectionByName(connectionName)
     if (!connection) return
-    setRunning(true)
-    setResult(undefined)
-    try {
-      const response = await client().database.query({
+    void executeQuery({
+      connection,
+      server: currentServer(),
+      request: {
         directory: directory(),
         connectionID: connection.id,
         sql: defaultQueryFor(connection.type, table),
         database: targetDatabase(connection.type, database),
+        readOnly: true,
         limit: PAGE_SIZE,
         offset: 0,
-      })
-      setResult(response.data ?? undefined)
-    } catch (error) {
-      showToast({ title: language.t("database.query.failed"), description: messageOf(error) })
-    } finally {
-      setRunning(false)
-    }
+      },
+    })
   }
 
   const insertTableQuery = (table: string) => {
@@ -908,112 +908,104 @@ export function DatabasePage(props: { onBack: () => void }) {
     setQuery(defaultQueryFor(connection.type, table))
   }
 
-  /**
-   * 执行 SQL。
-   *
-   * 查询框是直连执行：之前 DELETE / DROP 点一下就发出去了。
-   * 现在写操作（INSERT / UPDATE / CREATE…）先确认一次，
-   * 破坏性操作（DELETE / DROP / TRUNCATE / ALTER…）用红色确认并写明风险。
-   */
-  const runQuery = async (confirmed = false) => {
-    const q = query().trim()
-    if (!q) {
+  const executeQuery = async (target: Target, previous?: QueryResult) => {
+    if (
+      !matchesDatabaseQueryTarget(target, {
+        server: currentServer(),
+        directory: directory(),
+        connection: connectionByName(target.connection.name),
+      })
+    ) {
+      showToast({ title: language.t("database.query.failed"), description: language.t("database.query.targetChanged") })
+      return
+    }
+    const state = { target, result: previous }
+    setQueryState(state)
+    setRunning(true)
+    try {
+      const response = await client().database.query(target.request)
+      if (queryState() !== state || !response.data) return
+      const data = response.data
+      setQueryState({
+        target,
+        result: previous
+          ? {
+              ...data,
+              rows: [...previous.rows, ...data.rows],
+              rowCount: Number(previous.rowCount) + Number(data.rowCount),
+            }
+          : data,
+      })
+      setRunning(false)
+    } catch (error) {
+      if (queryState() !== state) return
+      showToast({ title: language.t("database.query.failed"), description: messageOf(error) })
+    } finally {
+      if (queryState() === state) setRunning(false)
+    }
+  }
+
+  const runQuery = () => {
+    if (running()) return
+    const sql = query().trim()
+    if (!sql) {
       showToast({ title: language.t("database.query.empty") })
       return
     }
-    const risk = sqlRisk(q)
-    if (!confirmed && risk !== "safe") {
-      const destructive = risk === "destructive"
-      const statements = sqlStatementCount(q)
-      dialog.show(() => (
-        <ConfirmDialog
-          open
-          variant={destructive ? "danger" : "normal"}
-          title={language.t(destructive ? "database.query.danger.title" : "database.query.write.title")}
-          description={
-            <>
-              <span class="block">
-                {language.t(destructive ? "database.query.danger.description" : "database.query.write.description", {
-                  keyword: sqlRiskKeyword(q) ?? "",
-                })}
-              </span>
-              <Show when={statements > 1}>
-                <span class="mt-2 block">{language.t("database.query.multiWarning", { count: statements })}</span>
-              </Show>
-            </>
-          }
-          confirmText={language.t(destructive ? "database.query.danger.confirm" : "common.confirm")}
-          onConfirm={() => void runQuery(true)}
-          onClose={() => dialog.close()}
-        />
-      ))
-      return
-    }
-
-    const target = selectedTable()?.connection ?? connections()[0]?.name
-    const connection = target ? connectionByName(target) : undefined
+    const selected = selectedTable()
+    const name = selected?.connection ?? connections()[0]?.name
+    const connection = name ? connectionByName(name) : undefined
     if (!connection) {
       showToast({ title: language.t("database.query.noConnection") })
       return
     }
-    setRunning(true)
-    setResult(undefined)
-    setPageOffset(0)
-    try {
-      // 每一页都带 offset：结果被截断时 UI 可以"加载更多"。
-      const [limit, offset] = [PAGE_SIZE, pageOffset()]
-      const database = selectedTable()?.database
-      const response = await client().database.query({
-        directory: directory(),
-        connectionID: connection.id,
-        sql: q,
-        database: database ? targetDatabase(connection.type, database) : undefined,
-        limit,
-        offset,
-      })
-      setResult(response.data ?? undefined)
-    } catch (error) {
-      showToast({ title: language.t("database.query.failed"), description: messageOf(error) })
-    } finally {
-      setRunning(false)
+    const database = targetDatabase(connection.type, selected?.database ?? connection.database)
+    const target = {
+      connection,
+      server: currentServer(),
+      request: { directory: directory(), connectionID: connection.id, sql, database, limit: PAGE_SIZE, offset: 0 },
     }
+    const risk = sqlRisk(sql)
+    if (risk === "safe") {
+      void executeQuery(target)
+      return
+    }
+    const destructive = risk === "destructive"
+    const statements = sqlStatementCount(sql)
+    dialog.show(() => (
+      <ConfirmDialog
+        open
+        variant={destructive ? "danger" : "normal"}
+        title={language.t(destructive ? "database.query.danger.title" : "database.query.write.title")}
+        description={
+          <>
+            <span class="block">
+              {language.t(destructive ? "database.query.danger.description" : "database.query.write.description", {
+                keyword: sqlRiskKeyword(sql) ?? "",
+              })}
+            </span>
+            <span class="mt-2 block break-all font-medium">{[connection.name, database].filter(Boolean).join(" / ")}</span>
+            <pre class="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all text-11-regular">{sql}</pre>
+            <Show when={statements > 1}>
+              <span class="mt-2 block">{language.t("database.query.multiWarning", { count: statements })}</span>
+            </Show>
+          </>
+        }
+        confirmText={language.t(destructive ? "database.query.danger.confirm" : "common.confirm")}
+        onConfirm={() => {
+          if (!running()) void executeQuery(target)
+        }}
+        onClose={() => dialog.close()}
+      />
+    ))
   }
 
-  /** 翻页：把上次查询的 offset 往前推一页。 */
-  const [pageOffset, setPageOffset] = createSignal(0)
-  const loadMore = async () => {
-    const current = result()
-    if (!current) return
-    const target = selectedTable()?.connection ?? connections()[0]?.name
-    const connection = target ? connectionByName(target) : undefined
-    if (!connection) return
-    setRunning(true)
-    try {
-      const next = pageOffset() + PAGE_SIZE
-      const database = selectedTable()?.database
-      const response = await client().database.query({
-        directory: directory(),
-        connectionID: connection.id,
-        sql: current.sql,
-        database: database ? targetDatabase(connection.type, database) : undefined,
-        limit: PAGE_SIZE,
-        offset: next,
-      })
-      const data = response.data
-      if (data) {
-        setPageOffset(next)
-        setResult({
-          ...data,
-          // 追加而不是替换：用户在看连续结果。
-          rows: [...(current.rows as unknown[][]), ...(data.rows as unknown[][])] as never,
-          rowCount: Number(current.rowCount) + Number(data.rowCount),
-        })
-      }
-    } catch (error) {
-      showToast({ title: language.t("database.query.failed"), description: messageOf(error) })
-    } finally {
-      setRunning(false)
-    }
+  // 只分页程序生成的表预览；任意用户脚本不能通过“加载更多”重复执行。
+  const loadMore = () => {
+    const current = queryState()
+    if (running() || !current?.result?.truncated) return
+    const next = nextDatabaseQueryPage(current.target, PAGE_SIZE)
+    if (next) void executeQuery(next, current.result)
   }
 
   const selectedColumns = createMemo(() => {
@@ -1239,7 +1231,7 @@ export function DatabasePage(props: { onBack: () => void }) {
                         </div>
                       }
                     >
-                      <QueryResultTable result={result()!} loading={running()} onLoadMore={loadMore} />
+                      <QueryResultTable result={result()!} loading={running()} onLoadMore={queryState()?.target.request.readOnly ? loadMore : undefined} />
                     </Show>
                   </Show>
                   <Show when={activeTab() === "structure"}>
@@ -1294,7 +1286,7 @@ export function DatabasePage(props: { onBack: () => void }) {
                   </div>
                 }
               >
-                <QueryResultTable result={result()!} loading={running()} onLoadMore={loadMore} />
+                <QueryResultTable result={result()!} loading={running()} onLoadMore={queryState()?.target.request.readOnly ? loadMore : undefined} />
               </Show>
             </div>
           </div>

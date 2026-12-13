@@ -85,7 +85,7 @@ export const DatabaseListTool = Tool.define<typeof ListParameters, DatabaseMetad
       capabilities: { readOnly: true, concurrencySafe: true, idempotent: true },
       execute: (_params: Schema.Schema.Type<typeof ListParameters>) =>
         Effect.gen(function* () {
-          const connections = yield* database.list()
+          const connections = yield* database.list().pipe(Effect.orDie)
           return {
             title: "Database connections",
             metadata: {},

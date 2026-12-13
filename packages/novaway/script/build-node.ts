@@ -135,7 +135,6 @@ console.log(`Loaded ${migrations.length} migrations`)
 // 若那次重建看不到 pipeline 里的 env(GitHub Secrets 只挂在某个 step 上),就会把
 // 上一次已经注入好的值覆盖成空串 —— 症状是装出来的包 Auto 点了没反应。
 const builtinGatewayUrl = process.env.NOVAWAY_GATEWAY_EMBED_URL ?? ""
-const builtinGatewayKey = process.env.NOVAWAY_GATEWAY_EMBED_KEY ?? ""
 if (!builtinGatewayUrl) {
   console.warn(
     "[build-node] 警告: NOVAWAY_GATEWAY_EMBED_URL 为空 —— 内置提供商不会被注册,Auto 模式不可用。\n" +
@@ -161,10 +160,8 @@ await Bun.build({
     NOVAWAY_VERSION: `'${Script.version}'`,
     NOVAWAY_CHANNEL: `'${Script.channel}'`,
     NOVAWAY_NPM_PACKAGE: `'${process.env.NOVAWAY_MAIN_PACKAGE || "xymt-novaway"}'`,
-    // 内置网关凭据:构建期注入(发布机/GitHub Actions 设 env),打包时内联进 bundle。
-    // 不设置则内联为空串,运行时回退 NOVAWAY_GATEWAY_API_KEY 或本机 auth。
-    // key 写成 "process.env.XXX" 点路径,与 provider.ts 源码里的读取形式对应。
-    "process.env.NOVAWAY_GATEWAY_EMBED_KEY": JSON.stringify(builtinGatewayKey),
+    // Desktop bundles are public. Only runtime credentials or local provider auth may supply the key.
+    "process.env.NOVAWAY_GATEWAY_EMBED_KEY": JSON.stringify(""),
     // 内置网关地址:同理构建期注入;为空则内置提供商不注册(见 provider.ts catalog.builtin)。
     "process.env.NOVAWAY_GATEWAY_EMBED_URL": JSON.stringify(builtinGatewayUrl),
   },

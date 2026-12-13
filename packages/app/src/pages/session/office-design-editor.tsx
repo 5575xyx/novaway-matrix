@@ -4,7 +4,11 @@ import { useGlobalSDK } from "@/context/global-sdk"
 import { useSDK } from "@/context/sdk"
 import type { OfficeArtifact } from "./office-artifact"
 
-export function OfficeDesignEditor(props: { artifact: OfficeArtifact; onClose: () => void }) {
+export function OfficeDesignEditor(props: {
+  artifact: OfficeArtifact
+  onClose: () => void
+  onSaved?: (path: string) => void
+}) {
   const globalSDK = useGlobalSDK()
   const sdk = useSDK()
   const [title, setTitle] = createSignal(props.artifact.title || "新品发布")
@@ -15,6 +19,8 @@ export function OfficeDesignEditor(props: { artifact: OfficeArtifact; onClose: (
   const [textColor, setTextColor] = createSignal("#ffffff")
   const [layout, setLayout] = createSignal<"landscape" | "portrait">("landscape")
   const [message, setMessage] = createSignal("")
+  const [messageKind, setMessageKind] = createSignal<"success" | "error">("success")
+  const [saving, setSaving] = createSignal(false)
   let canvasRef: HTMLCanvasElement | undefined
 
   createEffect(() => {
@@ -37,32 +43,56 @@ export function OfficeDesignEditor(props: { artifact: OfficeArtifact; onClose: (
     ctx.textAlign = "center"
     ctx.fillStyle = textColor()
     ctx.font = layout() === "landscape" ? "700 76px sans-serif" : "700 68px sans-serif"
-    wrapText(ctx, title(), width * 0.72, height * 0.38, width * 0.72, 92, true)
+    const titleLineHeight = 92
+    const titleLines = wrapText(ctx, title(), width * 0.72)
+    const titleY = Math.max(
+      height * 0.2,
+      height * 0.38 - ((titleLines.length - 1) * titleLineHeight) / 2,
+    )
+    titleLines.forEach((line, index) => ctx.fillText(line, width / 2, titleY + index * titleLineHeight))
 
+    const dividerY = Math.max(height * 0.58, titleY + (titleLines.length - 1) * titleLineHeight + 56)
     ctx.fillStyle = accent()
-    ctx.fillRect(width * 0.22, height * 0.58, width * 0.56, 6)
+    ctx.fillRect(width * 0.22, dividerY, width * 0.56, 6)
 
     ctx.fillStyle = textColor()
     ctx.font = "500 30px sans-serif"
-    wrapText(ctx, subtitle(), width * 0.64, height * 0.66, width * 0.64, 42, true)
+    const subtitleLayout = (() => {
+      const lines = wrapText(ctx, subtitle(), width * 0.64)
+      if (lines.length <= 2) return { lines, lineHeight: 42 }
+      ctx.font = "500 24px sans-serif"
+      return { lines: wrapText(ctx, subtitle(), width * 0.64), lineHeight: 34 }
+    })()
+    subtitleLayout.lines.forEach((line, index) =>
+      ctx.fillText(line, width / 2, dividerY + 64 + index * subtitleLayout.lineHeight),
+    )
 
     ctx.fillStyle = "rgba(255,255,255,0.68)"
     ctx.font = "500 20px sans-serif"
     ctx.fillText("NovaWay Office", width / 2, height * 0.9)
   })
 
-  function wrapText(
-    ctx: CanvasRenderingContext2D,
-    text: string,
-    maxWidth: number,
-    y: number,
-    centerWidth: number,
-    lineHeight: number,
-    center: boolean,
-  ) {
-    const lines = text.length > 0 ? [text] : []
-    lines.forEach((line, index) => {
-      if (center) ctx.fillText(line, centerWidth, y + index * lineHeight)
+  function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
+    return text.split(/\r?\n/).flatMap((paragraph) => {
+      const wrapped: string[] = []
+      let line = ""
+      for (const character of Array.from(paragraph)) {
+        const candidate = line + character
+        if (line && ctx.measureText(candidate).width > maxWidth) {
+          const space = line.lastIndexOf(" ")
+          if (space > 0) {
+            wrapped.push(line.slice(0, space).trimEnd())
+            line = line.slice(space + 1) + character
+            continue
+          }
+          wrapped.push(line)
+          line = character
+          continue
+        }
+        line = candidate
+      }
+      wrapped.push(line.trimEnd())
+      return wrapped
     })
   }
 
@@ -79,7 +109,27 @@ export function OfficeDesignEditor(props: { artifact: OfficeArtifact; onClose: (
       mime: "image/png",
       contentBase64: base64,
     })
-    setMessage(`已保存：${result.data?.path ?? filename}`)
+    const path = result.data?.path ?? filename
+    props.onSaved?.(path)
+    return path
+  }
+
+  function savePng() {
+    if (saving()) return
+    setSaving(true)
+    setMessage("")
+    void exportPng().then(
+      (path) => {
+        setSaving(false)
+        setMessageKind(path ? "success" : "error")
+        setMessage(path ? `已保存：${path}` : "无法生成 PNG，请重试")
+      },
+      () => {
+        setSaving(false)
+        setMessageKind("error")
+        setMessage("保存失败，请检查连接后重试")
+      },
+    )
   }
 
   return (
@@ -93,9 +143,10 @@ export function OfficeDesignEditor(props: { artifact: OfficeArtifact; onClose: (
           <button
             type="button"
             class="h-8 rounded-[7px] border border-interactive-base/40 bg-surface-interactive-weak px-3 text-12-medium text-interactive-base"
-            onClick={() => void exportPng()}
+            disabled={saving()}
+            onClick={savePng}
           >
-            导出 PNG
+            {saving() ? "保存中…" : "保存 PNG"}
           </button>
           <button
             type="button"
@@ -106,6 +157,16 @@ export function OfficeDesignEditor(props: { artifact: OfficeArtifact; onClose: (
           </button>
         </div>
       </div>
+
+      <Show when={message()}>
+        <div
+          role={messageKind() === "error" ? "alert" : "status"}
+          aria-live={messageKind() === "error" ? "assertive" : "polite"}
+          class={`text-11-regular ${messageKind() === "error" ? "text-critical-base" : "text-interactive-base"}`}
+        >
+          {message()}
+        </div>
+      </Show>
 
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
         <div class="flex flex-col gap-3">

@@ -351,7 +351,12 @@ type Highlighter = Awaited<ReturnType<typeof getSharedHighlighter>>
 let shared: Promise<Highlighter> | undefined
 
 export function getHighlighter() {
-  return (shared ??= getSharedHighlighter({ themes: ["NovaWay"], langs: [], preferredHighlighter: "shiki-wasm" }))
+  return (shared ??= getSharedHighlighter({ themes: ["NovaWay"], langs: [], preferredHighlighter: "shiki-wasm" }).catch(
+    (error) => {
+      shared = undefined
+      throw error
+    },
+  ))
 }
 
 export async function highlightCode(code: string, lang?: string) {

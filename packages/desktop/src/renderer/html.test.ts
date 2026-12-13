@@ -15,49 +15,43 @@ const html = async (name: string) => Bun.file(join(dir, name)).text()
  *
  * All local resource references must use relative paths (`./`).
  */
-describe("electron renderer html", () => {
-  for (const name of ["index.html", "loading.html"]) {
-    describe(name, () => {
-      test("script src attributes use relative paths", async () => {
-        const content = await html(name)
-        const srcs = [...content.matchAll(/\bsrc=["']([^"']+)["']/g)].map((m) => m[1])
-        for (const src of srcs) {
-          expect(src).not.toMatch(/^\/[^/]/)
-        }
-      })
+describe("electron renderer HTML", () => {
+  test("script src attributes use relative paths", async () => {
+    const content = await html("index.html")
+    const srcs = [...content.matchAll(/\bsrc=["']([^"']+)["']/g)].map((m) => m[1])
+    for (const src of srcs) {
+      expect(src).not.toMatch(/^\/[^/]/)
+    }
+  })
 
-      test("link href attributes use relative paths", async () => {
-        const content = await html(name)
-        const hrefs = [...content.matchAll(/<link[^>]+href=["']([^"']+)["']/g)].map((m) => m[1])
-        for (const href of hrefs) {
-          expect(href).not.toMatch(/^\/[^/]/)
-        }
-      })
+  test("link href attributes use relative paths", async () => {
+    const content = await html("index.html")
+    const hrefs = [...content.matchAll(/<link[^>]+href=["']([^"']+)["']/g)].map((m) => m[1])
+    for (const href of hrefs) {
+      expect(href).not.toMatch(/^\/[^/]/)
+    }
+  })
 
-      test("no web manifest link (not applicable in Electron)", async () => {
-        const content = await html(name)
-        expect(content).not.toContain('rel="manifest"')
-      })
-    })
-  }
+  test("no web manifest link (not applicable in Electron)", async () => {
+    const content = await html("index.html")
+    expect(content).not.toContain('rel="manifest"')
+  })
 })
 
 describe("main window startup", () => {
-  test("shows a real determinate workspace-history progress bar when totals are known", async () => {
+  test("only shows numeric progress for database initialization", async () => {
     const content = await html("index.html")
     const startup = await Bun.file(join(dir, "startup.ts")).text()
-    expect(content).toContain('id="startup-track" role="progressbar"')
+    expect(content).toMatch(/<div\b[^>]*id="startup-track"[^>]*role="progressbar"/)
     expect(content).toContain('id="startup-fill"')
     expect(content).toContain('id="startup-percent">0%</span>')
     expect(content).toContain("transition: width 180ms ease-out")
     expect(startup).toContain('document.addEventListener("novaway-startup-progress"')
     expect(startup).toContain('document.addEventListener("novaway-desktop-init"')
     expect(startup).toContain("step.progress ?? 0")
-    expect(startup).toContain("progress.completed / progress.total")
-    expect(startup).toContain("setProgress(5 + phaseProgress * 10)")
-    expect(startup).toContain("setProgress(15 + historyProgress * 85)")
-    expect(startup).toContain("Math.max(overallProgress")
-    expect(startup).toContain("percentLabel.textContent = `${overallProgress}%`")
+    expect(content).toMatch(/id="startup-meter" hidden/)
+    expect(startup).toContain('meter.hidden = step.phase !== "sqlite_waiting"')
+    expect(startup).toContain('track.setAttribute("aria-valuenow", String(percent))')
   })
 
   test("ships a static animated splash outside the application mount", async () => {

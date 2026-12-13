@@ -19,7 +19,12 @@ export type TextSnapshot = {
 }
 
 type Entry = TextSnapshot & { at: number; kind: "typing" | "command" }
-type Slot = { undo: Entry[]; redo: Entry[] }
+type Slot = { undo: Entry[]; redo: Entry[]; chars: number; caret?: number }
+
+// Count UTF-16 code units (not heap bytes). Keep a single large step when possible.
+const FILES = 40
+const FILE_CHARS = 12 * 1024 * 1024
+const TOTAL_CHARS = 32 * 1024 * 1024
 
 /** 每个文件最多记多少步，防止大文件把内存吃满。 */
 const LIMIT = 200
@@ -28,12 +33,23 @@ const COALESCE_MS = 600
 
 const slots = new Map<string, Slot>()
 
-function slotOf(path: string): Slot {
-  const found = slots.get(path)
-  if (found) return found
-  const created: Slot = { undo: [], redo: [] }
-  slots.set(path, created)
-  return created
+function retain(path: string, slot: Slot, newest: Entry[]) {
+  // Preserve the closest undo/redo steps. Never skip across an evicted step.
+  const opposite = newest === slot.undo ? slot.redo : slot.undo
+  while (slot.chars > FILE_CHARS && newest.length + opposite.length > 1) {
+    const stack = opposite.length ? opposite : newest
+    slot.chars -= stack.shift()!.text.length
+  }
+  slots.delete(path)
+  if (slot.chars > TOTAL_CHARS) return
+  slots.set(path, slot)
+  let total = 0
+  for (const item of slots.values()) total += item.chars
+  for (const [key, item] of slots) {
+    if (slots.size <= FILES && total <= TOTAL_CHARS) break
+    slots.delete(key)
+    total -= item.chars
+  }
 }
 
 /**
@@ -48,34 +64,51 @@ export function recordTextChange(
   now = Date.now(),
 ): void {
   if (before.text === after.text) return
-  const slot = slotOf(path)
+  const slot: Slot = slots.get(path) ?? { undo: [], redo: [], chars: 0 }
   const last = slot.undo[slot.undo.length - 1]
-  const merge = kind === "typing" && last?.kind === "typing" && now - last.at <= COALESCE_MS
+  const merge =
+    kind === "typing" &&
+    slot.caret === before.anchor &&
+    before.anchor === before.head &&
+    !slot.redo.length &&
+    last?.kind === "typing" &&
+    now >= last.at &&
+    now - last.at <= COALESCE_MS
   if (!merge) {
     slot.undo.push({ ...before, at: now, kind })
-    if (slot.undo.length > LIMIT) slot.undo.shift()
+    slot.chars += before.text.length
+    if (slot.undo.length > LIMIT) slot.chars -= slot.undo.shift()!.text.length
   } else {
     // 合并时只延后时间戳，快照仍是这段输入开始前的样子。
-    last!.at = now
+    last.at = now
   }
-  slot.redo = []
+  slot.caret = after.anchor === after.head ? after.head : undefined
+  for (const entry of slot.redo) slot.chars -= entry.text.length
+  slot.redo.length = 0
+  retain(path, slot, slot.undo)
 }
 
 /** 撤销：返回要恢复的快照，并把当前状态压进重做栈。 */
 export function undoText(path: string, current: TextSnapshot, now = Date.now()): TextSnapshot | undefined {
-  const slot = slotOf(path)
+  const slot = slots.get(path)
+  if (!slot) return undefined
   const entry = slot.undo.pop()
   if (!entry) return undefined
   slot.redo.push({ ...current, at: now, kind: "command" })
+  slot.chars += current.text.length - entry.text.length
+  retain(path, slot, slot.redo)
   return { text: entry.text, anchor: entry.anchor, head: entry.head }
 }
 
 /** 重做：和撤销对称。 */
 export function redoText(path: string, current: TextSnapshot, now = Date.now()): TextSnapshot | undefined {
-  const slot = slotOf(path)
+  const slot = slots.get(path)
+  if (!slot) return undefined
   const entry = slot.redo.pop()
   if (!entry) return undefined
   slot.undo.push({ ...current, at: now, kind: "command" })
+  slot.chars += current.text.length - entry.text.length
+  retain(path, slot, slot.undo)
   return { text: entry.text, anchor: entry.anchor, head: entry.head }
 }
 

@@ -25,8 +25,10 @@ import {
   detachOfficeEditor,
   disposeOfficeEditor,
   officeEditorKey,
+  officeTabKey,
   peekOfficeEditor,
   putOfficeEditor,
+  trimParked,
   registerKeepAliveCloseGuard,
   type KeepAliveEntry,
 } from "./office-editor-keepalive"
@@ -41,9 +43,9 @@ export function OfficeEditorHost(props: {
   /** 选中正文、单元格或幻灯片元素后，交给当前会话作为引用。 */
   onQuoteSelection?: (text: string, source?: string, comment?: string) => void
   /** 保存前校验磁盘当前字节是否仍与编辑器基线一致。 */
-  beforeSave?: (baselineBytes: Uint8Array) => Promise<string | false>
+  beforeSave?: (baselineBytes: Uint8Array, targetPath?: string) => Promise<string | false>
   /** 宿主注入的写盘通道：编辑器不直接写本地文件。 */
-  writeBytes?: (bytes: Uint8Array, expectedBaselineSha256?: string) => Promise<void>
+  writeBytes?: (bytes: Uint8Array, expectedBaselineSha256?: string, targetPath?: string) => Promise<void>
   /** 关闭守卫/回收对齐的标签路径（旧格式转换编辑时是原始文件路径）。 */
   closeGuardPath?: string
 }) {
@@ -73,23 +75,26 @@ export function OfficeEditorHost(props: {
       const browserSelection = window.getSelection()
       const range = browserSelection && browserSelection.rangeCount > 0 ? browserSelection.getRangeAt(0) : undefined
       const selectedNode = range?.commonAncestorContainer
-      const browserInsideEditor = !!selectedNode && !!mountPoint?.contains(selectedNode)
+      const browserInsideEditor = !!selectedNode && mountPoint.contains(selectedNode)
       const browserText = browserInsideEditor ? browserSelection?.toString().trim() : ""
       const rect =
         browserInsideEditor && range && !browserSelection?.isCollapsed ? range.getBoundingClientRect() : undefined
 
+      const owner = active
+      if (!owner) return
       let reference: Awaited<ReturnType<NonNullable<KeepAliveEntry["session"]["assistant"]>["reference"]>>
       try {
-        reference = (await active?.session.assistant?.reference()) ?? null
+        reference = (await owner.session.assistant.reference()) ?? null
       } catch {
         reference = null
       }
+      if (active !== owner) return
       const text = reference?.text?.trim() || browserText
       if (!text) return
 
       const x =
-        rect && rect.width > 0 ? rect.left + rect.width / 2 : ((event as PointerEvent | undefined)?.clientX ?? 0)
-      const y = rect && rect.height > 0 ? rect.top : ((event as PointerEvent | undefined)?.clientY ?? 0)
+        rect && rect.width > 0 ? rect.left + rect.width / 2 : (event instanceof PointerEvent ? event.clientX : 0)
+      const y = rect && rect.height > 0 ? rect.top : (event instanceof PointerEvent ? event.clientY : 0)
       const bottom = rect && rect.height > 0 ? rect.bottom : y
       setQuoteComment("")
       setQuoteSelection({ text, source: reference?.label, x, y, bottom })
@@ -126,19 +131,22 @@ export function OfficeEditorHost(props: {
   // 把当前面板的闭包绑到缓存实例上：切回来时换成当前面板的闭包，避免脏状态写到旧面板。
   const bind = (entry: KeepAliveEntry) => {
     const client = sdk.client
+    const directory = sdk.directory
     const write = props.writeBytes
+    const check = props.beforeSave
     entry.bindings.onDirty = props.onDirty
-    entry.bindings.beforeSave = props.beforeSave
-    entry.bindings.write =
-      write ??
-      (async (bytes, expectedBaselineSha256) => {
-        await client.office.document.save({
-          directory: sdk.directory,
-          path: entry.path,
-          contentBase64: bytesToBase64(bytes),
-          ...(expectedBaselineSha256 ? { expectedBaselineSha256 } : {}),
-        })
+    entry.bindings.beforeSave = check ? (baseline) => check(baseline, entry.path) : undefined
+    entry.bindings.write = async (bytes, expectedBaselineSha256) => {
+      if (sdk.directory !== directory || sdk.client !== client) throw new Error("工作区已切换，已停止保存。")
+      if (write) return write(bytes, expectedBaselineSha256, entry.path)
+      const result = await client.office.document.save({
+        directory,
+        path: entry.path,
+        contentBase64: bytesToBase64(bytes),
+        ...(expectedBaselineSha256 ? { expectedBaselineSha256 } : {}),
       })
+      if (result.error) throw new Error("Office 文档保存失败，请重试。")
+    }
   }
 
   const attach = (entry: KeepAliveEntry) => {
@@ -147,16 +155,31 @@ export function OfficeEditorHost(props: {
     bind(entry)
     mountPoint?.appendChild(entry.container)
     unregisterSave?.()
-    unregisterSave = registerOfficeEditorSave(props.path, entry.session.save, entry.session.snapshot)
+    unregisterSave = registerOfficeEditorSave(officeTabKey(entry), entry.session.save, () => entry.session.snapshot())
     props.onDirty?.(entry.session.dirty())
+    setLoading(true)
+    void entry.ready.then(
+      (mounted) => {
+        if (active === entry && mounted) setLoading(false)
+      },
+      (error: unknown) => {
+        if (active !== entry) return
+        active = undefined
+        unregisterSave?.()
+        unregisterSave = undefined
+        setFailed(error instanceof Error ? error.message : String(error))
+        setLoading(false)
+      },
+    )
   }
 
   createEffect(
     on(
-      () => [props.path, props.base64] as const,
-      ([path, base64]) => {
+      () => [sdk.directory, props.path, props.base64] as const,
+      ([directory, path, base64]) => {
+        const key = officeEditorKey(directory, path)
         // 有未保存改动时，磁盘刷新也不重建：保住用户正在编辑的内容。
-        if (active && active.path === path && active.session.dirty()) {
+        if (active && active.key === key && active.session.dirty()) {
           bind(active)
           return
         }
@@ -169,11 +192,9 @@ export function OfficeEditorHost(props: {
         unregisterSave = undefined
         setFailed(undefined)
 
-        const key = officeEditorKey(sdk.directory, path)
         const cached = peekOfficeEditor(key)
         // 命中缓存且字节一致，或缓存里还有未保存改动：直接挂回，不重新加载。
         if (cached && (cached.base64 === base64 || cached.session.dirty())) {
-          setLoading(false)
           attach(cached)
           return
         }
@@ -210,6 +231,9 @@ export function OfficeEditorHost(props: {
           beforeSave: (baseline) => entry.bindings.beforeSave?.(baseline) ?? Promise.resolve(undefined),
           write: (bytes, expected) => entry.bindings.write(bytes, expected),
           onDirty: (dirty) => entry.bindings.onDirty?.(dirty),
+          onIdle: () => {
+            if (!entry.attached) trimParked()
+          },
         })
         entry.session = session
         entry.ready = session.ready
@@ -242,17 +266,6 @@ export function OfficeEditorHost(props: {
         )
         putOfficeEditor(entry)
         attach(entry)
-        void session.ready
-          .then((mounted) => {
-            if (active !== entry || !mounted) return
-            setLoading(false)
-          })
-          .catch((error: unknown) => {
-            if (active !== entry) return
-            setFailed(error instanceof Error ? error.message : String(error))
-            setLoading(false)
-            disposeOfficeEditor(key)
-          })
       },
     ),
   )

@@ -563,6 +563,18 @@ const dottedSuffixesDesc = (name: string) => {
   return Array.from(out).sort((a, b) => b.length - a.length) // longest first
 }
 
+// Build tools use the same catalog as the renderer, without packaging unmapped symbols.
+export function mappedFileIconNames() {
+  const folders = Object.values(ICON_MAPS.folderNames)
+  return new Set([
+    ...Object.values(ICON_MAPS.fileNames),
+    ...Object.values(ICON_MAPS.fileExtensions),
+    ...folders,
+    ...folders.map(toOpenVariant),
+    ...Object.values(ICON_MAPS.defaults),
+  ])
+}
+
 export function chooseIconName(path: string, type: "directory" | "file", expanded: boolean): IconName {
   const base = basenameOf(path)
   const baseLower = base.toLowerCase()

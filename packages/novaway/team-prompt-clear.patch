@@ -1,0 +1,11 @@
+diff --git a/packages/novaway/src/session/prompt.ts b/packages/novaway/src/session/prompt.ts
+--- a/packages/novaway/src/session/prompt.ts
++++ b/packages/novaway/src/session/prompt.ts
+@@ -1287,5 +1287,6 @@
+             }
+           }
+         } else {
+           teamCatalogSignatures.delete(input.session.id)
++          teamGuidanceSignatures.delete(input.session.id)
+         }
+       }

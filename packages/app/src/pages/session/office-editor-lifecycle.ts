@@ -7,6 +7,7 @@ export function createOfficeEditorLifecycle(options: {
   beforeSave?: (baseline: Uint8Array) => Promise<string | false | undefined>
   write: (bytes: Uint8Array, baseline?: string) => Promise<void>
   onDirty: (dirty: boolean) => void
+  onIdle?: () => void
 }) {
   const controller = new AbortController()
   let editor: OfficeEditor | undefined
@@ -15,21 +16,24 @@ export function createOfficeEditorLifecycle(options: {
   let revision = 0
   let saving: Promise<void> | undefined
   let serializedSnapshot: { bytes: Uint8Array; revision: number } | undefined
-  let serializing = false
+  let serializing = 0
 
   const changeDirty = (value: boolean) => {
     if (controller.signal.aborted) return
-    if (value) revision++
+    if (value) {
+      revision++
+      serializedSnapshot = undefined
+    }
     dirty = value
     options.onDirty(value)
   }
 
   const serialize = async (current: OfficeEditor) => {
-    serializing = true
+    serializing++
     try {
       return await current.save()
     } finally {
-      serializing = false
+      serializing--
     }
   }
 
@@ -65,6 +69,7 @@ export function createOfficeEditorLifecycle(options: {
     if (saving) return saving
     saving = performSave().finally(() => {
       saving = undefined
+      options.onIdle?.()
     })
     return saving
   }
@@ -73,7 +78,11 @@ export function createOfficeEditorLifecycle(options: {
     const mounted = await options.mount({
       ...options.context,
       signal: controller.signal,
-      onDirty: changeDirty,
+      // Serializers may announce a clean document before the host has written a byte.
+      onDirty: (value) => {
+        if (!value && (serializing || saving)) return
+        changeDirty(value)
+      },
       onSaveRequest: requestSave,
     })
     if (controller.signal.aborted) {
@@ -93,17 +102,18 @@ export function createOfficeEditorLifecycle(options: {
     async snapshot() {
       const current = editor
       if (!current || controller.signal.aborted) return undefined
-      // Save As is a serialization-only operation. Some editor implementations clear
-      // their internal dirty flag while serializing, so restore the Host dirty state
-      // before caching the exact bytes for the subsequent normal Save.
-      const wasDirty = dirty
-      const bytes = await serialize(current)
-      if (controller.signal.aborted) return undefined
-      if (wasDirty && !dirty) changeDirty(true)
-      serializedSnapshot = { bytes: bytes.slice(), revision }
-      return bytes
+      try {
+        const bytes = await serialize(current)
+        if (controller.signal.aborted) return undefined
+        // Only an unsaved document can reuse the snapshot on a subsequent Save.
+        if (dirty) serializedSnapshot = { bytes: bytes.slice(), revision }
+        return bytes
+      } finally {
+        if (!serializing && !saving) options.onIdle?.()
+      }
     },
     dirty: () => dirty,
+    busy: () => !!saving || serializing > 0,
     assistant: {
       async reference() {
         return editor?.assistant?.reference() ?? null
@@ -112,6 +122,7 @@ export function createOfficeEditorLifecycle(options: {
     dispose() {
       if (controller.signal.aborted) return
       controller.abort()
+      serializedSnapshot = undefined
       editor?.dispose()
       editor = undefined
     },

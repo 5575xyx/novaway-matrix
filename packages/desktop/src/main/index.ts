@@ -12,7 +12,7 @@ import { app, BrowserWindow, dialog, Menu, Tray } from "electron"
 
 import contextMenu from "electron-context-menu"
 
-import type { InitStep, ServerReadyData, SqliteMigrationProgress, WslConfig } from "../preload/types"
+import type { InitStep, ServerReadyData, WslConfig } from "../preload/types"
 import { checkAppExists, resolveAppPath, wslPath } from "./apps"
 import { installStorage } from "./install-storage"
 import {
@@ -30,7 +30,6 @@ import {
   sendDeepLinks,
   sendOpenFiles,
   sendMenuCommand,
-  sendSqliteMigrationProgress,
   sendUpdateAvailable,
   sendUpdateStatus,
   setMainWindow,
@@ -47,13 +46,8 @@ import {
   spawnLocalServer,
   type SidecarListener,
 } from "./server"
-import {
-  createLoadingWindow,
-  createMainWindow,
-  registerLocalFileProtocol,
-  registerRendererProtocol,
-  setBackgroundColor,
-} from "./windows"
+import { officeEditorsReadyToRestart } from "./office-unload"
+import { createMainWindow, registerLocalFileProtocol, registerRendererProtocol, setBackgroundColor } from "./windows"
 import {
   autoUpdateEnabled,
   checkUpdate,
@@ -238,10 +232,18 @@ function notifyRendererUpdateReady(info: { version?: string }) {
   const wc = win.webContents
   if (wc.isDestroyed()) return false
   sendUpdateAvailable(win, info)
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
   return true
+}
+
+const installDesktopUpdate = () => installUpdate(killSidecar, officeEditorsReadyToRestart)
+
+async function restartApp() {
+  if (isQuitting || !(await officeEditorsReadyToRestart()) || isQuitting) return
+  isQuitting = true
+  await killSidecar().finally(() => {
+    app.relaunch()
+    app.exit(0)
+  })
 }
 
 function quitApp() {
@@ -360,6 +362,10 @@ function ensureLoopbackNoProxy() {
 }
 
 const main = Effect.gen(function* () {
+  const startupStart = performance.now()
+  const startupMilestone = (stage: string) =>
+    logger.log("startup milestone", { stage, elapsedMs: Math.round(performance.now() - startupStart) })
+
   contextMenu({ showSaveImageAs: true, showLookUpSelection: false, showSearchWithGoogle: false })
 
   // on macOS apps run in `/` which can cause issues with ripgrep
@@ -507,7 +513,6 @@ const main = Effect.gen(function* () {
 
   app.on("before-quit", () => {
     isQuitting = true
-    void killSidecar()
   })
 
   app.on("will-quit", () => {
@@ -527,7 +532,6 @@ const main = Effect.gen(function* () {
   }
 
   const serverReady = Deferred.makeUnsafe<ServerReadyData>()
-  const loadingComplete = Deferred.makeUnsafe<void>()
 
   const migrationAvailable = Boolean(windowsInstall && !storage && !storageOverrides)
   let preparedMigration: { token: string; target: string } | undefined
@@ -562,7 +566,9 @@ const main = Effect.gen(function* () {
       existsSync(storagePointer(legacyDesktop))
     )
       return false
-    const target = preparedMigration.target
+    const migration = preparedMigration
+    if (!(await officeEditorsReadyToRestart()) || isQuitting || preparedMigration !== migration) return false
+    const target = migration.target
     preparedMigration = undefined
     if (existsSync(target)) throw new Error(`目标目录已存在，请选择其他位置：${target}`)
     mkdirSync(legacyDesktop, { recursive: true })
@@ -581,6 +587,7 @@ const main = Effect.gen(function* () {
     installerThemeDir: storage ? legacyDesktop : app.getPath("userData"),
     managedTempDir: storage?.env.TEMP,
     killSidecar: () => killSidecar(),
+    relaunch: restartApp,
     awaitInitialization: Effect.fnUntraced(
       function* (sendStep) {
         sendStep(initStep)
@@ -610,17 +617,16 @@ const main = Effect.gen(function* () {
     checkAppExists: (appName) => checkAppExists(appName),
     wslPath: async (path, mode) => wslPath(path, mode),
     resolveAppPath: async (appName) => resolveAppPath(appName),
-    loadingWindowComplete: () => Deferred.doneUnsafe(loadingComplete, Effect.void),
     runUpdater: async (alertOnFail) =>
       // 手动检查：只查到「有新版本」，下载由用户在更新按钮上点，进度实时可见。
-      checkForUpdates(alertOnFail, killSidecar, notifyRendererUpdateReady, { download: false }),
+      checkForUpdates(alertOnFail, installDesktopUpdate, notifyRendererUpdateReady, { download: false }),
     // 渲染层发起的检查：手动只查到「有新版本」等用户点下载；
     // 自动（启动/定时）查到就自己下，和启动检查保持一致。
     checkUpdate: async (options?: { manual?: boolean }) => (options?.manual ? checkUpdate(options) : checkUpdateAuto()),
     downloadUpdate: async () => downloadUpdate(),
     updateStatus: () => getUpdateStatus(),
     setAutoUpdate: (enabled) => setAutoUpdateEnabled(enabled),
-    installUpdate: async () => installUpdate(killSidecar),
+    installUpdate: installDesktopUpdate,
     setBackgroundColor: (color) => setBackgroundColor(color),
     // 窗口控制交给渲染层（Header 内联自绘）；win32 不再使用原生 titleBarOverlay。
     minimizeWindow: () => mainWindow?.minimize(),
@@ -634,6 +640,7 @@ const main = Effect.gen(function* () {
   })
 
   yield* Effect.promise(() => app.whenReady())
+  startupMilestone("electron-ready")
 
   app.setAsDefaultProtocolClient("NovaWay")
   registerRendererProtocol()
@@ -657,55 +664,33 @@ const main = Effect.gen(function* () {
     sendUpdateStatus(win, status)
   })
 
-  const needsMigration = ((): boolean => {
-    if (process.env.NOVAWAY_DB === ":memory:") return false
+  // The static main-window splash already handles live SQLite progress. Use it
+  // on first run too, without a second window or an animation on the critical path.
+  const win = createMainWindow(() => {
+    isQuitting = false
+  })
+  win.once("show", () => startupMilestone("main-window-shown"))
+  mainWindow = win
+  setMainWindow(win)
+  createMenu({
+    trigger: (id) => mainWindow && sendMenuCommand(mainWindow, id),
+    checkForUpdates: () => {
+      void checkForUpdates(true, installDesktopUpdate, notifyRendererUpdateReady, { download: false })
+    },
+    reload: () => mainWindow?.reload(),
+    relaunch: () => void restartApp(),
+  })
 
-    const xdg = process.env.XDG_DATA_HOME
-    const base = xdg && xdg.length > 0 ? xdg : join(homedir(), ".local", "share")
-    return !existsSync(join(base, "novaway", "novaway.db"))
-  })()
-  let overlay: BrowserWindow | null = null
+  win.on("closed", () => {
+    mainWindow = null
+    setMainWindow(null)
+  })
 
-  const openMainWindow = () => {
-    const win = createMainWindow()
-    mainWindow = win
-    setMainWindow(win)
-    createMenu({
-      trigger: (id) => mainWindow && sendMenuCommand(mainWindow, id),
-      checkForUpdates: () => {
-        void checkForUpdates(true, killSidecar, notifyRendererUpdateReady, { download: false })
-      },
-      reload: () => mainWindow?.reload(),
-      relaunch: () => {
-        void killSidecar().finally(() => {
-          app.relaunch()
-          app.exit(0)
-        })
-      },
-    })
-
-    win.on("closed", () => {
-      mainWindow = null
-      setMainWindow(null)
-    })
-
-    win.on("close", (event) => {
-      if (isQuitting) return
-      event.preventDefault()
-      hideMainWindow()
-    })
-
-    // Keep the migration window up until the main window can show its first paint.
-    const migrationWindow = overlay
-    if (migrationWindow) {
-      win.once("show", () => {
-        if (!migrationWindow.isDestroyed()) migrationWindow.close()
-      })
-    }
-  }
-
-  // Ordinary starts show the real window while the sidecar initializes.
-  if (!needsMigration) openMainWindow()
+  win.on("close", (event) => {
+    if (isQuitting) return
+    event.preventDefault()
+    hideMainWindow()
+  })
 
   const port = yield* Effect.gen(function* () {
     const fromEnv = process.env.NOVAWAY_PORT
@@ -739,11 +724,6 @@ const main = Effect.gen(function* () {
 
   const loadingTask = yield* Effect.gen(function* () {
     logger.log("sidecar connection started", { url })
-
-    initEmitter.on("sqlite", (progress: SqliteMigrationProgress) => {
-      setInitStep({ phase: "sqlite_waiting", progress: progress.type === "Done" ? 100 : progress.value })
-      if (overlay && !overlay.isDestroyed()) sendSqliteMigrationProgress(overlay, progress)
-    })
 
     ensureLoopbackNoProxy()
     useEnvProxy()
@@ -788,9 +768,12 @@ const main = Effect.gen(function* () {
 
     const launch = () =>
       spawnLocalServer(hostname, port, password, {
-        needsMigration,
         userDataPath: app.getPath("userData"),
-        onSqliteProgress: (progress) => initEmitter.emit("sqlite", progress),
+        onSqliteProgress: (progress) => {
+          const value = progress.type === "Done" ? 100 : progress.value
+          if (initStep.phase === "sqlite_waiting" && initStep.progress === value) return
+          setInitStep({ phase: "sqlite_waiting", progress: value })
+        },
         onInitStage: (stage) => setInitStep({ phase: "server_waiting", stage }),
         onStdout: (message) => logger.log("sidecar stdout", { message }),
         onStderr: (message) => {
@@ -821,6 +804,7 @@ const main = Effect.gen(function* () {
 
     const { listener, health } = yield* Effect.promise(launch)
     server = listener
+    startupMilestone("sidecar-listening")
     // 崩溃后由 restartSidecar 复用同一端口 + 密码重启，渲染进程里已拿到的 URL 继续有效。
     relaunchSidecar = async () => {
       const next = await launch()
@@ -828,7 +812,7 @@ const main = Effect.gen(function* () {
       void next.health.wait.catch(() => undefined)
     }
     yield* Effect.tryPromise(() => health.wait).pipe(
-      Effect.timeout("30 seconds"),
+      Effect.tap(() => Effect.sync(() => startupMilestone("sidecar-healthy"))),
       Effect.catch((e) =>
         Effect.sync(() => {
           logger.error("sidecar health check failed", e.toString())
@@ -838,19 +822,6 @@ const main = Effect.gen(function* () {
 
     logger.log("loading task finished")
   }).pipe(Effect.forkChild)
-
-  if (needsMigration) {
-    const show = yield* loadingTask.pipe(
-      Fiber.await,
-      Effect.timeout("1 second"),
-      Effect.as(false),
-      Effect.catch(() => Effect.succeed(true)),
-    )
-    if (show) {
-      overlay = createLoadingWindow()
-      overlay.once("closed", () => Deferred.doneUnsafe(loadingComplete, Effect.void))
-    }
-  }
 
   yield* Fiber.await(loadingTask).pipe(
     Effect.tap((exit) =>
@@ -865,24 +836,18 @@ const main = Effect.gen(function* () {
     }),
   )
   setInitStep({ phase: "done" })
+  startupMilestone("initialization-settled")
 
   // Settle even on failure so the renderer can show its connection error and retry.
   // Waiting for native startup also avoids starting the renderer's shorter health timeout prematurely.
   yield* Deferred.succeed(serverReady, { url, username: "NovaWay", password })
 
-  if (overlay) {
-    yield* Deferred.await(loadingComplete).pipe(
-      Effect.timeoutOrElse({ duration: "3 seconds", orElse: () => Effect.void }),
-    )
-  }
-
-  if (needsMigration && !isQuitting) openMainWindow()
-
   // 不阻塞首屏加载;启动检查会立刻把「有新版本」推给渲染进程（侧栏按钮随即可见），
   // 安装包在后台下完再推「已下载」，用户点「安装并重启」才真正安装
   // (装完由安装器 --force-run 直接拉起新版本)。
   // 设置里关掉「启动时检查更新」后这里不再检查（开关持久化在主进程 store）。
-  if (autoUpdateEnabled()) void checkForUpdates(false, killSidecar, notifyRendererUpdateReady, { download: true })
+  if (autoUpdateEnabled())
+    void checkForUpdates(false, installDesktopUpdate, notifyRendererUpdateReady, { download: true })
 })
 
 Effect.runFork(main)

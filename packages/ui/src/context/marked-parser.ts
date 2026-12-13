@@ -1,3 +1,4 @@
+import { renderCode } from "./marked-code"
 import { marked } from "marked"
 import markedShiki from "marked-shiki"
 import { markdownNotes, markdownWikiLinks } from "./marked-notes"
@@ -15,11 +16,7 @@ export function createMarkedParser() {
     },
     markdownNotes(),
     markdownWikiLinks(),
-    markedShiki({
-      async highlight(code, lang) {
-        return import("./marked-highlighter").then((highlighter) => highlighter.highlightCode(code, lang))
-      },
-    }),
+    markedShiki({ highlight: renderCode }),
   )
 
   let katexPlugin: Promise<void> | undefined

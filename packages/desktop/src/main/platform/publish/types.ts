@@ -7,7 +7,7 @@
 
 export type PublishKind = "video" | "image_text" | "article"
 
-export type PublishStatus = "pending" | "running" | "success" | "failed" | "unsupported" | "cancelled"
+export type PublishStatus = "pending" | "running" | "success" | "failed" | "unsupported" | "cancelled" | "unconfirmed"
 
 export interface PublishInput {
   kind: PublishKind

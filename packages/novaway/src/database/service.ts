@@ -73,6 +73,7 @@ function toResolved(connection: Awaited<ReturnType<typeof Store.resolveConnectio
   if (!connection) throw new Error("连接不存在")
   return {
     id: connection.id,
+    revision: connection.updatedAt,
     name: connection.name,
     type: connection.type,
     host: connection.host,
@@ -106,9 +107,9 @@ function useDatabase(connection: ResolvedConnection, database?: string): Resolve
 }
 
 export interface Interface {
-  readonly list: () => Effect.Effect<ConnectionSummary[]>
-  readonly save: (input: ConnectionInput) => Effect.Effect<ConnectionSummary>
-  readonly remove: (id: string) => Effect.Effect<boolean>
+  readonly list: () => Effect.Effect<ConnectionSummary[], Error>
+  readonly save: (input: ConnectionInput) => Effect.Effect<ConnectionSummary, Error>
+  readonly remove: (id: string) => Effect.Effect<boolean, Error>
   readonly test: (id: string) => Effect.Effect<TestResult>
   readonly query: (input: QueryInput) => Effect.Effect<QueryResult, Error>
   readonly tables: (id: string, database?: string) => Effect.Effect<TableInfo[], Error>
@@ -144,34 +145,42 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     yield* migrateLegacyConnections
-    const list = Effect.fn("Database.list")(() => Effect.promise(() => Store.listConnections()))
+    const storage = <T>(run: () => Promise<T>) => Effect.tryPromise({
+      try: run,
+      catch: (error) => error instanceof Error ? error : new Error("无法访问数据库连接配置"),
+    })
+    const list = Effect.fn("Database.list")(() => storage(() => Store.listConnections()))
+
+    // A profile can change driver, logical database, or SSH endpoint. Never open
+    // a new tunnel (or decrypt a password) merely to dispose of existing pools.
+    const release = (id: string) => {
+      for (const driver of new Set(Object.values(drivers))) void driver.close(id)
+      closeConnectionTunnels(id)
+    }
 
     const save = Effect.fn("Database.save")((input: ConnectionInput) =>
-      Effect.promise(() => Store.saveConnection(input)),
+      storage(async () => {
+        const saved = await Store.saveConnection(input)
+        release(saved.id)
+        return saved
+      }),
     )
 
     const remove = Effect.fn("Database.remove")((id: string) =>
-      Effect.gen(function* () {
-        const resolved = yield* Effect.promise(() => Store.resolveConnection(id))
-        if (resolved) {
-          // 走隧道的连接池以本地转发端口为 key，必须先还原出同一个 host/port 再关。
-          yield* Effect.promise(async () => {
-            const target = toResolved(resolved)
-            const tunneled = await withTunnel(target).catch(() => target)
-            await driver(tunneled).close(tunneled)
-            closeConnectionTunnels(target.id)
-          }).pipe(Effect.catch(() => Effect.void))
-        }
-        return yield* Effect.promise(() => Store.removeConnection(id))
+      storage(async () => {
+        const removed = await Store.removeProfile(id)
+        if (!removed) return false
+        release(removed)
+        return true
       }),
     )
 
     const test = Effect.fn("Database.test")((id: string) =>
       Effect.gen(function* () {
-        const resolved = yield* Effect.promise(() => Store.resolveConnection(id))
-        if (!resolved) return { ok: false, message: "连接不存在" }
         const result = yield* Effect.tryPromise({
           try: async () => {
+            const resolved = await Store.resolveConnection(id)
+            if (!resolved) return { ok: false, message: "连接不存在" }
             const target = await connect(resolved)
             return { ok: true, message: await driver(target).test(target) } as TestResult
           },
@@ -187,9 +196,9 @@ export const layer = Layer.effect(
         if (!sql) throw new Error("SQL 不能为空")
         if (input.readOnly) assertReadOnly(sql)
 
-        const resolved = yield* Effect.promise(() => Store.resolveConnection(input.connectionID))
+        const resolved = yield* storage(() => Store.resolveConnection(input.connectionID))
         if (!resolved) throw new Error("连接不存在")
-        const target = useDatabase(yield* Effect.promise(() => connect(resolved)), input.database)
+        const target = useDatabase(yield* storage(() => connect(resolved)), input.database)
 
         const limit = Math.min(Math.max(input.limit ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE)
         const offset = Math.max(input.offset ?? 0, 0)
@@ -214,9 +223,9 @@ export const layer = Layer.effect(
 
     const tables = Effect.fn("Database.tables")((id: string, database?: string) =>
       Effect.gen(function* () {
-        const resolved = yield* Effect.promise(() => Store.resolveConnection(id))
+        const resolved = yield* storage(() => Store.resolveConnection(id))
         if (!resolved) return yield* Effect.fail(new Error("连接不存在"))
-        const target = useDatabase(yield* Effect.promise(() => connect(resolved)), database)
+        const target = useDatabase(yield* storage(() => connect(resolved)), database)
         return yield* Effect.tryPromise({
           try: () => driver(target).listTables(target),
           catch: (error) => (error instanceof Error ? error : new Error(String(error))),
@@ -226,9 +235,9 @@ export const layer = Layer.effect(
 
     const columns = Effect.fn("Database.columns")((id: string, table: string, database?: string) =>
       Effect.gen(function* () {
-        const resolved = yield* Effect.promise(() => Store.resolveConnection(id))
+        const resolved = yield* storage(() => Store.resolveConnection(id))
         if (!resolved) return yield* Effect.fail(new Error("连接不存在"))
-        const target = useDatabase(yield* Effect.promise(() => connect(resolved)), database)
+        const target = useDatabase(yield* storage(() => connect(resolved)), database)
         const describe = driver(target).describeTable
         if (!describe) return yield* Effect.fail(new Error("该连接类型不支持查看表结构"))
         return yield* Effect.tryPromise({

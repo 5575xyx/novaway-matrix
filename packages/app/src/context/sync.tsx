@@ -567,9 +567,6 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
 
           touch(directory, setStore, sessionID)
 
-          const startup = globalSync.session.takeStartupHistory(sessionID)
-          if (startup) applyMessagePage({ directory, setStore, sessionID }, messagePage(startup))
-
           const seeded = getSessionPrefetch(directory, sessionID)
           if (seeded && store.message[sessionID] !== undefined && meta.limit[key] === undefined) {
             batch(() => {

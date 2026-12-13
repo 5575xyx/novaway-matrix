@@ -23,7 +23,7 @@ function fixture(
   let disposed = 0
   let marked = 0
   const lifecycle = createOfficeEditorLifecycle({
-    context: { container: {} as HTMLElement, name: "first.docx", bytes: new Uint8Array([1]) },
+    context: { container: document.createElement("div"), name: "first.docx", bytes: new Uint8Array([1]) },
     mount: async (ctx) => {
       context = ctx
       return {
@@ -56,7 +56,7 @@ describe("Office file generation lifecycle", () => {
     let disposed = 0
     const changes: boolean[] = []
     const session = createOfficeEditorLifecycle({
-      context: { container: {} as HTMLElement, name: "late.pdf", bytes: new Uint8Array([1]) },
+      context: { container: document.createElement("div"), name: "late.pdf", bytes: new Uint8Array([1]) },
       mount: (ctx) => {
         context = ctx
         return mount.promise
@@ -201,7 +201,7 @@ describe("Office file generation lifecycle", () => {
     let context!: OfficeEditorContext
     let saves = 0
     const lifecycle = createOfficeEditorLifecycle({
-      context: { container: {} as HTMLElement, name: "first.xlsx", bytes: new Uint8Array([1]) },
+      context: { container: document.createElement("div"), name: "first.xlsx", bytes: new Uint8Array([1]) },
       mount: async (ctx) => {
         context = ctx
         return {
@@ -267,4 +267,41 @@ describe("Office file generation lifecycle", () => {
     expect(f.lifecycle.dirty()).toBe(false)
     f.lifecycle.dispose()
   })
+})
+
+test("a serializer cannot clear dirty before a failed write, and retry remains possible", async () => {
+  let failed = true
+  const f = fixture({
+    save: async () => {
+      f.context().onDirty(false)
+      return new Uint8Array([3])
+    },
+    write: async () => {
+      if (failed) throw new Error("write failed")
+    },
+  })
+  await f.lifecycle.ready
+  f.context().onDirty(true)
+  await expect(f.lifecycle.save()).rejects.toThrow("write failed")
+  expect(f.lifecycle.dirty()).toBe(true)
+  expect(f.changes).toEqual([true])
+  expect(f.lifecycle.busy()).toBe(false)
+  failed = false
+  await f.lifecycle.save()
+  expect(f.lifecycle.dirty()).toBe(false)
+  expect(f.marked()).toBe(1)
+})
+
+test("failed Save As leaves the host dirty and releases busy state", async () => {
+  const f = fixture({
+    save: async () => {
+      f.context().onDirty(false)
+      throw new Error("serialization failed")
+    },
+  })
+  await f.lifecycle.ready
+  f.context().onDirty(true)
+  await expect(f.lifecycle.snapshot()).rejects.toThrow("serialization failed")
+  expect(f.lifecycle.dirty()).toBe(true)
+  expect(f.lifecycle.busy()).toBe(false)
 })

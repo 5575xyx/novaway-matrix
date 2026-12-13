@@ -2036,6 +2036,7 @@ export const dict = {
     "This statement contains {{keyword}} and may delete or irreversibly change data. Double-check the connection and database.",
   "database.query.danger.confirm": "Run anyway",
   "database.query.multiWarning": "Note: {{count}} statements will run in order.",
+  "database.query.targetChanged": "The database connection or workspace changed. Review the target and run the query again.",
   "database.query.failed": "Query failed",
   "database.result.rowLimit":
     "Showing at most {{limit}} rows (limit imposed by the database bridge). Use LIMIT / OFFSET to page through more data.",
@@ -2147,6 +2148,7 @@ export const dict = {
   "prompt.toast.shellSendFailed.title": "Failed to send shell command",
   "prompt.toast.commandSendFailed.title": "Failed to send command",
   "prompt.toast.promptSendFailed.title": "Failed to send prompt",
+  "prompt.toast.copyUnsentText": "Copy unsent text",
   "prompt.toast.promptSendFailed.description": "Unable to retrieve session",
 
   "dialog.mcp.title": "MCPs",
@@ -2525,7 +2527,6 @@ export const dict = {
   "session.error.unknown.hint": "The model request failed. Try again; expand the details if it keeps happening.",
   "session.error.details": "Details",
   "session.history.retry": "Could not load conversation history. Retry",
-  "session.history.workspaceRetry": "Could not load workspace history. Retry",
   "session.error.resume.title": "Task interrupted",
   "session.error.resume.hint":
     "The last request did not finish. Continue picks up right where it stopped — completed steps are not repeated.",
@@ -3302,6 +3303,9 @@ export const dict = {
   "sidebar.tree.searchPlaceholder": "Search workspace files",
   "sidebar.tree.clearSearch": "Clear search",
   "sidebar.tree.noSearchResults": "No matching files",
+  "sidebar.tree.partialSearchNoResults": "No matches in the folders searched",
+  "sidebar.tree.partialSearchHint":
+    "Only part of the workspace was searched. Browse the target folder directly to check for more.",
   "sidebar.tree.searchFailed": "Could not search files",
   "sidebar.tree.openInPane": "Open file tree in side panel",
   "sidePane.tree.show": "Show file tree",

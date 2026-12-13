@@ -5,6 +5,7 @@ import type { Details } from "electron"
 import { DEFAULT_SERVER_URL_KEY, WSL_ENABLED_KEY } from "./constants"
 import { getUserShell, loadShellEnv } from "./shell-env"
 import { getSetting, getStore } from "./store"
+import { waitForSidecarHealth } from "./sidecar-health"
 import type { SqliteMigrationProgress } from "../preload/types"
 
 export type WslConfig = { enabled: boolean }
@@ -22,10 +23,10 @@ export type SidecarListener = { stop: () => Promise<void> }
 
 const SIDECAR_SERVICE_NAME = "NovaWay server"
 const SIDECAR_START_STALL_TIMEOUT = 60_000
+const SIDECAR_HEALTH_TIMEOUT = 30_000
 const SIDECAR_STOP_TIMEOUT = 6_000
 
 type SpawnLocalServerOptions = {
-  needsMigration: boolean
   userDataPath: string
   onSqliteProgress?: (progress: SqliteMigrationProgress) => void
   onInitStage?: (stage: "runtime" | "database" | "http") => void
@@ -91,6 +92,7 @@ export async function spawnLocalServer(
   })
   let exited = false
   const exit = defer<number>()
+  const healthAbort = new AbortController()
 
   const onProcessGone = (_event: unknown, details: Details) => {
     if (details.type !== "Utility" || details.name !== SIDECAR_SERVICE_NAME) return
@@ -100,6 +102,7 @@ export async function spawnLocalServer(
   app.on("child-process-gone", onProcessGone)
   child.once("exit", (code) => {
     exited = true
+    healthAbort.abort(new Error(`Sidecar exited with code ${code}`))
     app.off("child-process-gone", onProcessGone)
     options.onExit?.(code)
     exit.resolve(code)
@@ -166,33 +169,17 @@ export async function spawnLocalServer(
       port,
       password,
       userDataPath: options.userDataPath,
-      needsMigration: options.needsMigration,
     })
   }).catch((error) => {
     if (!exited) child.kill()
     throw error
   })
 
-  const wait = (async () => {
-    const url = `http://${hostname}:${port}`
-    let healthy = false
-    const gone = exit.promise.then((code) => {
-      if (healthy) return
-      throw new Error(`Sidecar exited before health check passed with code ${code}`)
-    })
-
-    const ready = async () => {
-      while (true) {
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        if (await checkHealth(url, password)) {
-          healthy = true
-          return
-        }
-      }
-    }
-
-    await Promise.race([ready(), gone])
-  })()
+  const wait = waitForSidecarHealth(
+    `http://${hostname}:${port}`,
+    password,
+    AbortSignal.any([healthAbort.signal, AbortSignal.timeout(SIDECAR_HEALTH_TIMEOUT)]),
+  )
 
   let stopping: Promise<void> | undefined
 
@@ -212,32 +199,6 @@ export async function spawnLocalServer(
       },
     },
     health: { wait },
-  }
-}
-
-export async function checkHealth(url: string, password?: string | null): Promise<boolean> {
-  let healthUrl: URL
-  try {
-    healthUrl = new URL("/global/health", url)
-  } catch {
-    return false
-  }
-
-  const headers = new Headers()
-  if (password) {
-    const auth = Buffer.from(`NovaWay:${password}`).toString("base64")
-    headers.set("authorization", `Basic ${auth}`)
-  }
-
-  try {
-    const res = await fetch(healthUrl, {
-      method: "GET",
-      headers,
-      signal: AbortSignal.timeout(3000),
-    })
-    return res.ok
-  } catch {
-    return false
   }
 }
 

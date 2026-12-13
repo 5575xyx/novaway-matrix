@@ -35,7 +35,7 @@ import {
   slideElementLabel,
   type SlideElementAnchor,
 } from "@/utils/element-comment"
-import { base64ToBytes } from "@/pages/session/office-preview-utils"
+import { base64ToBytes, bytesToBase64 } from "@/pages/session/office-preview-utils"
 import { rememberZoom, zoomOf } from "@/pages/session/editor-memory"
 import { PREVIEW_ACTIVE_CLASS, RIBBON_BUTTON, RibbonRow, useOfficeRibbonTabs } from "@/pages/session/office-ribbon"
 import {
@@ -88,15 +88,6 @@ type EditPayload = {
     | { op: "addPicture"; slide: number; dataBase64: string; mime: string; box?: PptxBox }
     | { op: "deleteShape"; slide: number; shapeId?: string; shapeName?: string }
   >
-}
-
-function bytesToBase64(bytes: Uint8Array) {
-  let binary = ""
-  const chunk = 0x8000
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk))
-  }
-  return btoa(binary)
 }
 
 async function openPptx(base64: string): Promise<PptxDoc> {

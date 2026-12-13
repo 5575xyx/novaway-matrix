@@ -1,6 +1,7 @@
+import { feishuUpdate, savedCredential } from "./feishu-update"
 import type { Config } from "@novaway/sdk/v2/client"
 import { useMutation } from "@tanstack/solid-query"
-import { Component, For, Show, createEffect, createMemo, createResource, createSignal, type JSX } from "solid-js"
+import { Component, For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, type JSX } from "solid-js"
 import { Icon } from "@novaway/ui/icon"
 import { Switch } from "@novaway/ui/switch"
 import { showToast } from "@novaway/ui/toast"
@@ -166,43 +167,57 @@ export const SettingsNotifications: Component = () => {
   createEffect(() => {
     const config = connectorConfig()
     if (!config) return
-    setFeishuWebhookDraft(config.feishuWebhookUrl ?? "")
+    setFeishuWebhookDraft(config.feishuWebhookUrl ? savedCredential : "")
     setFeishuKeywordDraft(config.feishuKeyword?.trim() || "NovaWay")
     setFeishuAppIdDraft(config.feishuAppId ?? "")
-    setFeishuAppSecretDraft(config.feishuAppSecret ?? "")
+    setFeishuAppSecretDraft(config.feishuAppSecret ? savedCredential : "")
   })
 
+  const [savingFeishu, setSavingFeishu] = createSignal(false)
+  let binding = new AbortController()
+  onCleanup(() => binding.abort())
+
   async function saveFeishuConfig() {
-    const webhook = feishuWebhookDraft().trim()
-    const appId = feishuAppIdDraft().trim()
-    const appSecret = feishuAppSecretDraft().trim()
-    if (!webhook && (!appId || !appSecret)) {
-      showToast({ title: "保存失败", description: "请填写飞书 Webhook 或企业自建应用配置。" })
+    const update = feishuUpdate({
+      webhook: feishuWebhookDraft(),
+      appId: feishuAppIdDraft(),
+      secret: feishuAppSecretDraft(),
+      keyword: feishuKeywordDraft(),
+      savedAppId: connectorConfig()?.feishuAppId,
+    })
+    if (!update.payload) {
+      showToast({ title: "保存失败", description: update.error })
       return
     }
-    await globalSDK.client.office.platform.connector.config.update({
-      feishuWebhookUrl: webhook,
-      feishuKeyword: feishuKeywordDraft().trim() || "NovaWay",
-      feishuAppId: appId || undefined,
-      feishuAppSecret: appSecret || undefined,
-      feishuUserId: connectorConfig()?.feishuUserId || undefined,
-    })
+    binding.abort()
+    binding = new AbortController()
+    const signal = binding.signal
+    setPollingBinding(false)
+    const result = await globalSDK.client.office.platform.connector.config.update(update.payload, { signal })
+    if (signal.aborted) return
+    setFeishuWebhookDraft(result.data?.feishuWebhookUrl ? savedCredential : "")
+    setFeishuAppSecretDraft(result.data?.feishuAppSecret ? savedCredential : "")
     void refetchConnectorConfig()
     void refetchConnectors()
     showToast({ title: "飞书配置已保存", description: "办公平台连接器会同步显示已配置。" })
-    if (appId && appSecret && !connectorConfig()?.feishuUserId) {
+    if (result.data?.feishuAppId && result.data.feishuAppSecret && !result.data.feishuUserId) {
       showToast({ title: "请去飞书给机器人发消息", description: "发送任意一条消息后，NovaWay 会自动完成绑定。" })
-      void pollFeishuBinding()
+      void pollFeishuBinding(result.data.feishuAppId, signal)
     }
   }
 
-  async function pollFeishuBinding() {
+  async function pollFeishuBinding(appId: string, signal: AbortSignal) {
     setPollingBinding(true)
     for (let attempt = 0; attempt < 20; attempt += 1) {
       const config = await globalSDK.client.office.platform.connector.config
-        .get()
+        .get({}, { signal })
         .then((result) => result.data)
         .catch(() => undefined)
+      if (signal.aborted) return
+      if (config && config.feishuAppId !== appId) {
+        setPollingBinding(false)
+        return
+      }
       if (config?.feishuUserId) {
         void refetchConnectorConfig()
         void refetchConnectors()
@@ -210,7 +225,16 @@ export const SettingsNotifications: Component = () => {
         setPollingBinding(false)
         return
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 1500))
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          window.clearTimeout(timer)
+          signal.removeEventListener("abort", finish)
+          resolve()
+        }
+        const timer = window.setTimeout(finish, 1500)
+        signal.addEventListener("abort", finish, { once: true })
+      })
+      if (signal.aborted) return
     }
     setPollingBinding(false)
     showToast({
@@ -275,6 +299,9 @@ export const SettingsNotifications: Component = () => {
         <SettingsGroup>
           <SettingsRow title="Webhook 地址" description="填写飞书自定义机器人 Webhook，保存后会同步到办公平台连接器。">
             <input
+              onFocus={(event) => { if (event.currentTarget.value === savedCredential) event.currentTarget.select() }}
+              type="password"
+              autocomplete="new-password"
               value={feishuWebhookDraft()}
               onInput={(event) => setFeishuWebhookDraft(event.currentTarget.value)}
               placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
@@ -319,6 +346,8 @@ export const SettingsNotifications: Component = () => {
           >
             <input
               type="password"
+              onFocus={(event) => { if (event.currentTarget.value === savedCredential) event.currentTarget.select() }}
+              autocomplete="new-password"
               value={feishuAppSecretDraft()}
               onInput={(event) => setFeishuAppSecretDraft(event.currentTarget.value)}
               placeholder="请输入 App Secret"
@@ -348,9 +377,17 @@ export const SettingsNotifications: Component = () => {
             <button
               type="button"
               class="flex h-9 items-center rounded-lg border border-border bg-surface px-3 text-11-medium text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
-              onClick={() => void saveFeishuConfig()}
+              disabled={savingFeishu() || connectorConfig.loading}
+              onClick={() => {
+                setSavingFeishu(true)
+                void saveFeishuConfig()
+                  .catch(() => {
+                    if (!binding.signal.aborted) showToast({ title: "保存失败", description: "请检查连接及凭据后重试。" })
+                  })
+                  .finally(() => setSavingFeishu(false))
+              }}
             >
-              保存配置
+              {savingFeishu() ? "正在保存…" : "保存配置"}
             </button>
           </SettingsRow>
         </SettingsGroup>

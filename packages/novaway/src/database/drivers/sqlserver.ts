@@ -8,6 +8,7 @@
  * tedious 的 Connection 一次只能跑一个 Request，所以这里按连接缓存复用，
  * 每个请求串行执行；连接出错就从缓存里摘掉，下次查询重新握手。
  */
+import { connectionKey, drain } from "./pool"
 import { Connection, Request } from "tedious"
 import type { ConnectionConfiguration } from "tedious"
 import type { ColumnInfo, TableInfo } from "../schema"
@@ -16,14 +17,7 @@ import type { QueryOptions, RawQueryResult, ResolvedConnection } from "./types"
 
 const connections = new Map<string, Promise<Connection>>()
 
-export function connectionKey(connection: ResolvedConnection) {
-  return [
-    connection.host ?? "127.0.0.1",
-    connection.port ?? 1433,
-    connection.database ?? "",
-    connection.user ?? "",
-  ].join("|")
-}
+export { connectionKey }
 
 /** 连接参数映射（导出供单测，避免测试真的去连 1433）。 */
 export function configFor(connection: ResolvedConnection): ConnectionConfiguration {
@@ -36,9 +30,9 @@ export function configFor(connection: ResolvedConnection): ConnectionConfigurati
     options: {
       port: connection.port ?? 1433,
       database: connection.database,
-      // 自签证书在内网部署里很常见，这里不做证书链校验（与 pg/mysql 驱动的策略一致）。
       encrypt: Boolean(connection.ssl),
-      trustServerCertificate: true,
+      trustServerCertificate: false,
+      ...(connection.ssl && connection.tlsHost ? { serverName: connection.tlsHost } : {}),
       requestTimeout: 30_000,
       connectTimeout: 15_000,
     },
@@ -56,7 +50,6 @@ function open(connection: ResolvedConnection) {
     const fail = (error: Error) => {
       if (settled) return
       settled = true
-      connections.delete(key)
       reject(error)
     }
     conn.on("connect", () => {
@@ -65,7 +58,7 @@ function open(connection: ResolvedConnection) {
       resolve(conn)
     })
     conn.on("error", (error: Error) => {
-      connections.delete(key)
+      if (settled && connections.get(key) === created) connections.delete(key)
       fail(error)
     })
     conn.connect((error) => {
@@ -74,7 +67,9 @@ function open(connection: ResolvedConnection) {
   })
   connections.set(key, created)
   // 失败时把缓存里的 rejected promise 摘掉，避免后续查询一直拿到同一个错误。
-  created.catch(() => connections.delete(key))
+  created.catch(() => {
+    if (connections.get(key) === created) connections.delete(key)
+  })
   return created
 }
 
@@ -200,15 +195,6 @@ export async function describeTable(connection: ResolvedConnection, table: strin
   })
 }
 
-export async function close(connection: ResolvedConnection) {
-  const key = connectionKey(connection)
-  const pending = connections.get(key)
-  if (!pending) return
-  connections.delete(key)
-  await pending.then(
-    (conn) => {
-      conn.close()
-    },
-    () => undefined,
-  )
+export function close(id: string) {
+  return drain(connections, id, async (pending) => (await pending).close())
 }

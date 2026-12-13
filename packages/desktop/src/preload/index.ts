@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron"
 import { toLocalFileUrl } from "../shared/protocol"
-import type { ElectronAPI, InitStep, SqliteMigrationProgress } from "./types"
+import type { ElectronAPI, InitStep } from "./types"
 
 const api: ElectronAPI = {
   androidEmulatorStatus: () => ipcRenderer.invoke("android-emulator:status"),
@@ -117,11 +117,6 @@ const api: ElectronAPI = {
   },
 
   getWindowCount: () => ipcRenderer.invoke("get-window-count"),
-  onSqliteMigrationProgress: (cb) => {
-    const handler = (_: unknown, progress: SqliteMigrationProgress) => cb(progress)
-    ipcRenderer.on("sqlite-migration-progress", handler)
-    return () => ipcRenderer.removeListener("sqlite-migration-progress", handler)
-  },
   onMenuCommand: (cb) => {
     const handler = (_: unknown, id: string) => cb(id)
     ipcRenderer.on("menu-command", handler)
@@ -170,7 +165,8 @@ const api: ElectronAPI = {
   readLocalFileText: (path) => ipcRenderer.invoke("read-local-file-text", path),
   readLocalFileBase64: (path) => ipcRenderer.invoke("read-local-file-base64", path),
   printToPdf: (payload) => ipcRenderer.invoke("print-to-pdf", payload),
-  writeLocalFileText: (path, content) => ipcRenderer.invoke("write-local-file-text", path, content),
+  writeLocalFileText: (path, content, expectedBaselineSha256) =>
+    ipcRenderer.invoke("write-local-file-text", path, content, expectedBaselineSha256),
   writeLocalFileBase64: (path, data, expectedBaselineSha256) =>
     ipcRenderer.invoke("write-local-file-base64", path, data, expectedBaselineSha256),
   saveFilePicker: (opts) => ipcRenderer.invoke("save-file-picker", opts),
@@ -203,7 +199,6 @@ const api: ElectronAPI = {
     ipcRenderer.on("window-maximized-change", handler)
     return () => ipcRenderer.removeListener("window-maximized-change", handler)
   },
-  loadingWindowComplete: () => ipcRenderer.send("loading-window-complete"),
   runUpdater: (alertOnFail) => ipcRenderer.invoke("run-updater", alertOnFail),
   checkUpdate: (options) => ipcRenderer.invoke("check-update", options),
   downloadUpdate: () => ipcRenderer.invoke("update:download"),
@@ -236,9 +231,9 @@ const api: ElectronAPI = {
       ipcRenderer.on("platform:publish-finished", handler)
       return () => ipcRenderer.removeListener("platform:publish-finished", handler)
     },
+    claimWebviewRequest: (id: string, timeoutMs: number) => ipcRenderer.invoke("platform:claim-webview-request", id, timeoutMs),
     createWebview: (webViewId: number, cookies: any[]) =>
       ipcRenderer.invoke("platform:create-webview", { webViewId, cookies }),
-    destroyWebview: (webViewId: number) => ipcRenderer.invoke("platform:destroy-webview", webViewId),
     getGroups: () => ipcRenderer.invoke("platform:get-groups"),
     addGroup: (data: { name: string }) => ipcRenderer.invoke("platform:add-group", data),
     editGroup: (data: { id: number; name: string }) => ipcRenderer.invoke("platform:edit-group", data),

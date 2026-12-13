@@ -49,6 +49,7 @@ import {
   type SidePaneTab,
 } from "@/context/layout"
 import { createSessionTabs, resolveFileHostCleanup, type Sizing } from "@/pages/session/helpers"
+import { createDraftScope } from "@/pages/session/editor-memory"
 import { forgetTextHistory } from "@/pages/session/text-history"
 import { useSideChat } from "@/pages/session/use-side-chat"
 import { setSessionHandoff } from "@/pages/session/handoff"
@@ -261,13 +262,19 @@ export function SessionSidePanel(props: {
       if (target && isOfficePreviewPath(target)) open.add(target)
     }
     if (open.size === 0 && !officeKeepAlive) return
+    const directory = sdk.directory
+    let current = true
+    onCleanup(() => { current = false })
     void loadOfficeKeepAlive()
-      .then((module) => module.reconcileOfficeEditors(sdk.directory, open))
+      .then((module) => {
+        if (current) module.reconcileOfficeEditors(directory, open)
+      })
       .catch(() => undefined)
   })
   onCleanup(() => {
     if (!officeKeepAlive) return
-    void officeKeepAlive.then((module) => module.disposeOfficeEditorsForDirectory(sdk.directory)).catch(() => undefined)
+    const directory = sdk.directory
+    void officeKeepAlive.then((module) => module.disposeOfficeEditorsForDirectory(directory)).catch(() => undefined)
   })
   /** 顶层只显示宿主标签，具体文件标签放在下面一行。 */
   const builtinStripTabs = createMemo(() =>
@@ -476,7 +483,7 @@ export function SessionSidePanel(props: {
       {session.kind === "background" ? (
         <SidePaneBackgroundOutput tab={session} />
       ) : (
-        <SidePaneSessionPanel tab={session} />
+        <SidePaneSessionPanel tab={session} visible={visiblePaneIds().includes(session.id)} />
       )}
     </Suspense>
   )
@@ -619,7 +626,9 @@ export function SessionSidePanel(props: {
               </div>
             }
           >
-            <FileTabContent tab={id} />
+            <Show when={sdk.directory || "global"} keyed>
+              {(_directory) => <FileTabContent tab={id} />}
+            </Show>
           </Suspense>
         </Tabs>
       )
@@ -643,7 +652,7 @@ export function SessionSidePanel(props: {
     if (id === "android-emulator")
       return (
         <Suspense fallback={paneLoading()}>
-          <AndroidEmulatorPanel />
+          <AndroidEmulatorPanel active={layout.sidePane.opened() && visiblePaneIds().includes("android-emulator")} />
         </Suspense>
       )
     const session = sessionTabOf(id)
@@ -886,12 +895,15 @@ export function SessionSidePanel(props: {
       }}
       onClose={() => {
         void (async () => {
+          const directory = sdk.directory
+          const session = params.id
           const closed = file.pathFromTab(fileTab)
           if (closed && isOfficePreviewPath(closed)) {
-            if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed)))
+            if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed, directory)))
               return
           }
-          if (closed) forgetTextHistory(closed)
+          if (directory !== sdk.directory || session !== params.id) return
+          if (closed) forgetTextHistory(createDraftScope(directory).key(closed))
           tabs().close(fileTab)
         })()
       }}
@@ -899,17 +911,21 @@ export function SessionSidePanel(props: {
       onOpenBelow={() => layout.sidePane.openSecondary(fileTab, "below")}
       onCloseOthers={() => {
         void (async () => {
+          const directory = sdk.directory
+          const session = params.id
           const others = openedTabs().filter((other) => other !== fileTab)
           for (const other of others) {
             const otherPath = file.pathFromTab(other)
             if (otherPath && isOfficePreviewPath(otherPath)) {
-              if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(otherPath)))
+              if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(otherPath, directory)))
                 return
             }
           }
+          if (directory !== sdk.directory || session !== params.id) return
+          const drafts = createDraftScope(directory)
           for (const other of others) {
             const closed = file.pathFromTab(other)
-            if (closed) forgetTextHistory(closed)
+            if (closed) forgetTextHistory(drafts.key(closed))
             tabs().close(other)
           }
         })()

@@ -1,12 +1,4 @@
-import {
-  ACCEPTED_FILE_EXTENSIONS,
-  ACCEPTED_FILE_TYPES,
-  loadLocaleDict,
-  normalizeLocale,
-  type Locale,
-  type Platform,
-  ServerConnection,
-} from "@novaway/app"
+import { ACCEPTED_FILE_EXTENSIONS, ACCEPTED_FILE_TYPES, type Platform, ServerConnection } from "@novaway/app"
 import type { AsyncStorage } from "@solid-primitives/storage"
 import pkg from "../../package.json"
 import { t } from "./i18n"
@@ -53,8 +45,8 @@ export const emitDeepLinks = (urls: string[]) => {
 }
 
 export const listenForDeepLinks = () => {
-  void window.api.consumeInitialDeepLinks().then((urls) => emitDeepLinks(urls))
-  return window.api.onDeepLink((urls) => emitDeepLinks(urls))
+  window.api.onDeepLink(emitDeepLinks)
+  return window.api.consumeInitialDeepLinks().then(emitDeepLinks)
 }
 
 // 从 Finder / 资源管理器 / 命令行打开的文档：和深链一样先排队再广播，
@@ -181,8 +173,8 @@ export function createPlatform(): Platform {
       return window.api.printToPdf(input)
     },
 
-    async writeLocalFileText(filePath, content) {
-      return window.api.writeLocalFileText(filePath, content)
+    async writeLocalFileText(filePath, content, expectedBaselineSha256) {
+      return window.api.writeLocalFileText(filePath, content, expectedBaselineSha256)
     },
 
     async writeLocalFileBase64(filePath, data, expectedBaselineSha256) {
@@ -311,7 +303,6 @@ export function createPlatform(): Platform {
     },
 
     restart: async () => {
-      await window.api.killSidecar().catch(() => undefined)
       window.api.relaunch()
     },
 

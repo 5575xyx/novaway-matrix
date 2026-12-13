@@ -273,13 +273,13 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       return promise
     }
 
-    const write = async (input: string, content: string) => {
+    const write = async (input: string, content: string, expectedBaselineSha256?: string) => {
       const file = path.normalize(input)
       if (!file) return
       // 项目外文件:桌面端写回本地,保存后与项目内文件保持同样的已加载状态。
       if (isExternalFile(file) && platform.writeLocalFileText) {
-        const ok = await platform.writeLocalFileText(file, content)
-        if (!ok) throw new Error("保存失败:无法写入该文件")
+        const ok = await platform.writeLocalFileText(file, content, expectedBaselineSha256)
+        if (!ok) throw new Error("保存失败：文件版本可能已变化或无法写入，请核对后重试。")
         const current = store.file[file]?.content
         setLoaded(file, { ...(current ?? {}), type: "text", content })
         return

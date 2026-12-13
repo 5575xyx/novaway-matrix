@@ -1,0 +1,42 @@
+diff --git a/packages/novaway/src/session/session.ts b/packages/novaway/src/session/session.ts
+--- a/packages/novaway/src/session/session.ts
++++ b/packages/novaway/src/session/session.ts
+@@ -1085,15 +1085,29 @@
+     const setTeamMode = Effect.fn("Session.setTeamMode")(function* (input: {
+       sessionID: SessionID
+       mode: Info["teamMode"]
+       teamIDs?: readonly string[]
+     }) {
+       yield* patch(input.sessionID, {
+-        // `off` 时同时清空 ID：否则重新打开 selected 会带回已删掉的团队。
++        // `off` / `auto` 时也清空专家选择，避免旧的 employeeID 变成隐式授权。
+         teamMode: input.mode ?? null,
+         teamIDs: input.mode === "selected" ? [...(input.teamIDs ?? [])] : null,
++        ...(input.mode === "selected" && (input.teamIDs?.length ?? 0) === 0 ? {} : { employeeID: null }),
+         time: { updated: Date.now() },
+       } as Patch)
+     })
+ 
++    const setEmployeeID = Effect.fn("Session.setEmployeeID")(function* (input: {
++      sessionID: SessionID
++      employeeID?: string
++    }) {
++      yield* db((database) =>
++        database
++          .update(SessionTable)
++          .set({ employee_id: input.employeeID ?? null, time_updated: Date.now() })
++          .where(eq(SessionTable.id, input.sessionID))
++          .run(),
++      )
++    })
++
+     const setDirectory = Effect.fn("Session.setDirectory")(function* (input: {
+       sessionID: SessionID
+       directory: string
+@@ -1245,6 +1259,7 @@
+       setPermissionMode,
+       permissionModeOf,
+       setTeamMode,
++      setEmployeeID,
+       setDirectory,
+       setRevert,

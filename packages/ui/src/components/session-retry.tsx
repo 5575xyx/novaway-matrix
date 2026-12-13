@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
+import { useElapsedClock } from "./elapsed-clock"
+import { createMemo, Show } from "solid-js"
 import type { SessionStatus } from "@novaway/sdk/v2/client"
 import { useI18n } from "../context/i18n"
 import { Card } from "./card"
@@ -11,20 +12,11 @@ export function SessionRetry(props: { status: SessionStatus; show?: boolean }) {
     if (props.status.type !== "retry") return
     return props.status
   })
-  const [seconds, setSeconds] = createSignal(0)
-  createEffect(
-    on(retry, (current) => {
-      if (!current) return
-      const update = () => {
-        const next = retry()?.next
-        if (!next) return
-        setSeconds(Math.round((next - Date.now()) / 1000))
-      }
-      update()
-      const timer = setInterval(update, 1000)
-      onCleanup(() => clearInterval(timer))
-    }),
-  )
+  const now = useElapsedClock(() => !!retry() && props.show !== false)
+  const seconds = createMemo(() => {
+    const next = retry()?.next
+    return next ? Math.round((next - now()) / 1000) : 0
+  })
   const message = createMemo(() => {
     const current = retry()
     if (!current) return ""

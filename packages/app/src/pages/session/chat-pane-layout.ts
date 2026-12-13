@@ -23,6 +23,10 @@ export function chatTabGroup(layout: PaneLayout, id: string) {
   return chatGroups(layout).find((group) => layout.groups[group].tabs.includes(id))
 }
 
+export function hasOpenChatTabs(layout: PaneLayout) {
+  return chatGroups(layout).some((group) => layout.groups[group].tabs.length > 0)
+}
+
 export function seedChatLayout(routeID: string, legacy?: { id: string; direction: SplitDirection; ratio: number }) {
   const layout = updatePaneLayout(createPaneLayout(CHAT_FIRST_GROUP), { type: "open", group: CHAT_FIRST_GROUP, tab: routeID })
   if (!legacy || legacy.id === routeID) return layout

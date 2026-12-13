@@ -1,39 +1,38 @@
+import type { InitStep } from "../preload/types"
+import { initializeSidecar } from "./startup-sidecar"
+
+performance.mark("novaway:startup-shell")
+
 const splash = document.getElementById("startup-splash")!
 const root = document.getElementById("root")!
 const detail = document.getElementById("startup-detail")!
+const meter = document.getElementById("startup-meter")!
 const track = document.getElementById("startup-track")!
 const fill = document.getElementById("startup-fill")!
 const percentLabel = document.getElementById("startup-percent")!
 const zh = navigator.language.startsWith("zh")
 
-detail.textContent = zh ? "正在加载应用…" : "Loading the app…"
-track.setAttribute("aria-label", zh ? "启动进度" : "Startup progress")
-
-let overallProgress = 0
-function setProgress(value: number) {
-  overallProgress = Math.max(overallProgress, Math.max(0, Math.min(100, Math.round(value))))
-  fill.style.width = `${overallProgress}%`
-  percentLabel.textContent = `${overallProgress}%`
-  track.setAttribute("aria-valuenow", String(overallProgress))
+if (navigator.userAgent.includes("Windows") && window.api) {
+  const controls = document.getElementById("startup-window-controls")!
+  const minimize = document.getElementById("startup-minimize")!
+  const close = document.getElementById("startup-close")!
+  minimize.setAttribute("aria-label", zh ? "最小化" : "Minimize")
+  close.setAttribute("aria-label", zh ? "关闭窗口" : "Close window")
+  minimize.onclick = () => void window.api.minimizeWindow()
+  close.onclick = () => void window.api.closeWindow()
+  controls.hidden = false
 }
 
-type StartupProgress =
-  | { phase: "status"; status: "app" | "workspace" | "session-list" | "history" }
-  | { phase: "workspaces"; completed: number; total: number }
-  | { phase: "sessions"; completed: number; total: number }
-type DesktopInit =
-  | { phase: "server_waiting"; stage?: "starting" | "runtime" | "database" | "http" }
-  | { phase: "sqlite_waiting"; progress?: number }
-  | { phase: "done" }
+detail.textContent = zh ? "正在加载应用…" : "Loading the app…"
+track.setAttribute("aria-label", zh ? "数据库初始化进度" : "Database initialization progress")
 
-// One monotonic overall measure: desktop service initialization is 0–5%,
-// workspace-list discovery 5–15%, and loaded session histories 15–100%.
+// Other startup phases are indeterminate. Only the migration reports a real percentage.
 document.addEventListener("novaway-desktop-init", (event) => {
-  const step = (event as CustomEvent<DesktopInit>).detail
+  const step = (event as CustomEvent<InitStep>).detail
   if (!step) return
+  meter.hidden = step.phase !== "sqlite_waiting"
   if (step.phase === "server_waiting") {
     const stage = step.stage ?? "starting"
-    const milestones = { starting: 1, runtime: 2, database: 3, http: 4.8 }
     const labels = zh
       ? {
           starting: "正在启动本地服务…",
@@ -47,66 +46,35 @@ document.addEventListener("novaway-desktop-init", (event) => {
           database: "Preparing the database…",
           http: "Starting the server endpoint…",
         }
-    setProgress(milestones[stage])
     const text = labels[stage]
     detail.textContent = text
-    track.setAttribute("aria-valuetext", text)
     return
   }
   if (step.phase === "sqlite_waiting") {
     const progress = Math.max(0, Math.min(100, step.progress ?? 0))
-    setProgress(3 + progress * 0.015)
-    const text = zh ? `正在初始化数据库 ${Math.round(progress)}%…` : `Preparing the database ${Math.round(progress)}%…`
+    const percent = Math.round(progress)
+    fill.style.width = `${percent}%`
+    percentLabel.textContent = `${percent}%`
+    track.setAttribute("aria-valuenow", String(percent))
+    const text = zh ? "正在初始化数据库…" : "Preparing the database…"
     detail.textContent = text
-    track.setAttribute("aria-valuetext", text)
     return
   }
-  setProgress(5)
-  const text = zh ? "本地服务已就绪，正在准备工作区…" : "Local service ready; preparing workspaces…"
+  performance.mark("novaway:initialization-settled")
+  const text = zh ? "正在连接本地服务…" : "Connecting to the local service…"
   detail.textContent = text
-  track.setAttribute("aria-valuetext", text)
 })
 
+const startupLabels = zh
+  ? { workspace: "正在准备工作区…", "session-list": "正在读取当前会话列表…", session: "正在打开当前对话…" }
+  : {
+      workspace: "Preparing workspaces…",
+      "session-list": "Reading current session lists…",
+      session: "Opening the current conversation…",
+    }
 document.addEventListener("novaway-startup-progress", (event) => {
-  const progress = (event as CustomEvent<StartupProgress>).detail
-  if (!progress) return
-  if (progress.phase === "status") {
-    const labels = zh
-      ? {
-          app: "正在加载应用…",
-          workspace: "正在准备工作区…",
-          "session-list": "正在读取工作区会话列表…",
-          history: "正在加载会话历史…",
-        }
-      : {
-          app: "Loading the app…",
-          workspace: "Preparing workspaces…",
-          "session-list": "Reading workspace session lists…",
-          history: "Loading session histories…",
-        }
-    const text = labels[progress.status]
-    detail.textContent = text
-    track.setAttribute("aria-valuetext", text)
-    return
-  }
-  if (progress.phase === "workspaces") {
-    const phaseProgress = progress.total === 0 ? 1 : progress.completed / progress.total
-    setProgress(5 + phaseProgress * 10)
-    const text = zh
-      ? `正在读取已打开的工作区 ${progress.completed} / ${progress.total}`
-      : `Reading open workspaces ${progress.completed} / ${progress.total}`
-    detail.textContent = text
-    track.setAttribute("aria-valuetext", text)
-    return
-  }
-
-  const historyProgress = progress.total === 0 ? 1 : progress.completed / progress.total
-  setProgress(15 + historyProgress * 85)
-  const text = zh
-    ? `已加载会话历史 ${progress.completed} / ${progress.total}`
-    : `Loaded session histories ${progress.completed} / ${progress.total}`
-  detail.textContent = text
-  track.setAttribute("aria-valuetext", text)
+  const status = (event as CustomEvent<keyof typeof startupLabels>).detail
+  if (status in startupLabels) detail.textContent = startupLabels[status]
 })
 
 // An empty provider, routing shell, or loading placeholder is not the first screen.
@@ -114,6 +82,7 @@ document.addEventListener("novaway-startup-progress", (event) => {
 const observer = new MutationObserver(() => {
   if (!root.querySelector("[data-app-startup-screen]")) return
   observer.disconnect()
+  performance.mark("novaway:startup-screen")
   splash.remove()
 })
 observer.observe(root, {
@@ -122,6 +91,10 @@ observer.observe(root, {
   attributes: true,
   attributeFilter: ["data-app-startup-screen"],
 })
+
+// Listen to native progress before the larger application graph starts loading.
+// The app consumes the same promise (including its rejection) when it mounts.
+void initializeSidecar().catch(() => undefined)
 
 // Keep the application graph (including its stylesheet) out of the first paint.
 void import("./index").catch((error) => {
@@ -135,5 +108,5 @@ void import("./index").catch((error) => {
   retry.onclick = () => location.reload()
   splash.removeAttribute("role")
   splash.removeAttribute("aria-label")
-  splash.replaceChildren(message, retry)
+  splash.replaceChildren(document.getElementById("startup-window-controls")!, message, retry)
 })

@@ -19,6 +19,8 @@ describe("publish retry selection", () => {
         result("failed", "failed"),
         result("cancelled", "cancelled"),
         result("pending", "pending"),
+        result("uncertain", "unconfirmed"),
+        { ...result("legacy", "failed"), error: "unconfirmed:timeout" },
       ]),
     ).toEqual(["failed", "cancelled"])
   })

@@ -1,6 +1,7 @@
 import { useSessionIdentity } from "@/context/session-identity"
 import type { Message, Session } from "@novaway/sdk/v2/client"
 import { showToast } from "@novaway/ui/toast"
+import { writeClipboard } from "@novaway/ui/util/clipboard"
 import { base64Encode } from "@novaway/core/util/encode"
 import { Binary } from "@novaway/core/util/binary"
 import { useNavigate, useParams } from "@solidjs/router"
@@ -373,9 +374,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       .finally(() => stopping.delete(sessionID))
   }
 
-  const restoreCommentItems = (items: CommentItem[]) => {
+  const restoreCommentItems = (draft: ReturnType<typeof prompt.draft>, items: CommentItem[]) => {
     for (const item of items) {
-      prompt.context.add({
+      draft.context.add({
         type: "file",
         path: item.path,
         selection: item.selection,
@@ -384,18 +385,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         commentOrigin: item.commentOrigin,
         preview: item.preview,
       })
-    }
-  }
-
-  const removeCommentItems = (items: { key: string }[]) => {
-    for (const item of items) {
-      prompt.context.remove(item.key)
-    }
-  }
-
-  const clearContext = () => {
-    for (const item of prompt.context.items()) {
-      prompt.context.remove(item.key)
     }
   }
 
@@ -416,7 +405,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const handleSubmit = async (event: Event) => {
     event.preventDefault()
 
-    const rawPrompt = prompt.current()
+    const source = prompt.draft()
+    const rawPrompt = source.current()
+    const context = source.context.items()
     const rawText = rawPrompt.map((part) => ("content" in part ? part.content : "")).join("")
     const images = input.imageAttachments().slice()
     const mode = input.mode()
@@ -580,7 +571,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
       return
     }
-    const context = prompt.context.items().slice()
     const commandCandidate = text.trim().split(" ")[0]
     const customCommandRequested =
       mode === "normal" &&
@@ -616,35 +606,83 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       variant,
     }
 
-    const clearInput = () => {
-      prompt.reset()
-      input.setMode("normal")
-      input.setPopover(null)
+    // The current composer may change while session creation or the send is pending.
+    const destination = isNewSession
+      ? prompt.draft({ dir: globalChat ? projectDirectory : base64Encode(sessionDirectory), id: session.id })
+      : source
+    const commentItems = context.filter(
+      (item): item is Extract<ContextItem, { type: "file" }> & { key: string } =>
+        item.type === "file" && !!item.comment?.trim(),
+    )
+    type ClearedDraft = { prompt: Prompt; context: ReturnType<typeof source.context.items> }
+    const clearInput = (items: { key: string }[] = []): ClearedDraft | undefined => {
+      if (source.current() !== rawPrompt || source.context.items() !== context) return
+      for (const item of items) source.context.remove(item.key)
+      source.reset()
+      const active = prompt.draft()
+      if (active === source || active === destination) {
+        if (input.mode() === mode) input.setMode("normal")
+        input.setPopover(null)
+      }
+      if (destination.dirty() || (destination !== source && destination.context.items().length > 0)) return
+      return { prompt: destination.current(), context: destination.context.items() }
     }
 
-    const restoreInput = () => {
-      prompt.set(rawPrompt, input.promptLength(rawPrompt))
-      input.setMode(mode)
-      input.setPopover(null)
+    const restoreInput = (cleared: ClearedDraft | undefined, comments: CommentItem[]) => {
+      if (!cleared || destination.current() !== cleared.prompt || destination.context.items() !== cleared.context) {
+        return false
+      }
+      const cursor = input.promptLength(rawPrompt)
+      destination.set(rawPrompt, cursor)
+      const restoredPrompt = destination.current()
+      restoreCommentItems(destination, comments)
+      if (prompt.draft() !== destination) return true
+      if (input.mode() === "normal") input.setMode(mode)
       requestAnimationFrame(() => {
         const editor = input.editor()
-        if (!editor) return
-        editor.focus()
-        setCursorPosition(editor, input.promptLength(rawPrompt))
+        if (!editor || document.activeElement !== editor || prompt.draft() !== destination) return
+        if (destination.current() !== restoredPrompt) return
+        setCursorPosition(editor, cursor)
         input.queueScroll()
+      })
+      return true
+    }
+
+    const recover = (
+      title: string,
+      description: string | undefined,
+      cleared: ClearedDraft | undefined,
+      comments: CommentItem[] = [],
+    ) => {
+      const restored = restoreInput(cleared, comments)
+      showToast({
+        title,
+        description,
+        ...(!restored && rawText.trim()
+          ? {
+              actions: [
+                {
+                  label: language.t("prompt.toast.copyUnsentText"),
+                  onClick: () =>
+                    void writeClipboard(rawText).then((copied) => {
+                      if (!copied) showToast({ title: language.t("toast.copyFailed.title"), variant: "error" })
+                    }),
+                },
+              ],
+            }
+          : {}),
       })
     }
 
     if (!isNewSession && mode === "normal" && input.shouldQueue?.()) {
       input.onQueue?.(draft)
-      clearContext()
-      clearInput()
+      clearInput(context)
       return
     }
 
     if (mode === "shell") {
       input.onSubmit?.()
-      clearInput()
+      const cleared = clearInput()
       client.session
         .shell({
           sessionID: session.id,
@@ -653,11 +691,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           command: text,
         })
         .catch((err) => {
-          showToast({
-            title: language.t("prompt.toast.shellSendFailed.title"),
-            description: errorMessage(err),
-          })
-          restoreInput()
+          recover(language.t("prompt.toast.shellSendFailed.title"), errorMessage(err), cleared)
         })
       return
     }
@@ -668,7 +702,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       const customCommand = sync.data.command.find((c) => c.name === commandName)
       if (customCommand) {
         input.onSubmit?.()
-        clearInput()
+        const cleared = clearInput()
         client.session
           .command({
             sessionID: session.id,
@@ -686,21 +720,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             })),
           })
           .catch((err) => {
-            showToast({
-              title: language.t("prompt.toast.commandSendFailed.title"),
-              description: formatServerError(err, language.t, language.t("common.requestFailed")),
-            })
-            restoreInput()
+            recover(
+              language.t("prompt.toast.commandSendFailed.title"),
+              formatServerError(err, language.t, language.t("common.requestFailed")),
+              cleared,
+            )
           })
         return
       }
     }
 
     input.onSubmit?.()
-    const commentItems = context.filter(
-      (item): item is Extract<ContextItem, { type: "file" }> & { key: string } =>
-        item.type === "file" && !!item.comment?.trim(),
-    )
     const messageID = Identifier.ascending("message")
 
     const removeOptimisticMessage = () => {
@@ -711,8 +741,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
     }
 
-    removeCommentItems(commentItems)
-    clearInput()
+    const cleared = clearInput(commentItems)
 
     const waitForWorktree = async () => {
       const worktree = WorktreeState.get(sessionDirectory)
@@ -728,8 +757,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           sync.set("session_status", session.id, { type: "idle" })
         }
         removeOptimisticMessage()
-        restoreCommentItems(commentItems)
-        restoreInput()
+        if (!restoreInput(cleared, commentItems) && rawText.trim()) {
+          recover(language.t("prompt.toast.promptSendFailed.title"), undefined, cleared, commentItems)
+        }
       }
 
       pending.set(session.id, { abort: controller, cleanup })
@@ -783,13 +813,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (sessionDirectory === projectDirectory) {
         sync.set("session_status", session.id, { type: "idle" })
       }
-      showToast({
-        title: language.t("prompt.toast.promptSendFailed.title"),
-        description: errorMessage(err),
-      })
       removeOptimisticMessage()
-      restoreCommentItems(commentItems)
-      restoreInput()
+      recover(language.t("prompt.toast.promptSendFailed.title"), errorMessage(err), cleared, commentItems)
     })
   }
 

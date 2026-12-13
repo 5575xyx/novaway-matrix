@@ -40,7 +40,6 @@ type SharedConnection = {
   started: boolean
   connecting?: Promise<void>
   clients: Set<FeishuReplyClient>
-  userId?: string
 }
 
 const sharedConnections = new Map<string, SharedConnection>()
@@ -68,14 +67,16 @@ async function ensureSharedStarted(shared: SharedConnection) {
     })
 
     channel.on("message", (message) => {
-      if (!shared.userId) {
-        const primary = shared.clients.values().next().value
-        if (primary) void primary.handleChannelMessage(message)
+      if (shared.channel !== channel) return
+      const bound = [...shared.clients].filter((client) => client.userId === message.senderId && client.userId)
+      if (bound.length) {
+        for (const client of bound) client.handleChannelMessage(message)
         return
       }
-      for (const client of shared.clients) {
-        void client.handleChannelMessage(message)
-      }
+      // An unaddressed first message cannot select between workspaces.
+      if (shared.clients.size !== 1) return
+      const client = shared.clients.values().next().value
+      if (client && !client.userId) client.handleChannelMessage(message)
     })
     channel.on("error", (error) => {
       for (const client of shared.clients) {
@@ -86,6 +87,7 @@ async function ensureSharedStarted(shared: SharedConnection) {
     shared.channel = channel
     try {
       await channel.connect()
+      if (!shared.clients.size) return await channel.disconnect()
       shared.started = true
     } catch (error) {
       shared.channel = undefined
@@ -100,12 +102,13 @@ async function ensureSharedStarted(shared: SharedConnection) {
 
 export class FeishuReplyClient {
   readonly routes = new Map<string, FeishuReplyRoute>()
+  private recipient?: string
   private shared?: SharedConnection
   private messageHandler?: FeishuMessageHandler
   private errorHandler?: (error: LarkChannelError) => void
 
   get userId() {
-    return this.shared?.userId
+    return this.recipient
   }
 
   get isStarted() {
@@ -114,6 +117,7 @@ export class FeishuReplyClient {
 
   async start(options: FeishuReplyClientOptions) {
     const key = credentialKey(options.appId, options.appSecret)
+    if (this.shared && this.shared.key !== key) await this.stop()
     let shared = sharedConnections.get(key)
     if (!shared) {
       shared = {
@@ -128,7 +132,7 @@ export class FeishuReplyClient {
     this.shared = shared
     this.messageHandler = options.onMessage
     this.errorHandler = options.onError
-    if (options.userId?.trim()) shared.userId = options.userId.trim()
+    this.recipient = options.userId?.trim() || undefined
     shared.clients.add(this)
     if (!shared.started) {
       await ensureSharedStarted(shared)
@@ -138,6 +142,7 @@ export class FeishuReplyClient {
   async stop() {
     const shared = this.shared
     this.shared = undefined
+    this.recipient = undefined
     this.messageHandler = undefined
     this.errorHandler = undefined
     this.routes.clear()
@@ -154,11 +159,11 @@ export class FeishuReplyClient {
 
   setUserId(userId: string) {
     if (!this.shared) return
-    this.shared.userId = userId.trim() || undefined
+    this.recipient = userId.trim() || undefined
   }
 
   handleChannelMessage(message: NormalizedMessage) {
-    if (this.shared?.userId && message.senderId !== this.shared.userId) return
+    if (this.recipient && message.senderId !== this.recipient) return
     void Promise.resolve(this.messageHandler?.(message)).catch((error) => {
       console.error("[feishu] shared channel message handler failed", error)
     })
@@ -169,8 +174,10 @@ export class FeishuReplyClient {
   }
 
   async send(userId: string, text: string, route?: FeishuReplyRoute, options?: SendOptions) {
-    if (!this.shared?.started || !this.shared.channel) return undefined
-    const result = await this.shared.channel.send(userId, { text }, options)
+    const shared = this.shared
+    if (!shared?.started || !shared.channel || userId !== this.recipient) return undefined
+    const result = await shared.channel.send(userId, { text }, options)
+    if (shared !== this.shared || userId !== this.recipient) return undefined
     if (route) this.routes.set(result.messageId, route)
     return result.messageId
   }

@@ -4,6 +4,7 @@
  * 与 SQL 不同，Redis 没有「查询结果集」的概念：这里把命令结果归一成
  * 单列 `value` 的表格（数组逐项展开），这样 UI 可以复用同一套表格渲染。
  */
+import { connectionKey, drain } from "./pool"
 import { Redis } from "ioredis"
 import type { ColumnInfo, TableInfo } from "../schema"
 import type { QueryOptions, RawQueryResult, ResolvedConnection } from "./types"
@@ -17,14 +18,10 @@ function logicalDb(connection: ResolvedConnection) {
   return connection.db ?? 0
 }
 
-function keyOf(connection: ResolvedConnection) {
-  return [connection.host ?? "127.0.0.1", connection.port ?? 6379, logicalDb(connection), connection.user ?? ""].join(
-    "|",
-  )
-}
+export { connectionKey }
 
 function client(connection: ResolvedConnection) {
-  const key = keyOf(connection)
+  const key = connectionKey(connection)
   const existing = clients.get(key)
   if (existing) return existing
   const created = new Redis({
@@ -152,10 +149,6 @@ export async function describeTable(connection: ResolvedConnection, table: strin
   ]
 }
 
-export async function close(connection: ResolvedConnection) {
-  const key = keyOf(connection)
-  const existing = clients.get(key)
-  if (!existing) return
-  clients.delete(key)
-  await existing.quit().catch(() => undefined)
+export function close(id: string) {
+  return drain(clients, id, (client) => client.quit())
 }

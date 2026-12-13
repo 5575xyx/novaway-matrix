@@ -6,6 +6,8 @@ import path from "node:path"
 import { connectString as oracleConnectString, splitTable } from "@/database/drivers/oracle"
 import { hasTopLevelOrderBy, wrapForPageDialect } from "@/database/drivers/sql"
 import { configFor as sqlserverConfig, connectionKey as sqlserverKey } from "@/database/drivers/sqlserver"
+import * as mysql from "@/database/drivers/mysql"
+import * as postgres from "@/database/drivers/postgres"
 import type { ResolvedConnection } from "@/database/drivers/types"
 import { importLegacyDbxConnections, mapLegacy } from "@/database/import-dbx"
 import { listConnections, resolveConnection } from "@/database/store"
@@ -68,6 +70,26 @@ describe("dialect pagination", () => {
   })
 })
 
+describe("database TLS", () => {
+  test("pools do not mix different profiles or transport policies", () => {
+    for (const key of [sqlserverKey, postgres.connectionKey, mysql.connectionKey]) {
+      expect(key(local())).not.toBe(key(local({ ssl: true })))
+      expect(key(local())).not.toBe(key(local({ id: "different" })))
+    }
+  })
+
+  test("verify the database identity, not the SSH forwarder", () => {
+    const input = local({ host: "127.0.0.1", port: 32000, ssl: true, tlsHost: "db.example.test" })
+    expect(mysql.configFor(input).ssl).toEqual({ rejectUnauthorized: true, verifyIdentity: true })
+    expect(mysql.configFor(input).host).toBe("db.example.test")
+    expect(mysql.configFor(input).stream).toBeFunction()
+    expect(postgres.configFor(input).ssl).toEqual({ rejectUnauthorized: true, servername: input.tlsHost })
+    expect(sqlserverConfig(input).options?.serverName).toBe(input.tlsHost)
+    expect(mysql.configFor(local()).stream).toBeUndefined()
+    expect(mysql.configFor(local()).ssl).toBeUndefined()
+  })
+})
+
 describe("sqlserver connection config", () => {
   test("maps host, port, credentials and tls", () => {
     const config = sqlserverConfig(
@@ -77,7 +99,7 @@ describe("sqlserver connection config", () => {
     expect(config.options?.port).toBe(1433)
     expect(config.options?.database).toBe("app")
     expect(config.options?.encrypt).toBe(true)
-    expect(config.options?.trustServerCertificate).toBe(true)
+    expect(config.options?.trustServerCertificate).toBe(false)
     expect(config.authentication).toEqual({ type: "default", options: { userName: "sa", password: "pw" } })
   })
 
@@ -86,7 +108,6 @@ describe("sqlserver connection config", () => {
     expect(config.server).toBe("127.0.0.1")
     expect(config.options?.port).toBe(1433)
     expect(config.options?.encrypt).toBe(false)
-    expect(sqlserverKey(local({ type: "sqlserver" }))).toBe("127.0.0.1|1433||")
   })
 })
 

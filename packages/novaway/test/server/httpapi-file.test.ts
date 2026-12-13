@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { Context } from "effect"
+import { mkdir } from "node:fs/promises"
 import path from "path"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { FilePaths } from "../../src/server/routes/instance/httpapi/groups/file"
@@ -63,6 +64,34 @@ describe("file HttpApi", () => {
     expect(status.status).toBe(200)
     expect(await status.json()).toContainEqual({ path: "hello.txt", added: 1, removed: 0, status: "added" })
   })
+
+  test("distinguishes a bounded workspace search from a complete empty search", async () => {
+    await using tmp = await tmpdir({ git: true })
+    for (const offset of Array.from({ length: 33 }, (_, index) => index * 64)) {
+      await Promise.all(
+        Array.from({ length: 64 }, (_, index) =>
+          mkdir(path.join(tmp.path, `dir-${String(offset + index).padStart(4, "0")}`)),
+        ),
+      )
+    }
+    await Bun.write(path.join(tmp.path, "dir-2111", "needle.txt"), "outside search budget")
+    const find = (query: Record<string, string>) => request("/api/fs/find", tmp.path, { query: "needle.txt", ...query })
+
+    const workspace = await find({})
+    expect(workspace.status).toBe(200)
+    expect(await workspace.json()).toMatchObject({ data: [], partial: true })
+
+    const missing = await find({ path: "dir-0000" })
+    expect(missing.status).toBe(200)
+    const empty = await missing.json()
+    expect(empty.data).toEqual([])
+    expect(empty).not.toHaveProperty("partial")
+    const target = await find({ path: "dir-2111", limit: "1" })
+    expect(target.status).toBe(200)
+    const body = await target.json()
+    expect(body.data).toEqual([{ path: path.join("dir-2111", "needle.txt"), type: "file" }])
+    expect(body).not.toHaveProperty("partial")
+  }, 30_000)
 
   test("serves media byte ranges with a short-lived ticket", async () => {
     await using tmp = await tmpdir({ git: true })

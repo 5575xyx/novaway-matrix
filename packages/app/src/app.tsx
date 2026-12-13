@@ -257,6 +257,10 @@ declare global {
       wsl?: boolean
     }
     api?: {
+      platform?: {
+        createWebview: (id: number, cookies: unknown[]) => Promise<{ success: boolean }>
+        claimWebviewRequest?: (id: string, timeoutMs: number) => Promise<boolean>
+      }
       androidEmulatorStatus?: () => Promise<{
         enabled: boolean
         openingMode: "last-used" | "ask" | "specific"

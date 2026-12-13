@@ -1,7 +1,7 @@
 import { PaneDropPreview } from "./session/pane-drop-preview"
 import { dockPaneTab, splitAxis, type SplitEdge } from "./session/pane-layout"
 import { Portal } from "solid-js/web"
-import { chatGroups, chatTabGroup, measureChatPanes, openSplitChat } from "./session/chat-pane-layout"
+import { chatGroups, chatTabGroup, hasOpenChatTabs, measureChatPanes, openSplitChat } from "./session/chat-pane-layout"
 import { CHAT_SESSION_DRAG, chatDropCandidates } from "./session/chat-drop"
 import { pathKey } from "@/utils/path-key"
 import { ChatCompanion, ChatGroupStrip } from "./session/chat-companion"
@@ -43,7 +43,7 @@ import { Dialog } from "@novaway/ui/dialog"
 import { FileIcon } from "@novaway/ui/file-icon"
 import { showToast } from "@novaway/ui/toast"
 import { checksum } from "@novaway/core/util/encode"
-import { useLocation, useSearchParams } from "@solidjs/router"
+import { useLocation, useNavigate, useSearchParams } from "@solidjs/router"
 import { NewSessionView } from "@/components/session"
 import { WorkspaceTitlebar } from "@/components/session/workspace-titlebar"
 import { WorkspaceHeader } from "@/components/session/workspace-header"
@@ -375,6 +375,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     officeMaterial?: string
   }>()
   const location = useLocation()
+  const navigate = useNavigate()
   const { params, sessionKey, tabs, view } = useSessionLayout()
   const chatPanes = layout.chatCompanion.layout
   if (!props.embedded)
@@ -386,6 +387,12 @@ export default function Page(props: { embedded?: boolean } = {}) {
         },
       ),
     )
+  createEffect(() => {
+    const current = chatPanes()
+    if (props.embedded || !params.id || !layout.chatCompanion.ready() || !current) return
+    if (hasOpenChatTabs(current)) return
+    navigate(`/${params.dir}/session`, { replace: true })
+  })
   const groups = createMemo(() => {
     const current = chatPanes()
     return !props.embedded && params.id && current ? chatGroups(current) : []
@@ -1288,6 +1295,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
           globalSDK.event.reconnectVersion() === version
         const [, setChild] = globalSync.child(directory, { bootstrap: false })
         const guard = captureSessionStatusSnapshot(setChild)
+        onCleanup(guard.dispose)
         void sdk.client.session
           .status(undefined, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
           .then((response) => {
@@ -1299,6 +1307,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
           .catch(() => {
             if (current()) setRecoveryResult({ directory, id, version, attempt, success: guard.changed(id) })
           })
+          .finally(guard.dispose)
       },
     ),
   )
@@ -1355,15 +1364,13 @@ export default function Page(props: { embedded?: boolean } = {}) {
       if (!id) return
 
       const cached = untrack(() => sync.data.message[id] !== undefined)
-      const startupHistory = untrack(() => globalSync.session.hasStartupHistory(id))
-      const stale =
-        startupHistory || !cached
-          ? false
-          : (() => {
-              const info = getSessionPrefetch(directory, id)
-              if (!info) return true
-              return Date.now() - info.at > SESSION_PREFETCH_TTL
-            })()
+      const stale = !cached
+        ? false
+        : (() => {
+            const info = getSessionPrefetch(directory, id)
+            if (!info) return true
+            return Date.now() - info.at > SESSION_PREFETCH_TTL
+          })()
 
       refreshFrame = requestAnimationFrame(() => {
         refreshFrame = undefined

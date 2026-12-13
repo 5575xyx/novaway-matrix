@@ -401,45 +401,71 @@ export async function officePptTemplateSlideShapes(
   templateBytes?: Uint8Array,
   options?: { pageIndex?: number; totalPages?: number },
 ): Promise<OfficePptTemplateShape[]> {
-  const bytes = templateBytes ?? (await loadTemplateBytes(template))
-  if (!bytes) return []
+  return createSlideShapeReader(template, templateBytes)(role, options)
+}
+
+async function openShapeTemplate(template: OfficePptTemplateChoice, templateBytes?: Uint8Array, signal?: AbortSignal) {
+  const bytes = templateBytes ?? (await loadTemplateBytes(template, signal))
+  if (!bytes) return undefined
   const zip = await JSZip.loadAsync(bytes)
   const presentationRels = await zip.file("ppt/_rels/presentation.xml.rels")?.async("string")
-  if (!presentationRels) return []
+  if (!presentationRels) return undefined
   const sourceSlides = parseRelationships(presentationRels)
     .filter((item) => item.type.endsWith("/slide"))
     .map((item) => normalizePartPath(item.target))
-  if (!sourceSlides.length) return []
-  const sourceIndex =
-    options?.pageIndex !== undefined && options.totalPages
-      ? (selectTemplateSlideIndices(sourceSlides.length, options.totalPages)[options.pageIndex] ?? 0)
-      : slideRoleSourceIndex(role, sourceSlides.length)
-  const sourcePath = sourceSlides[sourceIndex]
-  const slideXml = sourcePath ? await zip.file(sourcePath)?.async("string") : undefined
-  const shapes = slideXml ? parseTemplateSlideShapes(slideXml) : []
-  if (role === "data" && !shapes.some((item) => item.id === 200)) {
-    shapes.push({
-      id: 200,
-      name: "Chart",
-      kind: "chart",
-      x: 685800,
-      y: 1550000,
-      cx: 7772400,
-      cy: 2600000,
+  if (!sourceSlides.length) return undefined
+  return { zip, sourceSlides }
+}
+
+// Each open editor owns one archive. Concurrent page changes share the download
+// and relationship index, but a failed download can be retried on the next page.
+export function createSlideShapeReader(template: OfficePptTemplateChoice, templateBytes?: Uint8Array, signal?: AbortSignal) {
+  let archive: ReturnType<typeof openShapeTemplate> | undefined
+  return async (role: string, options?: { pageIndex?: number; totalPages?: number }, pageSignal?: AbortSignal) => {
+    if (signal?.aborted || pageSignal?.aborted) return []
+    archive ??= openShapeTemplate(template, templateBytes, signal).then((result) => {
+      if (!result) archive = undefined
+      return result
+    }, (error) => {
+      archive = undefined
+      throw error
     })
+    const source = await archive
+    if (!source || signal?.aborted || pageSignal?.aborted) return []
+    const sourceSlides = source.sourceSlides
+    const sourceIndex =
+      options?.pageIndex !== undefined && options.totalPages
+        ? templatePageIndex(sourceSlides.length, options.totalPages, options.pageIndex)
+        : slideRoleSourceIndex(role, sourceSlides.length)
+    const sourcePath = sourceSlides[sourceIndex]
+    const slideXml = sourcePath ? await source.zip.file(sourcePath)?.async("string") : undefined
+    if (signal?.aborted || pageSignal?.aborted) return []
+    const shapes = slideXml ? parseTemplateSlideShapes(slideXml) : []
+    if (role === "data" && !shapes.some((item) => item.id === 200)) {
+      shapes.push({
+        id: 200,
+        name: "Chart",
+        kind: "chart",
+        x: 685800,
+        y: 1550000,
+        cx: 7772400,
+        cy: 2600000,
+      })
+    }
+    return shapes
   }
-  return shapes
+}
+
+function templatePageIndex(sourceCount: number, targetCount: number, page: number) {
+  if (targetCount <= 1 || page < 0 || page >= targetCount) return 0
+  const step = (sourceCount - 1) / (targetCount - 1)
+  return Math.min(sourceCount - 1, Math.round(page * step))
 }
 
 function selectTemplateSlideIndices(sourceCount: number, targetCount: number): number[] {
   if (sourceCount <= 0) return []
   if (targetCount <= 1) return [0]
-  if (targetCount <= sourceCount) {
-    const step = (sourceCount - 1) / (targetCount - 1)
-    return Array.from({ length: targetCount }, (_, index) => Math.round(index * step))
-  }
-  const step = (sourceCount - 1) / (targetCount - 1)
-  return Array.from({ length: targetCount }, (_, index) => Math.min(sourceCount - 1, Math.round(index * step)))
+  return Array.from({ length: targetCount }, (_, index) => templatePageIndex(sourceCount, targetCount, index))
 }
 
 function slideRoleSourceIndex(role: string, sourceCount: number) {
@@ -518,10 +544,10 @@ function applyShapeOverrides(xml: string, overrides?: OfficeSlide["shapeOverride
   )
 }
 
-async function loadTemplateBytes(template: OfficePptTemplateChoice) {
+async function loadTemplateBytes(template: OfficePptTemplateChoice, signal?: AbortSignal) {
   const templatePath = officePptTemplateFile(template)
   if (!templatePath) return undefined
-  const response = await fetch(templatePath)
+  const response = await fetch(templatePath, { signal })
   if (!response.ok) return undefined
   return new Uint8Array(await response.arrayBuffer())
 }

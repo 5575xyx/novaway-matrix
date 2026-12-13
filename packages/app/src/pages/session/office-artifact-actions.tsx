@@ -1,7 +1,7 @@
 import { useSessionIdentity } from "@/context/session-identity"
 import { createResource, createSignal, For, lazy, Show, Suspense } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
-import { useMutation, useQueryClient } from "@tanstack/solid-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { Dialog } from "@novaway/ui/dialog"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { FileIcon } from "@novaway/ui/file-icon"
@@ -14,7 +14,12 @@ import { useGlobalSDK } from "@/context/global-sdk"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
-import { officeArtifactKind, type OfficeArtifact, type OfficeSlide } from "@/pages/session/office-artifact"
+import {
+  findSavedOfficeArtifact,
+  officeArtifactKind,
+  type OfficeArtifact,
+  type OfficeSlide,
+} from "@/pages/session/office-artifact"
 import {
   isRealPptxTemplate,
   officePptTemplateDescription,
@@ -56,6 +61,7 @@ function OfficeEditorLoading() {
 export function OfficeArtifactActions(input: {
   artifact: OfficeArtifact
   agent?: string
+  generatedAt?: number
   sessionID: () => string | undefined
 }) {
   const dialog = useDialog()
@@ -67,16 +73,48 @@ export function OfficeArtifactActions(input: {
   const navigate = useNavigate()
   const params = useSessionIdentity(useParams)
   const office = useOfficeAgent()
+  const [savedPath, setSavedPath] = createSignal("")
+  const [restoringVersion, setRestoringVersion] = createSignal<string>()
+  const artifacts = useQuery(() => ({
+    queryKey: ["office-artifacts", sdk.directory],
+    queryFn: () =>
+      globalSDK.client.office.artifact.list({ directory: sdk.directory }).then((result) => result.data ?? []),
+    enabled: sdk.directory !== "global-chat" && typeof input.generatedAt === "number",
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
+  }))
   const kind = () => officeArtifactKind(input.artifact, input.agent)
+  const expectedFilename = () => {
+    const extension =
+      input.artifact.slides.length > 0
+        ? ".pptx"
+        : kind() === "data"
+          ? ".xlsx"
+          : kind() === "web"
+            ? ".html"
+            : kind() === "design"
+              ? ".png"
+              : ".docx"
+    return `${input.artifact.filename.replace(/\.md$/i, "")}${extension}`
+  }
+  const persistedArtifact = () =>
+    findSavedOfficeArtifact({
+      artifacts: artifacts.data,
+      kind: kind() === "design" ? "design" : kind(),
+      filename: expectedFilename(),
+      generatedAt: input.generatedAt,
+    })
+  const displayedSavedPath = () => savedPath() || persistedArtifact()?.path
   const [quality] = createResource(kind, async (artifactKind) =>
     (await import("./office-quality")).evaluateOfficeArtifactQuality(input.artifact, artifactKind),
   )
   const deliverablePath = () => {
-    if (savedPath()) return savedPath()
+    const saved = displayedSavedPath()
+    if (saved) return saved
     if (input.artifact.slides.length > 0) return "artifact.pptx"
     if (kind() === "data") return "artifact.xlsx"
     if (kind() === "web") return "artifact.html"
-    if (kind() === "design") return input.artifact.filename
+    if (kind() === "design") return input.artifact.filename.replace(/\.md$/i, "") + ".png"
     return "artifact.docx"
   }
   /** 副标题只说「交付物是什么」：以前那句「已识别 N 页 PPT 大纲，可预览、复制或导出 PPTX」
@@ -85,26 +123,48 @@ export function OfficeArtifactActions(input: {
     if (input.artifact.slides.length > 0) return `PPTX · ${input.artifact.slides.length} 页`
     if (kind() === "data") return "XLSX 表格"
     if (kind() === "web") return "HTML 网页"
-    if (kind() === "design") return "视觉设计稿"
+    if (kind() === "design") return "PNG 视觉设计稿"
     return "DOCX 文档"
   }
   const pptTemplate = () => office.pptTemplate()
   const setPptTemplate = (template: OfficePptTemplateChoice) => office.selectPptTemplate(template)
-  const [savedPath, setSavedPath] = createSignal("")
+  async function officeExportFile(artifact: OfficeArtifact, template = pptTemplate()) {
+    const artifactKind = officeArtifactKind(artifact, input.agent)
+    if (artifactKind === "data") {
+      const spreadsheet = await import("./office-spreadsheet")
+      return {
+        filename: artifact.filename.replace(/\.md$/i, "") + ".xlsx",
+        mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        bytes: await spreadsheet.xlsxFromRows(spreadsheet.parseOfficeMarkdownTable(artifact.body)),
+      }
+    }
+    if (artifactKind === "web") return (await import("./office-export")).createOfficeHtmlExportFile(artifact)
+    if (template && isRealPptxTemplate(template))
+      return createPptxTemplateExportFile(artifact, template, {
+        includeAnimations: office.pptAnimationEnabled(),
+        includeNarration: office.pptNarrationEnabled(),
+        readAsset: readOfficeAssetForExport,
+      })
+    return (await import("./office-export")).createOfficeExportFile(artifact, { pptTemplate: template })
+  }
+  const onArtifactSaved = (path: string) => {
+    setSavedPath(path)
+    void queryClient.invalidateQueries({ queryKey: ["office-artifacts", sdk.directory] })
+  }
   const actionButton =
     "group inline-flex items-center gap-1.5 rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-12-medium text-foreground-subtle shadow-none outline-none transition-all duration-150 hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:text-interactive-base hover:shadow-[0_8px_22px_color-mix(in_srgb,var(--surface-interactive-base)_12%,transparent)] active:translate-y-0 active:scale-[0.98] active:border-interactive-active/60 active:bg-surface-interactive-base/15 focus-visible:border-interactive-focus/60 focus-visible:ring-2 focus-visible:ring-border-interactive-focus/20"
   const primaryActionButton =
     "group inline-flex items-center gap-1.5 rounded-[8px] border border-interactive-base/40 bg-surface-interactive-weak px-2.5 py-1.5 text-12-medium text-interactive-base shadow-none outline-none transition-all duration-150 hover:-translate-y-px hover:border-interactive-hover/60 hover:bg-surface-interactive-weak-hover hover:shadow-[0_8px_24px_color-mix(in_srgb,var(--surface-interactive-base)_16%,transparent)] active:translate-y-0 active:scale-[0.98] active:bg-surface-interactive-base/25 focus-visible:border-interactive-focus/70 focus-visible:ring-2 focus-visible:ring-border-interactive-focus/25 disabled:cursor-not-allowed disabled:translate-y-0 disabled:scale-100 disabled:opacity-60 disabled:shadow-none"
+  const saveCurrentArtifact = () => {
+    if (kind() === "design") {
+      openArtifactEditor()
+      return
+    }
+    save.mutate()
+  }
   const save = useMutation(() => ({
     mutationFn: async () => {
-      const file =
-        pptTemplate() && isRealPptxTemplate(pptTemplate())
-          ? await createPptxTemplateExportFile(input.artifact, pptTemplate(), {
-              includeAnimations: office.pptAnimationEnabled(),
-              includeNarration: office.pptNarrationEnabled(),
-              readAsset: readOfficeAssetForExport,
-            })
-          : (await import("./office-export")).createOfficeExportFile(input.artifact, { pptTemplate: pptTemplate() })
+      const file = await officeExportFile(input.artifact)
       const result = await globalSDK.client.office.artifact.save({
         directory: sdk.directory,
         kind: kind() === "design" ? "ppt" : kind(),
@@ -169,6 +229,7 @@ export function OfficeArtifactActions(input: {
       return { data: result.data, summary: officePptxFillPlanSummary(slides) }
     },
     onSuccess: (result) => {
+      setSavedPath(result.data?.path ?? "")
       void queryClient.invalidateQueries({ queryKey: ["office-artifacts", sdk.directory] })
       openSavedOfficeArtifact(result.data?.path)
       showToast({
@@ -239,7 +300,7 @@ export function OfficeArtifactActions(input: {
         () => (
           <Dialog title="表格编辑" class="w-full max-w-4xl mx-auto">
             <Suspense fallback={<OfficeEditorLoading />}>
-              <OfficeDataEditor artifact={input.artifact} onClose={() => dialog.close()} />
+              <OfficeDataEditor artifact={input.artifact} onClose={() => dialog.close()} onSaved={onArtifactSaved} />
             </Suspense>
           </Dialog>
         ),
@@ -252,7 +313,7 @@ export function OfficeArtifactActions(input: {
         () => (
           <Dialog title="视觉设计画布" class="w-full max-w-4xl mx-auto">
             <Suspense fallback={<OfficeEditorLoading />}>
-              <OfficeDesignEditor artifact={input.artifact} onClose={() => dialog.close()} />
+              <OfficeDesignEditor artifact={input.artifact} onClose={() => dialog.close()} onSaved={onArtifactSaved} />
             </Suspense>
           </Dialog>
         ),
@@ -265,7 +326,7 @@ export function OfficeArtifactActions(input: {
         () => (
           <Dialog title="网页看板预览" class="w-full max-w-5xl mx-auto">
             <Suspense fallback={<OfficeEditorLoading />}>
-              <OfficeWebEditor artifact={input.artifact} onClose={() => dialog.close()} />
+              <OfficeWebEditor artifact={input.artifact} onClose={() => dialog.close()} onSaved={onArtifactSaved} />
             </Suspense>
           </Dialog>
         ),
@@ -275,14 +336,15 @@ export function OfficeArtifactActions(input: {
   }
 
   function openArtifactHistory() {
-    if (!savedPath()) {
+    const path = displayedSavedPath()
+    if (!path) {
       showToast({ title: "暂无可查看版本", description: "请先保存到项目后再查看历史版本。" })
       return
     }
     void globalSDK.client.office.platform.artifact.list().then((result) => {
       const versions = (result.data ?? [])
-        .filter((artifact) => artifact.path === savedPath())
-        .sort((a, b) => Number(a.version) - Number(b.version))
+        .filter((artifact) => artifact.path === path)
+        .sort((a, b) => Number(b.version) - Number(a.version))
       dialog.show(
         () => (
           <Dialog title={`产物版本：${input.artifact.title}`} class="w-full max-w-[620px] mx-auto">
@@ -301,9 +363,10 @@ export function OfficeArtifactActions(input: {
                       <button
                         type="button"
                         class="h-8 shrink-0 rounded-[7px] border border-border px-2.5 text-11-medium text-foreground-subtle hover:text-interactive-base"
-                        onClick={() => void restoreArtifactVersion(artifact.id)}
+                        disabled={restoringVersion() !== undefined}
+                        onClick={() => restoreArtifactVersion(artifact.id)}
                       >
-                        恢复
+                        {restoringVersion() === artifact.id ? "恢复中…" : "恢复"}
                       </button>
                     </div>
                   )}
@@ -314,13 +377,23 @@ export function OfficeArtifactActions(input: {
         ),
         () => dialog.close(),
       )
-    })
+    }, () => showToast({ title: "读取历史版本失败", description: "请检查连接后重试。" }))
   }
 
-  async function restoreArtifactVersion(id: string) {
-    await globalSDK.client.office.platform.artifact.restore({ id })
-    dialog.close()
-    showToast({ title: "已恢复版本", description: "历史版本已复制回工作区。" })
+  function restoreArtifactVersion(id: string) {
+    if (restoringVersion()) return
+    setRestoringVersion(id)
+    void globalSDK.client.office.platform.artifact.restore({ id }).then(
+      () => {
+        setRestoringVersion(undefined)
+        dialog.close()
+        showToast({ title: "已恢复版本", description: "历史版本已复制回工作区。" })
+      },
+      () => {
+        setRestoringVersion(undefined)
+        showToast({ title: "恢复版本失败", description: "请检查连接后重试。" })
+      },
+    )
   }
 
   function copyOfficeArtifact(artifact: OfficeArtifact) {
@@ -345,40 +418,30 @@ export function OfficeArtifactActions(input: {
 
     let file
     try {
-      file =
-        pptTemplate && isRealPptxTemplate(pptTemplate)
-          ? await createPptxTemplateExportFile(artifact, pptTemplate, {
-              includeAnimations: office.pptAnimationEnabled(),
-              includeNarration: office.pptNarrationEnabled(),
-              readAsset: readOfficeAssetForExport,
-            })
-          : (await import("./office-export")).createOfficeExportFile(artifact, { pptTemplate })
+      file = await officeExportFile(artifact, pptTemplate)
     } catch (error) {
       showToast({ title: "导出失败", description: error instanceof Error ? error.message : "模板填充失败。" })
       return
     }
-    const body = file.bytes.buffer.slice(
-      file.bytes.byteOffset,
-      file.bytes.byteOffset + file.bytes.byteLength,
-    ) as ArrayBuffer
-    const url = URL.createObjectURL(new Blob([body], { type: file.mime }))
-    const anchor = document.createElement("a")
-    anchor.href = url
-    anchor.download = file.filename
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 0)
-    showToast({ title: "办公文件已导出", description: file.filename })
+    downloadOfficeFile(file)
   }
 
-  async function downloadOfficeHtmlArtifact(artifact: OfficeArtifact) {
+  function downloadOfficeHtmlArtifact(artifact: OfficeArtifact) {
     if (typeof document === "undefined" || typeof URL === "undefined" || typeof Blob === "undefined") {
       showToast({ title: "导出失败", description: "当前环境无法创建办公文件。" })
       return
     }
 
-    const file = await (await import("./office-export")).createOfficeHtmlExportFile(artifact)
+    void import("./office-export")
+      .then((module) => module.createOfficeHtmlExportFile(artifact))
+      .then(
+        downloadOfficeFile,
+        (error) =>
+          showToast({ title: "导出失败", description: error instanceof Error ? error.message : "HTML 文件生成失败。" }),
+      )
+  }
+
+  function downloadOfficeFile(file: { bytes: Uint8Array; filename: string; mime: string }) {
     const body = file.bytes.buffer.slice(
       file.bytes.byteOffset,
       file.bytes.byteOffset + file.bytes.byteLength,
@@ -409,14 +472,7 @@ export function OfficeArtifactActions(input: {
     const template = office.pptTemplate()
     let base64 = ""
     try {
-      const file =
-        template && isRealPptxTemplate(template)
-          ? await createPptxTemplateExportFile(artifact, template, {
-              includeAnimations: office.pptAnimationEnabled(),
-              includeNarration: office.pptNarrationEnabled(),
-              readAsset: readOfficeAssetForExport,
-            })
-          : (await import("./office-export")).createOfficeExportFile(artifact, { pptTemplate: template })
+      const file = await officeExportFile(artifact, template)
       base64 = bytesToBase64(file.bytes)
     } catch {
       base64 = ""
@@ -553,14 +609,7 @@ export function OfficeArtifactActions(input: {
     const office = useOfficeAgent()
     const template = office.pptTemplate()
     try {
-      const file =
-        template && isRealPptxTemplate(template)
-          ? await createPptxTemplateExportFile(artifact, template, {
-              includeAnimations: office.pptAnimationEnabled(),
-              includeNarration: office.pptNarrationEnabled(),
-              readAsset: readOfficeAssetForExport,
-            })
-          : (await import("./office-export")).createOfficeExportFile(artifact, { pptTemplate: template })
+      const file = await officeExportFile(artifact, template)
       const result = await globalSDK.client.office.artifact.save({
         directory: sdk.directory,
         kind: officeArtifactKind(artifact, undefined) === "design" ? "ppt" : officeArtifactKind(artifact, undefined),
@@ -568,6 +617,7 @@ export function OfficeArtifactActions(input: {
         mime: file.mime,
         contentBase64: bytesToBase64(file.bytes),
       })
+      setSavedPath(result.data?.path ?? "")
       void queryClient.invalidateQueries({ queryKey: ["office-artifacts", sdk.directory] })
       showToast({ title: "修改已保存", description: result.data?.path ?? ".novaway/office" })
     } catch (error) {
@@ -593,12 +643,19 @@ export function OfficeArtifactActions(input: {
     // 才以一行琥珀色提醒出现（见下面的 review 分支）。
     <div class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-border bg-surface/60 px-3 py-2">
       <div class="flex min-w-0 items-center gap-2">
-        <div class="grid size-7 shrink-0 place-items-center rounded-[8px] border border-border bg-background text-foreground-subtle">
+        <div class="grid size-7 shrink-0 place-items-center rounded-[8px] border border-border bg-background">
           <FileIcon node={{ path: deliverablePath(), type: "file" }} />
         </div>
         <div class="min-w-0">
           <div class="truncate text-12-medium text-foreground">{input.artifact.title}</div>
-          <div class="truncate text-11-regular text-foreground-subtle">{deliverableSummary()}</div>
+          <div class="truncate text-11-regular text-foreground-subtle">{deliverableSummary()} · 对话产物</div>
+          <Show when={displayedSavedPath()}>
+            {(path) => (
+              <div class="truncate text-10-regular text-success-base" title={path()}>
+                已保存到项目：{path()}
+              </div>
+            )}
+          </Show>
           <Show when={quality()?.status === "review"}>
             <div class="mt-0.5 truncate text-10-regular text-warning-base" title={quality()?.summary}>
               质量提醒：{quality()?.summary}
@@ -606,7 +663,7 @@ export function OfficeArtifactActions(input: {
           </Show>
         </div>
       </div>
-      <div class="flex shrink-0 items-center gap-2">
+      <div class="flex min-w-0 flex-wrap items-center justify-end gap-2">
         <Show when={input.artifact.slides.length > 0}>
           <button
             type="button"
@@ -625,13 +682,23 @@ export function OfficeArtifactActions(input: {
             <span>预览页</span>
           </button>
         </Show>
-        <button type="button" class={primaryActionButton} disabled={save.isPending} onClick={() => save.mutate()}>
+        <button type="button" class={primaryActionButton} disabled={save.isPending} onClick={saveCurrentArtifact}>
           <Icon
-            name={save.isPending ? "status" : "check"}
+            name={save.isPending ? "status" : kind() === "design" ? "pencil-line" : "check"}
             size="small"
             class="transition-transform duration-150 group-hover:scale-110"
           />
-          <span>{save.isPending ? "保存中" : "保存到项目"}</span>
+          <span>
+            {save.isPending
+              ? "保存中"
+              : kind() === "design"
+                ? "编辑并保存 PNG"
+                : kind() === "data"
+                  ? "保存 XLSX 到项目"
+                  : kind() === "web"
+                    ? "保存 HTML 到项目"
+                    : "保存到项目"}
+          </span>
         </button>
         {/* 次级操作收进「⋯」：以前这里并排十二个按钮，谁都突出不了，常用的
             「预览 / 保存」反而要在一排里找。现在主行只留这两三个，其余按用途分组收起来。 */}
@@ -639,13 +706,21 @@ export function OfficeArtifactActions(input: {
           <DropdownMenu.Trigger as={IconButton} icon="dot-grid" variant="ghost" aria-label="更多操作" />
           <DropdownMenu.Portal>
             <DropdownMenu.Content style={{ "min-width": "224px" }}>
-              <DropdownMenu.Item onSelect={() => downloadOfficeArtifact(input.artifact, pptTemplate())}>
-                <Icon name="download" size="small" />
-                <DropdownMenu.ItemLabel>
-                  {input.artifact.slides.length > 0 ? "导出 PPTX" : "导出 DOCX"}
-                </DropdownMenu.ItemLabel>
-              </DropdownMenu.Item>
-              <Show when={input.artifact.slides.length === 0}>
+              <Show when={kind() !== "design"}>
+                <DropdownMenu.Item onSelect={() => downloadOfficeArtifact(input.artifact, pptTemplate())}>
+                  <Icon name="download" size="small" />
+                  <DropdownMenu.ItemLabel>
+                    {input.artifact.slides.length > 0
+                      ? "导出 PPTX"
+                      : kind() === "data"
+                        ? "导出 XLSX"
+                        : kind() === "web"
+                          ? "导出 HTML"
+                          : "导出 DOCX"}
+                  </DropdownMenu.ItemLabel>
+                </DropdownMenu.Item>
+              </Show>
+              <Show when={input.artifact.slides.length === 0 && kind() !== "web" && kind() !== "design"}>
                 <DropdownMenu.Item onSelect={() => downloadOfficeHtmlArtifact(input.artifact)}>
                   <Icon name="code-lines" size="small" />
                   <DropdownMenu.ItemLabel>导出 HTML</DropdownMenu.ItemLabel>
@@ -685,9 +760,9 @@ export function OfficeArtifactActions(input: {
                 <Icon name="copy" size="small" />
                 <DropdownMenu.ItemLabel>复制产物</DropdownMenu.ItemLabel>
               </DropdownMenu.Item>
-              <DropdownMenu.Item disabled={!savedPath()} onSelect={openArtifactHistory}>
+              <DropdownMenu.Item disabled={!displayedSavedPath()} onSelect={openArtifactHistory}>
                 <Icon name="archive" size="small" />
-                <DropdownMenu.ItemLabel>{savedPath() ? "历史版本" : "历史版本（先保存）"}</DropdownMenu.ItemLabel>
+                <DropdownMenu.ItemLabel>{displayedSavedPath() ? "历史版本" : "历史版本（先保存）"}</DropdownMenu.ItemLabel>
               </DropdownMenu.Item>
               <DropdownMenu.Item disabled={saveWorkflow.isPending} onSelect={() => saveWorkflow.mutate()}>
                 <Icon name="branch" size="small" />

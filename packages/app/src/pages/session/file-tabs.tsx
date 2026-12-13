@@ -47,6 +47,7 @@ import { usePrompt } from "@/context/prompt"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { PdfPasswordDialog } from "@/pages/session/dialog-pdf-password"
 import { ConflictDialog } from "@/pages/session/dialog-conflict"
+import { createTextSaveQueue } from "./text-save-queue"
 import { detectSaveConflict } from "@/pages/session/save-conflict"
 import { getSessionHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -66,7 +67,7 @@ import {
   sameDocumentBytes,
 } from "@/pages/session/office-preview-utils"
 import { officeExportTargets } from "@/pages/session/office-export-targets"
-import { saveOfficeEditor, snapshotOfficeEditor } from "@/pages/session/office-editor-session"
+import { officeEditorKey, saveOfficeEditor, snapshotOfficeEditor } from "@/pages/session/office-editor-session"
 import { ConfirmDialog } from "@/components/dialog-confirm"
 import type { OfficeFilePreviewProps } from "@/pages/session/office-file-preview"
 import { getFileMediaPreviewFormat } from "@/pages/session/file-preview-media"
@@ -76,15 +77,11 @@ import { FilePreviewTextGotoBar } from "@/pages/session/file-preview-text-goto-b
 import { FilePreviewWorkspaceSearchResults } from "@/pages/session/file-preview-workspace-search-results"
 import { documentHtml, printHtml, printableHtml, textToPrintHtml } from "@/pages/session/print-document"
 import {
-  clearDraft,
-  draftOf,
   flushDrafts,
-  persistedDraftOf,
   previewOpenModeOf,
-  rememberDraft,
   rememberView,
   rememberViewMode,
-  setDraftScope,
+  createDraftScope,
   viewModeOf,
   viewOf,
   type EditorViewState,
@@ -92,6 +89,7 @@ import {
 import {
   canRedoText,
   canUndoText,
+  forgetTextHistory,
   recordTextChange,
   redoText,
   undoText,
@@ -548,7 +546,8 @@ export function FileTabContent(props: { tab: string }) {
   // 用户取消过密码框的 PDF：预览回退给 Chromium 自己问，不反复弹。
   const [pdfPasswordSkipped, setPdfPasswordSkipped] = createSignal<Record<string, true>>({})
   // 草稿按工作区隔离：两个工作区里的同名相对路径不能互相串。
-  setDraftScope(sdk.directory)
+  const editorDirectory = sdk.directory
+  const drafts = createDraftScope(editorDirectory)
   const platform = usePlatform()
   const server = useServer()
   const [installedEditors, setInstalledEditors] = createSignal<InstalledEditor[]>([])
@@ -990,11 +989,13 @@ export function FileTabContent(props: { tab: string }) {
   let viewRestoreFrame: number | undefined
   let contentRef: HTMLDivElement | undefined
   let contextCommentInputRef: HTMLTextAreaElement | undefined
-  let saveTimer: ReturnType<typeof setTimeout> | undefined
-  // Signals update reactively, but saveEditing awaits a disk read before setting
-  // `saving`. Keep a synchronous guard as well so blur, Ctrl+S, and the debounce
-  // timer cannot start duplicate writes during that gap.
-  let saveInFlight = false
+  let revision = 0
+  const storageWarning = () => showToast({ variant: "error", title: "草稿恢复存储异常，请手动保存文件后再关闭" })
+  window.addEventListener("novaway:draft-storage-error", storageWarning)
+  onCleanup(() => window.removeEventListener("novaway:draft-storage-error", storageWarning))
+  let disposed = false
+  // undefined = no edits; null = recovered draft with unknown original version.
+  let draftBaseline: string | null | undefined
   let findInputRef: HTMLInputElement | undefined
   // 跳转到行：一个很小的输入条，回车定位，Esc 关闭。
   const [gotoOpen, setGotoOpen] = createSignal(false)
@@ -1144,7 +1145,7 @@ export function FileTabContent(props: { tab: string }) {
       if (file.isExternal(target) && platform.readLocalFileText) {
         return await platform.readLocalFileText(target)
       }
-      const x = await sdk.client.file.read({ path: target })
+      const x = await sdk.client.file.read({ path: target }, { signal: AbortSignal.timeout(15_000) })
       if (x.error) return null
       return x.data?.content ?? null
     } catch {
@@ -1232,66 +1233,69 @@ export function FileTabContent(props: { tab: string }) {
       )
     })
 
-  const saveEditing = async () => {
+  const saves = createTextSaveQueue(() => settings.general.autoSave(), async (automatic) => {
     const p = path()
-    if (!p || saving() || saveInFlight) return
-    saveInFlight = true
-    // 跟写期间编辑器里是「打字机还没打完」的内容：禁止自动保存把它写回磁盘。
-    // 现在打字机只揭示新增行，草稿不再是磁盘内容的前缀，所以只要两者不一致就不保存。
-    if (liveWrite() && draft() !== contents()) {
-      saveInFlight = false
-      return
-    }
-    if (saveTimer) {
-      clearTimeout(saveTimer)
-      saveTimer = undefined
-    }
+    if (!p || saving() || sdk.directory !== editorDirectory || liveWrite()) return false
+    if (draftBaseline === undefined && draft() === contents()) return true
     const snapshot = draft()
-    // 磁盘被外部改过、且不是草稿已经等价的版本：不再静默覆盖，弹框让用户决定。
-    const diskNow = await readDiskContent(p)
-    if (diskNow !== null && detectSaveConflict(contents(), diskNow, snapshot)) {
-      const decision = await promptConflict(p, diskNow, snapshot)
-      if (decision === "cancel") {
-        saveInFlight = false
-        return
-      }
-      if (decision === "useDisk") {
-        // 用磁盘的：重新载入最新内容并丢掉这份草稿（等效「丢弃恢复的草稿」）。
-        setConflictDiff(undefined)
-        await file.load(p, { force: true })
-        setDraft(contents())
-        clearDraft(p)
-        setSaveError(false)
-        saveInFlight = false
-        return
-      }
-      if (decision === "diff") {
-        // 看差异：切到磁盘版本 vs 草稿的对照，暂不写盘；决定权交回常规保存/丢弃。
-        setConflictDiff({ before: diskNow, after: snapshot })
-        setViewMode("diff")
-        saveInFlight = false
-        return
-      }
-      // keepMine：用草稿覆盖磁盘，继续走下面的写盘。
-    }
-    setSaving(true)
-    setSaveError(false)
+    const baseline = draftBaseline === undefined ? contents() : draftBaseline
+    const client = sdk.client
+    const plugin = isActivePluginOfficePath(p)
+    const current = () =>
+      sdk.directory === editorDirectory &&
+      sdk.client === client &&
+      path() === p &&
+      !liveWrite() &&
+      (!automatic || settings.general.autoSave())
     try {
-      if (isActivePluginOfficePath(p)) {
-        if (diskNow === null) throw new Error("无法读取插件 Office 文件的当前版本")
+      const diskNow = await readDiskContent(p)
+      if (!current()) return false
+      if (diskNow === null) throw new Error("无法确认磁盘文件版本，已保留草稿，请检查文件后重试。")
+      if (detectSaveConflict(baseline, diskNow, snapshot)) {
+        if (disposed || snapshot !== draft()) return false
+        const decision = await promptConflict(p, diskNow, snapshot)
+        if (decision === "cancel" || disposed || !current() || draft() !== snapshot) return false
+        if (decision === "useDisk") {
+          await file.load(p, { force: true })
+          if (disposed || !current() || draft() !== snapshot || contents() !== diskNow) return false
+          setConflictDiff(undefined)
+          discardDraft(p)
+          return false
+        }
+        if (decision === "diff") {
+          setConflictDiff({ before: diskNow, after: snapshot })
+          setViewMode("diff")
+          return false
+        }
+        // A long-open conflict prompt must not authorize overwriting a third version.
+        if ((await readDiskContent(p)) !== diskNow) throw new Error("磁盘文件再次变更，已保留草稿，请重新确认。")
+      }
+      if (!current()) return false
+      if (disposed && drafts.read(p) !== snapshot) return false
+      setSaving(true)
+      if (plugin) {
         const expectedBaselineSha256 = await documentBytesSha256(new TextEncoder().encode(diskNow))
-        await sdk.client.office.document.save({
-          directory: sdk.directory,
+        if (!current()) return false
+        const result = await client.office.document.save({
+          directory: editorDirectory,
           path: p,
           contentBase64: bytesToBase64(new TextEncoder().encode(snapshot)),
           expectedBaselineSha256,
         })
+        if (result.error) throw new Error("文件保存失败，已保留草稿。")
       } else {
-        await file.write(p, snapshot)
+        const expected = file.isExternal(p) ? await documentBytesSha256(new TextEncoder().encode(diskNow)) : undefined
+        if (!current()) return false
+        await file.write(p, snapshot, expected)
       }
-      setSaveError(false)
-      // 写盘成功才清草稿；保存期间又敲进去的新字不会被这条清理带走。
-      clearDraft(p, snapshot)
+      drafts.clear(p, snapshot)
+      if (!disposed && path() === p) {
+        draftBaseline = draft() === snapshot ? undefined : snapshot
+        if (draftBaseline !== undefined && drafts.read(p) === draft()) drafts.remember(p, draft(), snapshot)
+        setRestoredFromDisk(undefined)
+        setSaveError(false)
+      }
+      return true
     } catch (error) {
       setSaveError(true)
       showToast({
@@ -1299,24 +1303,20 @@ export function FileTabContent(props: { tab: string }) {
         title: language.t("common.requestFailed"),
         description: error instanceof Error ? error.message : String(error),
       })
+      return false
     } finally {
       setSaving(false)
-      saveInFlight = false
     }
-  }
-
+  })
+  const saveEditing = saves.manual
   const scheduleSave = () => {
+    revision++
+    const p = path()
+    if (!p) return
+    if (draftBaseline === undefined) draftBaseline = state()?.loaded ? contents() : null
+    drafts.remember(p, draft(), draftBaseline)
     setSaveError(false)
-    // 设置里关掉自动保存：草稿留在标签里（状态条显示「未保存」），只有 ⌘/Ctrl+S 才写盘。
-    if (!settings.general.autoSave()) {
-      if (saveTimer) {
-        clearTimeout(saveTimer)
-        saveTimer = undefined
-      }
-      return
-    }
-    if (saveTimer) clearTimeout(saveTimer)
-    saveTimer = setTimeout(() => void saveEditing(), 800)
+    saves.schedule()
   }
 
   /**
@@ -1355,7 +1355,7 @@ export function FileTabContent(props: { tab: string }) {
     if (!target) return
     const anchor = Math.max(0, Math.min(caretAt(), before.length))
     const head = Math.max(anchor, Math.min(anchor + selectionLength(), before.length))
-    recordTextChange(target, { text: before, anchor, head }, { text: after, anchor, head }, "command")
+    recordTextChange(drafts.key(target), { text: before, anchor, head }, { text: after, anchor, head }, "command")
     bumpHistory()
   }
 
@@ -1366,8 +1366,6 @@ export function FileTabContent(props: { tab: string }) {
   const restoreTextSnapshot = (snapshot: TextSnapshot) => {
     if (snapshot.text !== draft()) {
       setDraft(snapshot.text)
-      const target = path()
-      if (target) rememberDraft(target, snapshot.text)
       scheduleSave()
     }
     requestAnimationFrame(() => {
@@ -1395,7 +1393,7 @@ export function FileTabContent(props: { tab: string }) {
     const anchor = element ? element.selectionStart : Math.min(caretAt(), draft().length)
     const head = element ? element.selectionEnd : Math.min(anchor + selectionLength(), draft().length)
     const current = { text: draft(), anchor, head }
-    const snapshot = direction === "undo" ? undoText(target, current) : redoText(target, current)
+    const snapshot = direction === "undo" ? undoText(drafts.key(target), current) : redoText(drafts.key(target), current)
     if (!snapshot) return false
     restoreTextSnapshot(snapshot)
     bumpHistory()
@@ -1410,8 +1408,6 @@ export function FileTabContent(props: { tab: string }) {
     if (next === draft()) return
     rememberCommandChange(draft(), next)
     setDraft(next)
-    const p = path()
-    if (p) rememberDraft(p, next)
     scheduleSave()
   }
 
@@ -1594,14 +1590,13 @@ export function FileTabContent(props: { tab: string }) {
       const next = inline.text
       const nextEnd = replacementStart + replacement.length
       recordTextChange(
-        target,
+        drafts.key(target),
         { text: source, anchor: replacementStart, head: replacementEnd },
         { text: next, anchor: replacementStart, head: nextEnd },
         "command",
       )
       bumpHistory()
       setDraft(next)
-      rememberDraft(target, next)
       scheduleSave()
       requestAnimationFrame(() => {
         if (path() !== target) return
@@ -2052,12 +2047,13 @@ export function FileTabContent(props: { tab: string }) {
         )
       return
     }
-    await sdk.client.office.document.save({
+    const saved = await sdk.client.office.document.save({
       directory: sdk.directory,
       path: target,
       contentBase64,
       ...(expectedBaselineSha256 ? { expectedBaselineSha256 } : {}),
     })
+    if (saved.error) throw new Error("Office 文档保存失败，请重试。")
   }
   const prepareLegacyOfficeEditor = async (sourcePath: string, _sourceBytes: Uint8Array) => {
     const extension = modernOfficeExtensionForLegacy(sourcePath)
@@ -2067,7 +2063,8 @@ export function FileTabContent(props: { tab: string }) {
     }
 
     // Export first, then seed a fresh modern sibling. The source legacy file is never written.
-    const exported = await sdk.client.office.document.export({
+    const client = sdk.client
+    const exported = await client.office.document.export({
       directory: sdk.directory,
       path: sourcePath,
       target: extension,
@@ -2077,7 +2074,8 @@ export function FileTabContent(props: { tab: string }) {
     const converted = base64ToBytes(data.content)
     const stem = sourcePath.replace(/\.[^./\\]+$/, "")
     const targetPath = `${stem}-edited-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`
-    await sdk.client.office.document.create({
+    if (sdk.directory !== editorDirectory || sdk.client !== client) throw new Error("工作区已切换，转换已停止。")
+    const created = await client.office.document.create({
       directory: sdk.directory,
       path: targetPath,
       title:
@@ -2086,11 +2084,13 @@ export function FileTabContent(props: { tab: string }) {
           .pop()
           ?.replace(/\.[^.]+$/, "") ?? "Office document",
     })
-    await sdk.client.office.document.save({
-      directory: sdk.directory,
+    if (created.error) throw new Error("无法创建转换副本。")
+    const saved = await client.office.document.save({
+      directory: editorDirectory,
       path: targetPath,
       contentBase64: bytesToBase64(converted),
     })
+    if (saved.error) throw new Error("无法保存转换副本。")
     return { path: targetPath, bytes: converted }
   }
 
@@ -2153,7 +2153,7 @@ export function FileTabContent(props: { tab: string }) {
     setSaveError(false)
     try {
       console.info("OFFICE_SAVE_START", target)
-      const saved = await saveOfficeEditor(target)
+      const saved = await saveOfficeEditor(officeEditorKey(editorDirectory, target))
       console.info("OFFICE_SAVE_DONE", saved)
       if (!saved) throw new Error("Office 编辑器尚未就绪，无法保存")
     } catch (error) {
@@ -2349,7 +2349,7 @@ export function FileTabContent(props: { tab: string }) {
     setExporting(true)
     try {
       // Use the live editor snapshot, including unsaved changes. Never save the source first.
-      const bytes = await snapshotOfficeEditor(current)
+      const bytes = await snapshotOfficeEditor(officeEditorKey(editorDirectory, current))
       if (!bytes) throw new Error("编辑器尚未就绪；请返回编辑器后重试另存副本。")
       const originalName = current.split(/[\\/]/).pop() ?? "document"
       const name = originalName.replace(/(\.[^.]+)$/, "-copy$1")
@@ -2677,7 +2677,7 @@ export function FileTabContent(props: { tab: string }) {
     historyTick()
     const target = path()
     if (!target || !editing()) return false
-    if (textDocument()) return canUndoText(target)
+    if (textDocument()) return canUndoText(drafts.key(target))
     if (historyVisible()) return officeHistory().canUndo && !historyBusy()
     return false
   })
@@ -2685,7 +2685,7 @@ export function FileTabContent(props: { tab: string }) {
     historyTick()
     const target = path()
     if (!target || !editing()) return false
-    if (textDocument()) return canRedoText(target)
+    if (textDocument()) return canRedoText(drafts.key(target))
     if (historyVisible()) return officeHistory().canRedo && !historyBusy()
     return false
   })
@@ -3272,7 +3272,7 @@ export function FileTabContent(props: { tab: string }) {
     if (accel && event.key.toLowerCase() === "z") {
       const target = path()
       const redo = event.shiftKey
-      if (target && (redo ? canRedoText(target) : canUndoText(target))) {
+      if (target && (redo ? canRedoText(drafts.key(target)) : canUndoText(drafts.key(target)))) {
         event.preventDefault()
         stepTextHistory(redo ? "redo" : "undo")
         return
@@ -3280,7 +3280,7 @@ export function FileTabContent(props: { tab: string }) {
     }
     if (accel && !event.shiftKey && event.key.toLowerCase() === "y") {
       const target = path()
-      if (target && canRedoText(target)) {
+      if (target && canRedoText(drafts.key(target))) {
         event.preventDefault()
         stepTextHistory("redo")
         return
@@ -3384,7 +3384,7 @@ export function FileTabContent(props: { tab: string }) {
     const anchor = Math.max(0, Math.min(caretAt(), previous.length))
     const head = Math.max(anchor, Math.min(anchor + selectionLength(), previous.length))
     recordTextChange(
-      target,
+      drafts.key(target),
       { text: previous, anchor, head },
       { text: next, anchor: selection.anchor, head: selection.head },
       "typing",
@@ -3392,7 +3392,6 @@ export function FileTabContent(props: { tab: string }) {
     bumpHistory()
     setDraft(next)
     syncCaretPosition(selection.anchor, selection.head)
-    if (target) rememberDraft(target, next)
     scheduleSave()
   }
 
@@ -3945,118 +3944,73 @@ export function FileTabContent(props: { tab: string }) {
     makeEventListener(window, "keydown", onKeyDown, { capture: true })
   })
 
-  /**
-   * 把编辑器内容同步到 `contents()`。
-   *
-   * **不能 `defer: true`**。标签是「只渲染当前激活的那个」并且在切换时整块重建
-   * （见 session-side-panel 里 `<Show keyed>` 的用法），所以切回来时组件是全新挂载的：
-   * 如果首次不执行，而内容又已经在缓存里（`contents()` 不会再"变化"），
-   * 编辑器就永远停在空字符串 —— 表现就是"第一次打开有内容，切回来一片空白"。
-   */
-  // 挂载时是否要从「编辑器记忆」里恢复草稿。跟写期间磁盘内容还在长，
-  // 这时必须听打字机的，不能拿旧草稿盖回去。
-  let restoredDraft: string | undefined
-  // 这份草稿是不是「上次运行留下的」—— 是的话在顶部挂一条恢复提示，
-  // 让用户知道眼前的内容不是磁盘上的那份（可以丢弃、回到磁盘版本）。
   const [restoredFromDisk, setRestoredFromDisk] = createSignal<string | undefined>()
-
-  /**
-   * 落盘草稿和磁盘内容一模一样时它就是多余的（上次保存成功但没来得及清）：
-   * 直接丢掉，别让用户对着一条假的「未保存」提示发愣。
-   */
-  const checkRestoredDraft = () => {
-    const p = restoredFromDisk()
-    if (!p || p !== path()) return
-    if (!contents()) return
-    if (draft() !== contents()) return
-    clearDraft(p)
-    restoredDraft = undefined
-    setRestoredFromDisk(undefined)
-  }
-
-  /** 丢弃恢复的草稿，回到磁盘上的版本。 */
-  const discardRestoredDraft = () => {
-    const p = restoredFromDisk()
-    if (!p) return
-    clearDraft(p)
-    restoredDraft = undefined
+  const discardDraft = (p: string) => {
+    saves.cancel()
+    revision++
+    drafts.clear(p, draft())
+    forgetTextHistory(drafts.key(p))
+    bumpHistory()
+    draftBaseline = undefined
     setRestoredFromDisk(undefined)
     setDraft(contents())
     setSaveError(false)
   }
+  const discardRestoredDraft = () => {
+    const p = restoredFromDisk()
+    if (p && p === path() && !saving()) discardDraft(p)
+  }
 
   createEffect(
     on(path, () => {
-      // 切回一个还有未保存改动的文件时，先恢复那份草稿 —— 否则用户会看到
-      // 「刚才写的东西不见了」。没有草稿就回到磁盘内容。
+      saves.cancel()
       const p = path() ?? ""
-      const cached = liveWrite() ? undefined : draftOf(p)
-      // 内存里没有（上次运行留下的、或者被 LRU 挤掉的）就问落盘那份。
-      const fromDisk = cached === undefined && !liveWrite() ? persistedDraftOf(p) : undefined
-      const value = cached ?? fromDisk
-      restoredDraft = value
-      setRestoredFromDisk(fromDisk !== undefined && p ? p : undefined)
+      const version = ++revision
+      const cached = drafts.read(p)
+      const value = cached ?? drafts.persisted(p)
+      if (cached === undefined && value !== undefined) drafts.restore(p, value, "local")
+      draftBaseline = value === undefined ? undefined : drafts.baseline(p)
+      setRestoredFromDisk(draftBaseline === null && p ? p : undefined)
       setDraft(value ?? contents())
-      // 磁盘内容都还没读到（contents 为空）时不能判断草稿是不是「多余的」，
-      // 等内容到了再决定（见下面的 effect）。
-      if (fromDisk !== undefined && contents()) checkRestoredDraft()
+      if (p && value === undefined) {
+        void drafts.recover(p).then((text) => {
+          if (text === undefined || disposed || version !== revision || path() !== p || drafts.read(p) !== undefined) return
+          if (state()?.loaded && contents() === text) return drafts.clear(p, text)
+          draftBaseline = null
+          drafts.restore(p, text)
+          setRestoredFromDisk(p)
+          setDraft(text)
+          queueRestoreView()
+        })
+      }
       setSaveError(false)
       commentsUi.note.reset()
-      // 光标 / 选区 / 滚动位置同理：等这一帧的 DOM 落地再还原。
       queueRestoreView()
     }),
   )
 
-  // 文件加载完成后再核对一次（打开时 contents 可能还是空的）。
-  createEffect(() => {
-    if (!restoredFromDisk()) return
-    if (!state()?.loaded) return
-    checkRestoredDraft()
-  })
-
-  // 编辑器内容跟随「打字机版」内容（不跟写时它等价于 contents，重写会直接跳最新）。
-  // 只保留这一个同步点：同时再挂一个 `on(contents)` 会在整块写入的瞬间先把全文塞进
-  // 编辑器、把随后逐字揭示的内容又盖回去，观感是先跳到底再往回缩。
+  // An external reload or a slow write finishing must not replace newer input.
   createEffect(
-    on(typedContents, () => {
-      // 刚挂载且恢复了草稿时跳过第一拍：这一拍的值就是磁盘内容，
-      // 照写会把刚恢复的未保存改动盖掉。
-      if (restoredDraft !== undefined) {
-        // 首次打开时磁盘内容还没到：这一拍是空串，不能拿它盖掉草稿。
-        if (typedContents() === "" && contents() === "") return
-        // 内容到齐了。和草稿一致 = 草稿本来就是磁盘那份；不一致就保留草稿，
-        // 从这里开始重新跟随打字机（用户保存之后两者自然重合）。
-        restoredDraft = undefined
-        if (typedContents() !== draft()) return
+    on([typedContents, path, () => state()?.loaded, liveWrite], ([value, p, loaded, live]) => {
+      if (draftBaseline !== undefined) {
+        if (!p || !loaded || live || contents() !== draft() || value !== draft()) return
+        drafts.clear(p, value)
+        draftBaseline = undefined
+        setRestoredFromDisk(undefined)
       }
-      setDraft(typedContents())
+      setDraft(value)
     }),
   )
 
   onCleanup(() => {
-    // 切走前先把「还没写盘的内容 + 光标位置」存起来：
-    // 只清定时器会让 800ms 内敲的字直接消失。
+    disposed = true
     const p = path()
     if (p) {
       const view = captureView()
       if (view) rememberView(p, view)
-      const value = draft()
-      if (value !== contents()) {
-        rememberDraft(p, value)
-        // 切标签后组件就没了，别把落盘留给 400ms 的防抖。
-        flushDrafts()
-      }
     }
-    if (saveTimer) clearTimeout(saveTimer)
-    // 还没写盘就切走：直接把这一份写出去，别留给 800ms 的防抖。
-    // 这里不能用 saveEditing —— 它要读已释放的信号，直接用捕获到的值。
-    if (p && draft() !== contents() && !liveWrite()) {
-      const value = draft()
-      void file
-        .write(p, value)
-        .then(() => clearDraft(p, value))
-        .catch(() => {})
-    }
+    flushDrafts()
+    void saves.flush()
     if (viewRestoreFrame !== undefined) cancelAnimationFrame(viewRestoreFrame)
   })
 
@@ -5180,7 +5134,7 @@ export function FileTabContent(props: { tab: string }) {
                                         onContextMenu={handleEditorContextMenu}
                                         onKeyDown={handleCodeEditorKeyDown}
                                         onBlur={() => {
-                                          if (draft() !== contents()) void saveEditing()
+                                          void saves.flush()
                                         }}
                                         onRequestDiagnostics={requestLspDiagnostics}
                                       />
@@ -5275,7 +5229,7 @@ export function FileTabContent(props: { tab: string }) {
                                           const target = path()
                                           if (target) {
                                             recordTextChange(
-                                              target,
+                                              drafts.key(target),
                                               { text: previous, anchor, head },
                                               {
                                                 text: element.value,
@@ -5289,12 +5243,11 @@ export function FileTabContent(props: { tab: string }) {
                                           setDraft(element.value)
                                           syncCaret(element)
                                           centerCaret(element)
-                                          if (target) rememberDraft(target, element.value)
                                           scheduleSave()
                                         }}
                                         onSelect={(event) => syncCaret(event.currentTarget)}
                                         onBlur={() => {
-                                          if (draft() !== contents()) void saveEditing()
+                                          void saves.flush()
                                         }}
                                         onContextMenu={handleEditorContextMenu}
                                         onMouseDown={handleEditorMouseDown}
@@ -5307,7 +5260,7 @@ export function FileTabContent(props: { tab: string }) {
                                           if (accel && event.key.toLowerCase() === "z") {
                                             const target = path()
                                             const redo = event.shiftKey
-                                            if (target && (redo ? canRedoText(target) : canUndoText(target))) {
+                                            if (target && (redo ? canRedoText(drafts.key(target)) : canUndoText(drafts.key(target)))) {
                                               event.preventDefault()
                                               stepTextHistory(redo ? "redo" : "undo")
                                               return
@@ -5315,7 +5268,7 @@ export function FileTabContent(props: { tab: string }) {
                                           }
                                           if (accel && !event.shiftKey && event.key.toLowerCase() === "y") {
                                             const target = path()
-                                            if (target && canRedoText(target)) {
+                                            if (target && canRedoText(drafts.key(target))) {
                                               event.preventDefault()
                                               stepTextHistory("redo")
                                               return

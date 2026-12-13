@@ -20,7 +20,7 @@ await $`bun ./scripts/copy-metainfo.ts ${channel}`
 // 大小写不敏感文件系统上碰巧能跑,在 Linux CI 上会直接 cd 失败。
 // --env-file 显式指到仓库根的 .env.local(相对 packages/novaway 就是 ../../.env.local):
 // bun 的 .env 自动加载是按 cwd 找的,cd 进 packages/novaway 后够不到根目录的 .env.local,
-// 导致 NOVAWAY_GATEWAY_EMBED_URL/KEY 为空、内置提供商不注册(Auto 模式失效)。
+// 导致 NOVAWAY_GATEWAY_EMBED_URL 为空、内置提供商不注册(Auto 模式失效)。
 // CI 上该文件不存在也无妨:--env-file 找不到文件不报错,secrets 走 env 传入。
 await $`cd ../novaway && bun --env-file=../../.env.local script/build-node.ts`
 

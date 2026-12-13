@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import {
   clearDraft,
+  createDraftScope,
   draftOf,
   flushDrafts,
   forgetEditorMemory,
@@ -167,4 +168,94 @@ describe("视图状态记忆", () => {
     expect(viewModeOf("/work/a/deck.pptx")).toBeUndefined()
     expect(zoomOf("/work/a/deck.pptx")).toBeUndefined()
   })
+})
+
+test("concurrent editors and late save callbacks stay bound to their original workspace", () => {
+  const a = createDraftScope("/work/a/")
+  const b = createDraftScope("/work/b")
+  const path = "notes.md"
+  a.remember(path, "first")
+  expect(b.read(path)).toBeUndefined()
+  b.remember(path, "second")
+  setDraftScope("/unrelated")
+  flushDrafts()
+  expect(a.persisted(path)).toBe("first")
+  expect(b.persisted(path)).toBe("second")
+  expect(a.key(path)).not.toBe(b.key(path))
+  a.clear(path, "first")
+  expect(a.persisted(path)).toBeUndefined()
+  expect(b.read(path)).toBe("second")
+  expect(b.persisted(path)).toBe("second")
+})
+
+test("eviction before the debounce flush persists the last edit instead of deleting it", () => {
+  const editor = createDraftScope("/work/a")
+  editor.remember("first", "old")
+  flushDrafts()
+  editor.remember("first", "new")
+  for (let i = 0; i < 50; i++) editor.remember(String(i), String(i))
+  flushDrafts()
+  expect(editor.read("first")).toBeUndefined()
+  editor.clear("first", "old")
+  expect(editor.persisted("first")).toBe("new")
+  editor.clear("first", "new")
+  expect(editor.persisted("first")).toBeUndefined()
+})
+
+test("tab changes preserve the original baseline, but recovery never stores a second copy of the file", () => {
+  const editor = createDraftScope("/work/a")
+  editor.remember("a", "edited", "original")
+  flushDrafts()
+  expect(createDraftScope("/work/a").baseline("a")).toBe("original")
+  expect([...store.raw.values()]).toEqual(["edited"])
+  resetEditorMemory(true)
+  expect(editor.baseline("a")).toBeNull()
+  expect(editor.persisted("a")).toBe("edited")
+})
+
+test("failed snapshots survive LRU pressure and veto restart until explicitly resolved", () => {
+  const scope = createDraftScope("/work/a")
+  const canLeave = (name: string) => window.dispatchEvent(new Event(name, { cancelable: true }))
+  scope.remember("important", "x".repeat(1_000_001), "original")
+  expect(canLeave("novaway:check-office-dirty")).toBe(false)
+  for (let i = 0; i < 45; i++) scope.remember(String(i), "small")
+  expect(canLeave("beforeunload")).toBe(false)
+  expect(scope.baseline("important")).toBe("original")
+  expect(scope.read("important")?.length).toBe(1_000_001)
+  scope.clear("important", "stale")
+  expect(canLeave("novaway:check-office-dirty")).toBe(false)
+  scope.clear("important")
+  expect(canLeave("beforeunload")).toBe(true)
+  expect(canLeave("novaway:check-office-dirty")).toBe(true)
+})
+
+test("a final synchronous snapshot does not show an unnecessary quit warning", () => {
+  rememberDraft("final", "last edit")
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true)
+  expect(persistedDraftOf("final")).toBe("last edit")
+})
+
+test("late save and discard preserve another window's newer local backup", () => {
+  const editor = createDraftScope("/shared")
+  for (const path of ["save", "discard"]) {
+    editor.remember(path, "mine")
+    flushDrafts()
+    store.setItem(editor.key(path), "other window")
+    editor.clear(path, path === "save" ? "mine" : undefined)
+    expect(editor.read(path)).toBeUndefined()
+    expect(editor.persisted(path)).toBe("other window")
+  }
+})
+
+test("save before debounce removes the previous owned snapshot, including restored empty text", () => {
+  const editor = createDraftScope("/shared")
+  editor.remember("a", "")
+  flushDrafts()
+  resetEditorMemory(true)
+  editor.restore("a", editor.persisted("a")!, "local")
+  editor.remember("a", "first edit")
+  editor.remember("a", "saved")
+  editor.clear("a", "saved")
+  flushDrafts()
+  expect(editor.persisted("a")).toBeUndefined()
 })

@@ -1,3 +1,4 @@
+import { createStreamRegistry, type StreamOwner } from "./android-stream-registry"
 import { execFile } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { promisify } from "node:util"
@@ -15,20 +16,8 @@ import {
 import { encodeScrcpyKey, encodeScrcpyTap, encodeScrcpyText, encodeScrcpyTouchEvent } from "./scrcpy-control-protocol"
 
 const execFileAsync = promisify(execFile)
-const streams = new Map<
-  string,
-  {
-    id: string
-    owner: {
-      isDestroyed(): boolean
-      send(channel: string, payload: unknown): void
-      once(event: string, listener: () => void): unknown
-    }
-    session: ScrcpyStreamSession
-    cleanup: () => void
-  }
->()
 const liveTouchStarts = new Map<string, { x: number; y: number; at: number }>()
+const streams = createStreamRegistry<ScrcpyStreamSession>((device) => liveTouchStarts.delete(device))
 const sdkInstallJobs = new Map<string, SdkInstallJob>()
 const env = process.env
 const binary = (root: string, name: string) =>
@@ -575,69 +564,61 @@ export async function androidEmulatorStart(avd: string) {
 }
 export async function startAndroidEmulatorStream(
   serial: string,
-  owner: {
-    isDestroyed(): boolean
-    send(channel: string, payload: unknown): void
-    once(event: string, listener: () => void): unknown
-  },
+  owner: StreamOwner & { send(channel: string, payload: unknown): void },
 ) {
   if (getSetting("android.mobileEmulatorEnabled") === false) throw new Error("手机模拟器已在设置中关闭。")
   const device = safeSerial(serial)
-  const sdk = await findSdk()
-  if (!sdk) throw new Error("Android SDK not found")
-  const previous = streams.get(device)
-  if (previous) stopAndroidEmulatorStream(previous.id, previous.owner)
-  const jar = await ensureScrcpyServerJar()
-  const runCommand = async (program: string, args: string[]) => {
-    const result = await execFileAsync(program, args, { timeout: 30000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
-    return { stdout: result.stdout.trim() }
-  }
   const id = `${device}:${Date.now()}:${Math.random().toString(36).slice(2)}`
-  let session: ScrcpyStreamSession | undefined
-  session = await ScrcpyStreamSession.start(
-    { runner: runCommand, sdk: { adb: binary(sdk, "adb") }, serial: device, localJarPath: jar, maxSize: 1280 },
-    {
-      onMeta: (meta) => {
-        if (!owner.isDestroyed()) owner.send("android-emulator:video-meta", { streamId: id, meta })
+  const lease = streams.reserve(device, id, owner)
+  try {
+    const sdk = await findSdk()
+    if (!sdk) throw new Error("Android SDK not found")
+    if (!lease.current()) throw new Error("Stream startup cancelled")
+    const jar = await ensureScrcpyServerJar()
+    const runCommand = async (program: string, args: string[]) => {
+      const result = await execFileAsync(program, args, { timeout: 30000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })
+      return { stdout: result.stdout.trim() }
+    }
+    if (!lease.current()) throw new Error("Stream startup cancelled")
+    const session = await ScrcpyStreamSession.start(
+      { runner: runCommand, sdk: { adb: binary(sdk, "adb") }, serial: device, localJarPath: jar, maxSize: 1280 },
+      {
+        onMeta: (meta) => {
+          if (lease.current() && !owner.isDestroyed()) owner.send("android-emulator:video-meta", { streamId: id, meta })
+        },
+        onFrame: (frame) => {
+          if (!lease.current() || owner.isDestroyed()) return
+          const bytes = new Uint8Array(frame.data.length)
+          bytes.set(frame.data)
+          owner.send("android-emulator:video-frame", {
+            streamId: id,
+            config: frame.config,
+            keyFrame: frame.keyFrame,
+            pts: frame.pts.toString(),
+            bytes: bytes.buffer,
+          })
+        },
+        onError: (message) => {
+          if (lease.current() && !owner.isDestroyed()) owner.send("android-emulator:video-error", { streamId: id, message })
+        },
+        onClose: () => {
+          lease.detach()
+          if (!owner.isDestroyed()) owner.send("android-emulator:video-stopped", { streamId: id })
+        },
       },
-      onFrame: (frame) => {
-        if (owner.isDestroyed()) return
-        const bytes = new Uint8Array(frame.data.length)
-        bytes.set(frame.data)
-        owner.send("android-emulator:video-frame", {
-          streamId: id,
-          config: frame.config,
-          keyFrame: frame.keyFrame,
-          pts: frame.pts.toString(),
-          bytes: bytes.buffer,
-        })
-      },
-      onError: (message) => {
-        if (!owner.isDestroyed()) owner.send("android-emulator:video-error", { streamId: id, message })
-      },
-      onClose: () => {
-        liveTouchStarts.delete(device)
-        if (streams.get(device)?.id === id) streams.delete(device)
-        if (!owner.isDestroyed()) owner.send("android-emulator:video-stopped", { streamId: id })
-      },
-    },
-  )
-  const cleanup = () => {
-    const current = streams.get(device)
-    if (current?.id !== id) return
-    streams.delete(device)
-    session?.close()
+    )
+    if (!lease.attach(session)) throw new Error("Stream startup cancelled")
+    return { streamId: id }
+  } catch (error) {
+    lease.detach()
+    throw error
   }
-  streams.set(device, { id, owner, session, cleanup })
-  owner.once("destroyed", cleanup)
-  return { streamId: id }
 }
 
 export function stopAndroidEmulatorStream(streamId: string, owner: { isDestroyed(): boolean }) {
-  for (const [device, stream] of streams) {
+  for (const stream of streams.values()) {
     if (stream.id !== streamId || stream.owner !== owner) continue
-    streams.delete(device)
-    stream.session.close()
+    stream.stop()
     return true
   }
   return false

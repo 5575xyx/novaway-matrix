@@ -115,7 +115,7 @@ export type Platform = {
   toPreviewUrl?(url: string): string
 
   /** 写回本地文本文件(桌面端);成功返回 true。 */
-  writeLocalFileText?(path: string, content: string): Promise<boolean>
+  writeLocalFileText?(path: string, content: string, expectedBaselineSha256?: string): Promise<boolean>
 
   /** 写回本地二进制文件(桌面端,base64 载荷):PDF 拆分等一次产出多个文件时用。 */
   writeLocalFileBase64?(path: string, data: string, expectedBaselineSha256?: string): Promise<boolean>

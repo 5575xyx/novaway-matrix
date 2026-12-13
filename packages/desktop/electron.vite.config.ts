@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
 import os from "node:os"
+import { fileIconAssets } from "./scripts/file-icon-assets"
 
 const channel = (() => {
   const raw = process.env.NOVAWAY_CHANNEL
@@ -182,7 +183,7 @@ export default defineConfig({
     },
   },
   renderer: {
-    plugins: [appPlugin, sentry],
+    plugins: [appPlugin, fileIconAssets(), sentry],
     publicDir: "../../../app/public",
     root: "src/renderer",
     optimizeDeps: {
@@ -220,7 +221,6 @@ export default defineConfig({
       rollupOptions: {
         input: {
           main: "src/renderer/index.html",
-          loading: "src/renderer/loading.html",
         },
       },
     },

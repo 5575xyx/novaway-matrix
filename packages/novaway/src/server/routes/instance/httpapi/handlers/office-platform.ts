@@ -169,6 +169,7 @@ export const officePlatformHandlers = HttpApiBuilder.group(InstanceHttpApi, "off
 
     const listConnectors = Effect.fn("OfficePlatformHttpApi.listConnectors")(function* () {
       const statusMap = yield* mcp.status()
+      const diagnostics = (yield* platform.status()).diagnostics
       const builtins = [
         {
           id: "browser",
@@ -194,10 +195,9 @@ export const officePlatformHandlers = HttpApiBuilder.group(InstanceHttpApi, "off
         const info = item.id === "feishu" ? undefined : mcpStatusFor(statusMap, item.id)
         const configured =
           item.id === "feishu"
-            ? Boolean(process.env.FEISHU_WEBHOOK_URL) ||
-              Boolean(process.env.FEISHU_APP_ID && process.env.FEISHU_APP_SECRET)
+            ? diagnostics.feishu === "configured"
             : item.id === "tencent-docs"
-              ? Boolean(process.env.TENCENT_DOCS_TOKEN)
+              ? diagnostics.tencentDocs === "configured"
               : Boolean(info && info.status !== "disabled")
         const status: "connected" | "failed" | "disabled" =
           item.id === "feishu"
@@ -230,13 +230,16 @@ export const officePlatformHandlers = HttpApiBuilder.group(InstanceHttpApi, "off
     })
 
     const getConnectorConfig = Effect.fn("OfficePlatformHttpApi.getConnectorConfig")(function* () {
-      return yield* platform.getConnectorConfig()
+      return OfficePlatform.publicConnectorConfig(yield* platform.getConnectorConfig())
     })
 
     const updateConnectorConfig = Effect.fn("OfficePlatformHttpApi.updateConnectorConfig")(function* (ctx: {
       payload: typeof OfficeConnectorConfig.Type
     }) {
-      const result = yield* platform.saveConnectorConfig(ctx.payload)
+      const result = yield* platform.saveConnectorConfig(ctx.payload).pipe(
+        Effect.mapError(() => new HttpApiError.BadRequest({})),
+      )
+      if (ctx.payload.tencentDocsToken === undefined) return OfficePlatform.publicConnectorConfig(result)
       const currentStatus = yield* mcp.status()
       const tencentName = Object.keys(currentStatus).find(
         (name) => name === "tencent-docs" || name.endsWith("_tencent-docs"),
@@ -256,7 +259,7 @@ export const officePlatformHandlers = HttpApiBuilder.group(InstanceHttpApi, "off
       } else {
         yield* mcp.disconnect(tencentName ?? "tencent-docs").pipe(Effect.ignore)
       }
-      return result
+      return OfficePlatform.publicConnectorConfig(result)
     })
 
     const connectConnector = Effect.fn("OfficePlatformHttpApi.connectConnector")(function* (ctx: {

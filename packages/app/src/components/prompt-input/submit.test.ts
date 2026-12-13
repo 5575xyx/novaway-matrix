@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
-import type { Prompt } from "@/context/prompt"
+import type { ContextItem, Prompt } from "@/context/prompt"
 import { TeamSelection } from "@/context/team-selection"
 
 let createPromptSubmit: typeof import("./submit").createPromptSubmit
@@ -30,12 +30,39 @@ let params: { id?: string } = {}
 let directory = "/repo/main"
 let selected = "/repo/worktree-a"
 let variant: string | undefined
-let afterPrompt: (() => void) | undefined
+let afterPrompt: (() => void | Promise<void>) | undefined
+let afterToast: (() => void) | undefined
 let onStopRequest: (() => Promise<void>) | undefined
 const stopRequests: string[] = []
 const toasts: unknown[] = []
 
-const promptValue: Prompt = [{ type: "text", content: "ls", start: 0, end: 2 }]
+const textPrompt = (content: string): Prompt => [{ type: "text", content, start: 0, end: content.length }]
+const promptValue = textPrompt("ls")
+const makeDraft = (initial: Prompt, clear = true) => {
+  let value = initial
+  let contextItems: (ContextItem & { key: string })[] = []
+  const context = {
+    items: () => contextItems,
+    add: (item: ContextItem) => {
+      contextItems = [...contextItems, { ...item, key: String(contextItems.length) }]
+    },
+    remove: (key: string) => {
+      contextItems = contextItems.filter((item) => item.key !== key)
+    },
+  }
+  return {
+    current: () => value,
+    reset: () => {
+      if (clear) value = textPrompt("")
+    },
+    set: (next: Prompt) => {
+      value = next
+    },
+    dirty: () => value[0]?.type === "text" && value[0].content !== "",
+    context,
+  }
+}
+let activeDraft = makeDraft(promptValue, false)
 
 const clientFor = (directory: string) => {
   createdClients.push(directory)
@@ -68,7 +95,7 @@ const clientFor = (directory: string) => {
       prompt: async () => ({ data: undefined }),
       promptAsync: async (input: { sessionID: string; goalExecution?: unknown }) => {
         prompted.push(input)
-        afterPrompt?.()
+        await afterPrompt?.()
         return { data: undefined }
       },
       command: async () => ({ data: undefined }),
@@ -99,11 +126,10 @@ beforeAll(async () => {
   }))
 
   mock.module("@novaway/ui/toast", () => ({
-    showToast: (toast: unknown) => toasts.push(toast),
-  }))
-
-  mock.module("@novaway/core/util/encode", () => ({
-    base64Encode: (value: string) => value,
+    showToast: (toast: unknown) => {
+      toasts.push(toast)
+      afterToast?.()
+    },
   }))
 
   mock.module("@/context/local", () => ({
@@ -143,14 +169,7 @@ beforeAll(async () => {
 
   mock.module("@/context/prompt", () => ({
     usePrompt: () => ({
-      current: () => promptValue,
-      reset: () => undefined,
-      set: () => undefined,
-      context: {
-        add: () => undefined,
-        remove: () => undefined,
-        items: () => [],
-      },
+      draft: (scope?: { id?: string }) => (scope ? makeDraft(textPrompt("")) : activeDraft),
     }),
   }))
 
@@ -259,6 +278,8 @@ beforeEach(() => {
   sentShell.length = 0
   prompted.length = 0
   afterPrompt = undefined
+  afterToast = undefined
+  activeDraft = makeDraft(promptValue, false)
   onStopRequest = undefined
   stopRequests.length = 0
   toasts.length = 0
@@ -682,4 +703,63 @@ describe("prompt submit worktree selection", () => {
     expect(storedSessions["/repo/worktree-a"]).toEqual([{ id: "session-1", title: "New session 1" }])
     expect(optimisticSeeded).toEqual([true])
   })
+})
+
+describe("draft recovery after a failed send", () => {
+  for (const scenario of ["unchanged", "newer input", "newer context", "switched session"] as const) {
+    test(scenario, async () => {
+      const original = textPrompt("original draft")
+      const source = makeDraft(original)
+      activeDraft = source
+      const requested = Promise.withResolvers<void>()
+      const response = Promise.withResolvers<void>()
+      const notified = Promise.withResolvers<void>()
+      afterPrompt = () => {
+        requested.resolve()
+        return response.promise
+      }
+      afterToast = notified.resolve
+      const modeChanges: string[] = []
+      params = { id: "existing" }
+      const submit = createPromptSubmit({
+        info: () => ({ id: "existing" }) as ReturnType<Parameters<typeof createPromptSubmit>[0]["info"]>,
+        imageAttachments: () => [],
+        commentCount: () => 0,
+        autoAccept: () => false,
+        permissionMode: () => "default",
+        mode: () => "normal",
+        working: () => false,
+        editor: () => undefined,
+        queueScroll: () => undefined,
+        promptLength: () => 14,
+        addToHistory: () => undefined,
+        resetHistoryNavigation: () => undefined,
+        setMode: (mode) => {
+          modeChanges.push(mode)
+        },
+        setPopover: () => undefined,
+        newSessionWorktree: () => selected,
+      })
+
+      await submit.handleSubmit(new Event("submit"))
+      await requested.promise
+      expect(source.current()).toEqual(textPrompt(""))
+      const newer = textPrompt("newer draft")
+      if (scenario === "newer input") source.set(newer)
+      if (scenario === "newer context") source.context.add({ type: "file", path: "new.md" })
+      if (scenario === "switched session") activeDraft = makeDraft(newer)
+      response.reject(new Error("delayed failure"))
+      await notified.promise
+
+      const expected = scenario === "newer input" ? newer : scenario === "newer context" ? textPrompt("") : original
+      expect(source.current()).toEqual(expected)
+      expect(activeDraft.current()).toEqual(scenario === "switched session" ? newer : expected)
+      expect(modeChanges).toHaveLength(scenario === "unchanged" ? 2 : 1)
+      expect(toasts[0]).toMatchObject({ description: "delayed failure" })
+      if (scenario === "newer context") expect(source.context.items()).toMatchObject([{ path: "new.md" }])
+      if (scenario === "newer input" || scenario === "newer context") {
+        expect(toasts[0]).toMatchObject({ actions: [{ label: "prompt.toast.copyUnsentText" }] })
+      }
+    })
+  }
 })

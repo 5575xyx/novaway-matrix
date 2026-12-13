@@ -3639,6 +3639,10 @@ export type FileSystemEntry = {
 export type V2FsFindResponse = {
   location: V2LocationInfo
   data: Array<FileSystemEntry>
+  /**
+   * Some directories could not be scanned within this request.
+   */
+  partial?: boolean
 }
 
 export type V2RequestEnvelope = {

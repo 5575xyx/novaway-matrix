@@ -19,6 +19,7 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createAdaptivePoll } from "@/utils/adaptive-poll"
+import { createReviewLoader } from "./review-loader"
 import type { StatusPanelSection } from "./status-panel"
 
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -60,35 +61,39 @@ export function useDocumentReviewSection(sessionID: () => string): () => StatusP
 
   const t = (key: string, vars?: Record<string, string | number>) => language.t(key, vars)
 
-  let inflight = false
-  const load = () => {
-    const id = sessionID()
-    if (!id || sdk.directory === "global-chat" || inflight) return
-    inflight = true
-    void sdk.client.session.documentReview
-      .list({ directory: sdk.directory, sessionID: id })
-      .then((result) => {
-        const items = (result.data ?? []).map(toPending)
-        if (JSON.stringify(items) === JSON.stringify(store.items)) return
-        setStore({ items, error: "" })
-      })
-      .catch((error: unknown) => setStore("error", text(error)))
-      .finally(() => {
-        inflight = false
-      })
-  }
-
+  const scope = createMemo(() => ({ id: sessionID(), directory: sdk.directory, client: sdk.client }))
+  let loader: ReturnType<typeof createReviewLoader> | undefined
   createEffect(
-    on(sessionID, (id) => {
+    on(scope, (current) => {
       setStore({ items: [], error: "", pending: "", editing: "" })
       setDraft("")
-      if (id) load()
+      if (!current.id || current.directory === "global-chat") return
+      const requests = createReviewLoader({
+        read: async (signal) => {
+          const result = await current.client.session.documentReview.list(
+            { directory: current.directory, sessionID: current.id },
+            { signal },
+          )
+          return (result.data ?? []).map(toPending)
+        },
+        apply: (items) => {
+          if (JSON.stringify(items) !== JSON.stringify(store.items)) setStore("items", items)
+          setStore("error", "")
+        },
+        fail: (error) => setStore("error", text(error)),
+      })
+      loader = requests
+      onCleanup(() => {
+        loader = undefined
+        requests.stop()
+      })
+      void requests.load()
     }),
   )
 
   const offRequested = sdk.event.on("document_review.requested", (event) => {
     if (event.properties.sessionID !== sessionID()) return
-    load()
+    void loader?.load(true)
     showToast({
       icon: "checklist",
       title: t("session.review.title"),
@@ -97,7 +102,7 @@ export function useDocumentReviewSection(sessionID: () => string): () => StatusP
   })
   const offResolved = sdk.event.on("document_review.resolved", (event) => {
     if (event.properties.sessionID !== sessionID()) return
-    load()
+    void loader?.load(true)
   })
   onCleanup(() => {
     offRequested()
@@ -106,16 +111,15 @@ export function useDocumentReviewSection(sessionID: () => string): () => StatusP
 
   // 实时事件（requested / resolved）已经覆盖主路径，轮询只兜"漏事件/重载页面"。
   // 因此按需调档：有在跑的会话、或手上还有待评审文档时才 2 秒一问；否则 20 秒。
-  const poll = createAdaptivePoll(load, {
+  createAdaptivePoll(() => void loader?.load(), {
     fast: 2000,
     idle: 20_000,
     active: () => store.items.length > 0 || sync.data.session_working(sessionID()),
     immediate: false,
   })
-  const clock = setInterval(() => setNow(Date.now()), 15_000)
-  onCleanup(() => {
-    poll.stop()
-    clearInterval(clock)
+  createAdaptivePoll(() => setNow(Date.now()), {
+    fast: 15_000,
+    active: () => store.items.length > 0,
   })
 
   const openDocument = (path: string) => {
@@ -129,14 +133,16 @@ export function useDocumentReviewSection(sessionID: () => string): () => StatusP
   }
 
   const reply = (item: ReviewPending, next: ReviewDecision, note?: string) => {
-    if (store.pending) return
+    const current = scope()
+    const requests = loader
+    if (!requests || store.pending || item.sessionID !== current.id) return
     const feedback = note?.trim() || undefined
     setStore("pending", item.id)
     // 评审工具已经不阻塞：登记完就返回、本轮结束，所以真正让代理继续的是下面
     // 这条用户消息。服务端 reply 只做结算（把请求从待评审列表里摘掉），失败也照发。
     void replyToReview({
-      client: sdk.client,
-      directory: sdk.directory,
+      client: current.client,
+      directory: current.directory,
       sessionID: item.sessionID,
       requestID: item.id,
       decision: next,
@@ -144,8 +150,10 @@ export function useDocumentReviewSection(sessionID: () => string): () => StatusP
     })
       .catch(() => undefined)
       .then(() => {
-        setStore("editing", "")
-        setDraft("")
+        if (requests === loader) {
+          setStore("editing", "")
+          setDraft("")
+        }
         const message =
           next === "approved"
             ? t("session.review.message.approved", { title: item.title, path: item.path })
@@ -155,16 +163,17 @@ export function useDocumentReviewSection(sessionID: () => string): () => StatusP
                 feedback: feedback ?? "",
               })
         return sendReviewAsMessage({
-          client: sdk.client,
-          directory: sdk.directory,
+          client: current.client,
+          directory: current.directory,
           sessionID: item.sessionID,
           text: message,
         })
       })
       .catch((error: unknown) => showToast({ title: t("common.requestFailed"), description: text(error) }))
       .finally(() => {
+        if (requests !== loader) return
         setStore("pending", "")
-        load()
+        void requests.load(true)
       })
   }
 

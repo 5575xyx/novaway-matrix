@@ -3,6 +3,7 @@ import { dict as en } from "./en"
 type Keys = keyof typeof en
 
 export const dict = {
+  "database.query.targetChanged": "資料庫連線或工作區已變更，請核對目標後重新執行。",
   "sidePane.tab.moveEarlier": "分頁前移",
   "sidePane.tab.moveLater": "分頁後移",
   "sidePane.tab.openLeft": "在左側開啟",
@@ -151,6 +152,8 @@ export const dict = {
   "sidebar.tree.searchPlaceholder": "搜尋工作區檔案",
   "sidebar.tree.clearSearch": "清除搜尋",
   "sidebar.tree.noSearchResults": "沒有相符的檔案",
+  "sidebar.tree.partialSearchNoResults": "已搜尋的資料夾中沒有相符項目",
+  "sidebar.tree.partialSearchHint": "只搜尋了部分工作區。可直接開啟目標資料夾查看。",
   "sidebar.tree.searchFailed": "搜尋檔案失敗",
   "sidebar.tree.openInPane": "在右側面板開啟檔案樹",
   "sidebar.tree.workspaceFiles": "工作區檔案",
@@ -393,6 +396,7 @@ export const dict = {
   "prompt.toast.shellSendFailed.title": "傳送 shell 命令失敗",
   "prompt.toast.commandSendFailed.title": "傳送命令失敗",
   "prompt.toast.promptSendFailed.title": "傳送提示失敗",
+  "prompt.toast.copyUnsentText": "複製未傳送的文字",
   "prompt.toast.promptSendFailed.description": "無法取得工作階段",
 
   "dialog.mcp.title": "MCP",

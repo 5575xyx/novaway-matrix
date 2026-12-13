@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Dialog } from "@novaway/ui/dialog"
 import { Icon } from "@novaway/ui/icon"
@@ -10,7 +10,7 @@ import {
   xlsxSheetNamesFromBase64,
   type OfficeAssetContent,
   type OfficePptTemplateShape,
-  officePptTemplateSlideShapes,
+  createSlideShapeReader,
 } from "./office-ppt-template-fill"
 
 const slideLayoutOptions: OfficeSlide["layout"][] = [
@@ -96,40 +96,53 @@ export function OfficeSlideEditor(props: {
     setPreviewFailed(false)
   })
 
-  createEffect(async () => {
-    const slide = active()
-    const xlsxAsset = slide?.assets?.find((asset) => /\.xlsx$/i.test(asset))
-    if (!xlsxAsset || !props.readAsset) {
-      setSheetNames([])
-      return
-    }
-    setSheetLoading(true)
-    try {
-      const content = await props.readAsset(xlsxAsset)
-      const base64 = typeof content === "string" ? content : content.content
-      setSheetNames(await xlsxSheetNamesFromBase64(base64))
-    } catch {
-      setSheetNames([])
-    } finally {
-      setSheetLoading(false)
-    }
+  const workbook = createMemo(() => active()?.assets?.find((asset) => /\.xlsx$/i.test(asset)))
+  createEffect(() => {
+    const path = workbook()
+    const read = props.readAsset
+    setSheetNames([])
+    setSheetLoading(!!path && !!read)
+    if (!path || !read) return
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    void read(path)
+      .then((content) => {
+        if (stale) return []
+        return xlsxSheetNamesFromBase64(typeof content === "string" ? content : content.content)
+      })
+      .catch(() => [])
+      .then((names) => {
+        if (stale) return
+        setSheetNames(names)
+        setSheetLoading(false)
+      })
   })
 
-  createEffect(async () => {
-    activeIndex()
-    setTemplateShapes([])
+  const readShapes = createMemo(() => {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    return createSlideShapeReader(props.template, undefined, controller.signal)
+  })
+  // Typing within the same layout must not restart the template download or clear selection.
+  const role = createMemo(() => {
     const slide = active()
-    const role = officeSlidePreviewRole(slide, slides.length)
-    try {
-      setTemplateShapes(
-        await officePptTemplateSlideShapes(props.template, role, undefined, {
-          pageIndex: activeIndex(),
-          totalPages: slides.length,
-        }),
-      )
-    } catch {
-      setTemplateShapes([])
-    }
+    return slide ? officeSlidePreviewRole(slide, slides.length) : undefined
+  })
+  createEffect(() => {
+    const page = new AbortController()
+    onCleanup(() => page.abort())
+    setTemplateShapes([])
+    setSelectedShapeId(undefined)
+    setShapeDrag(undefined)
+    const current = role()
+    if (!current) return
+    void readShapes()(current, { pageIndex: activeIndex(), totalPages: slides.length }, page.signal)
+      .then((shapes) => {
+        if (!page.signal.aborted) setTemplateShapes(shapes)
+      })
+      .catch(() => undefined)
   })
 
   function update(field: "title" | "content" | "visual" | "notes" | "layout", value: string) {

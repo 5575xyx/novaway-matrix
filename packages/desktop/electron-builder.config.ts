@@ -14,10 +14,7 @@ async function signWindows(configuration: { path: string }) {
   if (process.platform !== "win32") return
   if (process.env.GITHUB_ACTIONS !== "true") return
 
-  // 关键: 签名失败不能让整个 electron-builder build fail,否则用户连 setup.exe 都拿不到。
-  // 签名失败时只 warn,继续走 NSIS 打包 —— 然后由 CI 后置 Verify 步骤和人工反馈闭环。
-  // 用 stderr inherit 让 PowerShell 的真实错误信息(signing status, cert 错误等)直接
-  // 出现在 GitHub Actions 日志里,方便排查。
+  // 只有非正式包允许签名失败后继续打包。
   try {
     await execFileAsync(
       "pwsh",
@@ -25,6 +22,7 @@ async function signWindows(configuration: { path: string }) {
       { cwd: rootDir, stdio: "inherit" },
     )
   } catch (error) {
+    if (channel === "prod") throw error
     const message = error instanceof Error ? error.message : String(error)
     console.warn(`[signWindows] signing failed for ${configuration.path} — continuing without signature`)
     console.warn(`[signWindows] error: ${message}`)
@@ -37,10 +35,16 @@ const channel = (() => {
   return "dev"
 })()
 
-// macOS 签名与公证只在配置了 APPLE_CERTIFICATE 时进行(工作流把对应 Secret 注入进来);
-// 没有证书却强制 notarize 会让 electron-builder 在 CI 上直接失败。未签名包用户首次打开
-// 需右键 → 打开(或系统设置里放行),功能不受影响。
-const signMac = !!process.env.APPLE_CERTIFICATE
+const signMac = Boolean(process.env.APPLE_CERTIFICATE || process.env.CSC_LINK)
+const publisher = process.env.NOVAWAY_WINDOWS_PUBLISHER?.trim()
+if (channel === "prod" && process.platform === "win32" && (!publisher || process.env.GITHUB_ACTIONS !== "true")) {
+  throw new Error("Production Windows packaging requires CI signing and NOVAWAY_WINDOWS_PUBLISHER")
+}
+if (channel === "prod" && process.platform === "darwin") {
+  if (!signMac || !process.env.APPLE_API_KEY || !process.env.APPLE_API_KEY_ID || !process.env.APPLE_API_ISSUER) {
+    throw new Error("Production macOS packaging requires a signing identity and notarization credentials")
+  }
+}
 
 // 在 GitHub Actions 里构建时,自动更新源指向当前仓库(fork),而不是写死的上游仓库;
 // 工作流会把 electron-builder 生成的 latest*.yml 和安装包一起上传到同一份 Release,
@@ -53,6 +57,7 @@ const selfPublish = (() => {
 })()
 
 const getBase = (): Configuration => ({
+  forceCodeSigning: channel === "prod" && process.platform !== "linux",
   artifactName: "novaway-desktop-${os}-${arch}.${ext}",
   // 更新说明完全自己写：release-notes.md 的内容会被写进 latest.yml 的 releaseNotes，
   // 客户端「检查更新」时拿到并显示在更新详情弹窗里（见 src/main/updater.ts）。
@@ -150,9 +155,10 @@ const getBase = (): Configuration => ({
     executableName: "NovaWay",
     signtoolOptions: {
       sign: signWindows,
+      ...(publisher ? { publisherName: publisher } : {}),
     },
     target: ["nsis"],
-    verifyUpdateCodeSignature: false,
+    verifyUpdateCodeSignature: channel === "prod" || Boolean(publisher),
   },
   nsis: {
     oneClick: false,
@@ -168,9 +174,8 @@ const getBase = (): Configuration => ({
     // Interactive setup uses the NovaWay window. NSIS remains the silent engine
     // so existing update payloads, registration and uninstall commands still work.
     include: `resources/installer/installer.nsh`,
-    // 卸载时清干净,避免旧版本残留导致用户重装时 Defender 把旧 exe 拉黑名单后
-    // 把新装的也连带干掉
-    deleteAppDataOnUninstall: true,
+    // Preserve user profiles on normal uninstall, including silent reinstalls.
+    deleteAppDataOnUninstall: false,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
   },

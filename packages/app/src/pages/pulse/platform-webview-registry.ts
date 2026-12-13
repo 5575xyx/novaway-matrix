@@ -46,13 +46,52 @@ export function hasWebview() {
   return handles.size > 0
 }
 
-/**
- * 找一个可用的 webview：优先已加载完的；指定 target 时按平台 id / 账号 id 匹配。
- * 多个页面同时开着时不做"猜"，只取第一个 —— 工作台同一时刻只显示一个。
- */
+/** Never substitute a different account when a requested target is absent or ambiguous. */
 export function findWebview(target?: string): WebviewHandle | undefined {
   const all = [...handles]
-  const matched = target ? all.filter((item) => item.platform === target || item.accountId === target) : all
-  const pool = matched.length > 0 ? matched : all
-  return pool.find((item) => item.ready()) ?? pool[0]
+  if (target === undefined) return all.length === 1 ? all[0] : undefined
+  if (!target.trim()) return undefined
+  const accounts = all.filter((item) => item.accountId === target)
+  if (accounts.length) return accounts.length === 1 ? accounts[0] : undefined
+  const platforms = all.filter((item) => item.platform === target)
+  return platforms.length === 1 ? platforms[0] : undefined
+}
+
+/** Live events can race recovery. Only a definite pre-execution failure is retryable. */
+export function createWebviewDispatch<T extends { id: string }>(run: (request: T) => Promise<void | false>) {
+  const running = new Map<string, Promise<void | false>>()
+  const recent = new Set<string>()
+  let closed = false
+
+  const submit = async (request: T, recover = false): Promise<void> => {
+    if (closed || !request.id || recent.has(request.id)) return
+    const active = running.get(request.id)
+    if (active) {
+      if (recover && (await active) === false) await submit(request)
+      return
+    }
+    const attempt = Promise.resolve().then(async (): Promise<void | false> => {
+      if (closed) return false
+      try {
+        const result = await run(request)
+        if (result === false) return false
+      } finally {
+        running.delete(request.id)
+      }
+      if (closed) return
+      recent.add(request.id)
+      if (recent.size > 512) recent.delete(recent.values().next().value!)
+    })
+    running.set(request.id, attempt)
+    await attempt
+  }
+
+  return {
+    submit,
+    dispose() {
+      closed = true
+      recent.clear()
+      running.clear()
+    },
+  }
 }

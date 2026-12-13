@@ -1,6 +1,6 @@
 import path from "node:path"
 import { randomUUID } from "node:crypto"
-import { copyFile, mkdir, readFile, writeFile } from "fs/promises"
+import { copyFile, mkdir, readFile, writeFile, rename, rm } from "fs/promises"
 import { GlobalBus } from "@/bus/global"
 import { InstanceState } from "@/effect/instance-state"
 import { InstanceRef, WorkspaceRef } from "@/effect/instance-ref"
@@ -172,6 +172,7 @@ type PlatformData = {
 }
 
 type State = {
+  feishu: FeishuReplyClient
   file: string
   data: PlatformData
 }
@@ -215,7 +216,7 @@ export interface Interface {
   }) => Effect.Effect<OfficeArtifact | undefined>
   readonly restoreArtifact: (id: string, version?: number) => Effect.Effect<OfficeArtifact | undefined>
   readonly getConnectorConfig: () => Effect.Effect<OfficeConnectorConfig>
-  readonly saveConnectorConfig: (input: OfficeConnectorConfig) => Effect.Effect<OfficeConnectorConfig>
+  readonly saveConnectorConfig: (input: OfficeConnectorConfig) => Effect.Effect<OfficeConnectorConfig, Error>
   readonly sendFeishuMessage: (input: {
     text: string
     directory?: string
@@ -235,6 +236,39 @@ function deepCopy<A>(value: A): A {
 function normalizeTencentDocsToken(token?: string) {
   const value = token?.trim() ?? ""
   return value.toLowerCase().startsWith("bearer ") ? value.slice(7).trim() : value
+}
+
+// Preserve the string-shaped HTTP contract without returning stored credentials.
+const stored = "••••••••"
+
+export function publicConnectorConfig(config: OfficeConnectorConfig): OfficeConnectorConfig {
+  return {
+    feishuAppId: config.feishuAppId,
+    feishuUserId: config.feishuUserId,
+    feishuKeyword: config.feishuKeyword,
+    feishuWebhookUrl: config.feishuWebhookUrl ? stored : undefined,
+    feishuAppSecret: config.feishuAppSecret ? stored : undefined,
+    tencentDocsToken: config.tencentDocsToken ? stored : undefined,
+  }
+}
+
+export function mergeConnectorConfig(existing: OfficeConnectorConfig, input: OfficeConnectorConfig) {
+  const webhook = input.feishuWebhookUrl?.trim()
+  const secret = input.feishuAppSecret?.trim()
+  const token = input.tencentDocsToken === undefined ? undefined : normalizeTencentDocsToken(input.tencentDocsToken)
+  if ([webhook, secret, token].some((value) => value?.includes("•") && value !== stored)) return undefined
+  const appId = input.feishuAppId === undefined ? existing.feishuAppId : input.feishuAppId.trim() || undefined
+  const changed = appId !== existing.feishuAppId
+  if (changed && appId && (!secret || secret === stored)) return undefined
+  const user = input.feishuUserId === undefined ? existing.feishuUserId : input.feishuUserId.trim() || undefined
+  return {
+    feishuWebhookUrl: webhook === undefined || webhook === stored ? existing.feishuWebhookUrl : webhook || undefined,
+    feishuKeyword: (input.feishuKeyword ?? existing.feishuKeyword)?.trim() || "NovaWay",
+    feishuAppId: appId,
+    feishuAppSecret: !appId ? undefined : secret === undefined || secret === stored ? existing.feishuAppSecret : secret || undefined,
+    feishuUserId: changed && user === existing.feishuUserId ? undefined : user,
+    tencentDocsToken: token === undefined || token === stored ? existing.tencentDocsToken : token || undefined,
+  }
 }
 
 function substituteOfficeInputs(prompt: string, values: Record<string, string>) {
@@ -415,6 +449,52 @@ export function officeSeedWorkflows(now: number): OfficeWorkflow[] {
   ]
 }
 
+// Serialize snapshots by file, including writes from overlapping instance lifetimes.
+const writes = new Map<string, Promise<void>>()
+
+export async function savePlatform(file: string, data: unknown) {
+  const snapshot = JSON.stringify(data, null, 2)
+  const previous = writes.get(file) ?? Promise.resolve()
+  const pending = previous.catch(() => undefined).then(async () => {
+    await mkdir(path.dirname(file), { recursive: true })
+    const temp = `${file}.${randomUUID()}.tmp`
+    try {
+      await writeFile(temp, snapshot, { flag: "wx", mode: 0o600 })
+      await rename(temp, file)
+    } finally {
+      await rm(temp, { force: true })
+    }
+  })
+  writes.set(file, pending)
+  return pending.finally(() => {
+    if (writes.get(file) === pending) writes.delete(file)
+  })
+}
+
+export function recoverOfficeRuns(runs: OfficeRun[], schedules: OfficeSchedule[], now: number) {
+  const interrupted = runs.filter((run) => run.status === "running")
+  for (const run of interrupted) {
+    run.status = "error"
+    run.completedAt = now
+    run.error = "上次执行中断，结果未确认。请核对实际结果后再决定是否重试。"
+    const schedule = schedules.find((item) => item.id === run.scheduleId)
+    if (schedule) {
+      schedule.status = "paused"
+      schedule.updatedAt = now
+      run.error += "关联定时任务已暂停。"
+    }
+    run.logs.push(run.error)
+  }
+  return interrupted.length
+}
+
+export function claimSchedule(schedule: OfficeSchedule, runs: OfficeRun[], now: number) {
+  if (schedule.status !== "active" || schedule.nextRunAt > now) return false
+  if (runs.some((run) => run.scheduleId === schedule.id && run.status === "running")) return false
+  schedule.nextRunAt = nextOfficeTriggerTime(schedule.trigger, now)
+  return true
+}
+
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -428,39 +508,11 @@ export const layer = Layer.effect(
           "platform.json",
         )
         const data = yield* Effect.promise(async () => {
-          try {
-            const parsed = JSON.parse(await readFile(file, "utf8")) as PlatformData
-            parsed.schedules ??= []
-            parsed.runs ??= []
-            parsed.workflows ??= []
-            parsed.artifacts ??= []
-            parsed.connectorConfig ??= {}
-            parsed.feishuRoutes ??= {}
-            if (parsed.connectorConfig.feishuWebhookUrl) {
-              process.env.FEISHU_WEBHOOK_URL = parsed.connectorConfig.feishuWebhookUrl
-            }
-            const feishuKeyword = parsed.connectorConfig.feishuKeyword?.trim() || "NovaWay"
-            process.env.FEISHU_KEYWORD = feishuKeyword
-            if (parsed.connectorConfig.feishuAppId?.trim()) {
-              process.env.FEISHU_APP_ID = parsed.connectorConfig.feishuAppId.trim()
-            }
-            if (parsed.connectorConfig.feishuAppSecret?.trim()) {
-              process.env.FEISHU_APP_SECRET = parsed.connectorConfig.feishuAppSecret.trim()
-            }
-            if (parsed.connectorConfig.feishuUserId?.trim()) {
-              process.env.FEISHU_USER_ID = parsed.connectorConfig.feishuUserId.trim()
-            }
-            const tencentDocsToken = normalizeTencentDocsToken(parsed.connectorConfig.tencentDocsToken)
-            if (tencentDocsToken) {
-              process.env.TENCENT_DOCS_TOKEN = tencentDocsToken
-            }
-            for (const workflow of parsed.workflows) workflow.enabled ??= true
-            if (parsed.workflows.length === 0) {
-              parsed.workflows = officeSeedWorkflows(Date.now())
-              await writeFile(file, JSON.stringify(parsed, null, 2), "utf8")
-            }
-            return parsed
-          } catch {
+          const raw = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error
+            return undefined
+          })
+          if (raw === undefined) {
             return {
               schedules: [],
               runs: [],
@@ -470,26 +522,38 @@ export const layer = Layer.effect(
               feishuRoutes: {},
             } as PlatformData
           }
+          const parsed = JSON.parse(raw) as PlatformData
+          parsed.schedules ??= []
+          parsed.runs ??= []
+          parsed.workflows ??= []
+          parsed.artifacts ??= []
+          parsed.connectorConfig ??= {}
+          parsed.feishuRoutes ??= {}
+          for (const workflow of parsed.workflows) workflow.enabled ??= true
+          const recovered = recoverOfficeRuns(parsed.runs, parsed.schedules, Date.now())
+          const seed = parsed.workflows.length === 0
+          if (seed) parsed.workflows = officeSeedWorkflows(Date.now())
+          if (seed || recovered) await savePlatform(file, parsed)
+          return parsed
         })
-        return { file, data }
+        const feishu = new FeishuReplyClient()
+        for (const [id, route] of Object.entries(data.feishuRoutes ?? {})) feishu.routes.set(id, route)
+        yield* Effect.addFinalizer(() => Effect.tryPromise(() => feishu.stop()).pipe(Effect.ignore))
+        return { file, data, feishu }
       }),
     )
 
     const sessions = yield* Session.Service
     const prompts = yield* SessionPrompt.Service
-    const feishu = new FeishuReplyClient()
     const scope = yield* Scope.Scope
-    let feishuRouteLoaded = false
 
     const persist = Effect.fn("OfficePlatform.persist")(function* () {
       const current = yield* InstanceState.get(state)
-      yield* Effect.promise(async () => {
-        await mkdir(path.dirname(current.file), { recursive: true })
-        await writeFile(current.file, JSON.stringify(current.data, null, 2), "utf8")
-      }).pipe(Effect.ignore)
+      yield* Effect.promise(() => savePlatform(current.file, current.data))
     })
 
     const findFeishuRoute = Effect.fn("OfficePlatform.findFeishuRoute")(function* (message: NormalizedMessage) {
+      const feishu = (yield* InstanceState.get(state)).feishu
       const candidates = [message.replyToMessageId, message.rootId, message.messageId].filter((id): id is string =>
         Boolean(id),
       )
@@ -506,6 +570,7 @@ export const layer = Layer.effect(
       route?: FeishuReplyRoute,
     ) {
       const current = yield* InstanceState.get(state)
+      const feishu = current.feishu
       const config = current.data.connectorConfig ?? {}
       const userId = feishu.userId ?? config.feishuUserId?.trim()
       if (!userId) return
@@ -525,21 +590,14 @@ export const layer = Layer.effect(
 
     const handleFeishuMessage = Effect.fn("OfficePlatform.handleFeishuMessage")(function* (message: NormalizedMessage) {
       if (message.chatType !== "p2p") return
-      console.log("[feishu] incoming", {
-        messageId: message.messageId,
-        replyToMessageId: message.replyToMessageId,
-        rootId: message.rootId,
-        senderId: message.senderId,
-        content: message.content,
-      })
       const current = yield* InstanceState.get(state)
+      const feishu = current.feishu
       const config = current.data.connectorConfig ?? {}
       const userId = feishu.userId ?? config.feishuUserId?.trim()
 
       if (!userId) {
         if (!message.senderId) return
         current.data.connectorConfig = { ...config, feishuUserId: message.senderId }
-        process.env.FEISHU_USER_ID = message.senderId
         feishu.setUserId(message.senderId)
         yield* persist()
         yield* sendFeishuReply(message, "已绑定 NovaWay 飞书回复。请回复我发送的 NovaWay 通知继续对应会话。")
@@ -548,15 +606,7 @@ export const layer = Layer.effect(
 
       if (message.senderId !== userId) return
       const route = yield* findFeishuRoute(message)
-      if (!route) {
-        console.log("[feishu] no route", {
-          replyToMessageId: message.replyToMessageId,
-          rootId: message.rootId,
-          messageId: message.messageId,
-        })
-        return
-      }
-      console.log("[feishu] matched route", route)
+      if (!route) return
 
       const text = normalizeFeishuText(message.content)
       if (!text) {
@@ -566,7 +616,6 @@ export const layer = Layer.effect(
 
       if (route.questionRequestID && route.questions?.length) {
         const answers = parseFeishuQuestionAnswers(text, route.questions)
-        console.log("[feishu] parsed answers", answers)
         if (!answers) {
           yield* sendFeishuReply(message, "没有识别到选项，请回复例如：1=A 2=B,C。", route)
           return
@@ -581,7 +630,6 @@ export const layer = Layer.effect(
             },
           },
         })
-        console.log("[feishu] published question reply", route.questionRequestID)
         yield* sendFeishuReply(message, "已收到你的选择。", route)
         return
       }
@@ -612,6 +660,7 @@ export const layer = Layer.effect(
     const startFeishuReplyChannel = Effect.fn("OfficePlatform.startFeishuReplyChannel")(function* (
       config: OfficeConnectorConfig,
     ) {
+      const feishu = (yield* InstanceState.get(state)).feishu
       const appId = config.feishuAppId?.trim()
       const appSecret = config.feishuAppSecret?.trim()
       const instance = yield* InstanceRef
@@ -633,8 +682,8 @@ export const layer = Layer.effect(
                 Effect.provideService(Session.Service, sessions),
                 Effect.provideService(SessionPrompt.Service, prompts),
               ),
-            ).catch((error) => {
-              console.error("[feishu] message handler failed", error)
+            ).catch(() => {
+              console.error("[feishu] message handler failed")
             })
           },
         }),
@@ -643,15 +692,7 @@ export const layer = Layer.effect(
 
     const ensureFeishuReplyChannel = Effect.fn("OfficePlatform.ensureFeishuReplyChannel")(function* () {
       const current = yield* InstanceState.get(state)
-      if (!feishuRouteLoaded) {
-        for (const [messageId, route] of Object.entries(current.data.feishuRoutes ?? {})) {
-          feishu.routes.set(messageId, route)
-        }
-        feishuRouteLoaded = true
-      }
       const config = current.data.connectorConfig ?? {}
-      const userId = config.feishuUserId?.trim()
-      if (userId && feishu.userId !== userId) feishu.setUserId(userId)
       yield* startFeishuReplyChannel(config)
     })
 
@@ -664,6 +705,7 @@ export const layer = Layer.effect(
     }) {
       yield* ensureFeishuReplyChannel()
       const current = yield* InstanceState.get(state)
+      const feishu = current.feishu
       const config = current.data.connectorConfig ?? {}
       const text = input.text.trim()
       if (!text) return false
@@ -680,17 +722,10 @@ export const layer = Layer.effect(
             }
           : undefined
 
-      console.log("[feishu] send branch", {
-        userId,
-        started: feishu.isStarted,
-        hasWebhook: Boolean(config.feishuWebhookUrl?.trim()),
-        textLength: bodyText.length,
-      })
 
       if (userId && feishu.isStarted) {
         const sent = yield* Effect.tryPromise(() => feishu.send(userId, bodyText, route)).pipe(Effect.option)
         const sentMessageId = Option.isSome(sent) ? sent.value : undefined
-        console.log("[feishu] app send result", sentMessageId)
         if (sentMessageId && route) {
           current.data.feishuRoutes ??= {}
           current.data.feishuRoutes[sentMessageId] = route
@@ -707,7 +742,6 @@ export const layer = Layer.effect(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ msg_type: "text", content: { text: bodyText } }),
         })
-        console.log("[feishu] webhook send status", response.status)
         if (!response.ok) throw new Error(`Feishu webhook failed: ${response.status}`)
       }).pipe(
         Effect.match({
@@ -718,7 +752,9 @@ export const layer = Layer.effect(
     })
 
     const runJob = Effect.fn("OfficePlatform.runJob")(function* (
-      job: { kind: "schedule"; id: string } | { kind: "workflow"; id: string; inputValues?: Record<string, string> },
+      job:
+        | { kind: "schedule"; id: string; automatic?: boolean }
+        | { kind: "workflow"; id: string; inputValues?: Record<string, string> },
     ) {
       const current = yield* InstanceState.get(state)
       const schedule = job.kind === "schedule" ? current.data.schedules.find((item) => item.id === job.id) : undefined
@@ -730,6 +766,9 @@ export const layer = Layer.effect(
       const prompt = substituteOfficeInputs(source.prompt, inputValues)
 
       const startedAt = yield* Clock.currentTimeMillis
+      const previousDue = schedule?.nextRunAt
+      const automatic = job.kind === "schedule" && job.automatic
+      if (automatic && schedule && !claimSchedule(schedule, current.data.runs, startedAt)) return undefined
       const run: OfficeRun = {
         id: randomUUID(),
         scheduleId: schedule?.id,
@@ -737,10 +776,21 @@ export const layer = Layer.effect(
         inputValues,
         status: "running",
         startedAt,
-        logs: ["任务已启动"],
+        logs: [automatic ? "定时任务已启动，积压触发合并为一次执行" : "任务已启动"],
       }
       current.data.runs.push(run)
-      yield* persist()
+      // Commit the next trigger and running record together before any side effects.
+      const saved = yield* persist().pipe(Effect.exit)
+      if (Exit.isFailure(saved)) {
+        if (automatic && schedule && previousDue !== undefined && schedule.updatedAt <= startedAt) {
+          schedule.nextRunAt = previousDue
+        }
+        run.status = "error"
+        run.completedAt = yield* Clock.currentTimeMillis
+        run.error = "无法保存执行记录，任务未执行。请检查磁盘空间和目录权限。"
+        run.logs.push(run.error)
+        return yield* Effect.failCause(saved.cause)
+      }
 
       const currentRun = current.data.runs.find((item) => item.id === run.id)
       // scene 既可以是办公场景（office-*），也可以是通用自动化：
@@ -792,6 +842,7 @@ export const layer = Layer.effect(
                 })
             yield* Effect.tryPromise(async () => {
               await fetch(source.notificationUrl!, {
+                signal: AbortSignal.timeout(10_000),
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body,
@@ -815,75 +866,23 @@ export const layer = Layer.effect(
       return yield* runJob({ kind: "workflow", id, inputValues })
     })
 
-    /** 应用关闭期间错过的执行次数上限：避免长时间没开机后一次性补跑几十次。 */
-    const MAX_CATCH_UP = 3
-
-    /**
-     * 到点检查。
-     *
-     * 两个关键行为：
-     * 1. **并发执行**：之前 `yield* runJob(...)` 串行等待，一个跑 5 分钟的 workflow
-     *    会阻塞其余所有定时任务。现在改用 `fork` 并行，各自收尾。
-     * 2. **错过补跑**：应用关掉期间 nextRunAt 会一直停在过去。恢复时按
-     *    MAX_CATCH_UP 上限补跑（并写进日志），而不是"错过就永远错过"。
-     */
+    // Different schedules may run concurrently. Recheck eligibility inside runJob
+    // so a pause or another in-flight run cannot race the initial scan.
     const tick = Effect.fn("OfficePlatform.tick")(function* () {
       const current = yield* InstanceState.get(state)
       const now = yield* Clock.currentTimeMillis
-      const due = current.data.schedules.filter((item) => item.status === "active" && item.nextRunAt <= now)
-      if (due.length === 0) {
-        yield* Effect.sleep("1 minute")
-        return
+      for (const schedule of current.data.schedules) {
+        if (schedule.status !== "active" || schedule.nextRunAt > now) continue
+        yield* runJob({ kind: "schedule", id: schedule.id, automatic: true }).pipe(
+          Effect.catchCause(() => Effect.logError("Office schedule execution or persistence failed", schedule.id)),
+          Effect.forkIn(scope, { startImmediately: true }),
+        )
       }
-
-      for (const schedule of due) {
-        // 计算补跑次数：nextRunAt 落后 now 多少个周期（interval 用分钟数估算）。
-        const missed = catchUpCount(schedule, now)
-        schedule.nextRunAt = nextOfficeTriggerTime(schedule.trigger, now)
-        if (missed > 0) {
-          current.data.runs.push({
-            id: randomUUID(),
-            scheduleId: schedule.id,
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-            logs: [`应用离线期间错过 ${missed} 次，已补跑 ${Math.min(missed, MAX_CATCH_UP)} 次`],
-          })
-        }
-        // missed = 0：正常到点，跑一次；missed > 0：补跑，最多 MAX_CATCH_UP 次。
-        const rounds = missed > 0 ? Math.min(missed, MAX_CATCH_UP) : 1
-        for (let round = 0; round < rounds; round++) {
-          // fork 让每个任务独立跑：慢任务不拖住同一轮的其他任务。
-          yield* runJob({ kind: "schedule", id: schedule.id }).pipe(
-            Effect.ignore,
-            Effect.forkIn(scope, { startImmediately: true }),
-          )
-        }
-      }
-
-      yield* persist()
       yield* Effect.sleep("1 minute")
     })
 
-    /** 距离下次执行落后了多少个周期（用于补跑；返回值 0 表示没落后）。 */
-    function catchUpCount(schedule: OfficeSchedule, now: number) {
-      if (!(schedule.nextRunAt < now)) return 0
-      const period =
-        schedule.trigger.type === "interval"
-          ? Math.max(schedule.trigger.minutes, 1) * 60_000
-          : schedule.trigger.type === "weekly"
-            ? 7 * 24 * 60 * 60_000
-            : schedule.trigger.type === "monthly"
-              ? 30 * 24 * 60 * 60_000
-              : schedule.trigger.type === "days"
-                ? Math.max(schedule.trigger.everyDays, 1) * 24 * 60 * 60_000
-                : 24 * 60 * 60_000
-      return Math.floor((now - schedule.nextRunAt) / period)
-    }
-
     const ticker = yield* tick().pipe(Effect.forever, Effect.forkIn(scope, { startImmediately: true }))
     yield* Effect.addFinalizer(() => Fiber.interrupt(ticker))
-    yield* Effect.addFinalizer(() => Effect.tryPromise(() => feishu.stop()).pipe(Effect.ignore))
 
     const createSchedule = Effect.fn("OfficePlatform.createSchedule")(function* (input: OfficeScheduleInput) {
       const current = yield* InstanceState.get(state)
@@ -1155,49 +1154,26 @@ export const layer = Layer.effect(
     ) {
       const current = yield* InstanceState.get(state)
       const existing = current.data.connectorConfig ?? {}
-      const next = {
-        feishuWebhookUrl:
-          input.feishuWebhookUrl === undefined ? existing.feishuWebhookUrl : input.feishuWebhookUrl.trim() || undefined,
-        feishuKeyword:
-          input.feishuKeyword === undefined
-            ? existing.feishuKeyword?.trim() || "NovaWay"
-            : input.feishuKeyword.trim() || "NovaWay",
-        feishuAppId: input.feishuAppId === undefined ? existing.feishuAppId : input.feishuAppId.trim() || undefined,
-        feishuAppSecret:
-          input.feishuAppSecret === undefined ? existing.feishuAppSecret : input.feishuAppSecret.trim() || undefined,
-        feishuUserId: input.feishuUserId === undefined ? existing.feishuUserId : input.feishuUserId.trim() || undefined,
-        tencentDocsToken:
-          input.tencentDocsToken === undefined
-            ? existing.tencentDocsToken
-            : normalizeTencentDocsToken(input.tencentDocsToken) || undefined,
-      }
+      const next = mergeConnectorConfig(existing, input)
+      if (!next) return yield* Effect.fail(new Error("Invalid connector credentials"))
       current.data.connectorConfig = next
-      if (next.feishuWebhookUrl) process.env.FEISHU_WEBHOOK_URL = next.feishuWebhookUrl
-      else delete process.env.FEISHU_WEBHOOK_URL
-      process.env.FEISHU_KEYWORD = next.feishuKeyword
-      if (next.feishuAppId) process.env.FEISHU_APP_ID = next.feishuAppId
-      else delete process.env.FEISHU_APP_ID
-      if (next.feishuAppSecret) process.env.FEISHU_APP_SECRET = next.feishuAppSecret
-      else delete process.env.FEISHU_APP_SECRET
-      if (next.feishuUserId) process.env.FEISHU_USER_ID = next.feishuUserId
-      else delete process.env.FEISHU_USER_ID
-      if (next.tencentDocsToken) process.env.TENCENT_DOCS_TOKEN = next.tencentDocsToken
-      else delete process.env.TENCENT_DOCS_TOKEN
-      yield* ensureFeishuReplyChannel()
+      if (existing.feishuAppId !== next.feishuAppId || existing.feishuUserId !== next.feishuUserId) {
+        current.data.feishuRoutes = {}
+        current.feishu.routes.clear()
+      }
       yield* persist()
+      yield* ensureFeishuReplyChannel()
       return deepCopy(next)
     })
 
     const status = Effect.fn("OfficePlatform.status")(function* () {
       const current = yield* InstanceState.get(state)
-      // 已保存的配置优先：之前只看 process.env，导致用户在设置页保存后
-      // 状态仍显示「未配置」（env 只在 saveConnectorConfig 里写入当次进程）。
       const config = current.data.connectorConfig ?? {}
       const hasFeishu =
         Boolean(config.feishuWebhookUrl?.trim()) ||
         Boolean(config.feishuAppId?.trim() && config.feishuAppSecret?.trim()) ||
         Boolean(process.env.FEISHU_WEBHOOK_URL) ||
-        Boolean(process.env.FEISHU_APP_ID && process.env.FEISHU_APP_SECRET)
+        (!config.feishuAppId?.trim() && !config.feishuAppSecret?.trim() && Boolean(process.env.FEISHU_APP_ID && process.env.FEISHU_APP_SECRET))
       const hasTencent = Boolean(config.tencentDocsToken?.trim()) || Boolean(process.env.TENCENT_DOCS_TOKEN)
       const diagnostics: OfficePlatformStatus["diagnostics"] = {
         browser: "configured",

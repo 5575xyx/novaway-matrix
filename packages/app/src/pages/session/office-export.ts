@@ -69,20 +69,7 @@ export function createOfficeExportFile(
   }
 }
 
-export function bytesToBase64(bytes: Uint8Array) {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  const result: string[] = []
-  for (let index = 0; index < bytes.length; index += 3) {
-    const a = bytes[index]!
-    const b = bytes[index + 1]
-    const c = bytes[index + 2]
-    result.push(chars[a >> 2]!)
-    result.push(chars[((a & 3) << 4) | ((b ?? 0) >> 4)]!)
-    result.push(b === undefined ? "=" : chars[((b & 15) << 2) | ((c ?? 0) >> 6)]!)
-    result.push(c === undefined ? "=" : chars[c & 63]!)
-  }
-  return result.join("")
-}
+export { bytesToBase64 } from "./office-preview-utils"
 
 export async function createOfficeHtmlExportFile(artifact: OfficeArtifact): Promise<OfficeExportFile> {
   const htmlBody = await marked.parse(artifact.body)

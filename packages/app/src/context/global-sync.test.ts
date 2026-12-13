@@ -4,6 +4,7 @@ import {
   estimateRootSessionTotal,
   hydrateStartupSessionRows,
   loadRootSessionsWithFallback,
+  unseenSessionChildren,
   SessionListError,
 } from "./global-sync/session-load"
 import type { Session } from "@novaway/sdk/v2/client"
@@ -87,6 +88,23 @@ describe("loadRootSessionsWithFallback", () => {
       }),
     ).rejects.toThrow("503")
     expect(requests).toBe(1)
+  })
+})
+
+describe("unseenSessionChildren", () => {
+  const child = (id: string, parentID = "root", archived?: number) =>
+    ({ id, parentID, directory: "/workspace", time: { created: 1, updated: 1, archived } }) as Session
+
+  test("keeps only unique, active children of the requested root", () => {
+    const kept = child("kept")
+    const rows = [kept, kept, child("archived", "root", 10), child("wrong-parent", "other")]
+    expect(unseenSessionChildren("root", rows, new Set())).toEqual([kept])
+  })
+
+  test("a delayed snapshot does not resurrect an edited or deleted child or its parent", () => {
+    const rows = [child("deleted"), child("updated"), child("unchanged")]
+    expect(unseenSessionChildren("root", rows, new Set(["deleted", "updated"]))).toEqual([rows[2]])
+    expect(unseenSessionChildren("root", rows, new Set(["root"]))).toEqual([])
   })
 })
 

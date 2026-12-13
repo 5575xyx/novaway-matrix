@@ -6,12 +6,12 @@
  *
  * 这里把「已挂载的编辑器」按 目录+路径 缓存下来：切走时只把编辑器的 DOM 容器
  * 摘到文档外（React root / worker / 撤销栈都还在），切回来直接挂回，不再重建。
- * 只有真正关闭标签（×）或文件在磁盘上变了且没有未保存改动时才 dispose。
+ * 关闭标签或磁盘内容变化时释放；超出缓存预算时只淘汰离屏、空闲且没有改动的实例。
  *
  * 缓存与渲染解耦：即便切到「工作区文件」宿主再切回 Office，编辑器也还在。
  */
 import type { createOfficeEditorLifecycle } from "./office-editor-lifecycle"
-import { registerOfficeEditorCloseGuard } from "./office-editor-session"
+import { officeEditorKey, registerOfficeEditorCloseGuard, registerOfficeEditorDirty } from "./office-editor-session"
 
 type Session = ReturnType<typeof createOfficeEditorLifecycle>
 
@@ -38,12 +38,34 @@ export type KeepAliveEntry = {
   bindings: OfficeEditorBindings
   attached: boolean
   unregisterGuard?: () => void
+  unregisterDirty?: () => void
 }
 
 const cache = new Map<string, KeepAliveEntry>()
 
-export function officeEditorKey(directory: string, path: string) {
-  return `${directory}\u0000${path}`
+// Only charge parked, replaceable editors. Base64 size estimates input pressure, not DOM/worker heap.
+const PARKED_LIMIT = 3
+const PARKED_CHARS = 32 * 1024 * 1024
+
+export function trimParked() {
+  let count = 0
+  let chars = 0
+  for (const entry of [...cache.values()].reverse()) {
+    if (entry.attached || entry.session.dirty() || entry.session.busy()) continue
+    if (count >= PARKED_LIMIT || chars + entry.base64.length > PARKED_CHARS) {
+      disposeEntry(entry.key, entry)
+      continue
+    }
+    count++
+    chars += entry.base64.length
+  }
+}
+
+export { officeEditorKey }
+
+// Legacy files mount a converted copy, but commands and guards address the original tab.
+export function officeTabKey(entry: KeepAliveEntry) {
+  return officeEditorKey(entry.key.split("\0", 1)[0], entry.tabPath)
 }
 
 export function peekOfficeEditor(key: string) {
@@ -52,11 +74,16 @@ export function peekOfficeEditor(key: string) {
 
 /** 放入缓存；同键或同标签的旧实例先释放，避免遗留孤儿编辑器。 */
 export function putOfficeEditor(entry: KeepAliveEntry) {
-  for (const [key, existing] of [...cache]) {
+  for (const [key, existing] of cache) {
     if (existing === entry) continue
-    if (key === entry.key || existing.tabPath === entry.tabPath) disposeEntry(key, existing)
+    if (key === entry.key || officeTabKey(existing) === officeTabKey(entry)) disposeEntry(key, existing)
   }
+  entry.unregisterDirty ??= registerOfficeEditorDirty(entry.session.dirty)
   cache.set(entry.key, entry)
+  // A failed mount must not stay cached after switching tabs or dispose a newer generation.
+  void entry.ready.catch(() => {
+    if (cache.get(entry.key) === entry) disposeEntry(entry.key, entry)
+  })
 }
 
 /** 切走：把容器摘到文档外，清掉脏回调，但保留编辑器实例。 */
@@ -64,11 +91,17 @@ export function detachOfficeEditor(entry: KeepAliveEntry) {
   entry.attached = false
   entry.bindings.onDirty = undefined
   entry.container.remove()
+  if (cache.get(entry.key) !== entry) return
+  cache.delete(entry.key)
+  cache.set(entry.key, entry)
+  trimParked()
 }
 
 function disposeEntry(key: string, entry: KeepAliveEntry) {
   if (cache.get(key) === entry) cache.delete(key)
   entry.unregisterGuard?.()
+  entry.unregisterDirty?.()
+  entry.unregisterDirty = undefined
   entry.session.dispose()
   entry.container.remove()
 }
@@ -82,7 +115,7 @@ export function disposeOfficeEditor(key: string) {
 
 /** 回收：标签集合里已不存在的编辑器全部释放（覆盖 ×、关闭其它、命令关闭等所有路径）。 */
 export function reconcileOfficeEditors(directory: string, openTabPaths: ReadonlySet<string>) {
-  for (const [key, entry] of [...cache]) {
+  for (const [key, entry] of cache) {
     if (!key.startsWith(`${directory}\u0000`)) continue
     if (openTabPaths.has(entry.tabPath)) continue
     disposeEntry(key, entry)
@@ -91,14 +124,14 @@ export function reconcileOfficeEditors(directory: string, openTabPaths: Readonly
 
 /** 目录/会话 teardown：释放该目录下的全部编辑器。 */
 export function disposeOfficeEditorsForDirectory(directory: string) {
-  for (const [key, entry] of [...cache]) {
+  for (const [key, entry] of cache) {
     if (key.startsWith(`${directory}\u0000`)) disposeEntry(key, entry)
   }
 }
 
 /** 注册一个常驻关闭守卫：读缓存实例的脏状态，标签 inactive 时也能拦截关闭。 */
 export function registerKeepAliveCloseGuard(entry: KeepAliveEntry, confirm: () => Promise<boolean>) {
-  entry.unregisterGuard = registerOfficeEditorCloseGuard(entry.tabPath, () => {
+  entry.unregisterGuard = registerOfficeEditorCloseGuard(officeTabKey(entry), () => {
     if (!entry.session.dirty()) return Promise.resolve(true)
     return confirm()
   })

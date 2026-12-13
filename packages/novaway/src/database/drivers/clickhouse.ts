@@ -4,23 +4,17 @@
  * 表与列都在 system.tables / system.columns 里，直接查即可；
  * ClickHouse 的 HTTP 接口一次只接受一条语句。
  */
+import { connectionKey, drain } from "./pool"
 import { createClient, type ClickHouseClient } from "@clickhouse/client"
 import type { ColumnInfo, TableInfo } from "../schema"
 import type { QueryOptions, RawQueryResult, ResolvedConnection } from "./types"
 
 const clients = new Map<string, ClickHouseClient>()
 
-function keyOf(connection: ResolvedConnection) {
-  return [
-    connection.host ?? "127.0.0.1",
-    connection.port ?? 8123,
-    connection.database ?? "default",
-    connection.user ?? "",
-  ].join("|")
-}
+export { connectionKey }
 
 function client(connection: ResolvedConnection) {
-  const key = keyOf(connection)
+  const key = connectionKey(connection)
   const existing = clients.get(key)
   if (existing) return existing
   const scheme = connection.ssl ? "https" : "http"
@@ -113,10 +107,6 @@ export async function describeTable(connection: ResolvedConnection, table: strin
   }))
 }
 
-export async function close(connection: ResolvedConnection) {
-  const key = keyOf(connection)
-  const existing = clients.get(key)
-  if (!existing) return
-  clients.delete(key)
-  await existing.close().catch(() => undefined)
+export function close(id: string) {
+  return drain(clients, id, (client) => client.close())
 }

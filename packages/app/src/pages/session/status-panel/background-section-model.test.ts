@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { jobKind, jobKindLabelKey, type BackgroundJob } from "./background-section-model"
+import { mergeBackgroundSnapshot, jobKind, jobKindLabelKey, type BackgroundJob } from "./background-section-model"
 
 const job = (input: Partial<BackgroundJob> & { type: string }): BackgroundJob =>
   ({
@@ -47,4 +47,12 @@ describe("resumed jobs", () => {
       false,
     )
   })
+})
+
+test("a stale snapshot cannot resurrect a stopped job or lose a newly started one", () => {
+  const old = job({ id: "b", type: "shell" })
+  const stopped = job({ ...old, status: "cancelled" })
+  const added = job({ id: "a", type: "shell" })
+  const existing = job({ id: "c", type: "shell" })
+  expect(mergeBackgroundSnapshot([existing, old], [added, stopped])).toEqual([added, stopped, existing])
 })

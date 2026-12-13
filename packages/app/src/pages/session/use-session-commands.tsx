@@ -16,6 +16,7 @@ import { showToast } from "@novaway/ui/toast"
 import { findLast } from "@novaway/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
+import { createDraftScope } from "@/pages/session/editor-memory"
 import { forgetTextHistory } from "@/pages/session/text-history"
 import { extractPromptFromParts } from "@/utils/prompt"
 import { UserMessage } from "@novaway/sdk/v2"
@@ -230,11 +231,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const tab = closableTab()
     if (!tab) return
     void (async () => {
+      const directory = sdk.directory
+      const session = params.id
       const closed = file.pathFromTab(tab)
       if (closed && isOfficePreviewPath(closed)) {
-        if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed))) return
+        if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed, directory))) return
       }
-      if (closed) forgetTextHistory(closed)
+      if (directory !== sdk.directory || session !== params.id) return
+      if (closed) forgetTextHistory(createDraftScope(directory).key(closed))
       tabs().close(tab)
     })()
   }

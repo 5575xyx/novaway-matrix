@@ -1,0 +1,266 @@
+diff --git a/packages/novaway/src/session/prompt.ts b/packages/novaway/src/session/prompt.ts
+index b746827d..51d51a07 100644
+--- a/packages/novaway/src/session/prompt.ts
++++ b/packages/novaway/src/session/prompt.ts
+@@ -771,0 +873 @@ export const layer = Layer.effect(
++    const teamProfiles = Option.getOrUndefined(yield* Effect.serviceOption(TeamCatalog.TeamProfileService))
+@@ -772,0 +875 @@ export const layer = Layer.effect(
++    const teamGuidanceSignatures = new Map<string, string>()
+@@ -1258,13 +1371,63 @@ export const layer = Layer.effect(
+-          const wanted = new Set(mode === "selected" ? (input.session.teamIDs ?? []) : [])
+-          const entries: TeamCatalog.CatalogEntry[] = []
+-          for (const team of yield* teamService.list()) {
+-            if (mode === "selected" && !wanted.has(team.id)) continue
+-            if (mode === "auto" && !team.autoEligible) continue
+-            const root = yield* sessions.get(team.rootSessionID).pipe(Effect.catch(() => Effect.succeed(undefined)))
+-            if (root && root.directory !== input.session.directory) continue
+-            const members = yield* teamService.members(team.id)
+-            entries.push({
+-              id: team.id,
+-              name: team.name,
+-              description: team.description,
+-              members: members.map((member) => ({ name: member.name, agent: member.agent, role: member.role })),
++          const dispatchCatalog = yield* TeamCatalog.resolveDispatchDirectory({
++            teams: teamService,
++            ...(teamProfiles ? { profiles: teamProfiles } : {}),
++            sessions,
++            session: input.session,
++            directory: input.session.directory,
++            mode,
++          })
++          const entries: TeamCatalog.CatalogEntry[] = dispatchCatalog.teams.map((team) => ({
++            id: team.id,
++            name: team.name,
++            ...(team.description ? { description: team.description } : {}),
++            members: team.members,
++          }))
++          const directExperts: TeamCatalog.CatalogExpert[] = dispatchCatalog.experts.map((expert) => ({
++            id: expert.id,
++            name: expert.name,
++            job: expert.job,
++            ...(expert.skills?.length ? { skills: expert.skills } : {}),
++          }))
++          const candidates: TeamCatalog.TeamRouter.Candidate[] = [
++            ...entries.map((entry) => ({
++              kind: "team" as const,
++              id: entry.id,
++              name: entry.name,
++              text: [
++                entry.name,
++                entry.description ?? "",
++                ...entry.members.map((member) => `${member.name} ${member.agent}`),
++              ].join(" "),
++            })),
++            ...directExperts.map((expert) => ({
++              kind: "expert" as const,
++              id: expert.id,
++              name: expert.name,
++              text: [expert.name, expert.job, ...(expert.skills ?? [])].join(" "),
++            })),
++          ]
++          const goal = userMessage.parts
++            .filter((part) => part.type === "text")
++            .map((part) => part.text)
++            .join("\n")
++            .trim()
++          const catalogSignature = TeamCatalog.signature(mode, entries, directExperts)
++          const catalogChanged = teamCatalogSignatures.get(input.session.id) !== catalogSignature
++          const guidanceSignature = `${catalogSignature}|goal:${goal}`
++          const guidanceChanged = teamGuidanceSignatures.get(input.session.id) !== guidanceSignature
++          if (catalogChanged) teamCatalogSignatures.set(input.session.id, catalogSignature)
++          if (guidanceChanged) teamGuidanceSignatures.set(input.session.id, guidanceSignature)
++          const text = [
++            catalogChanged ? TeamCatalog.render(mode, entries, directExperts) : undefined,
++            goal && guidanceChanged ? TeamCatalog.TeamRouter.guidance(goal, candidates) : undefined,
++          ]
++            .filter((value): value is string => Boolean(value))
++            .join("\n")
++          if (text) {
++            const part = yield* sessions.updatePart({
++              id: PartID.ascending(),
++              messageID: userMessage.info.id,
++              sessionID: userMessage.info.sessionID,
++              type: "text",
++              synthetic: true,
++              text,
+@@ -1272,16 +1435 @@ export const layer = Layer.effect(
+-          }
+-          const signature = TeamCatalog.signature(mode, entries)
+-          if (teamCatalogSignatures.get(input.session.id) !== signature) {
+-            teamCatalogSignatures.set(input.session.id, signature)
+-            const text = TeamCatalog.render(mode, entries)
+-            if (text) {
+-              const part = yield* sessions.updatePart({
+-                id: PartID.ascending(),
+-                messageID: userMessage.info.id,
+-                sessionID: userMessage.info.sessionID,
+-                type: "text",
+-                synthetic: true,
+-                text,
+-              })
+-              userMessage.parts.push(part)
+-            }
++            userMessage.parts.push(part)
+@@ -1290,0 +1439 @@ export const layer = Layer.effect(
++          teamGuidanceSignatures.delete(input.session.id)
+@@ -4777,0 +5005 @@ ${text}
++            teamMode: session.teamMode,
+diff --git a/packages/novaway/src/session/session.ts b/packages/novaway/src/session/session.ts
+index 9a8286be..8f4d3a2b 100644
+--- a/packages/novaway/src/session/session.ts
++++ b/packages/novaway/src/session/session.ts
+@@ -309,14 +309,13 @@ export type GlobalInfo = Types.DeepMutable<Schema.Schema.Type<typeof GlobalInfo>
+-export const CreateInput = Schema.optional(
+-  Schema.Struct({
+-    parentID: Schema.optional(SessionID),
+-    title: Schema.optional(Schema.String),
+-    agent: Schema.optional(Schema.String),
+-    model: Schema.optional(Model),
+-    permission: Schema.optional(Permission.Ruleset),
+-    permissionMode: Schema.optional(Permission.Mode),
+-    /** 建会话时就带上团队选择：新会话的首条消息也能直接派发。 */
+-    teamMode: Schema.optional(Schema.Literals(["off", "auto", "selected"])),
+-    teamIDs: Schema.optional(Schema.Array(Schema.String)),
+-    workspaceID: Schema.optional(WorkspaceID),
+-  }),
+-)
++export const CreateFields = {
++  parentID: Schema.optional(SessionID),
++  title: Schema.optional(Schema.String),
++  agent: Schema.optional(Schema.String),
++  model: Schema.optional(Model),
++  permission: Schema.optional(Permission.Ruleset),
++  permissionMode: Schema.optional(Permission.Mode),
++  /** 建会话时就带上团队选择：新会话的首条消息也能直接派发。 */
++  teamMode: Schema.optional(Schema.Literals(["off", "auto", "selected"])),
++  teamIDs: Schema.optional(Schema.Array(Schema.String)),
++  workspaceID: Schema.optional(WorkspaceID),
++}
++export const CreateInput = Schema.optional(Schema.Struct(CreateFields))
+@@ -412,0 +412,3 @@ const UpdatedInfo = Schema.Struct({
++  teamMode: Schema.optional(Schema.NullOr(Schema.Literals(["off", "auto", "selected"]))),
++  teamIDs: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
++  employeeID: Schema.optional(Schema.NullOr(Schema.String)),
+@@ -560,0 +563 @@ export interface Interface {
++      employeeID?: string
+@@ -611,0 +621,2 @@ export interface Interface {
++  /** Assign a user-selected expert to the session before its first task. */
++  readonly setEmployeeID: (input: { sessionID: SessionID; employeeID?: string }) => Effect.Effect<void>
+@@ -927,0 +939 @@ const rawLayer: Layer.Layer<
++        employeeID?: string
+@@ -945,0 +958 @@ const rawLayer: Layer.Layer<
++        ...(input?.employeeID ? { employeeID: input.employeeID } : {}),
+@@ -1091 +1127,4 @@ const rawLayer: Layer.Layer<
+-        // `off` 时同时清空 ID：否则重新打开 selected 会带回已删掉的团队。
++        // `off` / `auto` 时同时清空团队和专家授权：否则从「指定专家」切回
++        // Auto 后，旧 employeeID 仍可能让 team_run 把那个人当成当前选择。
++        // selected + teamIDs 也代表用户点名了团队，不应保留之前点名的单个专家；
++        // selected 且没有 teamIDs 是「指定专家」路径，保留 employeeID。
+@@ -1093,0 +1133 @@ const rawLayer: Layer.Layer<
++        ...(input.mode === "selected" && (input.teamIDs?.length ?? 0) === 0 ? {} : { employeeID: null }),
+@@ -1097,0 +1138,13 @@ const rawLayer: Layer.Layer<
++    const setEmployeeID = Effect.fn("Session.setEmployeeID")(function* (input: {
++      sessionID: SessionID
++      employeeID?: string
++    }) {
++      yield* db((database) =>
++        database
++          .update(SessionTable)
++          .set({ employee_id: input.employeeID ?? null, time_updated: Date.now() })
++          .where(eq(SessionTable.id, input.sessionID))
++          .run(),
++      )
++    })
++
+@@ -1248,0 +1304 @@ const rawLayer: Layer.Layer<
++      setEmployeeID,
+diff --git a/packages/novaway/src/server/routes/instance/httpapi/groups/session.ts b/packages/novaway/src/server/routes/instance/httpapi/groups/session.ts
+index 4a042ee5..64f35913 100644
+--- a/packages/novaway/src/server/routes/instance/httpapi/groups/session.ts
++++ b/packages/novaway/src/server/routes/instance/httpapi/groups/session.ts
+@@ -54,0 +55,7 @@ export const MessagesQuery = Schema.Struct({
++export const CreatePayload = Schema.optional(
++  Schema.Struct({
++    ...Session.CreateFields,
++    // A validated executor choice for a new root conversation, not a run attribution.
++    expertID: Schema.optional(Schema.String),
++  }),
++)
+@@ -85,0 +93,2 @@ export const UpdatePayload = Schema.Struct({
++  /** User-selected expert for a conversation; this is intent, not internal attribution. */
++  employeeID: Schema.optional(Schema.String),
+@@ -323 +333 @@ export const SessionApi = HttpApi.make("session")
+-          payload: [HttpApiSchema.NoContent, Session.CreateInput],
++          payload: [HttpApiSchema.NoContent, CreatePayload],
+diff --git a/packages/novaway/src/server/routes/instance/httpapi/handlers/session.ts b/packages/novaway/src/server/routes/instance/httpapi/handlers/session.ts
+index d8ae7411..1c36ac77 100644
+--- a/packages/novaway/src/server/routes/instance/httpapi/handlers/session.ts
++++ b/packages/novaway/src/server/routes/instance/httpapi/handlers/session.ts
+@@ -18,0 +19 @@ import { Session } from "@/session/session"
++import { Service as TeamProfileService } from "@/team/profile"
+@@ -40,0 +42 @@ import {
++  CreatePayload,
+@@ -182,2 +184,19 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session",
+-    const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: Session.CreateParams }) {
+-      return yield* shareSvc.create(ctx.payload)
++    const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: typeof CreatePayload.Type }) {
++      const { expertID, ...input } = ctx.payload ?? {}
++      if (expertID === undefined) return yield* shareSvc.create(ctx.payload)
++
++      const instance = yield* InstanceState.context
++      if (
++        instance.scope !== "project" ||
++        input.parentID ||
++        (input.teamMode !== undefined && input.teamMode !== "selected") ||
++        input.teamIDs?.length
++      ) {
++        return yield* new HttpApiError.BadRequest({})
++      }
++      const profiles = yield* TeamProfileService
++      const employees = yield* profiles.employees()
++      if (!employees.some((employee) => employee.id === expertID && !employee.archived)) {
++        return yield* new HttpApiError.BadRequest({})
++      }
++      return yield* shareSvc.create({ ...input, teamMode: "selected", teamIDs: [], employeeID: expertID })
+@@ -219 +238 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session",
+-      const payload = yield* Schema.decodeUnknownEffect(Session.CreateInput)(json).pipe(
++      const payload = yield* Schema.decodeUnknownEffect(CreatePayload)(json).pipe(
+@@ -285,0 +317,3 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session",
++      if (ctx.payload.employeeID !== undefined) {
++        yield* session.setEmployeeID({ sessionID: ctx.params.sessionID, employeeID: ctx.payload.employeeID })
++      }
+@@ -289 +323 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session",
+-        if (ctx.payload.teamMode === "selected" && !ctx.payload.teamIDs?.length) {
++        if (ctx.payload.teamMode === "selected" && !ctx.payload.teamIDs?.length && !ctx.payload.employeeID) {
+diff --git a/packages/novaway/src/tool/registry.ts b/packages/novaway/src/tool/registry.ts
+index 7da6d62b..a0de95fd 100644
+--- a/packages/novaway/src/tool/registry.ts
++++ b/packages/novaway/src/tool/registry.ts
+@@ -1216,0 +1262,23 @@ export const layer: Layer.Layer<
++      const teamOrchestrationEnabled = TeamSwitch.enabled(cfg.experimental)
++      const session = input.sessionID
++        ? yield* sessions.get(input.sessionID).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
++        : undefined
++      const collaborationToolsEnabled =
++        teamOrchestrationEnabled &&
++        (input.sessionID === undefined || session?.teamMode === "auto" || session?.teamMode === "selected")
++      const collaborationToolIDs = new Set([
++        "team_run",
++        "team_run_status",
++        "team_create",
++        "team_delete",
++        "team_list",
++        "agent_list",
++        "agent_message",
++        "task_create",
++        "task_list",
++        "task_get",
++        "task_update",
++        "task_claim",
++        "task_wait",
++        "task_stop",
++      ])
+@@ -1247,0 +1316,3 @@ export const layer: Layer.Layer<
++        // 协作工具按会话模式过滤：显式仅主助手不能看到 team_create / task_*，
++        // 否则模型仍可能绕过 team_run 自行创建临时团队或只建看板。
++        if (collaborationToolIDs.has(tool.id) && !collaborationToolsEnabled) return false

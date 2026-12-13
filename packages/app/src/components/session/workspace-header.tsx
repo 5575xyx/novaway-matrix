@@ -6,7 +6,6 @@ import { SessionHeader } from "@/components/session/session-header"
 import { WorkflowStatus } from "@/components/session/workflow-status"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
-import { useSettings } from "@/context/settings"
 import { useSDK } from "@/context/sdk"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { decode64 } from "@/utils/base64"
@@ -18,7 +17,6 @@ export function WorkspaceHeader(props: { embedded?: boolean }) {
   const globalSync = useGlobalSync()
   const sessionLayout = useSessionLayout()
   const params = sessionLayout.params
-  const settings = useSettings()
   const sdk = useSDK()
   const workspaceAvailable = createMemo(() => sdk.directory !== "global-chat")
   const directory = createMemo(() => (workspaceAvailable() ? (decode64(params.dir) ?? "") : "global-chat"))
@@ -90,17 +88,6 @@ export function WorkspaceHeader(props: { embedded?: boolean }) {
       {/* 模型名与思考强度不再显示在这里：输入框底栏已经有同一组控件，
           而且那才是真正能改的地方 —— 顶栏这份是只读的重复信息，还挤占标题宽度。 */}
       <div class="flex-1" />
-      <Show when={!props.embedded && settings.general.showTerminal()}>
-        <IconButton
-          icon="terminal"
-          title={language.t("workspace.header.terminal")}
-          variant="ghost"
-          disabled={!workspaceAvailable()}
-          aria-expanded={sessionLayout.view().terminal.opened()}
-          onClick={() => sessionLayout.view().terminal.toggle()}
-          class={sessionLayout.view().terminal.opened() ? "text-interactive-base" : ""}
-        />
-      </Show>
       <WorkflowStatus />
       <SessionHeader />
       <DropdownMenu>

@@ -10,6 +10,7 @@ import { ContextMenu } from "@novaway/ui/context-menu"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { useGlobalSync } from "@/context/global-sync"
 import { useGlobalSDK } from "@/context/global-sdk"
+import { usePlatform } from "@/context/platform"
 import { useLanguage } from "@/context/language"
 import { useLayout, type LocalProject, type TaskRecency, type TaskSortBy } from "@/context/layout"
 import { usePermission } from "@/context/permission"
@@ -63,6 +64,7 @@ type ProjectTaskListOptions = {
 
 export function useProjectTaskList(props: ProjectTaskListOptions) {
   const globalSync = useGlobalSync()
+  const desktop = usePlatform().platform === "desktop"
   const permission = usePermission()
   const notification = useNotification()
   const directories = useProjectDirectories(() => props.project)
@@ -98,14 +100,47 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
   const childrenByParent = createSidebarChildIndex(
     sessions,
     (dir) => globalSync.child(dir, { bootstrap: false })[0].session,
+    desktop ? directories : undefined,
   )
+  // Share a single observer across all buckets in the project list. Hidden/off-screen
+  // roots do not spend the idle request budget looking up their children.
+  const observed = new Map<Element, { session: Session; visible: boolean; queued: boolean }>()
+  let observer: IntersectionObserver | undefined
+  const observeChildren = (element: Element, session: Session) => {
+    if (!desktop || session.time.archived || typeof IntersectionObserver === "undefined") return
+    observer ??= new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const row = observed.get(entry.target)
+        if (!row) continue
+        row.visible = entry.isIntersecting
+        if (!row.visible || row.queued) continue
+        row.queued = true
+        void globalSync.background
+          .run(async () => {
+            if (!row.visible || observed.get(entry.target) !== row) return
+            await globalSync.session.loadChildren(row.session)
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            row.queued = false
+          })
+      }
+    })
+    observed.set(element, { session, visible: false, queued: false })
+    observer.observe(element)
+    onCleanup(() => {
+      observer?.unobserve(element)
+      observed.delete(element)
+    })
+  }
+  onCleanup(() => observer?.disconnect())
   const listStates = createMemo(() => stores().map((store) => store.sessionList))
   const retry = () => {
     directories().forEach((dir, index) => {
       if (listStates()[index] === "error") void globalSync.project.loadSessions(dir)
     })
   }
-  return { sessions, childrenByParent, listStates, retry }
+  return { sessions, childrenByParent, observeChildren, listStates, retry }
 }
 
 export type TaskCounts = Record<TaskFilter, number>
@@ -456,7 +491,7 @@ export function ProjectTaskList(props: {
                 <For each={sessions()}>
                   {(session) => (
                     <>
-                      <div class="flex items-center">
+                      <div class="flex items-center" ref={(element) => props.model.observeChildren(element, session)}>
                         <Show when={props.batch.active()}>
                           <input
                             type="checkbox"

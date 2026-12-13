@@ -1,0 +1,12 @@
+diff --git a/packages/novaway/src/tool/registry.ts b/packages/novaway/src/tool/registry.ts
+index cf8ca191..a0de95fd 100644
+--- a/packages/novaway/src/tool/registry.ts
++++ b/packages/novaway/src/tool/registry.ts
+@@ -512,6 +530,7 @@ export const layer: Layer.Layer<
+   Service,
+   Effect.gen(function* () {
+     const config = yield* Config.Service
++    const sessions = yield* Session.Service
+     const plugin = yield* Plugin.Service
+     const agents = yield* Agent.Service
+     const skill = yield* Skill.Service

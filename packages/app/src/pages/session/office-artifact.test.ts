@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { extractOfficeArtifact, rebuildOfficeArtifact, visibleOfficeMessage } from "./office-artifact"
+import {
+  canRenderOfficeArtifact,
+  extractOfficeArtifact,
+  findSavedOfficeArtifact,
+  rebuildOfficeArtifact,
+  visibleOfficeMessage,
+} from "./office-artifact"
 
 describe("extractOfficeArtifact", () => {
   test("extracts office body and memory suggestions from structured markdown", () => {
@@ -413,5 +419,43 @@ describe("rebuildOfficeArtifact", () => {
       layout: "chart",
     })
     expect(parsed?.slides[1]?.notes).toBe("强调增长来自新客")
+  })
+})
+
+describe("canRenderOfficeArtifact", () => {
+  test("renders only the completed final assistant reply's real text part", () => {
+    expect(canRenderOfficeArtifact({ messageID: "final", latestAssistantID: "final", completed: 123 })).toBe(true)
+    expect(canRenderOfficeArtifact({ messageID: "draft", latestAssistantID: "final", completed: 100 })).toBe(false)
+    expect(canRenderOfficeArtifact({ messageID: "final", latestAssistantID: "final" })).toBe(false)
+    expect(
+      canRenderOfficeArtifact({ messageID: "final", latestAssistantID: "final", completed: 123, synthetic: true }),
+    ).toBe(false)
+    expect(
+      canRenderOfficeArtifact({ messageID: "final", latestAssistantID: "final", completed: 123, ignored: true }),
+    ).toBe(false)
+    expect(
+      canRenderOfficeArtifact({ messageID: "final", latestAssistantID: "final", completed: 123, error: true }),
+    ).toBe(false)
+  })
+})
+
+describe("findSavedOfficeArtifact", () => {
+  const artifacts = [
+    { kind: "document", filename: "report.docx", path: ".novaway/office/documents/report.docx", modified: 200 },
+    { kind: "document", filename: "report.docx", path: ".novaway/office/documents/report.docx", modified: 90 },
+    { kind: "ppt", filename: "report.docx", path: ".novaway/office/ppt/report.docx", modified: 250 },
+  ]
+
+  test("matches the same type and filename saved after the assistant produced it", () => {
+    expect(findSavedOfficeArtifact({ artifacts, kind: "document", filename: "report.docx", generatedAt: 100 })).toBe(
+      artifacts[0],
+    )
+    expect(
+      findSavedOfficeArtifact({ artifacts, kind: "document", filename: "other.docx", generatedAt: 100 }),
+    ).toBeUndefined()
+    expect(
+      findSavedOfficeArtifact({ artifacts, kind: "document", filename: "report.docx", generatedAt: 210 }),
+    ).toBeUndefined()
+    expect(findSavedOfficeArtifact({ artifacts, kind: "document", filename: "report.docx" })).toBeUndefined()
   })
 })

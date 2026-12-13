@@ -36,6 +36,9 @@ export const FsFindQuery = Schema.Struct({
 const FsFindSuccess = Schema.Struct({
   location: LocationInfoSchema,
   data: Schema.Array(FileSystemEntrySchema),
+  partial: Schema.optional(
+    Schema.Boolean.annotate({ description: "Some directories could not be scanned within this request." }),
+  ),
 }).annotate({ identifier: "V2FsFindResponse" })
 
 export const FsGroup = HttpApiGroup.make("v2.fs")

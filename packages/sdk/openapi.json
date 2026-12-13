@@ -59139,6 +59139,10 @@
             "items": {
               "$ref": "#/components/schemas/FileSystemEntry"
             }
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "Some directories could not be scanned within this request."
           }
         },
         "required": ["location", "data"],

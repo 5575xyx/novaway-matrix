@@ -1,3 +1,4 @@
+import { useElapsedClock } from "./elapsed-clock"
 import { FileIcon } from "./file-icon"
 import {
   createEffect,
@@ -275,17 +276,9 @@ export function BasicTool(props: BasicToolProps) {
   }
 
   // 实时耗时：运行中每秒跳一次，结束后用服务端给的 end 定格。
-  const [now, setNow] = createSignal(Date.now())
   const timingStart = () => props.timing?.start
   const live = () => pending() && timingStart() !== undefined && props.timing?.end === undefined
-  createEffect(
-    on(live, (running) => {
-      if (!running) return
-      setNow(Date.now())
-      const timer = setInterval(() => setNow(Date.now()), 1000)
-      onCleanup(() => clearInterval(timer))
-    }),
-  )
+  const now = useElapsedClock(live)
   const elapsed = createMemo(() => {
     const start = timingStart()
     if (start === undefined) return undefined

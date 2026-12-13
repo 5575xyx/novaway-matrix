@@ -26,7 +26,11 @@ const KINDS: PublishKind[] = ["video", "image_text", "article"]
 const VIDEO_EXTENSIONS = ["mp4", "mov", "m4v", "avi", "mkv", "flv", "webm"]
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif"]
 
+const isUnconfirmed = (result: PublishAccountResult) =>
+  result.status === "unconfirmed" || result.error?.startsWith("unconfirmed:") === true
+
 function statusLabel(result: PublishAccountResult) {
+  if (isUnconfirmed(result)) return result.message || "结果未确认，请到平台后台核实"
   switch (result.status) {
     case "pending":
       return "排队中"
@@ -45,6 +49,7 @@ function statusLabel(result: PublishAccountResult) {
 }
 
 function statusTone(result: PublishAccountResult) {
+  if (isUnconfirmed(result)) return "text-warning-base"
   switch (result.status) {
     case "success":
       return "text-success-base"
@@ -429,7 +434,13 @@ export function PublishModal(props: { accountId?: string }) {
   }
 
   const successCount = () => Object.values(results()).filter((item) => item.status === "success").length
-  const failedCount = () => retryablePublishAccountIds(Object.values(results())).length
+  const retryableCount = () => retryablePublishAccountIds(Object.values(results())).length
+  const unconfirmedCount = () => Object.values(results()).filter(isUnconfirmed).length
+  const failedCount = () => Object.values(results()).filter((item) => item.status === "failed" && !isUnconfirmed(item)).length
+  const skippedCount = () =>
+    progressRows().filter((item) =>
+      item.status === "unsupported" || (item.status === "cancelled" && !isUnconfirmed(item)),
+    ).length
 
   const addPluginAccount = async (driverID: string) => {
     setPluginBusy(true)
@@ -536,13 +547,13 @@ export function PublishModal(props: { accountId?: string }) {
             </button>
           </Show>
           <Show when={phase() === "done"}>
-            <Show when={failedCount() > 0}>
+            <Show when={retryableCount() > 0}>
               <button
                 type="button"
                 class="rounded-[8px] border border-warning-base/40 bg-surface-warning-weak px-4 py-2 text-13-medium text-warning-base transition-colors hover:bg-surface-warning-weak/80"
                 onClick={() => void retryFailed()}
               >
-                重试失败账号（{failedCount()}）
+                重试未完成账号（{retryableCount()}）
               </button>
             </Show>
             <button
@@ -856,7 +867,8 @@ export function PublishModal(props: { accountId?: string }) {
                   <For each={history().slice(0, 3)}>
                     {(item) => {
                       const ok = item.results.filter((result) => result.status === "success").length
-                      const fail = item.results.length - ok
+                      const uncertain = item.results.filter(isUnconfirmed).length
+                      const fail = item.results.filter((result) => result.status === "failed" && !isUnconfirmed(result)).length
                       return (
                         <div class="flex items-center gap-2 rounded-[8px] border border-border bg-background px-2.5 py-1.5 text-11-regular text-foreground-subtle">
                           <Icon name="archive" size="small" class="shrink-0 text-foreground-subtlest" />
@@ -864,6 +876,9 @@ export function PublishModal(props: { accountId?: string }) {
                             {item.input.title || item.input.description || "未命名内容"}
                           </span>
                           <span class="shrink-0 text-success-base">成功 {ok}</span>
+                          <Show when={uncertain > 0}>
+                            <span class="shrink-0 text-warning-base">待核实 {uncertain}</span>
+                          </Show>
                           <Show when={fail > 0}>
                             <span class="shrink-0 text-critical-base">失败 {fail}</span>
                           </Show>
@@ -884,7 +899,7 @@ export function PublishModal(props: { accountId?: string }) {
           <div class="space-y-4">
             <div class="rounded-[10px] border border-border bg-background-alt/40 p-4">
               <div class="text-13-medium text-foreground">
-                {phase() === "running" ? "正在发布…" : `发布完成：成功 ${successCount()}，失败 ${failedCount()}`}
+                {phase() === "running" ? "正在发布…" : `发布完成：成功 ${successCount()}，失败 ${failedCount()}，待核实 ${unconfirmedCount()}，未执行 ${skippedCount()}`}
               </div>
               <div class="mt-1 text-11-regular text-foreground-subtlest">
                 共 {progressRows().length} 个账号 · {PUBLISH_KIND_LABEL[batch()?.input.kind ?? kind()]} ·{" "}
@@ -915,8 +930,8 @@ export function PublishModal(props: { accountId?: string }) {
                           "bg-[var(--novaway-mode-color,var(--interactive-base))]":
                             result.status === "running" || result.status === "pending",
                           "bg-surface-success-base": result.status === "success",
-                          "bg-surface-critical-base": result.status === "failed",
-                          "bg-surface-warning-base": result.status === "unsupported" || result.status === "cancelled",
+                          "bg-surface-critical-base": result.status === "failed" && !isUnconfirmed(result),
+                          "bg-surface-warning-base": isUnconfirmed(result) || result.status === "unsupported" || result.status === "cancelled",
                         }}
                         style={{ width: `${Math.max(4, result.progress)}%` }}
                       />

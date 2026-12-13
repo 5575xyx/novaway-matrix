@@ -1,3 +1,4 @@
+import { createAdaptivePoll } from "@/utils/adaptive-poll"
 import { base64Encode } from "@novaway/core/util/encode"
 import { Icon } from "@novaway/ui/icon"
 import { AssistantParts, Message } from "@novaway/ui/message-part"
@@ -6,7 +7,7 @@ import { TextShimmer } from "@novaway/ui/text-shimmer"
 import { showToast } from "@novaway/ui/toast"
 import type { AssistantMessage, Session, UserMessage } from "@novaway/sdk/v2"
 import { useNavigate } from "@solidjs/router"
-import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show } from "solid-js"
 import { PromptInput } from "@/components/prompt-input"
 import { DraftEmptyState } from "@/components/session/draft-empty-state"
 import { useLanguage } from "@/context/language"
@@ -83,25 +84,16 @@ export function PulseSessionPane(props: { directory: string }) {
     return sync.data.message[id] ?? []
   })
 
-  const createSession = async (): Promise<Session | undefined> => {
-    const created = await sdk.client.session
-      .create({ title: language.t("pulse.chat.title") })
-      .then((result) => result.data ?? undefined)
-      .catch((error: unknown) => {
-        showToast({
-          variant: "error",
-          title: language.t("pulse.chat.createFailed"),
-          description: error instanceof Error ? error.message : String(error),
-        })
-        return undefined
-      })
-    if (!created?.id) return undefined
-    writeStoredSession(props.directory, created.id)
-    return created
-  }
+  let request: AbortController | undefined
+  onCleanup(() => request?.abort())
 
-  /** 打开面板：先把上次那条会话认回来，认不回来（被删/换机器）就新建。 */
-  const bootstrap = async (storedID: string | undefined) => {
+  const bootstrap = async (directory: string, storedID?: string) => {
+    request?.abort()
+    const controller = new AbortController()
+    request = controller
+    const client = sdk.client
+    const current = () => !controller.signal.aborted && directory === props.directory && client === sdk.client
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
     setLoading(true)
     try {
       if (storedID) {
@@ -109,55 +101,40 @@ export function PulseSessionPane(props: { directory: string }) {
           .sync(storedID)
           .then(() => sync.session.get(storedID))
           .catch(() => undefined)
+        if (!current()) return
         if (restored) {
           setSession(restored)
           return
         }
-        writeStoredSession(props.directory, undefined)
+        // A transient outage must not replace the remembered conversation.
+        const check = await client.session.get({ sessionID: storedID }, { signal, throwOnError: false })
+        if (!current() || check.response.status !== 404) return
       }
-      const created = await createSession()
-      if (!created) return
-      setSession(created)
-      await sync.session.sync(created.id).catch(() => undefined)
+      const result = await client.session.create({ title: language.t("pulse.chat.title") }, { signal })
+      if (!current() || !result.data?.id) return
+      writeStoredSession(directory, result.data.id)
+      setSession(result.data)
+      await sync.session.sync(result.data.id).catch(() => undefined)
+    } catch {
+      if (current())
+        showToast({
+          variant: "error",
+          title: language.t(storedID ? "common.requestFailed" : "pulse.chat.createFailed"),
+        })
     } finally {
-      setLoading(false)
-    }
-  }
-
-  const newChat = async () => {
-    writeStoredSession(props.directory, undefined)
-    setSession(undefined)
-    setLoading(true)
-    try {
-      const created = await createSession()
-      if (!created) return
-      setSession(created)
-      await sync.session.sync(created.id).catch(() => undefined)
-    } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }
 
   createEffect(
     on(
-      () => props.directory,
-      (directory) => void bootstrap(readStoredSession(directory)),
-      { defer: false },
+      () => [props.directory, sdk.client] as const,
+      ([directory]) => {
+        setSession(undefined)
+        void bootstrap(directory, readStoredSession(directory))
+      },
     ),
   )
-
-  // 兜底轮询：工作台不是路由级会话页，偶尔收不到实时事件（同 side-pane-session）。
-  // 窗口在后台时不刷：每次 force sync 都会重拉整页消息，后台跑只是白耗 CPU 与带宽，
-  // 切回来继续刷即可（下一次 tick 就会追上）。
-  onMount(() => {
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") return
-      const id = sessionID()
-      if (!id) return
-      void sync.session.sync(id, { force: true }).catch(() => undefined)
-    }, 2000)
-    onCleanup(() => clearInterval(timer))
-  })
 
   const rows = createMemo(() => {
     const all = messages()
@@ -196,6 +173,22 @@ export function PulseSessionPane(props: { directory: string }) {
     const last = messages().at(-1)
     return !!last && last.role === "assistant" && typeof last.time?.completed !== "number"
   })
+
+  // Force sync fetches the entire loaded history. Keep the fast fallback only
+  // while working, stop timers when hidden, and catch up on visibility changes.
+  createAdaptivePoll(
+    () => {
+      const id = sessionID()
+      if (id) void sync.session.sync(id, { force: true }).catch(() => undefined)
+    },
+    {
+      fast: 2_000,
+      idle: 12_000,
+      active: working,
+      visible: () => !!sessionID() && !loading(),
+      immediate: false,
+    },
+  )
 
   const showThinking = createMemo(() => {
     if (!working()) return false
@@ -294,7 +287,8 @@ export function PulseSessionPane(props: { directory: string }) {
             class="flex size-6 items-center justify-center rounded-[6px] text-foreground-subtle hover:bg-hover hover:text-foreground"
             aria-label={language.t("pulse.chat.new")}
             title={language.t("pulse.chat.new")}
-            onClick={() => void newChat()}
+            disabled={loading()}
+            onClick={() => void bootstrap(props.directory)}
           >
             <Icon name="plus" size="small" />
           </button>
@@ -305,8 +299,21 @@ export function PulseSessionPane(props: { directory: string }) {
         when={!loading() && session()}
         fallback={
           <div class="flex min-h-0 flex-1 items-center justify-center gap-2 text-ui-caption text-foreground-subtle">
-            <Spinner class="size-4" />
-            {language.t("common.loading")}
+            <Show
+              when={loading()}
+              fallback={
+                <button
+                  type="button"
+                  class="rounded-md px-3 py-2 hover:bg-hover"
+                  onClick={() => void bootstrap(props.directory, readStoredSession(props.directory))}
+                >
+                  {language.t("session.history.retry")}
+                </button>
+              }
+            >
+              <Spinner class="size-4" />
+              {language.t("common.loading")}
+            </Show>
           </div>
         }
       >

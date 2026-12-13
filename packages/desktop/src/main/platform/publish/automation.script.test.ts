@@ -3,11 +3,28 @@ import { describe, expect, mock, test } from "bun:test"
 // automation.ts / request.ts 在运行时都 import electron；这里只测「拼出来的页面脚本
 // 能不能被解析」。上一次踩的坑：TS 模板字符串里的 `\/` 会被吃掉，正则提前结束，
 // 生成一串语法错误的脚本 —— 主进程里表现为「静默抓不到任何东西」。
+const publishWindow = { write: async (_: string): Promise<unknown> => "", visibleLookups: 0 }
 mock.module("electron", () => ({
   net: {},
-  webContents: { getAllWebContents: () => [] },
+  webContents: {
+    getAllWebContents: () => {
+      publishWindow.visibleLookups++
+      return []
+    },
+  },
   session: { fromPartition: () => ({ cookies: { set: async () => {} } }) },
-  BrowserWindow: function BrowserWindow() {},
+  BrowserWindow: class {
+    webContents = {
+      setUserAgent: () => {},
+      once: (event: string, listener: () => void) => {
+        if (event === "did-finish-load") queueMicrotask(listener)
+      },
+      executeJavaScript: (script: string) => publishWindow.write(script),
+    }
+    loadURL = async () => {}
+    isDestroyed = () => false
+    destroy = () => {}
+  },
 }))
 
 interface CapturedScript {
@@ -42,6 +59,33 @@ function fakeWindow(result: unknown = false) {
 const parse = (code: string) => new Function(`return ${code}`)
 
 describe("publish automation scripts", () => {
+  test("草稿提交后响应丢失时不重发、不复用可见账号，结果标为待核实", async () => {
+    const runner = await import("./runner")
+    const lookups = publishWindow.visibleLookups
+    const previous = publishWindow.write
+    const events: string[] = []
+    let submissions = 0
+    publishWindow.write = async (script) => {
+      if (!script.includes("operate_appmsg")) return "1234"
+      submissions++
+      throw new Error("draft acknowledgement lost")
+    }
+    try {
+      const result = await runner.publishToAccount(
+        { id: "wx-test", platform: "wxGzh", nickname: "测试", cookies: '[{"name":"test","value":"fake"}]' },
+        { kind: "article", title: "测试草稿", description: "测试内容", filePaths: [] },
+        (event) => events.push(event.status),
+        new AbortController().signal,
+      )
+      expect(submissions).toBe(1)
+      expect(publishWindow.visibleLookups).toBe(lookups)
+      expect(result.status).toBe("unconfirmed")
+      expect(events.at(-1)).toBe("unconfirmed")
+    } finally {
+      publishWindow.write = previous
+    }
+  })
+
   test("fillInput / fillEditor / clickByText / hasText / waitForAnySelector 生成的脚本可解析", async () => {
     const automation = await import("./automation")
     const scripts: string[] = []

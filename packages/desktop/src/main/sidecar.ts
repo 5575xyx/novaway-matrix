@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { drizzle } from "drizzle-orm/node-sqlite/driver"
 import * as http from "node:http"
 import * as tls from "node:tls"
@@ -17,7 +18,6 @@ type StartCommand = {
   port: number
   password: string
   userDataPath: string
-  needsMigration: boolean
 }
 
 type StopCommand = { type: "stop" }
@@ -63,7 +63,9 @@ async function start(command: StartCommand) {
     await Log.init({ level: "WARN" })
     parentPort.postMessage({ type: "init", stage: "database" })
 
-    if (command.needsMigration) {
+    // Resolve the same path the server will open (including channel and explicit overrides).
+    const database = Database.getPath()
+    if (database !== ":memory:" && !existsSync(database)) {
       await JsonMigration.run(drizzle({ client: Database.Client().$client }), {
         progress: (event: { current: number; total: number }) => {
           parentPort.postMessage({
@@ -160,14 +162,12 @@ function parseCommand(value: unknown): SidecarCommand | undefined {
   if (typeof command.port !== "number") return
   if (typeof command.password !== "string") return
   if (typeof command.userDataPath !== "string") return
-  if (typeof command.needsMigration !== "boolean") return
   return {
     type: "start",
     hostname: command.hostname,
     port: command.port,
     password: command.password,
     userDataPath: command.userDataPath,
-    needsMigration: command.needsMigration,
   }
 }
 

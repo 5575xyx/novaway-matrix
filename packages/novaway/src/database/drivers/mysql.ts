@@ -1,6 +1,8 @@
 /**
  * MySQL / MariaDB 驱动（`mysql2/promise`，纯 JS）。
  */
+import { connectionKey, drain } from "./pool"
+import { connect } from "node:net"
 import mysql from "mysql2/promise"
 import type { ColumnInfo, TableInfo } from "../schema"
 import { capRows, pageable, wrapForPage } from "./sql"
@@ -13,26 +15,19 @@ function defaultPort(type: ResolvedConnection["type"]) {
   return type === "starrocks" || type === "doris" ? 9030 : 3306
 }
 
-function poolKey(connection: ResolvedConnection) {
-  return [
-    connection.host ?? "127.0.0.1",
-    connection.port ?? defaultPort(connection.type),
-    connection.database ?? "",
-    connection.user ?? "",
-  ].join("|")
-}
+export { connectionKey }
 
-function pool(connection: ResolvedConnection) {
-  const key = poolKey(connection)
-  const existing = pools.get(key)
-  if (existing) return existing
-  const created = mysql.createPool({
-    host: connection.host ?? "127.0.0.1",
-    port: connection.port ?? defaultPort(connection.type),
+export function configFor(connection: ResolvedConnection) {
+  const port = connection.port ?? defaultPort(connection.type)
+  return {
+    host: connection.tlsHost ?? connection.host ?? "127.0.0.1",
+    // mysql2 uses host for certificate verification. Only the socket goes to the SSH forwarder.
+    ...(connection.tlsHost ? { stream: () => connect({ host: connection.host, port }) } : {}),
+    port,
     database: connection.database,
     user: connection.user,
     password: connection.password,
-    ssl: connection.ssl ? { rejectUnauthorized: false } : undefined,
+    ssl: connection.ssl ? { rejectUnauthorized: true, verifyIdentity: true } : undefined,
     connectionLimit: 4,
     idleTimeout: 5 * 60_000,
     connectTimeout: 10_000,
@@ -40,7 +35,14 @@ function pool(connection: ResolvedConnection) {
     supportBigNumbers: true,
     bigNumberStrings: true,
     dateStrings: true,
-  })
+  }
+}
+
+function pool(connection: ResolvedConnection) {
+  const key = connectionKey(connection)
+  const existing = pools.get(key)
+  if (existing) return existing
+  const created = mysql.createPool(configFor(connection))
   pools.set(key, created)
   return created
 }
@@ -108,10 +110,6 @@ export async function describeTable(connection: ResolvedConnection, table: strin
   }))
 }
 
-export async function close(connection: ResolvedConnection) {
-  const key = poolKey(connection)
-  const existing = pools.get(key)
-  if (!existing) return
-  pools.delete(key)
-  await existing.end().catch(() => undefined)
+export function close(id: string) {
+  return drain(pools, id, (pool) => pool.end())
 }

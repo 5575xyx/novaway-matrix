@@ -1,6 +1,5 @@
 import { app, dialog } from "electron"
 import pkg from "electron-updater"
-import { spawn } from "node:child_process"
 import { existsSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 import { UPDATER_ENABLED } from "./constants"
@@ -222,7 +221,7 @@ export function setupAutoUpdater() {
   autoUpdater.logger = logger
   autoUpdater.channel = "latest"
   autoUpdater.allowPrerelease = false
-  autoUpdater.allowDowngrade = true
+  autoUpdater.allowDowngrade = false
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
   logger.log("auto updater configured", {
@@ -365,10 +364,9 @@ export async function downloadUpdate(): Promise<UpdateCheckResult> {
   const version = availableVersion ?? downloadedVersion
   if (!version) return { updateAvailable: false }
   if (!availableVersion) {
-    // 检查失败（比如离线）但从上次运行留下了安装包：electron-updater 没有
-    // updateInfo，认领不了缓存文件。返回 failed 让调用方直接用本地安装包覆盖安装。
-    logger.log("no update info available, fall back to cached installer", { version })
-    emit({ stage: "downloaded", version })
+    // 没有可信更新元数据时只保留缓存，不直接运行本地安装器。
+    logger.log("cannot verify cached installer without update info", { version })
+    emit({ stage: "error", message: "暂时无法验证更新包，请联网后重新检查更新。" })
     return { updateAvailable: true, version, failed: true }
   }
   emit({ stage: "downloading", version, percent: 0, transferred: 0, total: 0 })
@@ -397,25 +395,17 @@ export async function downloadUpdate(): Promise<UpdateCheckResult> {
   return downloading
 }
 
-export async function installUpdate(killSidecar: () => Promise<void>) {
+export async function installUpdate(killSidecar: () => Promise<void>, readyToRestart: () => Promise<boolean>) {
   if (!installerReady) {
     // 没有（或本进程还没认领）安装包：先补一次。有缓存的包时这一步只做校验，不联网下载。
     const result = await downloadUpdate()
-    if (!result.downloaded) {
-      // 认领失败（典型场景：离线，拿不到 latest.yml）。安装包还在本地，
-      // 直接用它覆盖安装 —— 用户点了「安装」就该装上，不该因为断网卡住。
-      // 只对 Windows 的 NSIS 安装包这么做：其它平台的安装器和参数不一样，
-      // 交给 electron-updater 自己处理更稳妥。
-      if (process.platform === "win32" && downloadedInstaller && downloadedVersion && existsSync(downloadedInstaller)) {
-        logger.log("installing from cached installer", { version: downloadedVersion })
-        await killSidecar()
-        launchInstaller(downloadedInstaller)
-        return
-      }
+    if (!result.downloaded || !installerReady) {
+      emit({ stage: "error", message: "未能验证更新包，已暂停安装。请重新检查更新。" })
       logger.log("install update skipped", { reason: result.failed ? "download failed" : "no update available" })
       return
     }
   }
+  if (!(await readyToRestart())) return
   logger.log("installing downloaded update", { version: downloadedVersion, installer: downloadedInstaller })
   await killSidecar()
   // isForceRunAfter=true → 给安装器加 --force-run,装完直接拉起新版本。
@@ -427,23 +417,6 @@ export async function installUpdate(killSidecar: () => Promise<void>) {
 }
 
 /**
- * 直接启动本地安装包（绕过 electron-updater 的最后兜底）。
- *
- * 参数和 NsisUpdater.doInstall 一致：`--updated` 让安装器走"覆盖升级"分支，
- * `--force-run` 装完直接拉起新版本（安装器里配了 HIDE_RUN_AFTER_FINISH）。
- */
-function launchInstaller(installer: string) {
-  try {
-    const child = spawn(installer, ["--updated", "--force-run"], { detached: true, stdio: "ignore" })
-    child.unref()
-    // 安装器已经在跑，本进程让位。
-    app.quit()
-  } catch (error) {
-    logger.error("failed to launch installer", error)
-  }
-}
-
-/**
  * 通知渲染进程"更新已下载"。返回 true 表示已交给应用内的现代 toast 提示,
  * 主进程就不要再弹那个老式原生对话框了(见 checkForUpdates)。
  */
@@ -451,7 +424,7 @@ export type UpdateNotifier = (info: { version?: string }) => boolean
 
 export async function checkForUpdates(
   alertOnFail: boolean,
-  killSidecar: () => Promise<void>,
+  install: () => Promise<void>,
   notify?: UpdateNotifier,
   options?: { download?: boolean; manual?: boolean },
 ) {
@@ -495,5 +468,5 @@ export async function checkForUpdates(
     defaultId: 0,
     cancelId: 1,
   })
-  if (response.response === 0) await installUpdate(killSidecar)
+  if (response.response === 0) await install()
 }

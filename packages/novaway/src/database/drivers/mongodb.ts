@@ -12,11 +12,12 @@
  * 不支持完整的 JS 求值（那等于在服务端执行任意代码）。只接受
  * 上述几种形态，其余明确报错并给出示例。
  */
+import { connectionKey, drain } from "./pool"
 import type { MongoClient, Db, Document } from "mongodb"
 import type { ColumnInfo, TableInfo } from "../schema"
 import type { QueryOptions, RawQueryResult, ResolvedConnection } from "./types"
 
-const clients = new Map<string, MongoClient>()
+const clients = new Map<string, Promise<MongoClient>>()
 
 /**
  * 按需加载驱动。
@@ -42,20 +43,24 @@ function uri(connection: ResolvedConnection) {
   return "mongodb://" + credentials + host + ":" + port + "/" + (connection.database ?? "") + auth
 }
 
-function keyOf(connection: ResolvedConnection) {
-  return uri(connection)
-}
+export { connectionKey }
 
 async function database(connection: ResolvedConnection): Promise<Db> {
-  const key = keyOf(connection)
-  let client = clients.get(key)
-  if (!client) {
-    const { MongoClient } = await load()
-    client = new MongoClient(uri(connection), { serverSelectionTimeoutMS: 10_000, maxPoolSize: 4 })
-    await client.connect()
-    clients.set(key, client)
-  }
-  return client.db(connection.database || "test")
+  const key = connectionKey(connection)
+  const existing = clients.get(key)
+  if (existing) return (await existing).db(connection.database || "test")
+  const pending = load().then(async (sdk) => {
+    const client = new sdk.MongoClient(uri(connection), { serverSelectionTimeoutMS: 10_000, maxPoolSize: 4 })
+    return client.connect().catch(async (error) => {
+      await client.close().catch(() => undefined)
+      throw error
+    })
+  })
+  clients.set(key, pending)
+  pending.catch(() => {
+    if (clients.get(key) === pending) clients.delete(key)
+  })
+  return (await pending).db(connection.database || "test")
 }
 
 export type MongoCommand = {
@@ -242,10 +247,6 @@ export async function describeTable(connection: ResolvedConnection, table: strin
   }))
 }
 
-export async function close(connection: ResolvedConnection) {
-  const key = keyOf(connection)
-  const existing = clients.get(key)
-  if (!existing) return
-  clients.delete(key)
-  await existing.close().catch(() => undefined)
+export function close(id: string) {
+  return drain(clients, id, async (pending) => (await pending).close())
 }

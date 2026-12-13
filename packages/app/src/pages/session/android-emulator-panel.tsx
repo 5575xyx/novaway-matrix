@@ -18,7 +18,12 @@ type State = {
 }
 const api = () => window.api
 
-export function AndroidEmulatorPanel() {
+export function AndroidEmulatorPanel(props: { active: boolean }) {
+  const [visible, setVisible] = createSignal(document.visibilityState === "visible")
+  const active = () => props.active && visible()
+  const visibility = () => setVisible(document.visibilityState === "visible")
+  document.addEventListener("visibilitychange", visibility)
+  onCleanup(() => document.removeEventListener("visibilitychange", visibility))
   const [state, setState] = createSignal<State | null>(null)
   const [selected, setSelected] = createSignal("")
   const [image, setImage] = createSignal("")
@@ -77,15 +82,25 @@ export function AndroidEmulatorPanel() {
       setBusy(false)
     }
   }
+  let screenshot: symbol | undefined
   const takeScreenshot = async () => {
     const id = selected()
-    if (!id || !api()?.androidEmulatorCommand) return
-    try {
-      setImage(await api()!.androidEmulatorCommand!("screenshot", id, []))
-    } catch {
-      setImage("")
-    }
+    if (!id || streaming() || screenshot || !active() || !api()?.androidEmulatorCommand) return
+    const token = Symbol()
+    screenshot = token
+    const result = await api()!.androidEmulatorCommand!("screenshot", id, []).catch(() => "")
+    if (screenshot !== token) return
+    screenshot = undefined
+    if (id === selected() && active() && !streaming()) setImage(result)
   }
+  createEffect(() => {
+    if (!active() || !selected()) return
+    onCleanup(() => {
+      screenshot = undefined
+      setImage("")
+      pointerStart = undefined
+    })
+  })
   const sendTouch = (phase: "down" | "move" | "up", x: number, y: number) => {
     const serial = selected()
     if (!serial) return
@@ -124,6 +139,7 @@ export function AndroidEmulatorPanel() {
     const target = canvas()
     const bridge = api()
     if (
+      !active() ||
       state()?.enabled === false ||
       !serial ||
       !target ||
@@ -145,18 +161,23 @@ export function AndroidEmulatorPanel() {
     const queued: Array<{ streamId: string; config: boolean; keyFrame: boolean; pts: string; bytes: ArrayBuffer }> = []
     const context = target.getContext("2d")
     const decoder = new Decoder({
-      output: (frame: any) => {
-        if (!disposed && context) {
-          target.width = frame.displayWidth
-          target.height = frame.displayHeight
+      output: (frame: VideoFrame) => {
+        try {
+          if (disposed || !context) return
+          // Assigning either dimension resets the backing bitmap, even for equal values.
+          if (target.width !== frame.displayWidth) target.width = frame.displayWidth
+          if (target.height !== frame.displayHeight) target.height = frame.displayHeight
           context.drawImage(frame, 0, 0)
           setStreaming(true)
           setImage("")
+        } finally {
+          frame.close()
         }
-        frame.close()
       },
       error: (error: Error) => {
-        if (!disposed) showToast({ title: "模拟器视频解码失败", description: error.message })
+        if (disposed) return
+        dispose()
+        showToast({ title: "模拟器视频解码失败", description: error.message })
       },
     })
     const decode = (message: { config: boolean; keyFrame: boolean; pts: string; bytes: ArrayBuffer }) => {
@@ -168,6 +189,7 @@ export function AndroidEmulatorPanel() {
           if (decoder.state === "configured") decoder.reset()
           decoder.configure({ codec: codecString, optimizeForLatency: true })
         } catch (error) {
+          dispose()
           showToast({ title: "无法初始化 H.264 解码器", description: String(error) })
         }
         return
@@ -185,6 +207,7 @@ export function AndroidEmulatorPanel() {
         lastPts = Math.max(lastPts + 1, pts)
         decoder.decode(new Chunk({ type: message.keyFrame ? "key" : "delta", timestamp: lastPts, data }))
       } catch (error) {
+        dispose()
         showToast({ title: "模拟器视频帧解码失败", description: String(error) })
       }
     }
@@ -196,52 +219,55 @@ export function AndroidEmulatorPanel() {
       }
       if (message.streamId === streamId) decode(message)
     })
-    const removeMeta = bridge.onAndroidEmulatorVideoMeta?.(() => {})
     const removeError = bridge.onAndroidEmulatorVideoError?.((message) => {
       if (message.streamId === streamId && !disposed) {
-        setStreaming(false)
+        dispose()
         showToast({ title: "模拟器实时画面断开", description: message.message })
       }
     })
     const removeStopped = bridge.onAndroidEmulatorVideoStopped?.((message) => {
       if (message.streamId === streamId && !disposed) {
-        setStreaming(false)
+        dispose(false)
         void refresh()
       }
     })
-    let started = false
     void bridge
       .androidEmulatorStreamStart(serial)
       .then((startedStream) => {
         streamId = startedStream.streamId
-        started = true
         if (disposed) {
-          void bridge.androidEmulatorStreamStop?.(streamId)
+          void bridge.androidEmulatorStreamStop?.(streamId).catch(() => undefined)
           return
         }
-        for (const event of queued.splice(0)) if (event.streamId === streamId) decode(event)
+        for (const event of queued.splice(0)) if (!disposed && event.streamId === streamId) decode(event)
       })
       .catch((error) => {
         if (!disposed) showToast({ title: "启动实时画面失败", description: String(error) })
+        dispose()
       })
-    onCleanup(() => {
+    onCleanup(() => dispose())
+    function dispose(stop = true) {
+      if (!target) return
+      if (disposed) return
       disposed = true
+      queued.length = 0
+      config = undefined
       setStreaming(false)
       removeFrame()
-      removeMeta?.()
       removeError?.()
       removeStopped?.()
       if (decoder.state !== "closed") decoder.close()
       target.width = 0
       target.height = 0
-      if (started && streamId) void bridge.androidEmulatorStreamStop?.(streamId)
-    })
+      if (stop && streamId) void bridge?.androidEmulatorStreamStop?.(streamId).catch(() => undefined)
+    }
   })
 
-  onMount(() => {
-    void refresh()
+  onMount(() => void refresh())
+  createEffect(() => {
+    if (!active() || !selected() || streaming() || !state()?.enabled) return
     const timer = window.setInterval(() => {
-      if (selected() && !busy() && !streaming()) void takeScreenshot()
+      if (!busy()) void takeScreenshot()
     }, 2500)
     onCleanup(() => window.clearInterval(timer))
   })

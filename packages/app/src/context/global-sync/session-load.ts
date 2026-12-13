@@ -30,6 +30,17 @@ export async function loadRootSessionsWithFallback(input: RootLoadArgs) {
   }
 }
 
+export function unseenSessionChildren(parent: string, rows: Session[], changed: ReadonlySet<string>) {
+  if (changed.has(parent)) return []
+  const seen = new Set(changed)
+  return rows.filter((row) => {
+    if (!row?.directory || !row.id || row.parentID !== parent || !row.time || row.time.archived || seen.has(row.id))
+      return false
+    seen.add(row.id)
+    return true
+  })
+}
+
 export function estimateRootSessionTotal(input: { count: number; limit: number; limited: boolean }) {
   if (!input.limited) return input.count
   if (input.count < input.limit) return input.count

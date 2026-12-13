@@ -24,10 +24,11 @@ type Tunnel = {
 }
 
 const tunnels = new Map<string, Tunnel>()
+const opening = new Map<string, { controller: AbortController; port: Promise<number> }>()
 const IDLE_MS = 5 * 60_000
 
 function keyOf(connection: ResolvedConnection, target: { host: string; port: number }, ssh: SshConfig) {
-  return [connection.id, ssh.user + "@" + ssh.host + ":" + (ssh.port ?? 22), target.host + ":" + target.port].join("|")
+  return JSON.stringify([connection.id, connection.revision, ssh.user, ssh.host, ssh.port ?? 22, target.host, target.port])
 }
 
 async function connectConfig(ssh: SshConfig): Promise<ConnectConfig> {
@@ -65,12 +66,32 @@ export async function ensureTunnel(
     return existing.port
   }
 
-  const client = new Client()
+  const pending = opening.get(key)
+  if (pending) return pending.port
+  const controller = new AbortController()
+  const port = openTunnel(key, target, ssh, controller.signal).finally(() => {
+    if (opening.get(key)?.controller === controller) opening.delete(key)
+  })
+  opening.set(key, { controller, port })
+  return port
+}
+
+async function openTunnel(key: string, target: { host: string; port: number }, ssh: SshConfig, signal: AbortSignal) {
   const config = await connectConfig(ssh)
+  signal.throwIfAborted()
+  const client = new Client()
+  const disconnected = () => {
+    if (opening.get(key)?.controller.signal === signal || tunnels.get(key)?.client === client) closeTunnel(key)
+  }
   await new Promise<void>((resolve, reject) => {
     // ssh2 的 connect() 返回 this、不支持 Promise；错误统一走 error 事件。
     client.once("ready", () => resolve())
     client.once("error", reject)
+    client.once("close", () => reject(new Error("SSH 连接已关闭")))
+    // Reject with the original handshake error before eviction aborts waiters.
+    client.on("error", disconnected)
+    client.once("close", disconnected)
+    signal.addEventListener("abort", () => reject(new Error("连接配置已更改")), { once: true })
     try {
       client.connect(config)
     } catch (error) {
@@ -82,6 +103,7 @@ export async function ensureTunnel(
   })
 
   const server = net.createServer((socket) => {
+    socket.on("error", () => socket.destroy())
     client.forwardOut("127.0.0.1", socket.remotePort ?? 0, target.host, target.port, (error, stream) => {
       if (error) {
         socket.destroy()
@@ -105,7 +127,16 @@ export async function ensureTunnel(
       }
       resolve(address.port)
     })
+  }).catch((error) => {
+    client.end()
+    throw error
   })
+  if (signal.aborted || !opening.has(key)) {
+    server.close()
+    client.end()
+    throw new Error("连接配置已更改")
+  }
+  server.on("error", disconnected)
 
   const tunnel: Tunnel = { key, server, client, port, lastUsed: Date.now() }
   tunnel.timer = setInterval(() => {
@@ -118,6 +149,9 @@ export async function ensureTunnel(
 }
 
 export function closeTunnel(key: string) {
+  const pending = opening.get(key)
+  opening.delete(key)
+  pending?.controller.abort()
   const tunnel = tunnels.get(key)
   if (!tunnel) return
   tunnels.delete(key)
@@ -128,8 +162,9 @@ export function closeTunnel(key: string) {
 
 /** 关闭某个连接的全部隧道（删除连接时用）。 */
 export function closeConnectionTunnels(connectionID: string) {
-  for (const key of Array.from(tunnels.keys())) {
-    if (key.startsWith(connectionID + "|")) closeTunnel(key)
+  const prefix = `[${JSON.stringify(connectionID)},`
+  for (const key of [...opening.keys(), ...tunnels.keys()]) {
+    if (key.startsWith(prefix)) closeTunnel(key)
   }
 }
 
@@ -146,11 +181,12 @@ export async function withTunnel(connection: ResolvedConnection): Promise<Resolv
     port: connection.port ?? defaultPort(connection.type),
   }
   const port = await ensureTunnel(connection, target, ssh)
-  return { ...connection, host: "127.0.0.1", port }
+  return { ...connection, host: "127.0.0.1", port, tlsHost: target.host }
 }
 
 function defaultPort(type: ResolvedConnection["type"]) {
   if (type === "postgres") return 5432
+  if (type === "sqlserver") return 1433
   if (type === "redis") return 6379
   if (type === "clickhouse") return 8123
   if (type === "mongodb") return 27017

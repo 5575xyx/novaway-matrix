@@ -42,6 +42,9 @@ describe("copyLocalFileToClipboard", () => {
     execFileMock.mockImplementation((_cmd: string, _args: string[], callback: (err: Error | null) => void) => {
       callback(null)
     })
+  })
+
+  afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform })
     if (originalWaylandDisplay === undefined) {
       delete process.env.WAYLAND_DISPLAY
@@ -140,6 +143,11 @@ describe("copyLocalFileToClipboard", () => {
 })
 
 describe("downloadUrlToTempFile", () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
   test("downloads url to temp file", async () => {
     const responseBuffer = Buffer.from("video-bytes")
     globalThis.fetch = mock(() =>

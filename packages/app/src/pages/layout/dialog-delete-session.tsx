@@ -1,14 +1,16 @@
-import { useNavigate, useParams } from "@solidjs/router"
+import { useLocation, useNavigate, useParams } from "@solidjs/router"
 import { base64Encode } from "@novaway/core/util/encode"
 import { produce } from "solid-js/store"
 import { useGlobalSync } from "@/context/global-sync"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { DialogSessionAction } from "./dialog-session-action"
+import { sessionIDFromRoutePath } from "./session-route"
 
 export function useDeleteSession() {
   const globalSDK = useGlobalSDK()
   const globalSync = useGlobalSync()
   const navigate = useNavigate()
+  const location = useLocation()
   const params = useParams()
 
   return async (props: { sessionID: string; directory: string }) => {
@@ -49,7 +51,8 @@ export function useDeleteSession() {
         }
       }),
     )
-    if (params.id && removed.has(params.id)) navigate(`/${base64Encode(props.directory)}/session`)
+    const activeSessionID = params.id ?? sessionIDFromRoutePath(location.pathname)
+    if (activeSessionID && removed.has(activeSessionID)) navigate(`/${base64Encode(props.directory)}/session`)
   }
 }
 

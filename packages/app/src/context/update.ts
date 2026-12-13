@@ -231,6 +231,11 @@ export async function downloadUpdate() {
 export async function installUpdate() {
   // 安装前主进程可能要"认领"一下缓存里的安装包，会短暂推「下载中 → 已下载」；
   // 这期间不要弹完成提示，用户已经在装了。
+  if (installing) return
   installing = true
-  await currentPlatform?.updateAndRestart?.()
+  await Promise.resolve()
+    .then(() => currentPlatform?.updateAndRestart?.())
+    .finally(() => {
+      installing = false
+    })
 }

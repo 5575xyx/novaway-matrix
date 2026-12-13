@@ -1,0 +1,152 @@
+diff --git a/packages/novaway/src/server/routes/instance/httpapi/groups/session.ts b/packages/novaway/src/server/routes/instance/httpapi/groups/session.ts
+index 4a042ee5..64f35913 100644
+--- a/packages/novaway/src/server/routes/instance/httpapi/groups/session.ts
++++ b/packages/novaway/src/server/routes/instance/httpapi/groups/session.ts
+@@ -52,6 +52,13 @@ export const MessagesQuery = Schema.Struct({
+   limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+   before: Schema.optional(Schema.String),
+ })
++export const CreatePayload = Schema.optional(
++  Schema.Struct({
++    ...Session.CreateFields,
++    // A validated executor choice for a new root conversation, not a run attribution.
++    expertID: Schema.optional(Schema.String),
++  }),
++)
+ export const StatusMap = Schema.Record(Schema.String, SessionStatus.Info)
+ export const TempFileInfo = Schema.Struct({
+   path: Schema.String,
+@@ -83,6 +90,8 @@ export const UpdatePayload = Schema.Struct({
+    */
+   teamMode: Schema.optional(Schema.Literals(["off", "auto", "selected"])),
+   teamIDs: Schema.optional(Schema.Array(Schema.String)),
++  /** User-selected expert for a conversation; this is intent, not internal attribution. */
++  employeeID: Schema.optional(Schema.String),
+   /**
+    * Move the session's working directory (fires the CwdChanged hook).
+    * Named `cwd`, not `directory`: the query parameter already owns that name,
+@@ -320,7 +330,7 @@ export const SessionApi = HttpApi.make("session")
+         ),
+         HttpApiEndpoint.post("create", SessionPaths.create, {
+           query: WorkspaceRoutingQuery,
+-          payload: [HttpApiSchema.NoContent, Session.CreateInput],
++          payload: [HttpApiSchema.NoContent, CreatePayload],
+           success: described(Session.Info, "Successfully created session"),
+           error: HttpApiError.BadRequest,
+         }).annotateMerge(
+diff --git a/packages/novaway/src/server/routes/instance/httpapi/handlers/session.ts b/packages/novaway/src/server/routes/instance/httpapi/handlers/session.ts
+index d8ae7411..1c36ac77 100644
+--- a/packages/novaway/src/server/routes/instance/httpapi/handlers/session.ts
++++ b/packages/novaway/src/server/routes/instance/httpapi/handlers/session.ts
+@@ -16,6 +16,7 @@ import { Permission } from "@/permission"
+ import { PermissionID } from "@/permission/schema"
+ import { SessionShare } from "@/share/session"
+ import { Session } from "@/session/session"
++import { Service as TeamProfileService } from "@/team/profile"
+ import { SessionCompaction } from "@/session/compaction"
+ import { MessageV2 } from "@/session/message-v2"
+ import { SessionPrompt } from "@/session/prompt"
+@@ -38,6 +39,7 @@ import { InstanceHttpApi } from "../api"
+ import { notFound } from "../errors"
+ import {
+   CommandPayload,
++  CreatePayload,
+   DiffQuery,
+   ForkPayload,
+   InitPayload,
+@@ -179,8 +181,25 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session",
+       )
+     })
+ 
+-    const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: Session.CreateParams }) {
+-      return yield* shareSvc.create(ctx.payload)
++    const create = Effect.fn("SessionHttpApi.create")(function* (ctx: { payload?: typeof CreatePayload.Type }) {
++      const { expertID, ...input } = ctx.payload ?? {}
++      if (expertID === undefined) return yield* shareSvc.create(ctx.payload)
++
++      const instance = yield* InstanceState.context
++      if (
++        instance.scope !== "project" ||
++        input.parentID ||
++        (input.teamMode !== undefined && input.teamMode !== "selected") ||
++        input.teamIDs?.length
++      ) {
++        return yield* new HttpApiError.BadRequest({})
++      }
++      const profiles = yield* TeamProfileService
++      const employees = yield* profiles.employees()
++      if (!employees.some((employee) => employee.id === expertID && !employee.archived)) {
++        return yield* new HttpApiError.BadRequest({})
++      }
++      return yield* shareSvc.create({ ...input, teamMode: "selected", teamIDs: [], employeeID: expertID })
+     })
+ 
+     const createGlobal = Effect.fn("SessionHttpApi.createGlobal")(function* (ctx: { payload?: Session.CreateParams }) {
+@@ -216,7 +235,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session",
+       if (body.trim().length === 0) return yield* create({})
+ 
+       const json = yield* tryParseJson(body)
+-      const payload = yield* Schema.decodeUnknownEffect(Session.CreateInput)(json).pipe(
++      const payload = yield* Schema.decodeUnknownEffect(CreatePayload)(json).pipe(
+         Effect.mapError(() => new HttpApiError.BadRequest({})),
+       )
+       return yield* create({ payload })
+@@ -283,10 +314,13 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session",
+         )
+         if (!moved) yield* Effect.fail(new HttpApiError.BadRequest({}))
+       }
++      if (ctx.payload.employeeID !== undefined) {
++        yield* session.setEmployeeID({ sessionID: ctx.params.sessionID, employeeID: ctx.payload.employeeID })
++      }
+       if (ctx.payload.teamMode !== undefined) {
+         // `selected` 没给 ID 等于「选了空集」，会让目录注入变成空列表 —— 直接拒绝，
+         // 而不是让用户的点击悄无声息地失效。
+-        if (ctx.payload.teamMode === "selected" && !ctx.payload.teamIDs?.length) {
++        if (ctx.payload.teamMode === "selected" && !ctx.payload.teamIDs?.length && !ctx.payload.employeeID) {
+           yield* Effect.fail(new HttpApiError.BadRequest({}))
+         }
+         yield* session.setTeamMode({
+diff --git a/packages/novaway/src/tool/registry.ts b/packages/novaway/src/tool/registry.ts
+index 7da6d62b..a0de95fd 100644
+--- a/packages/novaway/src/tool/registry.ts
++++ b/packages/novaway/src/tool/registry.ts
+@@ -1214,6 +1259,29 @@ export const layer: Layer.Layer<
+     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
+       const allTools = yield* all()
+       const cfg = yield* config.get()
++      const teamOrchestrationEnabled = TeamSwitch.enabled(cfg.experimental)
++      const session = input.sessionID
++        ? yield* sessions.get(input.sessionID).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
++        : undefined
++      const collaborationToolsEnabled =
++        teamOrchestrationEnabled &&
++        (input.sessionID === undefined || session?.teamMode === "auto" || session?.teamMode === "selected")
++      const collaborationToolIDs = new Set([
++        "team_run",
++        "team_run_status",
++        "team_create",
++        "team_delete",
++        "team_list",
++        "agent_list",
++        "agent_message",
++        "task_create",
++        "task_list",
++        "task_get",
++        "task_update",
++        "task_claim",
++        "task_wait",
++        "task_stop",
++      ])
+       const hasImageOutput = (pcfg: ConfigProvider.Info) =>
+         Object.values(pcfg.models ?? {}).some((m) => m.modalities?.output?.includes("image"))
+ 
+@@ -1245,6 +1313,9 @@ export const layer: Layer.Layer<
+       const filtered = allTools.filter((tool) => {
+         if (allow && !allow.has("*") && !allow.has(tool.id)) return false
+         if (deny.has(tool.id)) return false
++        // 协作工具按会话模式过滤：显式仅主助手不能看到 team_create / task_*，
++        // 否则模型仍可能绕过 team_run 自行创建临时团队或只建看板。
++        if (collaborationToolIDs.has(tool.id) && !collaborationToolsEnabled) return false
+         if (toolOverrides[tool.id] === false) return false
+         if (!browserEnabled && (tool.id.startsWith("browser_") || tool.id === PdfCreateTool.id)) return false
+         // 文档评审是主会话向用户本人要拍板的通道；子代理走 plan_approval，

@@ -1,3 +1,4 @@
+import { renderCode } from "./marked-code"
 import { createSimpleContext } from "./helper"
 
 type KatexRenderer = typeof import("katex")
@@ -53,26 +54,23 @@ function renderMathExpressions(html: string, katex: KatexRenderer): string {
 
 async function highlightCodeBlocks(html: string): Promise<string> {
   const codeBlockRegex = /<pre><code(?:\s+class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g
-  const matches = [...html.matchAll(codeBlockRegex)]
-  if (matches.length === 0) return html
-
-  const highlighter = await import("./marked-highlighter")
-
-  let result = html
-  for (const match of matches) {
-    const [fullMatch, lang, escapedCode] = match
+  const parts: string[] = []
+  let offset = 0
+  for (const match of html.matchAll(codeBlockRegex)) {
+    parts.push(html.slice(offset, match.index))
+    offset = match.index + match[0].length
+    const escapedCode = match[2]!
     const code = escapedCode
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")
-      .replace(/&amp;/g, "&")
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'")
-
-    const highlighted = await highlighter.highlightCode(code, lang)
-    result = result.replace(fullMatch, () => highlighted)
+      .replace(/&amp;/g, "&")
+    parts.push(await renderCode(code, match[1]))
   }
-
-  return result
+  if (!offset) return html
+  parts.push(html.slice(offset))
+  return parts.join("")
 }
 
 export type NativeMarkdownParser = (markdown: string) => Promise<string>
