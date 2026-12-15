@@ -72,7 +72,7 @@ import {
 import { recoverInterruptedBatch } from "./platform/publish/runner"
 import { verifyIdentity } from "./platform/publish/identity"
 
-import { setPreviewInspectorOrigin, setTitlebar, updateTitlebar } from "./windows"
+import { setPreviewInspectorOrigin, setTitlebar, windowZoom } from "./windows"
 import {
   currentAppIconPath,
   deleteAppIcon,
@@ -1023,13 +1023,8 @@ export function registerIpcHandlers(deps: Deps) {
     void deps.relaunch().catch((error: unknown) => console.error("Failed to restart NovaWay", error))
   })
 
-  ipcMain.handle("get-zoom-factor", (event: IpcMainInvokeEvent) => event.sender.getZoomFactor())
-  ipcMain.handle("set-zoom-factor", (event: IpcMainInvokeEvent, factor: number) => {
-    event.sender.setZoomFactor(factor)
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win) return
-    updateTitlebar(win)
-  })
+  ipcMain.handle("get-zoom-factor", () => windowZoom.current())
+  ipcMain.handle("set-zoom-factor", (_event, factor: number) => windowZoom.set(factor))
   // 渲染进程把当前预览地址的源报上来，主进程只对这个源的 http 文档做注入改写
   ipcMain.handle("set-preview-inspector-origin", (_event, origin: string) => {
     setPreviewInspectorOrigin(typeof origin === "string" ? origin : "")

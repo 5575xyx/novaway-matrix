@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
 import { join } from "node:path"
 
 // Use Playwright's pinned browser so goal-mode E2E behavior is consistent across developer machines and CI.
@@ -9,10 +10,71 @@ test.describe.configure({ timeout: 120_000 })
 
 let directory: string
 
-test.beforeAll(({}, testInfo) => {
+let rejectPlan = false
+let onPlan: (() => Promise<void>) | undefined
+const planner = createServer(async (req, res) => {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) chunks.push(chunk)
+  const prompt = Buffer.concat(chunks).toString()
+  if (prompt.includes("interrupt-clock-fixture") && JSON.parse(prompt).stream) {
+    res.writeHead(200, { "Content-Type": "text/event-stream" })
+    res.write('data: {"id":"hold","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","content":"Working on clock test"}}]}\n\n')
+    return
+  }
+  if (prompt.includes("durable task planner")) await onPlan?.()
+  const tasks =
+    rejectPlan || !prompt.includes("durable task planner")
+      ? []
+      : [
+          {
+            key: "inspect",
+            title: "Inspect project",
+            objective: "Read config",
+            tool: "read",
+            input: { filePath: join(directory, "novaway.json") },
+          },
+        ]
+  res.setHeader("Content-Type", "application/json")
+  res.end(
+    JSON.stringify({
+      id: "fixture",
+      object: "chat.completion",
+      created: 1,
+      model: "test",
+      choices: [
+        { index: 0, message: { role: "assistant", content: JSON.stringify({ tasks }) }, finish_reason: "stop" },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
+    }),
+  )
+})
+
+test.afterAll(() => {
+  planner.close()
+})
+
+test.beforeAll(async ({}, testInfo) => {
   // Keep the fixture inside Playwright output; Windows may retain open server handles.
   mkdirSync(testInfo.project.outputDir, { recursive: true })
   directory = mkdtempSync(join(testInfo.project.outputDir, "goal-mode-workspace-")).replaceAll("\\", "/")
+  await new Promise<void>((resolve) => planner.listen(0, "127.0.0.1", resolve))
+  const addr = planner.address()
+  if (!addr || typeof addr === "string") throw new Error("Missing planner port")
+  writeFileSync(
+    join(directory, "novaway.json"),
+    JSON.stringify({
+      model: "test/test",
+      provider: {
+        test: {
+          name: "Test",
+          npm: "@ai-sdk/openai-compatible",
+          env: [],
+          models: { test: { name: "Goal fixture", limit: { context: 100000, output: 8000 } } },
+          options: { baseURL: "http://127.0.0.1:" + addr.port + "/v1", apiKey: "fixture" },
+        },
+      },
+    }),
+  )
   execFileSync("git", ["init", "-q", directory])
   execFileSync("git", [
     "-C",
@@ -35,6 +97,30 @@ function workspaceRootSlug() {
 }
 
 async function registerWorkspace(page: Page) {
+  const model = {
+    id: "test",
+    providerID: "test",
+    name: "Goal fixture",
+    api: { id: "test", url: "", npm: "" },
+    capabilities: { input: { text: true }, output: { text: true }, toolcall: true },
+    limit: { context: 100000, output: 8000 },
+  }
+  await page.route(/\/provider(\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        all: [{ id: "test", name: "Goal fixture", source: "config", env: [], options: {}, models: { test: model } }],
+        connected: ["test"],
+        default: { test: "test" },
+      },
+    }),
+  )
+  await page.route(/\/(agent|app\/agents)(\?|$)/, (route) =>
+    route.fulfill({
+      json: [
+        { name: "build", mode: "primary", model: { providerID: "test", modelID: "test" }, permission: [], options: {} },
+      ],
+    }),
+  )
   await page.addInitScript(
     ({ directory, serverURL }) => {
       const value = JSON.stringify({
@@ -50,6 +136,43 @@ async function registerWorkspace(page: Page) {
       serverURL: `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`,
     },
   )
+}
+
+async function enableLongTask(page: Page) {
+  const toggle = page.locator('[data-action="prompt-goal-long-task"]')
+  await expect(async () => {
+    const budget = page.locator('[aria-controls="prompt-goal-budget-listbox"]')
+    if (await budget.isVisible()) return
+    if (!(await page.locator('[data-action="prompt-goal-config"]').isVisible())) await enableGoal(page)
+    if (!(await toggle.isVisible())) await page.locator('[data-action="prompt-goal-config"]').click({ timeout: 2000 })
+    await toggle.click({ timeout: 2500 })
+    await expect(budget).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 30000 })
+}
+
+async function ensureMenu(page: Page) {
+  const goal = page.locator('[data-action="prompt-goal-mode"]')
+  await expect(async () => {
+    if (!(await goal.isVisible())) await page.locator('[data-action="prompt-add"]').click({ timeout: 2000 })
+    await expect(goal).toBeVisible({ timeout: 1500 })
+  }).toPass({ timeout: 30000 })
+}
+
+async function enableGoal(page: Page) {
+  const config = page.locator('[data-action="prompt-goal-config"]')
+  await expect(async () => {
+    if (await config.isVisible()) return
+    await ensureMenu(page)
+    await page.locator('[data-action="prompt-goal-mode"]').click({ timeout: 2500 })
+    await expect(config).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 15000 })
+}
+
+async function selectMenuItem(page: Page, item: ReturnType<Page["locator"]>) {
+  await expect(async () => {
+    if (!(await item.isVisible())) await page.locator('[data-action="prompt-add"]').click({ timeout: 2000 })
+    await item.click({ timeout: 3000 })
+  }).toPass({ timeout: 15000 })
 }
 
 async function openGoalMenu(page: Page, sessionID?: string, beforeOpen?: () => Promise<unknown>) {
@@ -116,16 +239,207 @@ async function openGoalMenu(page: Page, sessionID?: string, beforeOpen?: () => P
     .toBe("ready")
   const add = page.locator('[data-action="prompt-add"]')
   await expect(add).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole("button", { name: "Goal fixture", exact: true })).toBeVisible({ timeout: 30000 })
   await beforeOpen?.()
-  await add.click()
   const goal = page.locator('[data-action="prompt-goal-mode"]')
-  await expect(goal).toBeVisible()
+  await ensureMenu(page)
   return goal
 }
 
+test("/goal opens goal mode from the composer", async ({ page }) => {
+  await openGoalMenu(page)
+  await page.keyboard.press("Escape")
+  const editor = page.locator('[data-component="prompt-input"]')
+  await editor.click()
+  await editor.pressSequentially("/goal")
+  await expect(page.locator('[data-slash-id="prompt.goal"]')).toBeVisible()
+  await editor.press("Enter")
+  await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
+})
+
+test("normalizing the workspace URL keeps the draft and goal configuration mounted", async ({ page }) => {
+  const release = Promise.withResolvers<void>()
+  const canonical = directory.includes(":/") ? directory.replaceAll("/", "\\") : directory + "/"
+  await page.route(/\/path\?/, async (route) => {
+    if (!new URL(route.request().url()).searchParams.has("directory")) return route.continue()
+    await release.promise
+    await route.fulfill({ json: { directory: canonical, worktree: canonical, state: "", home: "", config: "" } })
+  })
+  await openGoalMenu(page)
+  await enableGoal(page)
+  const editor = page.locator('[data-component="prompt-input"]')
+  await editor.fill("Keep this draft")
+  const node = await editor.elementHandle()
+  release.resolve()
+  const slug = Buffer.from(canonical).toString("base64url")
+  await page.waitForURL((url) => url.pathname.startsWith("/" + slug + "/session"))
+  expect(await node.evaluate((el) => el.isConnected)).toBe(true)
+  await expect(editor).toHaveText("Keep this draft")
+  await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
+})
+
+test("/goal submits the objective without the command and pauses it", async ({ page }) => {
+  const server = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")
+  const response = await fetch(server + "/session", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-novaway-directory": directory },
+    body: JSON.stringify({ title: "Goal slash submission" }),
+  })
+  const session = await response.json()
+  await page.route("**/prompt_async*", (route) => route.fulfill({ status: 204 }))
+  await openGoalMenu(page, session.id)
+  await page.keyboard.press("Escape")
+  const editor = page.locator('[data-component="prompt-input"]')
+  const enter = async (text: string) => {
+    await editor.click()
+    await editor.fill(text)
+    await expect(editor).toHaveText(text)
+    await expect(page.locator('[data-action="prompt-submit"]')).toBeEnabled()
+    await expect(page.locator('[data-slash-id="prompt.goal"]')).toBeVisible()
+    await editor.press("Enter")
+  }
+  const created = page.waitForResponse((res) => res.url().includes("/goals") && res.request().method() === "POST", {
+    timeout: 45000,
+  })
+  await enter("/goal Verify export")
+  const result = await created
+  expect(result.request().postDataJSON().description).toBe("Verify export")
+  const panel = page.locator('[data-component="prompt-goal-running"]')
+  await expect(panel).toContainText("Verify export")
+  const releasePause = Promise.withResolvers<void>()
+  const pauseStarted = Promise.withResolvers<void>()
+  await page.route("**/session/" + session.id + "/goals/**", async (route) => {
+    if (route.request().method() === "PATCH" && route.request().postDataJSON()?.status === "paused") {
+      pauseStarted.resolve()
+      await releasePause.promise
+    }
+    await route.continue()
+  })
+  await enter("/goal pause")
+  await pauseStarted.promise
+  await expect(panel.getByRole("button", { name: /暂停目标|Pause goal/ })).toBeDisabled()
+  await expect(panel.getByRole("button", { name: /^(取消|Cancel)$/ })).toBeDisabled()
+  releasePause.resolve()
+  await expect(panel.getByRole("button", { name: /继续目标|Resume goal/ })).toBeVisible()
+  const resume = page.waitForRequest(
+    (req) => req.url().includes("/prompt_async") && req.postDataJSON()?.goalResumeOnly,
+    { timeout: 15000 },
+  )
+  await enter("/goal resume")
+  expect((await resume).postDataJSON().parts).toEqual([])
+})
+
+test("stopping a streamed goal pauses its clock across refreshes", async ({ page }) => {
+  const server = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")
+  const response = await fetch(server + "/session", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-novaway-directory": directory },
+    body: JSON.stringify({ title: "Goal stop clock" }),
+  })
+  const session = await response.json()
+  await openGoalMenu(page, session.id)
+  await enableGoal(page)
+  const editor = page.locator('[data-component="prompt-input"]')
+  await editor.fill("interrupt-clock-fixture")
+  const submit = page.locator('[data-action="prompt-submit"]')
+  await submit.click()
+  const panel = page.locator('[data-component="prompt-goal-running"]')
+  const clock = panel.locator('[data-component="goal-elapsed"]')
+  await expect(page.getByText("Working on clock test", { exact: false }).first()).toBeVisible({ timeout: 45000 })
+  const seconds = async () => {
+    const match = (await clock.innerText()).match(/(\d+):(\d{2})$/)
+    if (!match) throw new Error("Missing goal time")
+    return Number(match[1]) * 60 + Number(match[2])
+  }
+  await expect.poll(seconds).toBeGreaterThan(0)
+  const stopped = page.waitForResponse((res) => res.url().includes("/abort") && res.request().method() === "POST")
+  await submit.click()
+  expect((await stopped).ok()).toBe(true)
+  await expect(panel).toContainText(/任务已中断|Task interrupted/)
+  const frozen = await clock.innerText()
+  await page.reload()
+  await expect(panel).toContainText(/任务已中断|Task interrupted/, { timeout: 30000 })
+  await page.waitForResponse((res) => res.url().includes("/goals/") && res.request().method() === "GET")
+  await expect(clock).toHaveText(frozen)
+  await panel.getByRole("button", { name: /继续目标|Resume goal/ }).click()
+  await expect(panel.getByRole("button", { name: /暂停目标|Pause goal/ })).toBeVisible({ timeout: 30000 })
+  const startSeconds = await seconds()
+  await expect.poll(seconds).toBeGreaterThan(startSeconds)
+  const pause = page.waitForResponse((res) => res.url().includes("/goals/") && res.request().method() === "PATCH")
+  await panel.getByRole("button", { name: /暂停目标|Pause goal/ }).click()
+  const confirmed = await pause
+  expect(confirmed.ok()).toBe(true)
+  const pauseData = await confirmed.json()
+  expect(pauseData.runLeaseUntil).toBeFalsy()
+  const resume = panel.getByRole("button", { name: /继续目标|Resume goal/ })
+  await expect(resume).toBeEnabled()
+  expect(await seconds()).toBe(Math.floor(pauseData.activeMs / 1000))
+  const readGoal = () => page.waitForResponse((res) => res.url().includes("/goals/") && res.request().method() === "GET")
+  const manual = await (await readGoal()).json()
+  expect(manual).toMatchObject({ status: "paused", stop: { reason: "user" } })
+  expect(manual.runLeaseUntil).toBeFalsy()
+  await expect.poll(seconds).toBe(Math.floor(manual.activeMs / 1000))
+  expect((await (await readGoal()).json()).activeMs).toBe(manual.activeMs)
+  await resume.click()
+  await expect(panel.getByRole("button", { name: /暂停目标|Pause goal/ })).toBeEnabled({ timeout: 15000 })
+  await expect.poll(seconds).toBeGreaterThan(Math.floor(manual.activeMs / 1000))
+  const interrupted = page.waitForResponse((res) => res.url().includes("/abort") && res.request().method() === "POST")
+  await editor.press("Escape")
+  expect((await interrupted).ok()).toBe(true)
+  await expect(panel).toContainText(/任务已中断|Task interrupted/)
+  const afterEscape = await (await readGoal()).json()
+  expect(afterEscape.stop.reason).toBe("interrupted")
+  await page.route("**/prompt_async*", (route) => route.fulfill({ status: 204 }))
+  const followup = page.waitForRequest((req) => req.url().includes("/prompt_async") && req.method() === "POST")
+  await editor.fill("Explain the last change")
+  await submit.click()
+  expect((await followup).postDataJSON()).not.toHaveProperty("goalExecution")
+  expect((await (await readGoal()).json()).activeMs).toBe(afterEscape.activeMs)
+  await expect(resume).toBeVisible()
+})
+
+test("blocked goal restores usage and offers resume", async ({ page }) => {
+  const server = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")
+  const response = await fetch(server + "/session", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-novaway-directory": directory },
+    body: JSON.stringify({ title: "Goal usage" }),
+  })
+  const session = await response.json()
+  const goal = {
+    id: "goal_fixture",
+    title: "Verify export",
+    status: "blocked",
+    progress: 20,
+    stop: { reason: "blocked", detail: "Waiting for data" },
+    usage: { tokens: 123, maxTokens: 500, turns: 2, activeMs: 62000 },
+  }
+  let resumed = false
+  await page.route("**/session/" + session.id + "/goals**", (route) =>
+    route.fulfill({
+      json: route.request().url().includes("goal_fixture")
+        ? resumed
+          ? { ...goal, status: "in_progress", stop: undefined }
+          : goal
+        : [goal],
+    }),
+  )
+  await registerWorkspace(page)
+  await page.goto("/" + workspaceRootSlug() + "/session/" + session.id, { waitUntil: "commit" })
+  const panel = page.locator('[data-component="prompt-goal-running"]')
+  await expect(panel).toContainText("Waiting for data", { timeout: 45000 })
+  await expect(panel).toContainText("123 tokens")
+  await expect(panel).toContainText("377")
+  await expect(panel).toContainText("1:02")
+  await expect(panel.getByRole("button", { name: /恢复目标|继续目标|Resume goal/ })).toBeVisible()
+  resumed = true
+  await expect(panel).not.toContainText("Waiting for data", { timeout: 30000 })
+  await expect(panel.getByRole("button", { name: /暂停目标|Pause goal/ })).toBeVisible()
+})
+
 test("目标模式：可以从加号菜单开启并显示配置入口", async ({ page }) => {
-  const goal = await openGoalMenu(page)
-  await goal.click()
+  await openGoalMenu(page)
+  await enableGoal(page)
 
   await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
   await expect(page.locator('[data-action="prompt-add"]')).toBeVisible()
@@ -162,21 +476,21 @@ test("员工/团队选择器：从输入框工具栏打开并选择员工", asyn
     })
   })
 
-  await registerWorkspace(page)
-  await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 60_000 })
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 60_000 })
+  await openGoalMenu(page)
   const selector = page.locator('[data-action="prompt-team-mode"]')
   await expect(selector).toBeVisible({ timeout: 30_000 })
-  await selector.click()
+  await selectMenuItem(page, selector)
 
   const menu = page.locator('[data-component="dropdown-menu-content"]')
   const search = menu.getByRole("textbox", { name: /搜索员工或团队|Search employees or teams/ })
   await search.fill("不存在的执行者")
   await expect(menu.getByRole("status")).toContainText(/没有匹配的员工或团队|No employees or teams match/)
-  await search.fill("研究员工")
+  await search.fill("研究")
   await expect(menu.getByRole("menuitem", { name: /研究员工/ })).toBeVisible()
   await expect(menu.getByRole("menuitem", { name: /研究团队/ })).toBeVisible()
   await menu.getByRole("menuitem", { name: /研究员工/ }).click()
+  await expect(menu).toBeHidden()
+  await ensureMenu(page)
   await expect(selector.locator('[data-slot="team-mode-label"]')).toHaveText("研究员工")
 })
 
@@ -195,18 +509,22 @@ test("员工/团队选择器：没有可用执行者时仍可切回仅主助手"
     })
   })
 
-  await registerWorkspace(page)
-  await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 60_000 })
+  await openGoalMenu(page)
   const selector = page.locator('[data-action="prompt-team-mode"]')
   await expect(selector).toBeVisible({ timeout: 60_000 })
-  await selector.click()
-  const initialLabel = await selector.getAttribute("aria-label")
+  await selectMenuItem(page, selector)
   const menu = page.locator('[data-component="dropdown-menu-content"]')
   await expect(menu.getByRole("status")).toContainText(/暂时没有可用员工或团队|No employees or teams are available/)
   const off = menu.getByRole("menuitem").first()
   await expect(off).toBeVisible()
-  await off.click()
-  await expect(selector).not.toHaveAttribute("aria-label", initialLabel ?? "")
+  await expect(async () => {
+    if (!(await off.isVisible())) await selectMenuItem(page, selector)
+    await off.click({ timeout: 2000 })
+  }).toPass({ timeout: 30000 })
+  await expect(menu).toBeHidden()
+  await ensureMenu(page)
+  // With an empty catalog the selector disappears when delegation is off.
+  await expect(selector).toHaveCount(0)
 })
 test("员工/团队总控关闭时：输入区不显示协作入口", async ({ page }) => {
   await page.route("**/expert-center/teams*", async (route) => {
@@ -223,21 +541,15 @@ test("员工/团队总控关闭时：输入区不显示协作入口", async ({ p
     })
   })
 
-  await registerWorkspace(page)
-  await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 60_000 })
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 60_000 })
+  await openGoalMenu(page)
   await expect(page.locator('[data-action="prompt-team-mode"]')).toHaveCount(0)
 })
 
 test("目标模式：长期任务配置可以打开验收标准和工具预算", async ({ page }) => {
-  const goal = await openGoalMenu(page)
-  await goal.click()
+  await openGoalMenu(page)
+  await enableGoal(page)
 
-  const config = page.locator('[data-action="prompt-goal-config"]')
-  await config.click()
-  await expect(page.locator('[data-action="prompt-goal-long-task"]')).toBeVisible()
-  await page.locator('[data-action="prompt-goal-long-task"]').click()
-
+  await enableLongTask(page)
   await expect(
     page.locator('textarea[placeholder*="完成后运行测试"], textarea[placeholder*="run tests"]'),
   ).toBeVisible()
@@ -263,10 +575,9 @@ test("长期目标提交：浏览器实际发送验收标准、预算和幂等�
   const sessionID = Reflect.get(await sessionResponse.json(), "id")
   if (typeof sessionID !== "string") throw new Error("Session API response did not include an id")
 
-  const goal = await openGoalMenu(page, sessionID)
-  await goal.click()
-  await page.locator('[data-action="prompt-goal-config"]').click()
-  await page.locator('[data-action="prompt-goal-long-task"]').click()
+  await openGoalMenu(page, sessionID)
+  await enableGoal(page)
+  await enableLongTask(page)
   await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
 
   const criteria = page.locator('textarea[placeholder*="完成后运行测试"], textarea[placeholder*="run tests"]')
@@ -280,7 +591,8 @@ test("长期目标提交：浏览器实际发送验收标准、预算和幂等�
   await option50.evaluate((element: HTMLButtonElement) => element.click())
   await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
 
-  // The connected model fixture is active before entering a prompt.
+  await page.keyboard.press("Escape")
+  await expect(criteria).toBeHidden()
   await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
   const promptInput = page.locator('[data-component="prompt-input"]')
   await promptInput.click()
@@ -306,6 +618,8 @@ test("长期目标提交：浏览器实际发送验收标准、预算和幂等�
   expect(result.run.id).toMatch(/^sa_/)
   expect(["queued", "running"]).toContain(result.run.status)
 
+  expect(payload.planningMode).toBe("model")
+  expect(result.run.graph.planHash).not.toBe("initial")
   expect(payload.title).toBe("实现并验证示例长期目标")
   expect(payload.description).toBe("实现并验证示例长期目标")
   expect(payload.text).toBe("实现并验证示例长期目标")
@@ -314,6 +628,60 @@ test("长期目标提交：浏览器实际发送验收标准、预算和幂等�
   expect(payload.executionConfig.mode).toBe("durable")
   expect(payload.idempotencyKey).toBeTruthy()
   expect(request.url()).toContain("/session/")
+})
+
+test("invalid model plan pauses the goal and resumes planning on the same run", async ({ request }) => {
+  const server = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")
+  const headers = { "x-novaway-directory": directory }
+  const session = await (await request.post(server + "/session", { headers, data: { title: "Retry planning" } })).json()
+  const url = server + "/session/" + session.id + "/goals"
+  rejectPlan = true
+  const launch = await request.post(url + "/launch", {
+    headers,
+    data: { idempotencyKey: session.id, title: "Retry planning" },
+  })
+  expect(launch.ok()).toBe(true)
+  const { goal, run } = await launch.json()
+  expect(goal.status).toBe("paused")
+  expect(goal.stop.reason).toBe("error")
+  expect(run.status).toBe("paused")
+  expect(run.checkpointID).toBeTruthy()
+  const retryURL = server + "/super-agent/runs/" + run.id + "/resume"
+  const retry = await request.post(retryURL, { headers })
+  rejectPlan = false
+  expect(retry.ok()).toBe(true)
+  expect(await retry.json()).toMatchObject({ id: run.id, status: "paused" })
+  expect(await (await request.get(url, { headers })).json()).toMatchObject([
+    { id: goal.id, status: "paused", stop: { reason: "error" } },
+  ])
+  // Pause while the model is still computing. A late response must leave the checkpoint intact.
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  onPlan = () => {
+    started.resolve()
+    return release.promise
+  }
+  const pending = request.post(retryURL, { headers })
+  await started.promise
+  onPlan = undefined
+  const pause = await request.post(server + "/super-agent/runs/" + run.id + "/pause", { headers, data: {} })
+  release.resolve()
+  expect(pause.ok()).toBe(true)
+  const interrupted = await (await pending).json()
+  expect(interrupted).toMatchObject({ id: run.id, status: "paused", graph: { planHash: "initial" } })
+  const pausedGoals = await (await request.get(url, { headers })).json()
+  expect(pausedGoals[0].status).toBe("paused")
+  expect(pausedGoals[0].stop).toBeUndefined()
+  const resume = await request.post(retryURL, { headers })
+  expect(resume.ok()).toBe(true)
+  const resumed = await resume.json()
+  expect(resumed.id).toBe(run.id)
+  expect(resumed.status).toBe("running")
+  expect(resumed.graph.planHash).not.toBe("initial")
+  const goals = await (await request.get(url, { headers })).json()
+  expect(goals).toHaveLength(1)
+  expect(goals[0].id).toBe(goal.id)
+  expect(goals[0].stop).toBeUndefined()
 })
 
 test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", async ({ page }) => {
@@ -344,6 +712,8 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   const routedGoals = await fetch(`${serverURL}/session/${sessionID}/goals?${new URLSearchParams({ directory })}`)
   expect(routedGoals.ok).toBe(true)
   expect(((await routedGoals.json()) as Array<{ id: string }>).map((goal) => goal.id)).toContain(goalID)
+  const releaseReview = Promise.withResolvers<void>()
+  let reviews = 0
   let runStatus = "running"
   const runTransitions: string[] = []
   const goalTransitions: string[] = []
@@ -368,6 +738,30 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   })
   await page.route("**/super-agent/runs/goal-recovery-fixture**", async (route) => {
     const pathname = new URL(route.request().url()).pathname
+    if (pathname.endsWith("/evidence")) return route.fulfill({ json: [] })
+    if (pathname.endsWith("/verifications")) {
+      return route.fulfill({ json: [
+        { acceptanceID: "a", createdAt: 1, outcome: "fail", reason: "obsolete error" },
+        { acceptanceID: "a", createdAt: 2, outcome: "pass" },
+        { acceptanceID: "b", createdAt: 3, outcome: "fail", reason: "missing report" },
+      ] })
+    }
+    if (pathname.endsWith("/verify-finish")) {
+      reviews++
+      await releaseReview.promise
+      return route.fulfill({ json: { run: { id: "goal-recovery-fixture", status: "needs_review" }, completed: false } })
+    }
+    if (pathname.endsWith("/cancel")) {
+      const cancelledGoal = await fetch(`${serverURL}/session/${sessionID}/goals/${goalID}`, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ status: "cancelled" }),
+      })
+      expect(cancelledGoal.ok).toBe(true)
+      runTransitions.push("cancel")
+      return route.fulfill({ json: { id: "goal-recovery-fixture", status: "cancelled" } })
+    }
+    if (runStatus === "offline") return route.fulfill({ status: 503 })
     if (pathname.endsWith("/pause")) {
       runTransitions.push("pause")
       runStatus = "paused"
@@ -392,7 +786,17 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ id: "goal-recovery-fixture", status: runStatus }),
+        body: JSON.stringify({
+          id: "goal-recovery-fixture",
+          status: runStatus,
+          graph: {
+            nodes: [
+              { id: "one", title: "检查代码", status: "succeeded" },
+              { id: "two", title: "运行测试", status: "running" },
+              { id: "three", title: "生成报告", status: "pending" },
+            ],
+          },
+        }),
       })
       return
     }
@@ -425,20 +829,79 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
     )
     .toBe(1, { timeout: 60_000 })
   await expect(page.locator('[data-component="prompt-goal-running"]')).toContainText("恢复的长期目标")
-  await expect(page.locator('[data-component="prompt-goal-running"]')).toContainText(/长期任务|running in background/i)
+  await expect(page.locator('[data-component="prompt-goal-running"]')).toContainText(
+    /长期执行中|running in background/i,
+    { timeout: 30000 },
+  )
   const goalBanner = page.locator('[data-component="prompt-goal-running"]')
+  const cancelButton = goalBanner.getByRole("button", { name: /^(取消|Cancel)$/ })
+  const steps = goalBanner.locator('[data-component="goal-steps"]')
+  await expect(steps).toContainText("1/3")
+  await expect(steps).toContainText("运行测试")
+  const details = goalBanner.locator("summary")
+  await details.click()
+  const plan = goalBanner.locator('[data-component="goal-plan"] li')
+  await expect(plan).toHaveCount(3)
+  await expect(plan.first()).toContainText(/已完成|Completed/)
+  await expect(plan.last()).toContainText(/待执行|Pending/)
+  await expect(goalBanner.getByText("目标仍可见并可控")).toBeVisible()
+  runStatus = "offline"
+  await expect(goalBanner).toContainText(/暂时无法获取任务状态|Task status unavailable/)
+  await expect(cancelButton).toBeDisabled()
+  await expect(plan.nth(1)).toBeVisible()
+  await expect(plan.nth(1)).toContainText(/状态待确认|Status unknown/)
+  await details.press("Enter")
+  await expect(goalBanner.getByText("目标仍可见并可控")).toBeHidden()
+  await expect(steps.getByText("运行测试", { exact: false })).toHaveCount(0)
+  await expect(goalBanner.getByRole("button", { name: /暂停目标|Pause goal/ })).toHaveCount(0)
+  const retry = page.waitForResponse(
+    (response) => response.url().includes("/super-agent/runs/goal-recovery-fixture") && response.status() === 503,
+  )
+  await goalBanner.getByRole("button", { name: /重新核对|Retry status check/ }).click()
+  const disconnectedClock = goalBanner.locator('[data-component="goal-elapsed"]')
+  const disconnectedTime = await disconnectedClock.innerText()
+  await retry
+  await page.waitForResponse((res) => res.url().includes("/super-agent/runs/goal-recovery-fixture") && res.status() === 503)
+  await expect(disconnectedClock).toHaveText(disconnectedTime)
+  runStatus = "running"
   await goalBanner.getByRole("button", { name: /暂停目标|Pause goal/ }).click()
   await expect.poll(() => runTransitions).toEqual(["pause"])
-  await expect.poll(() => goalTransitions).toEqual(["paused"])
+  await expect(steps).not.toContainText("运行测试")
+  await details.click()
+  await expect(plan.nth(1)).toContainText(/已暂停|Paused/)
+  await details.click()
+  expect(goalTransitions).toEqual([])
   await goalBanner.getByRole("button", { name: /继续目标|Resume goal/ }).click()
   await expect.poll(() => runTransitions).toEqual(["pause", "resume"])
-  await expect.poll(() => goalTransitions).toEqual(["paused", "in_progress"])
-  const cancelledGoal = await fetch(`${serverURL}/session/${sessionID}/goals/${goalID}`, {
-    method: "PATCH",
-    headers,
-    body: JSON.stringify({ status: "cancelled" }),
-  })
-  expect(cancelledGoal.ok).toBe(true)
+  expect(goalTransitions).toEqual([])
+  for (const [status, label] of [
+    ["waiting_approval", /等待权限审批|Waiting for approval/],
+    ["waiting_input", /等待你的回复|Waiting for your reply/],
+    ["waiting_external", /等待外部结果|Waiting for external results/],
+    ["verifying", /正在验证结果|Verifying results/],
+  ] as const) {
+    runStatus = status
+    await expect(goalBanner).toContainText(label, { timeout: 15000 })
+    if (status === "verifying" || status === "waiting_external") await expect(cancelButton).toBeDisabled()
+    await expect(goalBanner.getByRole("button", { name: /暂停目标|继续目标|Pause goal|Resume goal/ })).toHaveCount(0)
+  }
+  runStatus = "needs_review"
+  await expect(goalBanner).toContainText("missing report", { timeout: 15000 })
+  await expect(goalBanner).not.toContainText("obsolete error")
+  await expect(goalBanner).toContainText(/未通过 1|Unverified 1/)
+  const review = goalBanner.getByRole("button", { name: /复核目标|Review goal/ })
+  await review.click()
+  await expect(review).toBeDisabled()
+  await expect(cancelButton).toBeDisabled()
+  releaseReview.resolve()
+  await expect(page.getByText(/复核后仍有待处理|Tasks or checks still need attention/).first()).toBeVisible()
+  await expect(review).toBeEnabled()
+  expect(reviews).toBe(1)
+  runStatus = "running"
+  await expect(goalBanner.getByRole("button", { name: /暂停目标|Pause goal/ })).toBeVisible()
+  expect(runTransitions).toEqual(["pause", "resume"])
+  await cancelButton.click()
+  await expect.poll(() => runTransitions).toEqual(["pause", "resume", "cancel"])
   const cancelledState = await fetch(`${serverURL}/session/${sessionID}/goals/${goalID}`, { headers })
   expect(cancelledState.ok).toBe(true)
   expect(Reflect.get(await cancelledState.json(), "status")).toBe("cancelled")
@@ -448,6 +911,7 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   await expect(page.locator(`[data-component="prompt-goal-running"]:has-text("恢复的长期目标")`)).toHaveCount(0, {
     timeout: 30_000,
   })
+  expect(goalTransitions).toEqual([])
   await page.reload()
   await expect(page.locator('[data-component="prompt-goal-running"]')).toHaveCount(0)
 })

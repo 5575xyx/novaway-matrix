@@ -128,6 +128,30 @@ function migrations(dir: string): Journal {
 let client: Client | undefined
 let loaded = false
 
+function openJournal(dbPath: string, attempt = 0): Client {
+  const db = init(dbPath)
+  try {
+    db.run("PRAGMA busy_timeout = 5000")
+    db.run("PRAGMA journal_mode = WAL")
+    return db
+  } catch (error) {
+    db.$client.close()
+    // Windows can race another process closing the last WAL handle. Never
+    // replay migrations or application writes on an I/O failure.
+    const cause = error instanceof Error ? error.cause : undefined
+    if (
+      process.platform !== "win32" ||
+      attempt >= 4 ||
+      !(cause instanceof Error) ||
+      !("code" in cause) ||
+      cause.code !== "SQLITE_IOERR_TRUNCATE"
+    )
+      throw error
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt)
+    return openJournal(dbPath, attempt + 1)
+  }
+}
+
 export const Client = Object.assign(
   (flags: DatabaseFlags = readRuntimeFlags()): Client => {
     if (loaded) return client as Client
@@ -135,12 +159,7 @@ export const Client = Object.assign(
     const dbPath = getPath(flags)
     log.info("opening database", { path: dbPath })
 
-    const db = init(dbPath)
-
-    // Configure lock waiting before journal-mode negotiation: multiple processes
-    // may open the same database concurrently during startup.
-    db.run("PRAGMA busy_timeout = 5000")
-    db.run("PRAGMA journal_mode = WAL")
+    const db = openJournal(dbPath)
     db.run("PRAGMA synchronous = NORMAL")
     db.run("PRAGMA cache_size = -64000")
     db.run("PRAGMA foreign_keys = ON")

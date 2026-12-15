@@ -29,7 +29,8 @@ export function requestsReadOnly(text: string): boolean {
       )
     )
       return false
-    if (/^(?:只读(?:模式)?$|(?:只|仅)(?:做)?(?:分析|查看|看|检查|审查)(?!并|后|再))/u.test(command)) return true
+    if (/^(?:只读(?:模式)?$|(?:只|仅)(?:做)?(?:分析|查看|看|检查|审查|给方案|给出方案|制定计划)(?!并|后|再)|先不要改$|不要改$)/u.test(command)) return true
+    if (/^(?:only (?:plan|propose)|plan only|do not implement)\b/iu.test(command)) return true
     if (/的(?:问题|原因|功能|模式设计)/u.test(command)) return false
     return (
       /^(?:(?:不要|别|暂不|禁止)(?:修改|编辑|写入|改动|改|写|动)(?:任何(?:的)?|项目|源|工作区)?(?:文件|代码|工作区|仓库)|(?:不要|别)(?:做任何改动|动代码))/u.test(
@@ -44,7 +45,7 @@ export function requestsReadOnly(text: string): boolean {
 
 /** Bare continuation text does not assign a new task or change its scope. */
 export function continuesTaskScope(text: string) {
-  return /^(?:(?:请)?(?:继续(?:吧|做|下去|做下去|完成(?:任务|为止)?)?|接着(?:做|来))|(?:please\s+)?(?:continue(?:\s+please)?|go on|keep going))[.。!！…\s]*$/iu.test(
+  return /^(?:(?:请)?(?:继续(?:做|下去|做下去|完善|优化|完成(?:任务|为止)?)?(?:吧|呀|啊)?|接着(?:做|来))|(?:please\s+)?(?:continue(?:\s+please)?|go on|keep going))[.。!！…\s]*$/iu.test(
     text.trim(),
   )
 }

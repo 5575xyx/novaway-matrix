@@ -398,6 +398,10 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       setScrollLeft,
       selectedLines,
       setSelectedLines,
+      searchPaletteFiles: async (query: string, signal: AbortSignal) => {
+        const result = await sdk.client.find.files({ query, dirs: "false" }, { signal, throwOnError: true })
+        return result.data.map(path.normalize)
+      },
       searchFiles: (query: string) => search(query, "false"),
       searchFilesAndDirectories: (query: string) => search(query, "true"),
     }

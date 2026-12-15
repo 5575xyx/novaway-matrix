@@ -56,6 +56,7 @@ export const SettingsBrowser: Component = () => {
 
   return (
     <SettingsPage
+      icon="globe"
       title={language.t("settings.browser.title" as never)}
       description={language.t("settings.browser.description" as never)}
     >

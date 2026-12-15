@@ -16,7 +16,7 @@ export function shouldRetryGoalResume(input: {
   return (
     !input.retried &&
     !input.sessionBusy &&
-    (input.goalStatus === "paused" || input.goalStatus === "in_progress") &&
+    (input.goalStatus === "paused" || input.goalStatus === "blocked" || input.goalStatus === "in_progress") &&
     input.elapsedMs >= GOAL_RESUME_LEASE_RETRY_MS
   )
 }
@@ -60,7 +60,13 @@ function goalTimestamp(value: string | number | undefined) {
 
 export function latestRecoverableGoal(goals: readonly RecoverableGoal[]) {
   return goals
-    .filter((goal) => goal.status === "paused" || goal.status === "in_progress")
+    .filter((goal) => goal.status === "paused" || goal.status === "blocked" || goal.status === "in_progress")
     .slice()
     .sort((left, right) => goalTimestamp(right.updatedAt) - goalTimestamp(left.updatedAt))[0]
+}
+
+export type GoalRuntime = {
+  activeMs?: number
+  stop?: { reason: string; detail?: string }
+  usage?: { tokens: number; maxTokens?: number; activeMs: number; maxActiveMs?: number; turns: number }
 }

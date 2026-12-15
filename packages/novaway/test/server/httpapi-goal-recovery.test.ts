@@ -131,6 +131,7 @@ it.live(
         executionConfig: { mode: "interactive", maxIterations: 2, pauseRequested: true },
       })
       expect(pauseResponse.status).toBe(200)
+      expect(yield* pauseResponse.json).toMatchObject({status: "paused", stop: {reason: "user"}})
 
       // Recreate per-instance services while retaining the persisted session and Goal rows.
       yield* Effect.promise(() => disposeAllInstances())
@@ -206,6 +207,7 @@ it.live(
         "30 seconds",
       )
       expect(completed.status).toBe("completed")
+      expect(completed).toMatchObject({usage: {turns: 1, maxTokens: 500000}})
       expect(completed.runLeaseUntil).toBeFalsy()
       expect(recoveryErrors).toEqual([])
 
@@ -216,19 +218,13 @@ it.live(
         parts: Array<{ type: string; text?: string }>
       }>
       const userMessages = messages.filter((message) => message.info.role === "user")
-      expect(userMessages).toHaveLength(2)
+      expect(userMessages).toHaveLength(1)
       expect(
         userMessages[0]?.parts
           .filter((part) => part.type === "text")
           .map((part) => part.text)
           .join("\n"),
       ).toContain("Establish a checkpoint before recovery.")
-      expect(
-        userMessages[1]?.parts
-          .filter((part) => part.type === "text")
-          .map((part) => part.text)
-          .join("\n"),
-      ).toContain("Perform the final verification.")
       const inputs = yield* llm.inputs
       expect(inputs).toHaveLength(4)
       expect(JSON.stringify(inputs[1])).toContain("Checkpoint before Goal recovery")

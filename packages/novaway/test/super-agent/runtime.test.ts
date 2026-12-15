@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { SuperAgentRuntime } from "../../src/super-agent/runtime"
-import { InvalidRunTransition, canCompleteRun, readyTasks } from "../../src/super-agent/state"
+import { InvalidRunTransition, canCompleteRun, readyTasks, transitionRun } from "../../src/super-agent/state"
 import type { Goal, Verification } from "../../src/super-agent/types"
 
 const goal: Goal = {
@@ -28,6 +28,29 @@ async function settleRoot(runtime: SuperAgentRuntime, runID: string) {
 }
 
 describe("SuperAgentRuntime", () => {
+  test("requires a criterion and resolves out-of-order and tied results conservatively", () => {
+    const initial = SuperAgentRuntime.create({ id: "ordering", goal }).runtime.snapshot()
+    const run = { ...initial, status: "verifying" as const, graph: { ...initial.graph, nodes: initial.graph.nodes.map((node) => ({ ...node, status: "succeeded" as const })) } }
+    const pass = { acceptanceID: "tests", outcome: "pass", evidenceIDs: ["e1"], createdAt: 2 }
+    const fail = { ...pass, outcome: "fail" }
+    expect(canCompleteRun({ ...run, goal: { ...goal, acceptanceCriteria: [] } }, []).ok).toBe(false)
+    expect(canCompleteRun(run, [pass, fail]).ok).toBe(false)
+    expect(canCompleteRun(run, [fail, pass]).ok).toBe(false)
+    expect(canCompleteRun(run, [{ ...fail, createdAt: 3 }, pass]).ok).toBe(false)
+    expect(canCompleteRun(run, [{ ...pass, createdAt: 3 }, fail]).ok).toBe(true)
+  })
+  test("only interrupted model planning resumes through planning", () => {
+    const run = SuperAgentRuntime.create({ id: "model", goal: { ...goal, planningMode: "model" } }).runtime.snapshot()
+    const planning = transitionRun(run, "planning")
+    expect(() => transitionRun(planning, "paused")).toThrow(/checkpoint/)
+    const paused = transitionRun({ ...planning, checkpointID: "retry" }, "paused")
+    expect(() => transitionRun(paused, "running")).toThrow(InvalidRunTransition)
+    expect(transitionRun(paused, "planning").status).toBe("planning")
+    const planned = { ...paused, graph: { ...paused.graph, planHash: "materialized" } }
+    expect(() => transitionRun(planned, "planning")).toThrow(InvalidRunTransition)
+    expect(transitionRun(planned, "running").status).toBe("running")
+  })
+
   test("creates a durable-shaped run and emits ordered events", () => {
     const { runtime, journal } = SuperAgentRuntime.create({ id: "run-1", goal })
     expect(runtime.snapshot().status).toBe("draft")

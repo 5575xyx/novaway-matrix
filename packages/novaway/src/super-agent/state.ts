@@ -9,9 +9,19 @@ export class InvalidRunTransition extends Error {
   }
 }
 
+export function needsModelPlan(run: SuperAgentRun) {
+  return run.goal.planningMode === "model" && !run.goal.plan && run.graph.planHash === "initial"
+}
+
 export function transitionRun(run: SuperAgentRun, status: SuperAgentRunStatus, now = Date.now()): SuperAgentRun {
   if (run.status === status) return { ...run, updatedAt: now }
   if (!canTransitionRun(run.status, status)) throw new InvalidRunTransition(run.status, status)
+  if (run.status === "paused") {
+    const unplanned = needsModelPlan(run)
+    if ((status === "planning" && !unplanned) || (status === "running" && unplanned)) {
+      throw new InvalidRunTransition(run.status, status)
+    }
+  }
   if (status === "paused" && !run.checkpointID) throw new Error(`run ${run.id} cannot pause without a checkpoint`)
   return { ...run, status, updatedAt: now }
 }
@@ -39,7 +49,7 @@ export function readyTasks(run: SuperAgentRun, at = Date.now()) {
 
 export function canCompleteRun(
   run: SuperAgentRun,
-  verifications: readonly { outcome: string; acceptanceID: string; evidenceIDs?: readonly string[] }[],
+  verifications: readonly { outcome: string; acceptanceID: string; evidenceIDs?: readonly string[]; createdAt?: number }[],
 ) {
   if (run.status !== "verifying") return { ok: false, reason: "run is not verifying" }
   const unfinished = run.graph.nodes.filter((task) => {
@@ -60,7 +70,16 @@ export function canCompleteRun(
   if (unfinished.length > 0)
     return { ok: false, reason: `unfinished tasks: ${unfinished.map((task) => task.id).join(", ")}` }
   const required = run.goal.acceptanceCriteria.filter((criterion) => criterion.required)
-  const byCriterion = new Map(verifications.map((verification) => [verification.acceptanceID, verification]))
+  if (!required.length) return { ok: false, reason: "no required acceptance criteria" }
+  const byCriterion = new Map<string, (typeof verifications)[number]>()
+  for (const verification of verifications) {
+    const prior = byCriterion.get(verification.acceptanceID)
+    if (prior) {
+      const order = (verification.createdAt ?? 0) - (prior.createdAt ?? 0)
+      if (order < 0 || (order === 0 && (prior.outcome !== "pass" || !prior.evidenceIDs?.length))) continue
+    }
+    byCriterion.set(verification.acceptanceID, verification)
+  }
   for (const criterion of required) {
     const verification = byCriterion.get(criterion.id)
     if (!verification) return { ok: false, reason: `missing verification: ${criterion.id}` }

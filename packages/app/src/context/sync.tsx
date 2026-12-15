@@ -687,6 +687,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
             const key = keyFor(sdk.directory, sessionID)
             return meta.loading[key] ?? false
           },
+          cursor(sessionID: string) {
+            return meta.cursor[keyFor(sdk.directory, sessionID)]
+          },
           async loadMore(sessionID: string, count?: number) {
             const directory = sdk.directory
             const client = sdk.client

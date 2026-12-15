@@ -121,6 +121,7 @@ const ScopeCard: Component<{
   const updatedLabel = createMemo(() => formatRelativeTime(latest() || undefined, Date.now(), language.t))
   return (
     <section
+      data-settings-anchor={props.testId === "memory-card-global" ? "files" : undefined}
       data-component={props.testId}
       class="overflow-hidden rounded-xl border border-border/80 bg-surface shadow-sm"
     >
@@ -140,6 +141,7 @@ const ScopeCard: Component<{
             icon={open() ? "chevron-down" : "folder"}
             variant="ghost"
             size="small"
+            aria-expanded={open()}
             data-action={`expand-${props.testId}`}
             aria-label={open() ? "收起" : "展开"}
             onClick={() => setOpen(!open())}
@@ -194,15 +196,16 @@ const ScopeCard: Component<{
 const Collapse: Component<{ testId: string; title: string; description?: string; children: JSX.Element }> = (props) => {
   const [open, setOpen] = createSignal(false)
   return (
-    <section class="flex flex-col gap-2">
+    <section data-wb="memory-disclosure" data-settings-anchor={props.testId === "evolution" ? "learning" : undefined} class="flex flex-col gap-2">
       <button
+        aria-expanded={open()}
         type="button"
         data-action={`toggle-${props.testId}`}
         class="flex items-center gap-2 self-start text-13-medium text-foreground-subtle hover:text-foreground"
         onClick={() => setOpen(!open())}
       >
         <Icon name={open() ? "chevron-down" : "chevron-right"} size="small" />
-        {props.title}
+        <span class="shrink-0">{props.title}</span>
         <Show when={props.description}>
           <span class="text-12-regular text-foreground-subtlest">{props.description}</span>
         </Show>
@@ -295,6 +298,7 @@ export const SettingsMemoryEvolution: Component<{ directory?: string }> = (props
     if (list.length === 0) return
     dialog.show(() => (
       <Dialog
+        class="wb-dialog"
         title={`清空${title}`}
         description={`将删除 ${list.length} 条记忆，此操作不可撤销。`}
         fit
@@ -324,12 +328,18 @@ export const SettingsMemoryEvolution: Component<{ directory?: string }> = (props
 
   return (
     <SettingsPage
-      title="记忆与进化"
+      icon="review"
+      sections={{
+        behavior: language.t("settings.memory.section.behavior"),
+        files: language.t("settings.memory.section.files"),
+        learning: language.t("settings.memory.section.learning"),
+      }}
+      title={language.t("settings.memory.title")}
       description="管理持久记忆与自我进化。关闭某个范围后，自动学习不再读取或写入该范围；手动添加仍然可用。"
     >
-      <div data-component="memory-settings" class="flex flex-col gap-6">
+      <div data-settings-anchor="behavior" data-component="memory-settings" class="flex flex-col gap-6">
         <div class="flex flex-col gap-2">
-          <h3 class="text-14-medium text-foreground">记忆行为</h3>
+          <h3 class="text-14-medium text-foreground">{language.t("settings.memory.section.behavior")}</h3>
           <SettingsGroup>
             <SettingsRow
               label="全局记忆"
@@ -427,7 +437,7 @@ export const SettingsMemoryEvolution: Component<{ directory?: string }> = (props
                 </Switch>
               }
               detail={
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div data-wb="subforms">
                   <SettingsRow
                     label="标记闲置（天）"
                     control={numericControl(
@@ -461,7 +471,7 @@ export const SettingsMemoryEvolution: Component<{ directory?: string }> = (props
                 </Switch>
               }
               detail={
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div data-wb="subforms">
                   <SettingsRow
                     label="最小间隔（小时）"
                     control={numericControl(

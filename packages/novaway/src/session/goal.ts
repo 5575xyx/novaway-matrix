@@ -1,11 +1,11 @@
 import { Context, Effect, Layer, Schema } from "effect"
 import { and, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm"
 import { Database } from "@/storage/db"
-import { GoalBudgetTable, GoalTable, type GoalProgress } from "./goal.sql"
+import { GoalBudgetTable, GoalTable, type GoalProgress, type GoalStop } from "./goal.sql"
 import { TodoTable as GoalTodoTable } from "./session.sql"
 import { NotFoundError } from "@/storage/storage"
 import { SessionID } from "./schema"
-import type { Budget } from "./goal-budget"
+import type { Budget, Limits } from "./goal-budget"
 import { SessionUsage } from "./usage"
 
 export type GoalExecutionConfig = {
@@ -53,7 +53,10 @@ export interface Goal {
   readonly parentId: string | null
   readonly title: string
   readonly description: string | null
-  readonly status: "pending" | "in_progress" | "paused" | "completed" | "cancelled"
+  readonly status: "pending" | "in_progress" | "paused" | "blocked" | "completed" | "cancelled"
+  readonly stop?: GoalStop
+  readonly activeMs?: number
+  readonly usage?: { tokens: number; turns: number; activeMs: number; maxTokens?: number; maxActiveMs?: number }
   readonly priority: "high" | "medium" | "low"
   readonly successCriteria: string[] | null
   readonly deadline: Date | null
@@ -89,6 +92,7 @@ export interface Interface {
     title?: string
     description?: string
     status?: Goal["status"]
+    stop?: GoalStop
     priority?: Goal["priority"]
     successCriteria?: string[]
     deadline?: Date
@@ -111,6 +115,7 @@ export interface Interface {
     goalId: string
     sessionId: SessionID
     sessionTokensTotal: number
+    limits?: Limits
     additionalTokens?: number
     completedTurn?: boolean
     runGuard?: { owner: string }
@@ -147,23 +152,44 @@ const generateId = () => `goal_${Date.now()}_${Math.random().toString(36).slice(
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const toGoal = (row: any): Goal => ({
-      id: row.id,
-      sessionId: row.session_id,
-      parentId: row.parent_id,
-      title: row.title,
-      description: row.description,
-      status: row.status as Goal["status"],
-      priority: row.priority as Goal["priority"],
-      successCriteria: row.success_criteria ? JSON.parse(row.success_criteria) : null,
-      deadline: row.deadline ? new Date(row.deadline) : null,
-      progress: row.progress,
-      tags: (row.tags as string[]) ?? [],
-      executionConfig: parseExecutionConfig(row.execution_config),
-      createdAt: new Date(row.created_at),
-      updatedAt: new Date(row.updated_at),
-      runLeaseUntil: row.run_lease_until ? new Date(row.run_lease_until) : null,
-    })
+    const toGoal = (row: any): Goal => {
+      // Durable runs have no interactive budget row. Both clocks exclude paused intervals.
+      const end = row.paused_at ?? (row.status === "in_progress" ? Date.now() : row.updated_at)
+      const activeMs = Math.max(
+        0,
+        Math.min(Number(end), Number(row.run_lease_until ?? end)) -
+          Number(row.budget?.started_at ?? row.created_at) -
+          row.paused_duration_ms,
+      )
+      return {
+        activeMs,
+        id: row.id,
+        sessionId: row.session_id,
+        parentId: row.parent_id,
+        title: row.title,
+        description: row.description,
+        status: row.status as Goal["status"],
+        stop: row.stop ?? undefined,
+        usage: row.budget?.started_at
+          ? {
+              turns: row.budget.turns,
+              tokens: row.budget.tokens,
+              maxTokens: row.budget.max_tokens ?? undefined,
+              maxActiveMs: row.budget.max_active_ms ?? undefined,
+              activeMs,
+            }
+          : undefined,
+        priority: row.priority as Goal["priority"],
+        successCriteria: row.success_criteria ? JSON.parse(row.success_criteria) : null,
+        deadline: row.deadline ? new Date(row.deadline) : null,
+        progress: row.progress,
+        tags: (row.tags as string[]) ?? [],
+        executionConfig: parseExecutionConfig(row.execution_config),
+        createdAt: new Date(row.created_at),
+        updatedAt: new Date(row.updated_at),
+        runLeaseUntil: row.run_lease_until ? new Date(row.run_lease_until) : null,
+      }
+    }
 
     const create = Effect.fn("GoalService.create")(function* (input: {
       sessionId: SessionID
@@ -249,6 +275,10 @@ export const layer = Layer.effect(
               title: GoalTable.title,
               description: GoalTable.description,
               status: GoalTable.status,
+              stop: GoalTable.stop,
+              budget: GoalBudgetTable,
+              paused_at: GoalTable.paused_at,
+              paused_duration_ms: GoalTable.paused_duration_ms,
               priority: GoalTable.priority,
               success_criteria: GoalTable.success_criteria,
               deadline: GoalTable.deadline,
@@ -262,6 +292,7 @@ export const layer = Layer.effect(
               todo_completed: sql<number>`sum(case when ${GoalTodoTable.status} = 'completed' then 1 else 0 end)`,
             })
             .from(GoalTable)
+            .leftJoin(GoalBudgetTable, eq(GoalBudgetTable.goal_id, GoalTable.id))
             .leftJoin(
               GoalTodoTable,
               and(eq(GoalTodoTable.goal_id, GoalTable.id), eq(GoalTodoTable.session_id, sessionId)),
@@ -287,14 +318,15 @@ export const layer = Layer.effect(
       const rows = yield* Effect.sync(() =>
         Database.use((db) =>
           db
-            .select()
+            .select({ goal: GoalTable, budget: GoalBudgetTable })
             .from(GoalTable)
+            .leftJoin(GoalBudgetTable, eq(GoalBudgetTable.goal_id, GoalTable.id))
             .where(and(eq(GoalTable.id, input.goalId), eq(GoalTable.session_id, input.sessionId)))
             .limit(1)
             .all(),
         ),
       )
-      return rows.length === 0 ? null : toGoal(rows[0])
+      return rows.length === 0 ? null : toGoal({ ...rows[0].goal, budget: rows[0].budget })
     })
 
     const update = Effect.fn("GoalService.update")(function* (input: {
@@ -303,6 +335,7 @@ export const layer = Layer.effect(
       title?: string
       description?: string
       status?: Goal["status"]
+      stop?: GoalStop
       priority?: Goal["priority"]
       successCriteria?: string[]
       deadline?: Date
@@ -319,16 +352,19 @@ export const layer = Layer.effect(
             .set({
               ...(input.title && { title: input.title }),
               ...(input.description !== undefined && { description: input.description }),
-              ...(input.status && { status: input.status }),
-              ...(input.status === "paused" && {
+              ...(input.status && {
+                status: input.status,
+                stop: input.stop ?? (input.status === "paused" ? { reason: "user" as const } : null),
+              }),
+              ...((input.status === "paused" || input.status === "blocked") && {
                 paused_at: sql`case when ${GoalTable.status} = 'in_progress' then ${now.getTime()} else ${GoalTable.paused_at} end`,
               }),
               ...(input.status === "in_progress" && {
-                paused_duration_ms: sql`${GoalTable.paused_duration_ms} + case when ${GoalTable.status} = 'paused' and ${GoalTable.paused_at} is not null then max(0, ${now.getTime()} - ${GoalTable.paused_at}) else 0 end`,
+                paused_duration_ms: sql`${GoalTable.paused_duration_ms} + case when ${GoalTable.status} in ('paused', 'blocked') and ${GoalTable.paused_at} is not null then max(0, ${now.getTime()} - ${GoalTable.paused_at}) else 0 end`,
                 paused_at: null,
               }),
               ...(input.status === "completed" && {
-                paused_duration_ms: sql`${GoalTable.paused_duration_ms} + case when ${GoalTable.status} = 'paused' and ${GoalTable.paused_at} is not null then max(0, ${now.getTime()} - ${GoalTable.paused_at}) else 0 end`,
+                paused_duration_ms: sql`${GoalTable.paused_duration_ms} + case when ${GoalTable.status} in ('paused', 'blocked') and ${GoalTable.paused_at} is not null then max(0, ${now.getTime()} - ${GoalTable.paused_at}) else 0 end`,
                 paused_at: null,
               }),
               ...(input.priority && { priority: input.priority }),
@@ -348,10 +384,11 @@ export const layer = Layer.effect(
               and(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
+                input.status && inArray(GoalTable.status, ["pending", "in_progress", "paused", "blocked"]),
                 input.runGuard
                   ? and(
                       input.status === "in_progress"
-                        ? inArray(GoalTable.status, ["in_progress", "paused"])
+                        ? inArray(GoalTable.status, ["in_progress", "paused", "blocked"])
                         : eq(GoalTable.status, "in_progress"),
                       input.runGuard.owner
                         ? and(eq(GoalTable.run_owner, input.runGuard.owner), gt(GoalTable.run_lease_until, now))
@@ -362,7 +399,7 @@ export const layer = Layer.effect(
                   ? [
                       input.status === "completed"
                         ? eq(GoalTable.status, "in_progress")
-                        : sql`${GoalTable.status} in ('in_progress', 'paused')`,
+                        : sql`${GoalTable.status} in ('in_progress', 'paused', 'blocked')`,
                     ]
                   : []),
               ),
@@ -515,6 +552,7 @@ export const layer = Layer.effect(
       goalId: string
       sessionId: SessionID
       sessionTokensTotal: number
+      limits?: Limits
       completedTurn?: boolean
       additionalTokens?: number
       runGuard?: { owner: string }
@@ -526,6 +564,10 @@ export const layer = Layer.effect(
           db
             .update(GoalBudgetTable)
             .set({
+              ...(input.limits && {
+                max_tokens: input.limits.maxTokens ?? null,
+                max_active_ms: input.limits.maxActiveMs ?? null,
+              }),
               turns: sql`${GoalBudgetTable.turns} + ${input.completedTurn ? 1 : 0}`,
               tokens: sql`${GoalBudgetTable.tokens} + max(0, ${sessionTokensTotal} - ${GoalBudgetTable.session_tokens_total}) + ${additionalTokens}`,
               session_tokens_total: sql`max(${GoalBudgetTable.session_tokens_total}, ${sessionTokensTotal})`,
@@ -540,7 +582,7 @@ export const layer = Layer.effect(
                       select 1 from ${GoalTable}
                       where ${GoalTable.id} = ${input.goalId}
                         and ${GoalTable.session_id} = ${input.sessionId}
-                        and ${GoalTable.status} = 'in_progress'
+                        and ${GoalTable.status} in ('in_progress', 'paused')
                         and ${GoalTable.run_owner} = ${input.runGuard.owner}
                         and ${GoalTable.run_lease_until} > ${Date.now()}
                     )`
@@ -551,8 +593,8 @@ export const layer = Layer.effect(
             .all(),
         ),
       )
-      if (input.runGuard && rows.length === 0) return null
-      return (yield* readBudget(input.goalId)) ?? { turns: 0, tokens: 0, startedAt: 0 }
+      if (!rows.length) return null
+      return yield* budget({ ...input, startedAt: Date.now() })
     })
 
     const releaseRun = Effect.fn("GoalService.releaseRun")(function* (input: {
@@ -618,7 +660,7 @@ export const layer = Layer.effect(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
                 input.allowPaused
-                  ? inArray(GoalTable.status, ["in_progress", "paused"])
+                  ? inArray(GoalTable.status, ["in_progress", "paused", "blocked"])
                   : eq(GoalTable.status, "in_progress"),
                 or(
                   isNull(GoalTable.run_lease_until),
@@ -652,7 +694,7 @@ export const layer = Layer.effect(
               and(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
-                inArray(GoalTable.status, ["in_progress", "paused"]),
+                inArray(GoalTable.status, ["in_progress", "paused", "blocked"]),
                 eq(GoalTable.run_owner, input.owner),
                 gt(GoalTable.run_lease_until, new Date(now)),
               ),

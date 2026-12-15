@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { requestsReadOnly, taskAccessDenial } from "../src/workflow/guard"
+import { continuesTaskScope, requestsReadOnly, taskAccessDenial } from "../src/workflow/guard"
 
 describe("explicit task scope", () => {
+  test("follow-ups without new instructions preserve the original scope", () => {
+    expect(continuesTaskScope("继续完善呀")).toBe(true)
+    expect(continuesTaskScope("继续优化吧")).toBe(true)
+    expect(continuesTaskScope("继续优化，但不要改配置")).toBe(false)
+  })
   test.each([
+    "只给方案，先不要改",
+    "Plan only",
     "先分析，不要修改文件",
     "本轮只读",
     "只查看日志",

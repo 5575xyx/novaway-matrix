@@ -16,7 +16,7 @@ import {
 } from "solid-js"
 import { createStore } from "solid-js/store"
 import stripAnsi from "strip-ansi"
-import { Dynamic } from "solid-js/web"
+import { Dynamic, Portal } from "solid-js/web"
 import {
   AgentPart,
   AssistantMessage,
@@ -1693,42 +1693,6 @@ export const ToolRegistry = {
   render: getTool,
 }
 
-function ToolFileAccordion(props: { path: string; actions?: JSX.Element; children: JSX.Element }) {
-  const value = createMemo(() => props.path || "tool-file")
-
-  return (
-    <Accordion
-      multiple
-      data-scope="apply-patch"
-      style={{ "--sticky-accordion-offset": "calc(32px + var(--tool-content-gap))" }}
-      defaultValue={[value()]}
-    >
-      <Accordion.Item value={value()}>
-        <StickyAccordionHeader>
-          <Accordion.Trigger>
-            <div data-slot="apply-patch-trigger-content">
-              <div data-slot="apply-patch-file-info">
-                <FileIcon node={{ path: props.path, type: "file" }} />
-                <div data-slot="apply-patch-file-name-container">
-                  <Show when={props.path.includes("/")}>
-                    <span data-slot="apply-patch-directory">{`\u202A${getDirectory(props.path)}\u202C`}</span>
-                  </Show>
-                  <span data-slot="apply-patch-filename">{getFilename(props.path)}</span>
-                </div>
-              </div>
-              <div data-slot="apply-patch-trigger-actions">
-                {props.actions}
-                <Icon name="chevron-grabber-vertical" size="small" />
-              </div>
-            </div>
-          </Accordion.Trigger>
-        </StickyAccordionHeader>
-        <Accordion.Content>{props.children}</Accordion.Content>
-      </Accordion.Item>
-    </Accordion>
-  )
-}
-
 PART_MAPPING["tool"] = function ToolPartDisplay(props) {
   const data = useData()
   const i18n = useI18n()
@@ -1896,6 +1860,59 @@ PART_MAPPING["compaction"] = function CompactionPartDisplay() {
   return <MessageDivider label={i18n.t("ui.messagePart.compaction")} />
 }
 
+function ResponseReader(props: { code?: HTMLElement; text: string; close: () => void }) {
+  const i18n = useI18n()
+  const title = () => i18n.t(props.code ? "ui.message.viewCode" : "ui.message.readResponse")
+  const [wrap, setWrap] = createSignal(false)
+  const [feedback, setFeedback] = createSignal("")
+  let dialog!: HTMLDialogElement
+  let timer: number | undefined
+  onMount(() => dialog.showModal())
+  onCleanup(() => {
+    window.clearTimeout(timer)
+    dialog.close()
+  })
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(props.text)
+      setFeedback(i18n.t("ui.message.copied"))
+    } catch {
+      setFeedback(i18n.t("ui.message.copyFailed"))
+    }
+    window.clearTimeout(timer)
+    timer = window.setTimeout(() => setFeedback(""), 3000)
+  }
+  const download = () => {
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(new Blob([props.text], { type: "text/plain;charset=utf-8" }))
+    const language = props.code?.parentElement?.dataset.language ?? ""
+    link.download = props.code ? "code." + (/^(ts|tsx|js|jsx|css|json|py|rs|go|java|md|sql|yaml|toml)$/.test(language) ? language : "txt") : "response.md"
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  return (
+    <Portal>
+      <dialog ref={dialog} data-component="response-reader" aria-label={title()} onClose={props.close}>
+        <header>
+          <strong>{title()}</strong>
+          <Show when={props.code}>
+            <button type="button" aria-pressed={wrap()} onClick={() => setWrap(!wrap())}>{i18n.t("ui.message.wrapLines")}</button>
+          </Show>
+          <button type="button" onClick={copy}>{i18n.t("ui.message.copy")}</button>
+          <button type="button" onClick={download}>{i18n.t("ui.message.download")}</button>
+          <button type="button" autofocus onClick={() => dialog.close()}>{i18n.t("ui.common.close")}</button>
+        </header>
+        <div role="status">{feedback()}</div>
+        <article tabindex="0" data-wrap={wrap()} data-component="text-part">
+          <Show when={props.code} fallback={<Markdown text={props.text} streaming={false} />}>
+            {(code) => <div data-component="markdown">{code().cloneNode(true) as HTMLElement}</div>}
+          </Show>
+        </article>
+      </dialog>
+    </Portal>
+  )
+}
+
 PART_MAPPING["text"] = function TextPartDisplay(props) {
   const data = useData()
   const i18n = useI18n()
@@ -1969,9 +1986,18 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
     }
   }
 
+  const [reader, setReader] = createSignal<{ code?: HTMLElement; text: string }>()
   return (
     <Show when={text()}>
-      <div data-component="text-part" data-timeline-part-id={part().id}>
+      <div data-component="text-part" data-timeline-part-id={part().id} onClick={(event) => {
+        if (!(event.target instanceof Element)) return
+        const view = event.target.closest('[data-slot="markdown-view-button"]')
+        const code = view?.parentElement?.querySelector("pre")
+        if (code) setReader({ code, text: code.querySelector("code")?.textContent ?? code.textContent ?? "" })
+      }}>
+        <Show when={reader()} keyed>
+          {(value) => <ResponseReader {...value} close={() => setReader(undefined)} />}
+        </Show>
         <div data-slot="text-part-body">
           <Show
             when={streaming()}
@@ -2010,6 +2036,10 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
                 onClick={handleCopy}
                 aria-label={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
               />
+            </Tooltip>
+            <Tooltip value={i18n.t("ui.message.readResponse")} placement="top" gutter={4}>
+              <IconButton icon="expand" size="normal" variant="ghost" aria-label={i18n.t("ui.message.readResponse")}
+                onClick={() => setReader({ text: text() })} />
             </Tooltip>
             <Show when={meta()}>
               <span data-slot="text-part-meta" class="text-12-regular text-foreground-subtle cursor-default">
@@ -2500,15 +2530,27 @@ ToolRegistry.register({
       const out = stripAnsi(props.output || props.metadata.output || "").replace(/\r\n?/g, "\n")
       return `$ ${cmd}${out ? "\n\n" + out : ""}`
     })
-    const [copied, setCopied] = createSignal(false)
-
+    const [scroll, setScroll] = createStore({ above: false, below: false })
+    let viewport: HTMLDivElement | undefined
+    const measure = () => {
+      if (!viewport || !viewport.clientHeight) return
+      setScroll({
+        above: viewport.scrollTop > 1,
+        below: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 1,
+      })
+    }
+    const [copyState, setCopyState] = createSignal<"copied" | "failed">()
+    const copyLabel = () => {
+      if (copyState() === "failed") return i18n.t("ui.message.copyFailed")
+      return i18n.t(copyState() === "copied" ? "ui.message.copied" : "ui.message.copy")
+    }
+    let reset: ReturnType<typeof setTimeout> | undefined
+    onCleanup(() => clearTimeout(reset))
     const handleCopy = async () => {
-      const content = text()
-      if (!content) return
-      if (await writeClipboard(content)) {
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2000)
-      }
+      const copied = await writeClipboard(text())
+      clearTimeout(reset)
+      setCopyState(copied ? "copied" : "failed")
+      reset = setTimeout(() => setCopyState(undefined), 2000)
     }
 
     return (
@@ -2543,23 +2585,58 @@ ToolRegistry.register({
       >
         <div data-component="bash-output">
           <div data-slot="bash-copy">
-            <Tooltip
-              value={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copy")}
-              placement="top"
-              gutter={4}
-            >
+            <Icon name="lu-terminal" size="small" />
+            <span role="status" class="min-w-0 flex-1 truncate text-ui-xs text-foreground-subtle">
+              {copyState() ? copyLabel() : i18n.t("ui.tool.terminal")}
+            </span>
+            <Show when={scroll.above || scroll.below}>
               <IconButton
-                icon={copied() ? "check" : "copy"}
+                icon="arrow-up"
+                variant="ghost"
+                size="small"
+                disabled={!scroll.above}
+                aria-label={i18n.t("ui.tool.terminalStart")}
+                title={i18n.t("ui.tool.terminalStart")}
+                onClick={() => viewport?.scrollTo({ top: 0 })}
+              />
+              <IconButton
+                icon="arrow-down-to-line"
+                variant="ghost"
+                size="small"
+                disabled={!scroll.below}
+                aria-label={i18n.t("ui.tool.terminalEnd")}
+                title={i18n.t("ui.tool.terminalEnd")}
+                onClick={() => viewport?.scrollTo({ top: viewport.scrollHeight })}
+              />
+            </Show>
+            <Tooltip value={copyLabel()} placement="top" gutter={4}>
+              <IconButton
+                icon={copyState() === "copied" ? "check" : "copy"}
                 size="small"
                 variant="secondary"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={handleCopy}
-                aria-label={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copy")}
+                aria-label={copyLabel()}
               />
             </Tooltip>
           </div>
-          <div data-slot="bash-scroll" data-scrollable>
-            <pre data-slot="bash-pre">
+          <div
+            ref={(el) => (viewport = el)}
+            data-slot="bash-scroll"
+            role="region"
+            aria-label={i18n.t("ui.tool.terminal")}
+            tabIndex={0}
+            data-scrollable
+            onScroll={measure}
+          >
+            <pre
+              data-slot="bash-pre"
+              ref={(el) => {
+                const observer = new ResizeObserver(measure)
+                observer.observe(el)
+                onCleanup(() => observer.disconnect())
+              }}
+            >
               <code>{text()}</code>
             </pre>
           </div>
@@ -2660,18 +2737,9 @@ ToolRegistry.register({
           }
         >
           <Show when={path()}>
-            <ToolFileAccordion
-              path={path()}
-              actions={
-                <Show when={!pending() && filediff()}>
-                  <DiffChanges changes={filediff()!} />
-                </Show>
-              }
-            >
-              <div data-component="edit-content">
-                <Dynamic component={fileComponent} mode="diff" {...fileCompProps()} />
-              </div>
-            </ToolFileAccordion>
+            <div data-component="edit-content">
+              <Dynamic component={fileComponent} mode="diff" {...fileCompProps()} />
+            </div>
           </Show>
           <DiagnosticsDisplay diagnostics={diagnostics()} />
         </BasicTool>
@@ -2758,36 +2826,34 @@ ToolRegistry.register({
           }
         >
           <Show when={path() && (fileDiff() || typeof props.input.content === "string")}>
-            <ToolFileAccordion path={path()}>
-              <Show
-                when={fileDiff()}
-                fallback={
-                  <div data-component="write-content">
-                    <Dynamic
-                      component={fileComponent}
-                      mode="text"
-                      file={{
-                        name: path(),
-                        contents: props.input.content ?? "",
-                        cacheKey: checksum(props.input.content ?? ""),
-                      }}
-                      overflow="wrap"
-                    />
-                  </div>
-                }
-              >
-                {(diff) => (
-                  <div data-component="edit-content">
-                    <Dynamic
-                      component={fileComponent}
-                      mode="diff"
-                      fileDiff={diff()}
-                      hunkSeparators={diff()!.isPartial ? "simple" : "line-info-basic"}
-                    />
-                  </div>
-                )}
-              </Show>
-            </ToolFileAccordion>
+            <Show
+              when={fileDiff()}
+              fallback={
+                <div data-component="write-content">
+                  <Dynamic
+                    component={fileComponent}
+                    mode="text"
+                    file={{
+                      name: path(),
+                      contents: props.input.content ?? "",
+                      cacheKey: checksum(props.input.content ?? ""),
+                    }}
+                    overflow="wrap"
+                  />
+                </div>
+              }
+            >
+              {(diff) => (
+                <div data-component="edit-content">
+                  <Dynamic
+                    component={fileComponent}
+                    mode="diff"
+                    fileDiff={diff()}
+                    hunkSeparators={diff()!.isPartial ? "simple" : "line-info-basic"}
+                  />
+                </div>
+              )}
+            </Show>
           </Show>
           <DiagnosticsDisplay diagnostics={diagnostics()} />
         </BasicTool>
@@ -2959,7 +3025,7 @@ ToolRegistry.register({
           </div>
         }
       >
-        <div data-component="apply-patch-tool">
+        <div data-component="apply-patch-tool" data-single-file="">
           <BasicTool
             {...props}
             icon="code-lines"
@@ -2987,6 +3053,7 @@ ToolRegistry.register({
                       />
                     </span>
                     <span data-slot="message-part-title-filename" title={single()!.relativePath}>
+                      <FileIcon node={{ path: single()!.relativePath, type: "file" }} />
                       {getFilename(single()!.relativePath)}
                     </span>
                   </div>
@@ -2998,41 +3065,26 @@ ToolRegistry.register({
                 </div>
                 <div data-slot="message-part-actions">
                   <Show when={!pending()}>
+                    <Show when={single()!.type !== "update"}>
+                      <span data-slot="apply-patch-change">
+                        {i18n.t(
+                          single()!.type === "add"
+                            ? "ui.patch.action.created"
+                            : single()!.type === "delete"
+                              ? "ui.patch.action.deleted"
+                              : "ui.patch.action.moved",
+                        )}
+                      </span>
+                    </Show>
                     <DiffChanges changes={{ additions: single()!.additions, deletions: single()!.deletions }} />
                   </Show>
                 </div>
               </div>
             }
           >
-            <ToolFileAccordion
-              path={single()!.relativePath}
-              actions={
-                <Switch>
-                  <Match when={single()!.type === "add"}>
-                    <span data-slot="apply-patch-change" data-type="added">
-                      {i18n.t("ui.patch.action.created")}
-                    </span>
-                  </Match>
-                  <Match when={single()!.type === "delete"}>
-                    <span data-slot="apply-patch-change" data-type="removed">
-                      {i18n.t("ui.patch.action.deleted")}
-                    </span>
-                  </Match>
-                  <Match when={single()!.type === "move"}>
-                    <span data-slot="apply-patch-change" data-type="modified">
-                      {i18n.t("ui.patch.action.moved")}
-                    </span>
-                  </Match>
-                  <Match when={true}>
-                    <DiffChanges changes={{ additions: single()!.additions, deletions: single()!.deletions }} />
-                  </Match>
-                </Switch>
-              }
-            >
-              <div data-component="apply-patch-file-diff">
-                <Dynamic component={fileComponent} mode="diff" fileDiff={single()!.view.fileDiff} />
-              </div>
-            </ToolFileAccordion>
+            <div data-component="apply-patch-file-diff">
+              <Dynamic component={fileComponent} mode="diff" fileDiff={single()!.view.fileDiff} />
+            </div>
           </BasicTool>
         </div>
       </Show>
@@ -3138,7 +3190,12 @@ ToolRegistry.register({
                 return (
                   <div data-slot="question-answer-item">
                     <div data-slot="question-text">{q.question}</div>
-                    <div data-slot="answer-text">{answer().join(", ") || i18n.t("ui.question.answer.none")}</div>
+                    <div data-slot="answer-text">
+                      <Show when={answer().length} fallback={i18n.t("ui.question.answer.none")}>
+                        <Icon name="lu-check" size="small" aria-hidden="true" />
+                        <span>{answer().join(", ")}</span>
+                      </Show>
+                    </div>
                   </div>
                 )
               }}

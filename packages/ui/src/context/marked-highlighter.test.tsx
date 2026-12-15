@@ -9,6 +9,7 @@ describe("markdown highlighter", () => {
 
     expect(html).toContain("<pre")
     expect(html).toContain("shiki")
+    expect(html).toContain('data-language="typescript"')
     expect(html).toContain("const")
     expect(html).not.toContain("tabindex")
   })
@@ -17,5 +18,6 @@ describe("markdown highlighter", () => {
     const html = await highlightCode("<plain text>", "not-a-real-language")
 
     expect(html).toContain("plain text")
+    expect(html).toContain('data-language="text"')
   })
 })

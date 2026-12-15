@@ -23,23 +23,399 @@ const entry = {
     ),
 }
 
+test.beforeEach(async ({ page }) => {
+  const config: Record<string, unknown> = {}
+  await page.route(/https?:\/\/(?:localhost|127\.0\.0\.1):\d+\//, async (route) => {
+    const url = new URL(route.request().url())
+    if (url.port === (process.env.PLAYWRIGHT_PORT ?? "3210")) return route.fallback()
+    const path = url.pathname
+    const project = { id: "market-test", worktree: directory, time: { created: 0, updated: 0 }, sandboxes: [] }
+    if (path === "/global/config" && route.request().method() === "PATCH")
+      Object.assign(config, route.request().postDataJSON())
+    const responses: Record<string, unknown> = {
+      "/global/health": { healthy: true, version: "test" },
+      "/global/config": config,
+      "/config": {},
+      "/path": { directory, worktree: directory, home: directory, config: directory, state: directory },
+      "/project": [project],
+      "/project/current": project,
+      "/provider": { all: [], connected: [], default: {} },
+      "/provider/auth": {},
+      "/mcp": {},
+      "/session/status": {},
+      "/vcs": { branch: "test" },
+      "/git": {
+        changes: [],
+        log: [],
+        branches: [],
+        branch: { branch: "test", ahead: 0, behind: 0 },
+        remotes: [],
+        stashes: [],
+      },
+    }
+    if (path.startsWith("/extension/marketplace") || path === "/extension") return route.fallback()
+    if (path.endsWith("/event")) {
+      return route.fulfill({ contentType: "text/event-stream", body: ": fixture\n\n" })
+    }
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(responses[path] ?? []) })
+  })
+})
+
+test("workbench search, category navigation and SQL draft survive keyboard interactions", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => localStorage.setItem("novaway-color-scheme", "dark"))
+  await page.route("**/extension/marketplace**", (route) =>
+    route.fulfill({ json: { sources: [], installed: [], legacy: [] } }),
+  )
+  await page.route(/\/extension(?:\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const nav = page.getByRole("navigation").first()
+  const settings = page.locator('[data-workbench="settings"]')
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await nav.getByRole("button", { name: /^(Settings|设置)$/ }).click()
+  await page.locator('[data-action="rail-menu-open-settings"]').click()
+  const filter = settings.locator('input[role="combobox"]')
+  await filter.fill("built-in browser by default")
+  const browserRows = settings.locator('[data-category="browser"] [data-setting-label]')
+  await expect(settings.getByRole("option").first()).toContainText("built-in browser by default")
+  await expect(browserRows).toHaveCount(0)
+  await filter.press("Enter")
+  await expect(settings.locator('[data-category="browser"] [data-search-hit]')).toBeInViewport()
+  await filter.fill("a")
+  const options = settings.getByRole("option")
+  await expect(options.first()).toHaveAttribute("aria-selected", "true")
+  await filter.press("ArrowDown")
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true")
+  await filter.press("ArrowUp")
+  await expect(options.first()).toHaveAttribute("aria-selected", "true")
+  await filter.press("Escape")
+  await expect(filter).toHaveValue("")
+  await filter.fill("general   font size")
+  await expect(options.first()).toContainText(/界面字号|Interface size/)
+  await filter.fill("字体大小")
+  await expect(options.first()).toContainText(/界面字号|Interface size/)
+  await filter.press("Enter")
+  await expect(settings.locator('[data-search-hit] [data-action="settings-font-size"]')).toBeInViewport()
+  await filter.fill("density")
+  await filter.press("Enter")
+  const density = settings.locator('[data-action="settings-density"]')
+  await density.getByRole("button", { name: /Compact|紧凑/ }).click()
+  await expect(page.locator("html")).toHaveAttribute("data-density", "compact")
+  await density.getByRole("button", { name: /Standard|标准/ }).click()
+  await filter.fill("keybinds")
+  await filter.press("Enter")
+  await expect(settings.getByRole("heading", { name: /Keyboard shortcuts|键盘快捷键/ })).toBeVisible()
+  await expect(filter).toHaveValue("")
+  await page.screenshot({ path: test.info().outputPath("settings.png"), animations: "disabled" })
+  await page.setViewportSize({ width: 560, height: 800 })
+  const category = settings.locator("select.wb-category")
+  await expect(category).toBeVisible()
+  await expect(category).toHaveValue("keybinds")
+  await category.selectOption("general")
+  await expect(settings.getByRole("heading", { name: /^(General|常规|通用)$/ }).first()).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath("compact.png"), animations: "disabled" })
+  const themes = settings.locator('[data-action="settings-color-theme"]')
+  await settings
+    .locator('[data-wb="section-links"] button')
+    .filter({ hasText: /Appearance|外观/ })
+    .click()
+  await expect(themes).toBeInViewport()
+  await expect(themes.locator("[data-theme-preset]")).toHaveCount(4)
+  const jade = themes.locator('[data-theme-preset="osaka-jade"]')
+  await jade.click()
+  await expect(jade).toHaveAttribute("aria-pressed", "true")
+  expect(await themes.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: test.info().outputPath("appearance-compact.png"), animations: "disabled" })
+  await themes.locator('[data-theme-preset="novaway"]').click()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const executed: string[] = []
+  await page.route(/\/database(?:\?|\/|$)/, (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/database")
+      return route.fulfill({
+        json: [
+          { id: "first", name: "Primary", type: "sqlite" },
+          { id: "second", name: "Archive", type: "sqlite" },
+        ],
+      })
+    if (path.endsWith("/tables")) return route.fulfill({ json: [{ name: "orders" }] })
+    if (path.endsWith("/query")) {
+      executed.push(route.request().postDataJSON().connectionID)
+      return route.fulfill({ json: { rows: [[1]], columns: ["id"], rowCount: 1, durationMs: 1 } })
+    }
+    return route.fulfill({ json: [] })
+  })
+  await nav.getByRole("button", { name: /^(Database|数据库)$/ }).click()
+  const modal = page.locator('[data-slot="dialog-content"].wb-dialog')
+  await page
+    .locator('[data-workbench="database"] [data-wb="rail"]')
+    .getByRole("button", { name: /Add connection|添加连接/ })
+    .click()
+  await expect(modal.locator('button[form="database-connection"]')).toBeInViewport()
+  await page.screenshot({ path: test.info().outputPath("connection-dialog.png"), animations: "disabled" })
+  const sqlite = modal.getByRole("radio", { name: "SQLite" })
+  await expect(sqlite).toBeChecked()
+  await sqlite.press("ArrowLeft")
+  await expect(modal.getByRole("radio", { name: "MariaDB" })).toBeChecked()
+  await expect(modal.getByPlaceholder("3306")).toHaveValue("3306")
+  await modal.locator('[data-wb="database-types"] label').filter({ hasText: "PostgreSQL" }).click()
+  await expect(modal.getByPlaceholder("5432")).toHaveValue("5432")
+  await page.keyboard.press("Escape")
+  await expect(modal).toBeHidden()
+  const query = page.locator('[data-wb="query"]')
+  const editor = query.locator("textarea")
+  await editor.fill("SELECT 1")
+  await query.locator("button[aria-expanded]").click()
+  await expect(editor).toBeHidden()
+  await query.locator("button[aria-expanded]").click()
+  await expect(editor).toHaveValue("SELECT 1")
+  await page.screenshot({ path: test.info().outputPath("database.png"), animations: "disabled" })
+  await page.setViewportSize({ width: 560, height: 800 })
+  const rail = page.locator('[data-workbench="database"] [data-wb="rail"]')
+  const toggle = page.locator('[data-workbench="database"] [data-wb="rail-toggle"]')
+  await expect(rail).toBeHidden()
+  await toggle.click()
+  await expect(query).toBeHidden()
+  await rail.getByRole("button", { name: /Archive/ }).click()
+  await rail.getByRole("button", { name: "main" }).click()
+  await rail.getByRole("button", { name: /Quick query|快速查询/ }).click()
+  await expect(rail).toBeHidden()
+  await expect(editor).toHaveValue(/orders/)
+  await expect(query).toContainText("Archive")
+  expect(executed).toEqual([])
+  await editor.press("Control+Enter")
+  await expect.poll(() => executed).toEqual(["second"])
+  await expect(page.locator('[data-wb="grid"]')).toContainText("id")
+  await page.screenshot({ path: test.info().outputPath("database-compact.png"), animations: "disabled" })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(rail).toBeVisible()
+  await nav.getByRole("button", { name: /^(Knowledge|知识库|知识)$/ }).click()
+  const search = page.locator('[data-workbench="knowledge"] [data-wb="topbar"] input')
+  await page
+    .locator('[data-workbench="knowledge"] [data-wb="rail"]')
+    .getByRole("button", { name: /New collection|新建集合/ })
+    .click()
+  const create = modal.locator('button[form="collection-create"]')
+  await expect(create).toBeDisabled()
+  await modal.locator('input:not([type="file"]):not([type="checkbox"])').first().fill("Test collection")
+  await expect(create).toBeEnabled()
+  await expect(modal.locator('[data-wb="library-tools"] button[type="button"]')).toHaveCount(3)
+  await page.screenshot({ path: test.info().outputPath("collection-dialog.png"), animations: "disabled" })
+  await modal.locator('[data-slot="dialog-close-button"]').click()
+  await expect(modal).toBeHidden()
+  await search.fill("example")
+  await search.press("Escape")
+  await expect(search).toHaveValue("")
+  await page.screenshot({ path: test.info().outputPath("knowledge.png"), animations: "disabled" })
+  await page.setViewportSize({ width: 560, height: 800 })
+  const collections = page.locator('[data-workbench="knowledge"] [data-wb="rail"]')
+  const collectionToggle = page.locator('[data-workbench="knowledge"] [data-wb="rail-toggle"]')
+  await expect(collections).toBeHidden()
+  await collectionToggle.click()
+  await expect(collections).toBeVisible()
+  await collectionToggle.press("Escape")
+  await expect(collections).toBeHidden()
+  await expect(collectionToggle).toBeFocused()
+  await page.screenshot({ path: test.info().outputPath("knowledge-compact.png"), animations: "disabled" })
+})
+
+test("desktop draft, scheduled templates and compact arena", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.route("**/extension/marketplace**", (route) =>
+    route.fulfill({ json: { sources: [], installed: [], legacy: [] } }),
+  )
+  await page.route(/\/extension(?:\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await expect(page.locator('[data-component="session-new-hero"]').first()).toBeVisible()
+  const tools = page.locator('[data-component="side-pane-empty"]')
+  await expect(tools.locator('[data-launcher="browser"]')).toBeVisible()
+  await tools.locator('[data-launcher="tree"]').focus()
+  await page.keyboard.press("Tab")
+  await expect(tools.locator('[data-launcher="file"]')).toBeFocused()
+  await page.screenshot({ path: test.info().outputPath("draft.png"), animations: "disabled" })
+  const filters = page.locator('[data-component="sidebar-task-filters"]:visible')
+  const all = filters.locator('[data-filter="all"]')
+  const waiting = filters.locator('[data-filter="waiting"]')
+  await all.press("ArrowDown")
+  await expect(waiting).toBeFocused()
+  await expect(waiting).toHaveAttribute("aria-selected", "true")
+  await waiting.press("ArrowRight")
+  await expect(filters.locator('[data-filter="failed"]')).toBeFocused()
+  await filters.locator('[data-filter="failed"]').press("ArrowRight")
+  await expect(filters.locator('[data-filter="pinned"]')).toBeFocused()
+  await filters.locator('[data-filter="pinned"]').press("Home")
+  await expect(all).toHaveAttribute("aria-selected", "true")
+  expect(
+    await filters
+      .locator("button > span:first-child")
+      .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth)),
+  ).toBe(true)
+  await expect(page.locator('[data-component="sidebar-recent-tasks"]:visible')).toBeInViewport()
+  await page
+    .getByRole("button", { name: /^(Scheduled tasks|定时任务)$/ })
+    .first()
+    .click()
+  const schedules = page.locator('[data-workbench="automation"]')
+  const templates = schedules.locator("[data-template]")
+  await expect(templates).toHaveCount(4)
+  await page.screenshot({ path: test.info().outputPath("schedules.png"), animations: "disabled" })
+  await templates.first().click()
+  await expect(page.locator("#automation-create-form textarea")).not.toHaveValue("")
+  await page.keyboard.press("Escape")
+  await expect(page.locator("#automation-create-form")).toBeHidden()
+  const workflows = schedules.getByRole("button", { name: /^(Workflows|工作流)$/ })
+  await workflows.click()
+  await expect(workflows).toHaveAttribute("aria-pressed", "true")
+  await page
+    .getByRole("navigation")
+    .first()
+    .getByRole("button", { name: /^(Arena|竞技场)$/ })
+    .click()
+  const arena = page.locator('[data-workbench="arena"]')
+  await expect(arena.locator('[data-wb="arena-empty"]')).toBeVisible()
+  await page.setViewportSize({ width: 560, height: 760 })
+  await expect
+    .poll(() => arena.locator('[data-wb="arena-layout"]').evaluate((el) => getComputedStyle(el).flexDirection))
+    .toBe("column")
+  await arena.getByRole("textbox").fill("Compare two approaches")
+  await expect(arena.locator('button[type="submit"]')).toBeEnabled()
+  await page.screenshot({ path: test.info().outputPath("arena.png"), animations: "disabled" })
+})
+
+test("Arena keeps the latest selection when an older response finishes last", async ({ page }) => {
+  const runs = ["slow", "latest"].map((id) => ({
+    id,
+    task: `Compare ${id}`,
+    contenders: 2,
+    createdAt: new Date().toISOString(),
+  }))
+  const pending = Promise.withResolvers<void>()
+  const waiting = Promise.withResolvers<void>()
+  await page.route(/\/arena\/runs(?:\?|\/|$)/, async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith("/runs")) return route.fulfill({ json: runs })
+    if (path.endsWith("/slow")) {
+      waiting.resolve()
+      await pending.promise
+    }
+    await route.fulfill({ json: { run: runs.find((run) => path.endsWith(`/${run.id}`)),
+      results: [1, 2, 3, 4].map((id) => ({ id: "model-" + id, status: "completed", text: "output ".repeat(200) })) } })
+  })
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page
+    .getByRole("navigation")
+    .first()
+    .getByRole("button", { name: /^(Arena|竞技场)$/ })
+    .click()
+  const arena = page.locator('[data-workbench="arena"]')
+  await waiting.promise
+  await arena.getByRole("button", { name: /Compare latest/ }).click()
+  await expect(arena.locator("main")).toContainText("Compare latest")
+  const finished = page.waitForResponse(/\/arena\/runs\/slow/)
+  pending.resolve()
+  await (await finished).finished()
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  )
+  await expect(arena.locator("main")).toContainText("Compare latest")
+  await expect(arena.locator('[aria-current="true"]')).toContainText("Compare latest")
+  const grid = arena.locator('[data-wb="arena-results"]')
+  const cards = grid.locator("section:visible")
+  await expect(cards).toHaveCount(4)
+  await cards.nth(2).getByRole("button", { name: /Focus|聚焦/ }).click()
+  await expect(cards).toHaveCount(1)
+  await expect(cards).toContainText("model-3")
+  await cards.getByRole("button", { name: /Compare all|全部对比/ }).click()
+  await page.setViewportSize({ width: 560, height: 720 })
+  await expect(cards).toHaveCount(4)
+  await expect.poll(() => grid.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+})
+
+test("settings subpages fit the panel and section shortcuts target their own content", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 840 })
+  await page.route("**/extension/marketplace**", (route) =>
+    route.fulfill({ json: { sources: [], installed: [], legacy: [] } }),
+  )
+  await page.route(/\/extension(?:\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="rail-menu-trigger"]').click()
+  await page.locator('[data-action="rail-menu-open-settings"]').click()
+  const settings = page.locator('[data-workbench="settings"]')
+  await expect(settings.locator('[data-category="usage"] [data-wb="settings-page"]')).toHaveCount(0)
+  const search = settings.locator('input[role="combobox"]')
+  for (const id of [
+    "notifications",
+    "voice",
+    "automation",
+    "emulator",
+    "memory",
+    "browser",
+    "computer",
+    "arena",
+    "usage",
+    "commands",
+    "hooks",
+    "rules",
+    "agents",
+    "skills",
+    "mcp",
+    "data",
+  ]) {
+    await search.fill(id)
+    await search.press("Enter")
+    const active = settings.locator('[data-slot="tabs-content"][data-selected]')
+    const panel = active.locator('[data-wb="settings-page"]').first()
+    await expect(panel.locator('[data-wb="setting-title"] h2').first(), id).toBeVisible()
+    await expect.poll(() => panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), { message: id }).toBe(true)
+    await page.screenshot({ path: test.info().outputPath(`${id}.png`), animations: "disabled" })
+    if (["commands", "agents", "skills", "mcp"].includes(id)) {
+      await panel.locator('button[data-icon="plus-small"][data-variant="primary"]').first().click()
+      const modal = page.locator('[data-slot="dialog-content"].wb-dialog')
+      const submit = modal.locator('[data-slot="dialog-footer"] button[type="submit"]')
+      await expect(submit).toBeVisible()
+      const original = page.viewportSize()!
+      await page.setViewportSize({ width: 480, height: 430 })
+      await expect(submit).toBeInViewport({ ratio: 1 })
+      await expect.poll(() => modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      await page.screenshot({ path: test.info().outputPath(`${id}-dialog.png`), animations: "disabled" })
+      await page.keyboard.press("Escape")
+      await expect(modal).toBeHidden()
+      await page.setViewportSize(original)
+    }
+    if (id === "voice") {
+      const engine = panel.locator('[data-voice-choice="engine"] button')
+      const mode = panel.locator('[data-voice-choice="mode"] button')
+      await expect(engine.first()).toBeDisabled()
+      await panel.locator('[data-slot="switch-control"]').first().click()
+      await engine.last().click()
+      await expect(engine.last()).toHaveAttribute("aria-pressed", "true")
+      await expect(panel.locator('input[placeholder*="transcriptions"]')).toBeVisible()
+      await mode.last().press("Space")
+      await expect(mode.last()).toHaveAttribute("aria-pressed", "true")
+      await engine.first().click()
+      await expect(panel.locator('input[placeholder*="transcriptions"]')).toBeHidden()
+      await expect(mode.last()).toHaveAttribute("aria-pressed", "true")
+    }
+    const links = panel.locator('[data-wb="section-links"] button')
+    if (await links.count()) {
+      await links.last().click()
+      await expect(panel.locator("[data-settings-anchor]:focus"), id).toBeInViewport()
+    }
+  }
+})
+
 async function openMarketplace(page: import("@playwright/test").Page) {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => {
     localStorage.setItem("novaway-theme-id", "novaway")
     localStorage.setItem("novaway-color-scheme", "light")
   })
-  await page.goto(`/${workspaceSlug()}/session`)
-  const extensions = page
-    .locator(
-      '[data-component="sidebar-rail-item"][aria-label="Extensions"]:visible, [data-component="sidebar-rail-item"][aria-label="扩展"]:visible',
-    )
-    .last()
-  if ((await extensions.count()) === 0) {
-    test.skip(true, "Extensions marketplace surface is not enabled in this environment")
-    return
-  }
-  await expect(extensions).toBeVisible({ timeout: 15_000 })
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const extensions = page.getByRole("button", { name: /^(Extensions|扩展)$/ }).first()
+  await expect(extensions).toBeVisible({ timeout: 45_000 })
   await extensions.click()
   await expect(page.getByText(/Extensions|扩展/).first()).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('[data-component="marketplace-hero"]')).toBeVisible()
@@ -52,14 +428,12 @@ async function openMarketplace(page: import("@playwright/test").Page) {
     await page.setViewportSize({ width, height: 900 })
     const header = page.locator('[data-component="extensions-header"]')
     await expect(header).toBeVisible()
+    if (width === 1440) await expect.poll(() => header.evaluate((element) => element.clientWidth)).toBeGreaterThan(900)
     const navigation = page.locator('nav[aria-label="Extension navigation"], nav[aria-label="扩展导航"]').first()
     await expect(navigation).toBeVisible()
-    expect(
-      await navigation.evaluate((element) => {
-        const bounds = element.getBoundingClientRect()
-        return bounds.left + bounds.width
-      }),
-    ).toBeLessThan(520)
+    await expect(navigation).toBeInViewport({ ratio: 1 })
+    expect(await header.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await expect(navigation.locator('[aria-current="page"]')).toHaveCount(1)
   }
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.screenshot({
@@ -129,39 +503,6 @@ test("marketplace browser lifecycle covers discovery, source management, install
       installed && operations.some((item) => item.operationType === "update")
         ? { version: "0.1.0", source: entry.url, installedAt: Date.now() - 1_000, files: 4, bytes: 1878 }
         : undefined,
-  })
-
-  await page.route(/https?:\/\/(?:localhost|127\.0\.0\.1):\d+\//, async (route) => {
-    const url = new URL(route.request().url())
-    if (url.port === (process.env.PLAYWRIGHT_PORT ?? "3210")) return route.fallback()
-    const path = url.pathname
-    const project = { id: "market-test", worktree: directory, time: { created: 0, updated: 0 }, sandboxes: [] }
-    const responses: Record<string, unknown> = {
-      "/global/health": { healthy: true, version: "test" },
-      "/global/config": {},
-      "/config": {},
-      "/path": { directory, worktree: directory, home: directory, config: directory, state: directory },
-      "/project": [project],
-      "/project/current": project,
-      "/provider": { all: [], connected: [], default: {} },
-      "/provider/auth": {},
-      "/mcp": {},
-      "/session/status": {},
-      "/vcs": { branch: "test" },
-      "/git": {
-        changes: [],
-        log: [],
-        branches: [],
-        branch: { branch: "test", ahead: 0, behind: 0 },
-        remotes: [],
-        stashes: [],
-      },
-    }
-    if (path.startsWith("/extension/marketplace") || path === "/extension") return route.fallback()
-    if (path.endsWith("/event")) {
-      return route.fulfill({ contentType: "text/event-stream", body: ": fixture\n\n" })
-    }
-    await route.fulfill({ contentType: "application/json", body: JSON.stringify(responses[path] ?? []) })
   })
 
   await page.route("**/extension/marketplace**", async (route) => {
@@ -403,7 +744,10 @@ test("marketplace browser lifecycle covers discovery, source management, install
   await expect(initialCard).toBeVisible()
   await expect(initialCard).toHaveAttribute("data-market-trust", "verified")
   await page.getByRole("combobox", { name: /^(Source|来源)$/ }).selectOption("novaway-official")
-  await expect(page.locator('[data-component="market-entry"][data-market-source="novaway-official"]')).toHaveCount(2)
+  await expect(initialCard).toHaveAttribute("data-market-source", "novaway-official")
+  await expect(
+    page.locator('[data-component="market-entry"]:not([data-market-source="novaway-official"])'),
+  ).toHaveCount(0)
   await page.getByRole("combobox", { name: /^(Source|来源)$/ }).selectOption("all")
 
   const sourceNameInput = page.getByRole("textbox", { name: /Source name|名称/i }).first()
@@ -413,8 +757,10 @@ test("marketplace browser lifecycle covers discovery, source management, install
   await expect(detailsDialog).toContainText("filesystem.read")
   await expect(detailsDialog).toContainText("novaway-v2")
   expect(await detailsDialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.screenshot({ path: test.info().outputPath("market-details.png"), animations: "disabled" })
   await detailsDialog.getByRole("button", { name: /Close|关闭/ }).click()
 
+  await expect(detailsDialog).toHaveCount(0)
   const searchInput = page.getByRole("textbox", { name: /Search names|搜索名称/ })
   await searchInput.fill("Browser Marketplace")
   await expect(smokeEntry).toBeVisible()
@@ -425,8 +771,10 @@ test("marketplace browser lifecycle covers discovery, source management, install
   await expect(smokeEntry).toBeVisible()
   await categoryFilter.selectOption("all")
   await searchInput.fill("no-such-plugin")
-  await expect(page.getByText(/catalog is empty|目录为空/)).toBeVisible()
-  await searchInput.fill("")
+  await expect(page.getByText(/No extensions match the filters|没有符合筛选条件的扩展/)).toBeVisible()
+  await searchInput.press("Escape")
+  await expect(searchInput).toHaveValue("")
+  await expect(smokeEntry).toBeVisible()
   await page.getByRole("button", { name: /Marketplace sources|市场源/ }).click()
   await expect(page.locator('[data-component="marketplace-sources-dialog"]')).toBeVisible()
   await expect(
@@ -435,6 +783,16 @@ test("marketplace browser lifecycle covers discovery, source management, install
       .getByText(/official|官方/i)
       .first(),
   ).toBeVisible()
+  const sourceModal = page.locator('.wb-dialog:has([data-component="marketplace-sources-dialog"])')
+  await expect
+    .poll(() =>
+      sourceModal.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        return Math.abs(box.left + box.right - window.innerWidth)
+      }),
+    )
+    .toBeLessThan(2)
+  await page.screenshot({ path: test.info().outputPath("market-sources.png"), animations: "disabled" })
   const addSource = async (name: string, type: "auto" | "claude" | "zcode") => {
     await sourceNameInput.fill(name)
     await page.getByRole("combobox", { name: /Source type|源类型/ }).selectOption(type)
@@ -545,10 +903,19 @@ test("marketplace browser lifecycle covers discovery, source management, install
   await page.getByRole("button", { name: /^(Installed|已安装)$/ }).click()
   await expect(page.getByText(entry.packageId, { exact: true }).first()).toBeVisible()
   await page.screenshot({ path: test.info().outputPath("installed-dark.png"), fullPage: true })
+  const managed = page.locator('[data-wb="installed"]')
+  const find = managed.getByRole("searchbox")
+  await find.fill("PDF")
+  await expect(managed.getByText(entry.packageId, { exact: true })).toHaveCount(0)
+  await expect(managed.locator('[data-component="builtin-extension-row"]').first()).toBeVisible()
+  await find.press("Escape")
+  await managed.locator("summary").first().click()
+  await expect(managed.locator("details code").first()).toBeVisible()
   const extensionSwitch = page.getByRole("switch", { name: entry.packageId, exact: true })
   await expect(extensionSwitch).toHaveAttribute("aria-checked", "true")
   await extensionSwitch.evaluate((element) => (element as HTMLInputElement).click())
   await expect(extensionSwitch).toHaveAttribute("aria-checked", "false")
+  await expect(managed.locator("details code").first()).toBeVisible()
   await extensionSwitch.evaluate((element) => (element as HTMLInputElement).click())
   await expect(extensionSwitch).toHaveAttribute("aria-checked", "true")
   await page.getByRole("button", { name: "Marketplace", exact: true }).first().click()
@@ -557,4 +924,1554 @@ test("marketplace browser lifecycle covers discovery, source management, install
   await page.getByRole("button", { name: "Marketplace", exact: true }).first().click()
   await expect(searchInput).toHaveValue("Browser Marketplace")
   expect(pageErrors).toEqual([])
+})
+
+test("team directory supports role search, arrow navigation and detail focus return", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 820 })
+  await page.route("**/extension/marketplace**", (route) =>
+    route.fulfill({ json: { sources: [], installed: [], legacy: [] } }),
+  )
+  await page.route(/\/extension(?:\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  await page.route("**/expert-center/teams**", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "delivery",
+          name: "Studio Delivery",
+          capabilities: ["Delivery"],
+          scenarios: [],
+          memberCount: 1,
+          memberPreview: [{ name: "Morgan", role: "Reviewer" }],
+          autoEligible: true,
+        },
+      ],
+    }),
+  )
+  await page.route("**/expert-center/experts**", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "morgan",
+          name: "Morgan",
+          position: "Engineer",
+          department: { id: "design", name: "Design" },
+          role: "Reviewer",
+          capabilities: ["Accessibility"],
+          available: true,
+          autoEligible: false,
+          description: "Reviews interface changes before release.",
+        },
+      ],
+    }),
+  )
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page
+    .getByRole("navigation")
+    .first()
+    .getByRole("button", { name: /^(Teams|团队)$/ })
+    .click({ timeout: 8000 })
+  const panel = page.locator('[data-component="expert-directory"]')
+  const expert = panel.locator('[data-executor-kind="expert"]')
+  await expect(expert).toBeVisible()
+  await page.setViewportSize({ width: 740, height: 820 })
+  await expect(panel.getByText(/^(1 employee|1 名员工)$/)).toBeVisible()
+  await panel.screenshot({ path: test.info().outputPath("teams.png"), animations: "disabled" })
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const search = panel.getByRole("textbox")
+  await search.fill("Reviewer")
+  await expect(expert).toBeVisible()
+  await expect(panel.locator('[data-executor-kind="team"]')).toHaveCount(0)
+  await search.press("Escape")
+  await expect(search).toHaveValue("")
+  const tabs = panel.getByRole("tab")
+  await tabs.first().press("ArrowLeft")
+  await expect(tabs.last()).toBeFocused()
+  await expect(tabs.last()).toHaveAttribute("aria-selected", "true")
+  await expert.press("Enter")
+  await expect(panel.getByRole("complementary")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(expert).toBeFocused()
+})
+
+test("chat focus restores panels and preserves drafts", async ({ page }) => {
+  await prepareDock(page, "ses_focus_demo")
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  const focus = page.locator('[data-action="toggle-chat-focus"]').first()
+  const input = page.locator('[data-component="prompt-input"]').first()
+  const width = (name: string) =>
+    page.locator('[data-component="' + name + '"]').first().evaluate((el) => el.clientWidth)
+  await expect(page.locator('[data-component="side-pane-empty"]').first()).toBeVisible()
+  await input.fill("draft")
+  await expect.poll(() => width("sidebar-panel-slot")).toBeGreaterThan(100)
+  await expect(page.locator('[data-action="toggle-right-panel"]')).toHaveCount(1)
+  const left = await width("sidebar-panel-slot")
+  const right = await width("side-pane-frame")
+  await focus.click()
+  await expect(focus).toHaveAttribute("aria-pressed", "true")
+  await expect.poll(() => width("sidebar-panel-slot")).toBe(0)
+  await expect.poll(() => width("side-pane-frame")).toBe(0)
+  const art = page.locator('[data-slot="titlebar-landscape"]')
+  await expect(art).toHaveCSS("pointer-events", "none")
+  await expect.poll(() => art.evaluate((el) => el.clientWidth)).toBeGreaterThan(160)
+  await page.locator('[data-component="workspace-titlebar"]').screenshot({
+    path: test.info().outputPath("titlebar.png"), animations: "disabled",
+  })
+  await page.keyboard.press("Control+Alt+z")
+  await expect(focus).toHaveAttribute("aria-pressed", "false")
+  await expect.poll(() => width("sidebar-panel-slot")).toBe(left)
+  await expect.poll(() => width("side-pane-frame")).toBe(right)
+  await expect(input).toHaveText("draft")
+  await page.locator('[data-action="toggle-right-panel"]').first().click()
+  await expect.poll(() => width("side-pane-frame")).toBe(0)
+  await focus.click()
+  await focus.click()
+  await expect.poll(() => width("side-pane-frame")).toBe(0)
+  await focus.click()
+  await page.locator('[data-action="show-session-sidebar"]').first().click()
+  await expect(focus).toHaveAttribute("aria-pressed", "false")
+  await expect.poll(() => width("sidebar-panel-slot")).toBe(left)
+  await expect.poll(() => width("side-pane-frame")).toBe(0)
+  await focus.click()
+  await page.locator('[data-action="toggle-right-panel"]').first().click()
+  await expect(focus).toHaveAttribute("aria-pressed", "false")
+  await expect.poll(() => width("side-pane-frame")).toBe(right)
+  await focus.click()
+  await page.setViewportSize({ width: 720, height: 860 })
+  await expect(focus).toBeHidden()
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await expect(focus).toHaveAttribute("aria-pressed", "false")
+  await expect(input).toHaveText("draft")
+})
+
+test("connected models show capabilities and keep recent choices unique", async ({ page }) => {
+  await prepareDock(page, "ses_model_picker")
+  const long = "Vision " + "extended ".repeat(10) + "Pro"
+  const models = Object.fromEntries(["basic", "vision"].map((id) => [id, {
+    id, providerID: "test", name: id === "vision" ? long : "Basic",
+    api: { id, url: "", npm: "" },
+    capabilities: { reasoning: id === "vision", input: { text: true, image: id === "vision" }, output: { text: true } },
+    ...(id === "vision" ? { limit: { context: 128000, output: 4000 } } : {}),
+  }]))
+  const provider = { id: "test", name: "Test Provider", source: "config", env: [], options: {}, models }
+  await page.route((url) => url.pathname === "/provider", (route) =>
+    route.fulfill({ json: { all: [provider], connected: ["test"], default: { test: "basic" } } }))
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const trigger = page.locator('[data-action="prompt-model"]').first()
+  await expect(trigger).toContainText("Basic")
+  await trigger.press("Enter")
+  const picker = page.locator(".model-picker:visible").last()
+  const vision = picker.locator('[data-key="test:vision"]')
+  await expect(vision).toContainText(/128,000/)
+  await expect(vision).toContainText(/Reasoning|推理/)
+  await expect(vision).toContainText(/image|图像/)
+  await expect(vision.getByTitle(long)).toBeVisible()
+  await picker.locator('[data-key="test:basic"]').hover()
+  await expect(picker.locator('[data-key="test:basic"]')).not.toContainText("context")
+  const input = picker.getByRole("textbox")
+  await input.fill("vision")
+  await expect(picker.locator('[data-slot="list-item"]')).toHaveCount(1)
+  await input.press("Enter")
+  await expect(trigger).toContainText("Vision")
+  await expect(picker).toBeHidden()
+  await expect(page.locator('[data-component="prompt-input"]').first()).toBeFocused()
+  await trigger.press("Enter")
+  await expect(picker.getByText(/Recently used|最近使用/)).toBeVisible()
+  await expect(vision).toHaveCount(1)
+  await expect(vision).toHaveAttribute("data-selected", "true")
+  const summary = vision.locator('[data-component="model-summary"] > span:last-child')
+  await expect.poll(() => summary.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+  await picker.screenshot({ path: test.info().outputPath("connected-models.png"), animations: "disabled" })
+  const capabilities = picker.locator('[data-action="model-capability"]')
+  await capabilities.selectOption("reasoning")
+  await expect(picker.locator('[data-slot="list-item"]')).toHaveCount(1)
+  await capabilities.selectOption("image")
+  await expect(vision).toBeVisible()
+  await capabilities.selectOption("all")
+  const pin = picker.getByRole("button", { name: "Favorite model Basic" })
+  await pin.click()
+  await expect(pin).toHaveAttribute("aria-pressed", "true")
+  await expect(trigger).toContainText("Vision")
+  await page.keyboard.press("Escape")
+  await trigger.press("Enter")
+  await capabilities.selectOption("favorites")
+  await expect(picker.locator('[data-slot="list-item"]')).toHaveCount(1)
+  await expect(pin).toHaveAttribute("aria-pressed", "true")
+  await pin.click()
+  await expect(picker.locator('[data-slot="list-item"]')).toHaveCount(0)
+})
+
+test("model picker opens by keyboard and browses providers without connecting", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 820 })
+  await page.route("**/extension/marketplace**", (route) =>
+    route.fulfill({ json: { sources: [], installed: [], legacy: [] } }),
+  )
+  await page.route(/\/extension(?:\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  const all = ["Ollama", "DeepSeek", "OpenAI"].map((name) => ({
+    id: name.toLowerCase(),
+    name,
+    source: "config",
+    env: [],
+    options: {},
+    models: {},
+  }))
+  await page.route(/\/provider(?:\?.*)?$/, (route) => route.fulfill({ json: { all, connected: [], default: {} } }))
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const trigger = page.locator('[data-action="prompt-model"]').first()
+  await expect(trigger).toBeVisible()
+  await trigger.press("Enter")
+  const picker = page.locator(".model-picker:visible").last()
+  await expect(picker.getByText("DeepSeek", { exact: true })).toBeVisible()
+  await picker.screenshot({ path: test.info().outputPath("models.png"), animations: "disabled" })
+  await picker.getByRole("button", { name: /Show more providers|查看更多供应商/ }).click()
+  const input = picker.getByRole("textbox")
+  await expect(input).toBeFocused()
+  await input.fill("ollama")
+  await expect(picker.locator('[data-slot="list-item"]')).toHaveCount(1)
+  await input.press("Escape")
+  await expect(picker).toHaveCount(0)
+})
+
+test("split chat keeps answered questions, checklist and turn actions usable", async ({ page }) => {
+  const sessionID = "ses_split_review"
+  await prepareDock(page, sessionID)
+  await page.setViewportSize({ width: 1120, height: 900 })
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => sessionStorage.setItem("fixture-copy", text) },
+    }),
+  )
+  const created = Date.now() - 3000
+  const user = {
+    id: "msg_001", sessionID, role: "user", time: { created }, agent: "build",
+    model: { providerID: "fixture", modelID: "fixture" },
+  }
+  const assistant = {
+    id: "msg_002", sessionID, role: "assistant", parentID: user.id,
+    modelID: "fixture", providerID: "fixture", mode: "build", agent: "build",
+    path: { cwd: directory, root: directory }, cost: 0, time: { created, completed: created + 2400 },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }
+  const todos = ["Check dependencies", "Build desktop", "Verify output"].map((content, i) => ({
+    id: String(i), content, status: "completed", priority: "medium",
+  }))
+  const question = { header: "Scope", question: "Which target should I check?", options: [] }
+  const text = "## Dependencies\n\nReady.\n\n## Build\n\nComplete.\n\n## Output\n\nVerified."
+  const tool = (id: string, tool: string, input: object, metadata: object) => ({
+    id, sessionID, messageID: assistant.id, type: "tool", tool, callID: "call_" + id,
+    state: { status: "completed", input, metadata, title: tool, output: "", time: { start: created, end: created + 10 } },
+  })
+  await page.route(
+    (url) => url.pathname === `/session/${sessionID}/message`,
+    (route) => route.fulfill({ json: [
+      {
+        info: user,
+        parts: [{ id: "prt_001", sessionID, messageID: user.id, type: "text", text: "Check the build and summarize the results" }],
+      },
+      {
+        info: assistant,
+        parts: [
+          tool("prt_002", "bash", { command: "bun run build", description: "Build desktop" }, {}),
+          tool("prt_003", "question", { questions: [question] }, { answers: [["Desktop"]] }),
+          tool("prt_004", "todowrite", { todos }, { todos }),
+          { id: "prt_005", sessionID, messageID: assistant.id, type: "text", text },
+        ],
+      },
+    ] }),
+  )
+  await page.goto(`/${workspaceSlug()}/session/${sessionID}`, { waitUntil: "commit" })
+  const answers = page.locator('[data-component="question-answers"]')
+  await expect(answers).toContainText("Desktop")
+  await expect.poll(() => answers.evaluate((el) => el.clientWidth)).toBeGreaterThan(240)
+  const header = page.locator('[data-component="workspace-header"]').first()
+  const status = header.locator('[data-component="status-panel-expand"]')
+  const panel = header.locator('[data-component="status-panel-expanded"]')
+  await expect(status).toHaveAttribute("aria-expanded", "false")
+  await expect(status).toHaveText("Git")
+  await expect(panel).toBeHidden()
+  await status.press("Enter")
+  await expect(panel).toBeVisible()
+  await status.press("Escape")
+  await expect(panel).toBeHidden()
+  await expect(status).toBeFocused()
+  const checklist = page.locator('[data-component="todo-grouped-overview"]')
+  const toggle = checklist.locator(":scope > button")
+  await expect(checklist.locator('[data-slot="task-meter"]')).toHaveAttribute("data-complete", "true")
+  await page.screenshot({ path: test.info().outputPath("split-chat.png"), animations: "disabled" })
+  await toggle.press("Enter")
+  await expect(checklist.locator('[data-slot="task-list"]')).toContainText("Verify output")
+  await toggle.press("Enter")
+  await expect(checklist.locator('[data-slot="task-list"]')).toBeHidden()
+  const actions = page.locator('[data-component="turn-actions"]')
+  await expect(actions).toHaveCSS("opacity", "1")
+  const save = actions.locator('[data-icon="pin"]')
+  await save.press("Enter")
+  await expect(save).toHaveAttribute("aria-pressed", "true")
+  await page.keyboard.press("Control+Alt+f")
+  const search = page.locator('[data-component="conversation-search"]')
+  await search.getByRole("button", { name: /^(Saved|收藏)$/ }).click()
+  const hit = search.locator('[data-slot="conversation-hit"]')
+  await expect(hit).toContainText("Check the build")
+  await hit.getByRole("button", { name: /Save turn|收藏此轮/ }).click()
+  await page.keyboard.press("Escape")
+  await expect(save).toHaveAttribute("aria-pressed", "false")
+  await actions.locator('[data-icon="copy"]').click()
+  await expect(actions.getByRole("status")).toHaveText(/Copied|已复制/)
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("fixture-copy"))).toBe(text)
+  await page.screenshot({ path: test.info().outputPath("split-actions.png"), animations: "disabled" })
+  const toolbar = page.locator('[data-component="composer-toolbar"]:visible').first()
+  await expect.poll(() => toolbar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await expect.poll(() => toolbar.evaluate((el) => el.clientHeight)).toBeLessThan(56)
+})
+
+test("assistant code wraps independently and copies the original source", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 900 })
+  await page.route("**/extension/marketplace**", (route) =>
+    route.fulfill({ json: { sources: [], installed: [], legacy: [] } }),
+  )
+  await page.route(/\/extension(?:\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => sessionStorage.setItem("fixture-copy", text) },
+    }),
+  )
+  const sessionID = "ses_markdown_fixture"
+  const created = Date.now()
+  const row = {
+    id: sessionID,
+    title: "Release notes",
+    directory,
+    projectID: "market-test",
+    slug: sessionID,
+    version: "test",
+    time: { created, updated: created },
+  }
+  const code = `const modules = "${"workspace/".repeat(12)}index.ts"`
+  const text = [
+    "## Build summary",
+    "",
+    "### Source files",
+    "",
+    "```ts",
+    code,
+    "```",
+    "",
+    "```sh",
+    "bun run build",
+    "```",
+    "",
+    "### Module status",
+    "",
+    "| Module | Status |",
+    "| --- | --- |",
+    "| Desktop | Ready |",
+    "| Renderer | Ready |",
+  ].join("\n")
+  const user = {
+    id: "msg_001",
+    sessionID,
+    role: "user",
+    time: { created },
+    agent: "build",
+    model: { providerID: "fixture", modelID: "fixture" },
+  }
+  const assistant = {
+    id: "msg_002",
+    sessionID,
+    role: "assistant",
+    time: { created, completed: created + 1 },
+    parentID: user.id,
+    modelID: "fixture",
+    providerID: "fixture",
+    mode: "build",
+    agent: "build",
+    path: { cwd: directory, root: directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }
+  await page.route(/\/session(?:\?.*)?$/, (route) => route.fulfill({ json: [row] }))
+  // An incomplete team overview must not take down the conversation.
+  await page.route(`**/session/${sessionID}/team**`, (route) => route.fulfill({ json: { members: [] } }))
+  await page.route(
+    (url) => [`/session/${sessionID}`, `/session/${sessionID}/message`].includes(url.pathname),
+    (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).pathname.endsWith("/message")
+          ? [
+              {
+                info: { ...user, id: "msg_000", time: { created: created - 10 } },
+                parts: [{ id: "prt_000", sessionID, messageID: "msg_000", type: "text", text: "Earlier build notes" }],
+              },
+              {
+                info: user,
+                parts: [{ id: "prt_001", sessionID, messageID: user.id, type: "text", text: "Summarize the build" }],
+              },
+              { info: assistant, parts: [{ id: "prt_002", sessionID, messageID: assistant.id, type: "text", text }] },
+            ]
+          : row,
+      }),
+  )
+  await page.goto(`/${workspaceSlug()}/session/${sessionID}`, { waitUntil: "commit" })
+  const blocks = page.locator('[data-component="text-part"] [data-component="markdown-code"]')
+  await expect(blocks).toHaveCount(2)
+  const find = page.locator('[data-action="find-conversation"]').first()
+  await find.click()
+  const search = page.locator('[data-component="conversation-search"]')
+  const query = search.getByRole("searchbox")
+  await expect(query).toBeFocused()
+  await query.fill("build")
+  const selected = search.locator('[data-slot="conversation-hit"][data-active="true"]')
+  await expect(selected).toContainText("Summarize")
+  await query.press("ArrowDown")
+  await expect(selected.locator("mark")).toHaveText("Build")
+  await query.press("ArrowDown")
+  await expect(selected.locator("mark")).toHaveText("build")
+  await query.press("ArrowDown")
+  await expect(selected).toContainText("Earlier build notes")
+  await query.press("ArrowUp")
+  await expect(selected).toContainText("Summarize")
+  await query.press("ArrowDown")
+  await query.fill("build summary")
+  await expect(selected.locator("mark")).toHaveText("Build summary")
+  const hit = search.locator('[data-slot="conversation-hit"]')
+  await expect(hit).toContainText("Summarize the build")
+  await hit.getByRole("button", { name: /Save turn|收藏此轮/ }).click()
+  await query.fill("not-in-this-thread")
+  await expect(search.getByRole("status")).toBeVisible()
+  await query.fill("Summarize")
+  await query.press("Enter")
+  await expect(search).toBeHidden()
+  await page.keyboard.press("Control+Alt+f")
+  await search.getByRole("button", { name: /^(Saved|收藏)$/ }).click()
+  await expect(hit).toContainText("Build summary")
+  await hit.getByRole("button", { name: /Save turn|收藏此轮/ }).click()
+  await expect(search.getByRole("status")).toBeVisible()
+  await expect(query).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(search).toBeHidden()
+  const first = blocks.first()
+  await expect(first).toHaveAttribute("data-language", "ts")
+  await expect(blocks.last()).toHaveAttribute("data-language", "sh")
+  const fold = first.locator('[data-slot="markdown-fold-button"]')
+  await fold.press("Enter")
+  await expect(first.locator("pre")).toBeHidden()
+  await expect(blocks.last().locator("pre")).toBeVisible()
+  await first.locator('[data-slot="markdown-copy-button"]').click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("fixture-copy")?.trim())).toBe(code)
+  await fold.press("Enter")
+  await expect(first.locator("pre")).toBeVisible()
+  const wrap = first.locator('[data-slot="markdown-wrap-button"]')
+  await wrap.press("Enter")
+  await expect(wrap).toHaveAttribute("aria-pressed", "true")
+  await expect(blocks.last().locator('[data-slot="markdown-wrap-button"]')).toHaveAttribute("aria-pressed", "false")
+  await expect.poll(() => first.locator("pre").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await first.locator('[data-slot="markdown-copy-button"]').click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("fixture-copy"))).toBe(code)
+  const reply = first.locator("xpath=..")
+  await expect(reply.locator("table")).toBeVisible()
+  const outline = reply.locator('[data-slot="reply-outline"]')
+  await outline.locator("summary").click()
+  await expect(outline.getByRole("button")).toHaveCount(3)
+  await outline.getByRole("button", { name: "Module status" }).click()
+  await expect(reply.getByRole("heading", { name: "Module status" })).toBeFocused()
+  await expect(reply.getByRole("heading", { name: "Module status" })).toBeInViewport()
+  const viewCode = first.getByRole("button", { name: "View code" })
+  await viewCode.click()
+  const reader = page.locator('[data-component="response-reader"]')
+  await expect(reader).toBeVisible()
+  await expect(reader.locator("pre")).toHaveText(code)
+  await reader.getByRole("button", { name: "Wrap lines" }).click()
+  await expect(reader.locator("article")).toHaveAttribute("data-wrap", "true")
+  const download = page.waitForEvent("download")
+  await reader.getByRole("button", { name: "Download" }).click()
+  const source = await download
+  expect(source.suggestedFilename()).toBe("code.ts")
+  expect(await (await import("node:fs/promises")).readFile(await source.path(), "utf8")).toBe(code)
+  await page.keyboard.press("Escape")
+  await expect(reader).toHaveCount(0)
+  await expect(viewCode).toBeFocused()
+  await page.getByRole("button", { name: "Read response" }).last().click({ timeout: 5000 })
+  await expect(reader.locator("table")).toBeVisible()
+  await reader.getByRole("button", { name: "Close", exact: true }).click()
+  await expect(reader).toHaveCount(0)
+  await reply.screenshot({ path: test.info().outputPath("reply.png"), animations: "disabled" })
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => {
+      throw new Error("Clipboard unavailable")
+    }
+  })
+  const copy = blocks.last().locator('[data-slot="markdown-copy-button"]')
+  await copy.click()
+  await expect(copy).toHaveAttribute("aria-label", /Copy failed|复制失败/)
+  await expect(copy).not.toHaveAttribute("data-copied", "true")
+})
+
+async function prepareDock(page: import("@playwright/test").Page, id: string, sessionDirectory = directory) {
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.route("**/extension/marketplace**", (route) =>
+    route.fulfill({ json: { sources: [], installed: [], legacy: [] } }),
+  )
+  await page.route(/\/extension(?:\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  const now = Date.now()
+  const row = {
+    id,
+    title: "Workspace review",
+    directory: sessionDirectory,
+    projectID: "market-test",
+    slug: id,
+    version: "test",
+    time: { created: now, updated: now },
+  }
+  await page.route(
+    (url) => url.pathname === "/session",
+    (route) => route.fulfill({ json: [row] }),
+  )
+  await page.route(
+    (url) => url.pathname === `/session/${id}`,
+    (route) => route.fulfill({ json: row }),
+  )
+  await page.route(
+    (url) => url.pathname === `/session/${id}/team`,
+    (route) => route.fulfill({ json: { members: [], tasks: [] } }),
+  )
+}
+
+test("editor expands and recovers unsent versions without losing attachments", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await prepareDock(page, "ses_versions")
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  const draft = page.locator('[data-component="prompt-input"]').first()
+  const add = page.locator('[data-action="prompt-add"]').first()
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await draft.fill("Before deletion")
+  await expect(draft).toHaveText("Before deletion")
+  await add.click()
+  await page.locator('[data-action="prompt-expand"]').click()
+  const expanded = page.locator('[data-editor-expanded="true"]')
+  await expect(expanded).toBeInViewport()
+  expect((await expanded.boundingBox())!.height).toBeGreaterThan(200)
+  await draft.press("Escape")
+  await expect(expanded).toHaveCount(0)
+  await draft.press("Control+Shift+Space")
+  await expect(expanded).toBeVisible()
+  await draft.press("Escape")
+  await draft.fill("")
+  await draft.fill("Replacement")
+  await page.locator('input[type="file"][multiple][accept*="image"]').first().setInputFiles(
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") },
+  )
+  const attachment = page.locator('[data-slot="prompt-attachment"]')
+  await expect(attachment).toHaveCount(1)
+  const history = page.locator('[data-component="draft-history"]')
+  const open = async () => {
+    await add.click()
+    await page.locator('[data-action="prompt-history"]').click()
+    await expect(history).toBeVisible()
+  }
+  await open()
+  await history.getByText("Before deletion").click()
+  await expect(draft).toHaveText("Before deletion")
+  await expect(attachment).toHaveCount(1)
+  await open()
+  await history.getByText("Replacement").click()
+  await expect(draft).toHaveText("Replacement")
+  await open()
+  await history.getByText("Clear history").click()
+  await expect(history.getByText("Replacement")).toHaveCount(0)
+})
+
+test("attachments reorder by keyboard and drag without clearing the draft", async ({ page }) => {
+  await prepareDock(page, "ses_attachments")
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  const draft = page.locator('[data-component="prompt-input"]').first()
+  await draft.fill("Keep this draft")
+  await page.locator('input[type="file"][multiple][accept*="image"]').first().setInputFiles(
+    ["one.txt", "two.txt", "three.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) })),
+  )
+  const tray = page.locator('[data-component="prompt-attachments"]')
+  const items = tray.locator('[data-slot="prompt-attachment"]')
+  await expect(items).toHaveCount(3)
+  await items.first().getByRole("button").last().press("Alt+ArrowRight")
+  await expect(items.nth(1)).toContainText("one.txt")
+  await items.last().dragTo(items.first(), { steps: 8 })
+  await expect(items.first()).toContainText("three.txt")
+  await tray.getByRole("button", { name: "Remove all attachments" }).click()
+  await expect(tray).toBeHidden()
+  await expect(draft).toHaveText("Keep this draft")
+})
+
+test("archive pagination keeps the first page when retrying a failed cursor", async ({ page }) => {
+  await prepareDock(page, "ses_archived_demo")
+  await page.addInitScript((worktree) => {
+    localStorage.setItem("novaway.global.dat:server", JSON.stringify({
+      list: [], projects: { local: [{ worktree, expanded: true }] }, lastProject: { local: worktree },
+    }))
+  }, directory)
+  let failed = false
+  await page.route((url) => url.pathname === "/experimental/session", (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor")
+    if (cursor && !failed) {
+      failed = true
+      return route.fulfill({ status: 500, json: {} })
+    }
+    const id = cursor ? "ses_older" : "ses_recent"
+    const updated = cursor ? 1700000000000 : 1700000000100
+    return route.fulfill({
+      headers: { "access-control-expose-headers": "x-next-cursor", "x-next-cursor": cursor ? "" : String(updated) },
+      json: [{ id, slug: id, directory, projectID: "market-test", version: "test",
+        time: { created: updated, updated, archived: updated }, title: cursor ? "Older archive" : "Recent archive" }],
+    })
+  })
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  const sidebar = page.locator('[data-component="sidebar-panel-slot"]')
+  await sidebar.locator('[data-filter="archived"]').click()
+  await expect(sidebar.getByText("Recent archive").first()).toBeVisible()
+  await sidebar.getByRole("button", { name: "Load more" }).click()
+  await expect(sidebar.getByText("Recent archive").first()).toBeVisible()
+  await sidebar.getByRole("button", { name: "Retry" }).click()
+  await expect(sidebar.getByText("Older archive").first()).toBeVisible()
+  await expect(sidebar.getByText("Recent archive").first()).toBeVisible()
+})
+
+test("conversation search loads older pages and reveals a rendered match", async ({ page }) => {
+  const sessionID = "ses_archive_search"
+  await prepareDock(page, sessionID)
+  const visited: string[] = []
+  await page.route((url) => url.pathname === "/session/" + sessionID + "/message", (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get("before") ?? ""
+    visited.push(cursor)
+    const next = cursor === "" ? "previous" : cursor === "previous" ? "earliest" : ""
+    const offset = cursor === "" ? 100 : cursor === "previous" ? 50 : 0
+    return route.fulfill({
+      headers: { "access-control-expose-headers": "x-next-cursor", "x-next-cursor": next },
+      json: Array.from({ length: 35 }, (_, index) => {
+        const number = index + offset
+        const id = "msg_" + String(number).padStart(4, "0")
+        return {
+          info: { id, sessionID, role: "user", time: { created: 1700000000000 + number },
+            agent: "build", model: { providerID: "fixture", modelID: "fixture" } },
+          parts: [{ id: "prt_" + id, sessionID, messageID: id, type: "text",
+            text: number === 0 ? "Earliest EVERGREEN then evergreen marker" : "Timeline note " + number }],
+        }
+      }),
+    })
+  })
+  await page.goto("/" + workspaceSlug() + "/session/" + sessionID, { waitUntil: "commit" })
+  const origin = page.getByText("Timeline note 134", { exact: true }).first()
+  await expect(origin).toBeInViewport()
+  await origin.hover()
+  await page.mouse.wheel(0, -380)
+  const anchor = page.getByText("Timeline note 131", { exact: true }).first()
+  await expect(anchor).toBeInViewport()
+  // Wait for the wheel gesture and virtualizer measurements to settle before recording the position.
+  await expect.poll(async () => {
+    const y = (await anchor.boundingBox())?.y
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      let frames = 10
+      const next = () => --frames ? requestAnimationFrame(next) : resolve()
+      requestAnimationFrame(next)
+    }))
+    return y !== undefined && y === (await anchor.boundingBox())?.y
+  }).toBe(true)
+  const start = (await anchor.boundingBox())!.y
+  await expect(anchor).toBeInViewport()
+  // Playwright locator.click scrolls the sticky header into view before dispatching pointerdown.
+  const findButton = page.locator('[data-action="find-conversation"]').first()
+  await expect(findButton).toBeInViewport()
+  const box = (await findButton.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  const search = page.locator('[data-component="conversation-search"]')
+  const input = search.getByRole("searchbox")
+  await input.fill("evergreen")
+  await expect(search.getByRole("status")).toBeVisible()
+  await search.getByRole("button", { name: "Load full history" }).click()
+  await expect(search.locator("mark")).toHaveText(["EVERGREEN", "evergreen"])
+  await search.getByRole("button", { name: "Next match" }).click()
+  await expect(search.getByText("2 / 2")).toBeVisible()
+  await input.press("ArrowUp")
+  await expect(search.getByText("1 / 2")).toBeVisible()
+  await input.press("ArrowDown")
+  expect(visited).toContain("previous")
+  expect(visited).toContain("earliest")
+  await page.evaluate(() => {
+    const split = () => {
+      for (const message of document.querySelectorAll('[data-component="user-message"]')) {
+        const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!(node instanceof Text) || !node.data.includes("evergreen")) continue
+          node.splitText(node.data.indexOf("evergreen") + 4)
+        }
+      }
+    }
+    new MutationObserver(split).observe(document.body, { childList: true, subtree: true })
+    split()
+  })
+  await input.press("Enter")
+  await expect(search).toBeHidden()
+  await expect.poll(() => page.evaluate(() => Array.from(CSS.highlights.get("conversation-match") ?? [])[0]?.toString())).toBe("evergreen")
+  await expect(page.getByText("Earliest EVERGREEN then evergreen marker", { exact: true }).first()).toBeInViewport()
+  await page.locator('[data-action="return-to-reading"]').click()
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(anchor).toBeInViewport()
+  await expect.poll(async () => Math.abs(((await anchor.boundingBox())?.y ?? -1) - start)).toBeLessThan(12)
+  await expect(page.locator('[data-action="return-to-reading"]')).toHaveCount(0)
+})
+
+test("scaled draft keeps shortcuts and submit reachable across desktop sizes", async ({ page }) => {
+  test.setTimeout(100_000)
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await page.addInitScript(() => localStorage.setItem("novaway-color-scheme", "system"))
+  await prepareDock(page, "ses_scale_demo")
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const hero = page.locator('[data-component="session-new-hero"]').first()
+  const submit = hero.locator('[data-action="prompt-submit"]')
+  await expect(hero).toBeVisible()
+  for (const [width, height] of [[3840, 2160], [2560, 1440], [1920, 1080], [1366, 768], [1280, 720]]) {
+    const mode = width === 2560 || width === 1366 ? "light" : "dark"
+    await page.emulateMedia({ reducedMotion: "reduce", colorScheme: mode })
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", mode)
+    for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
+      await page.setViewportSize({ width: Math.round(width / scale), height: Math.round(height / scale) })
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      await expect(submit).toBeVisible()
+      await submit.scrollIntoViewIfNeeded()
+      await expect(submit).toBeInViewport()
+      const toolbar = hero.locator('[data-component="composer-toolbar"]')
+      await expect.poll(() => toolbar.evaluate((node) => {
+        const controls = Array.from(node.querySelectorAll("button")).filter((button) => button.getClientRects().length)
+        return controls.some((button, i) => {
+          const a = button.getBoundingClientRect()
+          return controls.slice(i + 1).some((other) => {
+            if (button.contains(other) || other.contains(button)) return false
+            const b = other.getBoundingClientRect()
+            return Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 &&
+              Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1
+          })
+        })
+      })).toBe(false)
+      await expect.poll(() => hero.evaluate((el) => {
+        const bounds = el.getBoundingClientRect()
+        return Math.max(...Array.from(el.querySelectorAll("button, [role=textbox], a")).filter((node) => node.getClientRects().length).map((node) => {
+          const rect = node.getBoundingClientRect()
+          return Math.max(bounds.left - rect.left, rect.right - bounds.right)
+        }))
+      })).toBeLessThanOrEqual(1)
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+      if (scale === 1.5) await page.screenshot({ path: test.info().outputPath("draft-" + width + "-" + mode + ".png") })
+    }
+  }
+  await hero.locator('[data-component="draft-shortcuts"]').getByRole("button", { name: /Knowledge|知识库/ }).click()
+  await expect(page.locator('[data-workbench="knowledge"]')).toBeVisible()
+})
+
+test("global search opens from the sidebar and keyboard without querying project files", async ({ page }) => {
+  await prepareDock(page, "ses_global_palette", "global-chat")
+  await page.goto("/global-chat/session", { waitUntil: "commit" })
+  await page.locator('[data-component="session-new-hero"]').first().waitFor()
+  const context = page.locator('[data-component="composer-context"]')
+  await expect(context.getByRole("button")).toHaveCount(1)
+  await expect(context).not.toContainText("global-chat")
+  await context.getByRole("button").click()
+  await expect(page.locator('[data-action="prompt-project-open"]')).toBeVisible()
+  await page.keyboard.press("Escape")
+  const requests: string[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/find/file") requests.push(request.url())
+  })
+  await page.locator('[data-component="sidebar-actions"]:visible').getByRole("button", { name: /^(Search|搜索)$/ }).click()
+  const search = page.getByPlaceholder(/Search commands and recent tasks|搜索命令和最近任务/)
+  await expect(search).toBeFocused()
+  await expect(page.locator('[data-key="command:project.open"]')).toBeVisible()
+  await search.fill("Knowledge")
+  await expect(page.getByRole("dialog").getByText("Knowledge", { exact: true })).toBeVisible()
+  await search.press("Escape")
+  await expect(search).toBeHidden()
+  await page.keyboard.press("Control+k")
+  await search.fill("Workspace review")
+  await expect(page.locator('[data-key="session:global-chat:ses_global_palette"]')).toBeVisible()
+  await search.press("Enter")
+  await expect(page).toHaveURL(/global-chat\/session\/ses_global_palette$/)
+  expect(requests).toEqual([])
+})
+
+test("palette shows files before slow workspaces and retries failed searches", async ({ page }) => {
+  await prepareDock(page, "ses_slow_palette")
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-component="session-new-hero"]').first().waitFor()
+  let release!: () => void
+  const delay = new Promise<void>((resolve) => { release = resolve })
+  let fail = true
+  await page.route((url) => url.pathname === "/session" && url.searchParams.has("roots"), async (route) => {
+    await delay
+    if (fail) return route.fulfill({ status: 503, json: {} })
+    return route.fulfill({ json: [] })
+  })
+  await page.route((url) => url.pathname === "/find/file", (route) => route.fulfill({ json: ["needle.ts"] }))
+  await page.keyboard.press("Control+Shift+p")
+  const dialog = page.getByRole("dialog")
+  await page.getByPlaceholder(/Search files, commands|Search files and commands/).fill("needle")
+  try {
+    await expect(dialog.getByText("needle.ts", { exact: true })).toBeVisible()
+  } finally {
+    release()
+  }
+  const status = dialog.locator('[data-slot="palette-status"]')
+  await expect(status.getByRole("button")).toBeVisible()
+  fail = false
+  await status.getByRole("button").click()
+  await expect(status).toBeHidden()
+  await expect(dialog.getByText("needle.ts", { exact: true })).toBeVisible()
+})
+
+test("command palette opens knowledge from the keyboard", async ({ page }) => {
+  await prepareDock(page, "ses_palette_demo")
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  await page.locator('[data-component="session-new-hero"]').first().waitFor()
+  await page.keyboard.press("Control+Shift+p")
+  const search = page.getByPlaceholder(/Search files, commands|搜索文件、命令/)
+  await search.fill("Knowledge")
+  await expect(page.getByRole("dialog").getByText("Knowledge", { exact: true })).toBeVisible()
+  await search.press("Enter")
+  await expect(page.locator('[data-workbench="knowledge"]')).toBeVisible()
+})
+
+test("branch picker filters long names and keeps creation separate", async ({ page }) => {
+  await prepareDock(page, "ses_branch_demo")
+  const long = "feature/" + "nested-".repeat(15) + "SearchTarget"
+  await page.route((url) => url.pathname === "/git", (route) => route.fulfill({ json: {
+    changes: [], log: [], branches: [{ name: "main" }, { name: long }],
+    branch: { branch: "main", ahead: 0, behind: 0 }, remotes: [], stashes: [],
+  } }))
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const context = page.locator('[data-component="composer-context"]').first()
+  const trigger = context.getByRole("button", { name: "main" })
+  await expect(trigger).toHaveAttribute("title", "main")
+  await trigger.press("Enter")
+  const picker = page.locator('[data-component="branch-picker"]')
+  const filter = picker.getByRole("searchbox")
+  await expect(filter).toBeFocused()
+  await filter.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true })
+  await expect(picker).toBeVisible()
+  await filter.fill("searchtarget")
+  await expect(picker.getByTitle(long)).toBeVisible()
+  await expect(picker.getByTitle("main")).toHaveCount(0)
+  await filter.fill("nothing-here")
+  await expect(picker.getByRole("status")).toBeVisible()
+  await expect(picker.locator('[data-action="prompt-git-new-branch-input"]')).toHaveValue("")
+  await filter.fill("")
+  await filter.press("Escape")
+  await expect(picker).toBeHidden()
+  await expect(trigger).toBeFocused()
+})
+
+test("home shortcuts persist custom order, visibility and pins", async ({ page }) => {
+  await prepareDock(page, "ses_prefs")
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const shortcuts = page.locator('[data-shortcut]')
+  const customize = page.locator('[data-action="customize-shortcuts"]')
+  const panel = page.locator('[data-component="shortcut-editor"]')
+  const rows = panel.locator('[draggable="true"]')
+  await customize.click()
+  await rows.nth(1).getByRole("button", { name: "Move up" }).click()
+  await expect(rows.first()).toContainText("Knowledge")
+  await rows.last().dragTo(rows.first())
+  await expect(rows.nth(1)).toContainText("Knowledge")
+  await rows.nth(1).getByRole("button", { name: "Pin", exact: true }).click()
+  await expect(rows.first()).toContainText("Knowledge")
+  await rows.nth(1).getByRole("button", { name: "Hide" }).click()
+  await page.keyboard.press("Escape")
+  await expect(shortcuts).toHaveCount(2)
+  await page.reload()
+  await expect(shortcuts).toHaveCount(2)
+  await expect(shortcuts.first()).toHaveAttribute("data-shortcut", "knowledge.open")
+  await customize.click()
+  await expect(rows.first().getByRole("button", { name: "Unpin" })).toBeVisible()
+  await panel.getByRole("button", { name: "Reset" }).click()
+  await page.keyboard.press("Escape")
+  await expect(shortcuts).toHaveCount(3)
+  await expect(shortcuts.first()).toHaveAttribute("data-shortcut", "project.open")
+})
+
+test("recent sessions hide while drafting and reopen the correct session", async ({ page }) => {
+  const id = "ses_recent_demo"
+  await prepareDock(page, id)
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const hero = page.locator('[data-component="session-new-hero"]').first()
+  await expect(hero.locator('[data-component="draft-shortcuts"] button')).toHaveCount(3)
+  const recent = hero.getByRole("link", { name: /Workspace review/ })
+  await expect(recent).toBeVisible()
+  const editor = hero.locator('[data-component="prompt-input"]')
+  await page.evaluate(() => document.fonts.ready)
+  await editor.click({ trial: true })
+  const top = await editor.evaluate((node) => node.getBoundingClientRect().top)
+  await editor.fill("Draft")
+  await expect.poll(() => editor.evaluate((node) => node.getBoundingClientRect().top)).toBeCloseTo(top, 0)
+  await expect(hero.locator('[data-component="draft-shortcuts"]')).toBeHidden()
+  await expect(recent).toBeHidden()
+  await editor.fill("")
+  await recent.press("Enter")
+  await expect(page).toHaveURL(new RegExp("/session/" + id + "$"))
+  await page.locator('[data-component="workspace-titlebar"]').first().waitFor()
+  await page.goBack()
+  await expect(recent).toHaveAttribute("data-resume", "true")
+  await expect(recent).toContainText("Continue working")
+})
+
+test("approval dock separates the requested path from the persistent scope and recovers from a denied response", async ({
+  page,
+}) => {
+  const id = "ses_approval_fixture"
+  await prepareDock(page, id)
+  const path = `docs/${"workspace/".repeat(6)}overview.md`
+  await page.route(
+    (url) => url.pathname === "/permission",
+    (route) =>
+      route.fulfill({
+        json: [
+          { sessionID: id, id: "per_review", permission: "read", patterns: [path], metadata: {}, always: ["docs/**"] },
+        ],
+      }),
+  )
+  await page.route(
+    (url) => url.pathname === "/session/status",
+    (route) => route.fulfill({ json: { [id]: { type: "busy" } } }),
+  )
+  const todos = ["Collect files", "Review changes", "Summarize findings"].map((content, index) => ({
+    id: `todo_${index}`,
+    content,
+    priority: "medium",
+    status: ["completed", "in_progress", "pending"][index],
+  }))
+  await page.route(
+    (url) => url.pathname === `/session/${id}/todo`,
+    (route) => route.fulfill({ json: todos }),
+  )
+  const replies: string[] = []
+  await page.route(
+    (url) => url.pathname === `/session/${id}/permissions/per_review`,
+    (route) => {
+      replies.push(route.request().postDataJSON().response)
+      return route.fulfill({ status: 403, json: { message: "Fixture rejection" } })
+    },
+  )
+  await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
+  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+  await expect(dock).toBeVisible()
+  await expect(dock.getByRole("group").first()).toContainText(path)
+  await expect(dock.getByRole("group").last()).toContainText("docs/**")
+  const once = dock.getByRole("button", { name: /Allow once|允许一次/ })
+  await expect(once).toBeInViewport({ ratio: 1 })
+  await dock.screenshot({ path: test.info().outputPath("approval.png"), animations: "disabled" })
+  await once.press("Enter")
+  await expect.poll(() => replies).toEqual(["once"])
+  await expect(once).toBeEnabled()
+  const panel = page.locator('[data-component="status-panel"]')
+  const mini = panel.locator('[data-component="status-panel-mini"]')
+  await expect(mini).toBeVisible()
+  const bounds = await mini.boundingBox()
+  if (!bounds) throw new Error("Status summary missing")
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+  const progress = panel.getByRole("progressbar").first()
+  await expect(progress).toHaveAttribute("max", "3")
+  await expect(progress).toHaveAttribute("value", "1")
+  const section = panel.locator('[data-section="todo"]')
+  await expect(section.locator('[data-status="in_progress"]')).toContainText("Review changes")
+  await section.screenshot({ path: test.info().outputPath("progress.png"), animations: "disabled" })
+  await expect(dock).toBeVisible()
+})
+
+test("question dock keeps answers on failure and ignores composing shortcuts", async ({ page }) => {
+  const id = "ses_question_fixture"
+  await prepareDock(page, id)
+  const questions = [
+    {
+      header: "Format",
+      question: "Choose a report format",
+      options: [
+        { label: "Markdown", description: "Editable summary" },
+        { label: "PDF", description: "Ready to share" },
+      ],
+    },
+    {
+      header: "Sections",
+      question: "Which sections should be included?",
+      multiple: true,
+      options: [
+        { label: "Overview", description: "Key findings" },
+        { label: "Details", description: "Include notes" },
+      ],
+    },
+  ]
+  await page.route(
+    (url) => url.pathname === "/question",
+    (route) => route.fulfill({ json: [{ sessionID: id, id: "que_review", questions }] }),
+  )
+  const replies: string[][][] = []
+  await page.route(
+    (url) => url.pathname === "/question/que_review/reply",
+    (route) => {
+      replies.push(route.request().postDataJSON().answers)
+      return route.fulfill({ status: 503, json: { message: "Unavailable" } })
+    },
+  )
+  await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
+  const dock = page.locator('[data-component="dock-prompt"][data-kind="question"]')
+  await dock.getByRole("radio", { name: /Markdown/ }).click()
+  const steps = dock.locator('[data-slot="question-progress-segment"]')
+  await steps.last().click()
+  await expect(steps.last()).toHaveAttribute("aria-current", "step")
+  const option = dock.getByRole("checkbox", { name: /Overview/ })
+  await option.click()
+  await dock.locator('button[data-slot="question-option"]').last().click()
+  const input = dock.locator("textarea")
+  await input.fill("附录")
+  await input.dispatchEvent("keydown", { key: "Enter", ctrlKey: true, isComposing: true, bubbles: true })
+  await expect(input).toBeVisible()
+  expect(replies).toEqual([])
+  await input.press("Enter")
+  await dock.screenshot({ path: test.info().outputPath("question.png"), animations: "disabled" })
+  const submit = dock.getByRole("button", { name: /Submit|提交/ })
+  await submit.click()
+  await expect.poll(() => replies).toEqual([[["Markdown"], ["Overview", "附录"]]])
+  await expect(submit).toBeEnabled()
+  await expect(option).toBeChecked()
+  await steps.first().click()
+  await expect(dock.getByRole("radio", { name: /Markdown/ })).toBeChecked()
+})
+
+test("background retry targets only the failed watcher and keeps its session", async ({ page }) => {
+  const id = "ses_retry_fixture"
+  await prepareDock(page, id)
+  const job = {
+    id: "job_monitor", type: "monitor", title: "Watch build", status: "error", started_at: 20000,
+    metadata: { sessionID: id, sessionId: id, command: "echo ready", timeout: 30, resumable: true },
+  }
+  let attempts = 0
+  await page.route((url) => url.pathname === "/session/" + id + "/background", (route) =>
+    route.fulfill({ json: [job, { ...job, id: "job_sub", type: "subscribe", title: "Watch changes",
+      metadata: { ...job.metadata, url: "https://example.invalid", every: 10, auth: true } }] }))
+  await page.route("**/background/job_monitor/retry**", (route) => {
+    expect(route.request().method()).toBe("POST")
+    expect(route.request().postDataJSON()).toEqual({ startedAt: 20000 })
+    attempts++
+    return route.fulfill({ json: { ...job, status: "running", started_at: Date.now() } })
+  })
+  await page.goto("/" + workspaceSlug() + "/session/" + id, { waitUntil: "commit" })
+  const open = page.getByRole("navigation").first().getByRole("button", { name: /Background tasks/ })
+  await page.locator('[data-component="workspace-titlebar"]').first().waitFor()
+  await open.click()
+  const center = page.locator('[data-component="background-task-center"]')
+  await expect(center).toContainText("Request headers")
+  const retry = center.getByRole("button", { name: "Retry", exact: true })
+  await expect(retry).toHaveCount(1)
+  await retry.click()
+  await expect.poll(() => attempts).toBe(1)
+  await expect(center).toBeHidden()
+  await open.click()
+  await expect(center.locator('[data-state="running"]')).toContainText("Watch build")
+  await expect(retry).toHaveCount(0)
+})
+
+test("settings save distinguishes a rejected write from a successful retry", async ({ page }) => {
+  await prepareDock(page, "ses_settings_save")
+  let refused = false
+  await page.route((url) => url.pathname === "/global/config", (route) => {
+    if (route.request().method() !== "PATCH" || refused) return route.fallback()
+    refused = true
+    return route.fulfill({ status: 400, json: { message: "Rejected fixture" } })
+  })
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="rail-menu-trigger"]').click()
+  await page.locator('[data-action="rail-menu-open-settings"]').click()
+  const settings = page.locator('[data-workbench="settings"]')
+  const changes = settings.locator('[data-component="preference-history"]')
+  const navigation = settings.locator('[data-action="settings-show-navigation"] [data-slot="switch-control"]')
+  await navigation.click()
+  await changes.locator("summary").click()
+  await expect(changes.getByText("Navigation controls")).toBeVisible()
+  await changes.getByRole("button", { name: "Reset" }).click()
+  await expect(changes.getByText("Navigation controls")).toHaveCount(0)
+  await changes.getByText("Recently changed").click()
+  await changes.getByText("Navigation controls").click()
+  await expect(settings.locator('[data-search-hit] [data-action="settings-show-navigation"]')).toBeInViewport()
+  const toggle = settings.locator('[data-action="settings-auto-compact"] [data-slot="switch-control"]')
+  const status = settings.locator('[data-slot="config-save-status"]')
+  await toggle.click()
+  await expect(status).toHaveAttribute("data-state", "failed")
+  await status.getByRole("button", { name: "Retry" }).click()
+  await expect(status).toHaveAttribute("data-state", "saved")
+})
+
+test("provider model check recovers after a failed discovery request", async ({ page }) => {
+  await prepareDock(page, "ses_provider_check")
+  const provider = { id: "demo", name: "Demo provider", source: "api", env: [], options: {}, models: {} }
+  await page.route((url) => url.pathname === "/provider", (route) =>
+    route.fulfill({ json: { all: [provider], connected: ["demo"], default: {} } }))
+  await page.route((url) => url.pathname === "/global/config", (route) =>
+    route.fulfill({ json: { provider: { demo: { options: { baseURL: "https://example.invalid/v1" } } } } }))
+  await page.route((url) => url.pathname === "/auth/demo", (route) =>
+    route.fulfill({ json: [{ type: "api", key: "fixture-demo-only" }] }))
+  let attempts = 0
+  await page.route((url) => url.pathname === "/provider/models", (route) =>
+    ++attempts === 1 ? route.fulfill({ status: 400, json: { data: { status: 401, message: "fixture-demo-only" } } }) :
+      attempts === 2 ? route.fulfill({ status: 429, json: {} }) :
+      route.fulfill({ json: { models: [{ id: "demo", name: "Demo" }] } }))
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="rail-menu-trigger"]').click()
+  await page.locator('[data-action="rail-menu-open-settings"]').click()
+  const settings = page.locator('[data-workbench="settings"]')
+  const search = settings.locator('input[role="combobox"]')
+  await search.fill("providers")
+  await search.press("Enter")
+  const check = settings.locator('[data-action="check-provider-models"]')
+  const status = settings.locator('[data-slot="provider-check"]')
+  await check.click()
+  await expect(status).toHaveAttribute("data-state", "failed")
+  await expect(status).toContainText("Access denied")
+  await expect(status).not.toContainText("fixture-demo-only")
+  await check.click()
+  await expect(status).toContainText("Rate limited")
+  await check.click()
+  await expect(status).toHaveAttribute("data-state", "ok")
+  await expect(status).toContainText("Inference not tested")
+  await expect(status).toContainText("ms")
+  await expect(status).not.toContainText("fixture-demo-only")
+})
+
+test("background output bounds long logs and resumes following on demand", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => sessionStorage.setItem("log-copy", text) },
+    }),
+  )
+  const id = "ses_background_fixture"
+  await prepareDock(page, id)
+  const output = Array.from({ length: 720 }, (_, n) => `[build] Rendering module ${n + 1} of 720`).join("\n")
+  await page.route(
+    (url) => url.pathname === `/session/${id}/background`,
+    (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: "job_failed",
+            type: "shell",
+            status: "error",
+            title: "Dependency check",
+            error: "Missing lockfile",
+            started_at: 10000,
+            completed_at: 15000,
+          },
+          {
+            id: "job_build",
+            type: "shell",
+            status: "running",
+            title: "Desktop build",
+            started_at: Date.now() - 32000,
+            output,
+          },
+        ],
+      }),
+  )
+  await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
+  const panel = page.locator('[data-component="status-panel"]')
+  const mini = panel.locator('[data-component="status-panel-mini"]')
+  await expect(mini.locator('[data-component="status-panel-ticker"]')).toBeVisible()
+  await page.getByRole("navigation").first().getByRole("button", { name: /Background tasks|后台任务/ }).click()
+  const center = page.locator('[data-component="background-task-center"]')
+  await expect(center).toContainText("Desktop build")
+  await expect(center.getByRole("button").first()).toContainText("Desktop build")
+  await center.screenshot({ path: test.info().outputPath("background-center.png"), animations: "disabled" })
+  await center.getByRole("combobox").selectOption("error")
+  await expect(center.getByRole("button")).toContainText("Missing lockfile")
+  await expect(center.getByRole("button")).toContainText("5s")
+  await center.getByRole("searchbox").fill("lockfile")
+  await expect(center.getByRole("button")).toContainText("Dependency check")
+  await center.getByRole("searchbox").fill(id)
+  await expect(center.getByRole("button")).toContainText("Dependency check")
+  await center.getByRole("searchbox").fill("desktop")
+  await expect(center.getByRole("status")).toBeVisible()
+  await center.getByRole("combobox").selectOption("all")
+  await center.getByRole("button", { name: /Desktop build/ }).click()
+  await expect(center).toBeHidden()
+  const bounds = await mini.boundingBox()
+  if (!bounds) throw new Error("Status summary missing")
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height - 5)
+  const section = panel.locator('[data-section="background"]')
+  await section.locator('[data-component="status-section-toggle"]').click()
+  await section.getByText("Desktop build", { exact: true }).click()
+  const pane = page.locator('[data-component="background-output"]')
+  const log = pane.locator("pre")
+  await expect(log.locator("span").first()).toHaveCSS("display", "block")
+  await expect(log).toContainText("module 221 of 720")
+  await expect(log).not.toContainText("module 220 of 720")
+  const viewport = pane.locator('div[tabindex="0"]')
+  const atEnd = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop < 2)
+  await expect.poll(atEnd).toBe(true)
+  await pane.evaluate((el) => (el.style.height = "360px"))
+  await expect(pane).toHaveCSS("height", "360px")
+  await expect.poll(atEnd).toBe(true)
+  await viewport.evaluate((el) => (el.scrollTop = 0))
+  const follow = pane.locator('[data-component="side-pane-background-follow"]')
+  await expect(follow).toBeVisible()
+  await pane.evaluate((el) => el.style.removeProperty("height"))
+  await pane.locator('[data-action="copy-background-output"]').click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("log-copy"))).toBe(output.split("\n").slice(-500).join("\n"))
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0)
+  await pane.screenshot({ path: test.info().outputPath("output.png"), animations: "disabled" })
+  await follow.click()
+  await expect.poll(atEnd).toBe(true)
+  await expect(follow).toBeHidden()
+})
+
+test("interruption recovery stays single-flight and permits retry on error", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => sessionStorage.setItem("error-copy", text) },
+    }),
+  )
+  const id = "ses_interrupt_fixture"
+  await prepareDock(page, id)
+  const created = Date.now()
+  const user = {
+    id: "msg_001",
+    sessionID: id,
+    role: "user",
+    time: { created },
+    agent: "build",
+    model: { providerID: "fixture", modelID: "fixture" },
+  }
+  const assistant = {
+    id: "msg_002",
+    sessionID: id,
+    role: "assistant",
+    time: { created, completed: created + 1 },
+    parentID: user.id,
+    modelID: "fixture",
+    providerID: "fixture",
+    mode: "build",
+    agent: "build",
+    path: { cwd: directory, root: directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    error: { name: "UnknownError", data: { message: "Service temporarily unavailable" } },
+  }
+  await page.route(
+    (url) => url.pathname === `/session/${id}/message`,
+    (route) =>
+      route.fulfill({
+        json: [
+          {
+            info: user,
+            parts: [{ id: "prt_001", sessionID: id, messageID: user.id, type: "text", text: "Check the build" }],
+          },
+          {
+            info: assistant,
+            parts: [
+              {
+                id: "prt_002",
+                sessionID: id,
+                messageID: assistant.id,
+                type: "tool",
+                tool: "bash",
+                callID: "call_001",
+                state: {
+                  status: "completed",
+                  input: { command: "bun run build", description: "Build desktop" },
+                  output: [...Array.from({ length: 60 }, (_, i) => `Compiled module ${i + 1}`), "Build complete"].join("\n"),
+                  title: "Build desktop",
+                  metadata: {},
+                  time: { start: created, end: created + 1 },
+                },
+              },
+            ],
+          },
+        ],
+      }),
+  )
+  const latch = Promise.withResolvers<void>()
+  let requests = 0
+  await page.route(
+    (url) => url.pathname === `/session/${id}/resume`,
+    async (route) => {
+      requests++
+      await latch.promise
+      await route.fulfill({ status: 503, json: { message: "Unavailable" } })
+    },
+  )
+  await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
+  const bar = page.locator('[data-component="session-interrupted-bar"]')
+  const resume = bar.locator('[data-action="session-error-resume"]')
+  await expect(bar).toContainText("Service temporarily unavailable")
+  const card = page.locator('[data-component="session-error"]')
+  const details = card.locator("button[aria-expanded]")
+  await expect(details).toHaveAttribute("aria-expanded", "false")
+  await details.press("Enter")
+  const raw = card.locator("pre")
+  await expect(raw).toContainText("Service temporarily unavailable")
+  await card.locator('[data-slot="error-details"] button').click()
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("error-copy"))).toBe(await raw.textContent())
+  await card.screenshot({ path: test.info().outputPath("error-card.png"), animations: "disabled" })
+  await details.press("Enter")
+  await expect(raw).toBeHidden()
+  await bar.screenshot({ path: test.info().outputPath("resume.png"), animations: "disabled" })
+  try {
+    await resume.click()
+    await expect(resume).toBeDisabled()
+    await expect.poll(() => requests).toBe(1)
+  } finally {
+    latch.resolve()
+  }
+  await expect(resume).toBeEnabled()
+  await expect(bar.getByRole("alert")).toContainText("Unavailable")
+  await expect(resume).toHaveAccessibleName(/Retry|重试/)
+  await bar.screenshot({ path: test.info().outputPath("retry.png"), animations: "disabled" })
+  await resume.click()
+  await expect.poll(() => requests).toBe(2)
+  const fold = page.locator('[data-component="turn-fold-trigger"]').first()
+  await expect(fold).toContainText(/Ran 1 command|已运行 1 条命令/)
+  await fold.click()
+  const tool = page.locator('[data-tool="bash"]')
+  await tool.locator('[data-slot="collapsible-trigger"]').first().click({ timeout: 5000 })
+  const output = tool.locator('[data-component="bash-output"]')
+  await expect(output).toContainText("Build complete")
+  const viewport = output.locator('[data-slot="bash-scroll"]')
+  const start = output.locator('[data-icon="arrow-up"]')
+  const end = output.locator('[data-icon="arrow-down-to-line"]')
+  await expect(start).toBeDisabled()
+  await end.click()
+  await expect(end).toBeDisabled()
+  await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
+  await expect.poll(() => output.evaluate((el) => el.clientWidth)).toBeGreaterThan(280)
+  await page.mouse.move(5, 5)
+  // The timeline can move while the tool expands. Scroll the toolbar itself into view once stable.
+  await start.scrollIntoViewIfNeeded()
+  await start.click({ trial: true })
+  const toolbarVisible = () =>
+    output.locator('[data-slot="bash-copy"] button').evaluateAll((buttons) =>
+      buttons.length === 3 && buttons.every((button) => {
+        const box = button.getBoundingClientRect()
+        return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+      }),
+    )
+  await expect.poll(async () => {
+    if (await toolbarVisible()) return true
+    await output.locator('[data-slot="bash-copy"]').evaluate((el) =>
+      el.scrollIntoView({ block: "center", behavior: "instant" }),
+    )
+    return toolbarVisible()
+  }).toBe(true)
+  await output.screenshot({ path: test.info().outputPath("terminal.png"), animations: "disabled" })
+  await start.click()
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0)
+  await fold.click()
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
+})
+
+test("review keeps the full path accessible for nested files", async ({ page }) => {
+  const id = "ses_diff_fixture"
+  await prepareDock(page, id)
+  const file = "src/desktop/components/workbench/terminal/connection-state.ts"
+  const diff = {
+    file,
+    before: "const version = 1\n",
+    after: "const version = 2\n",
+    patch: `--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-const version = 1\n+const version = 2\n`,
+    additions: 1,
+    deletions: 1,
+    status: "modified",
+  }
+  const info = {
+    id: "msg_001",
+    sessionID: id,
+    role: "user",
+    time: { created: Date.now() },
+    agent: "build",
+    model: { providerID: "fixture", modelID: "fixture" },
+    summary: { diffs: [diff, { ...diff, additions: 2, file: "src/mobile/connection-state.ts", patch: diff.patch.replaceAll(file, "src/mobile/connection-state.ts") }] },
+  }
+  await page.route(
+    (url) => url.pathname === `/session/${id}/message`,
+    (route) => route.fulfill({ json: [{ info, parts: [] }] }),
+  )
+  await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
+  await page.locator('[data-launcher="review"]').click({ timeout: 8000 })
+  const name = page.locator('[data-slot="session-review-file-name-container"]').first()
+  await expect(name).toHaveAttribute("title", file, { timeout: 6000 })
+  await expect(name).toContainText("connection-state.ts")
+  const toggle = page.locator('[data-slot="session-review-toggle-all"]')
+  await expect(toggle).toHaveAccessibleName(/Expand all|展开全部/)
+  await name.click()
+  await expect(toggle).toHaveAccessibleName(/Collapse all|收起全部/)
+  const navigator = page.locator('[data-component="review-navigator"]')
+  await navigator.getByRole("button", { name: "Remaining 2 / 2" }).click()
+  await expect(navigator.locator("summary").first()).toBeVisible()
+  await navigator.getByRole("checkbox").first().check()
+  await expect(navigator.getByText("Remaining 1 / 2")).toBeVisible()
+  await navigator.getByText("Flat list").click()
+  await expect(navigator.locator("summary")).toHaveCount(0)
+  await expect(navigator.getByRole("checkbox").first()).toBeChecked()
+  await navigator.getByText("Remaining 1 / 2").click()
+  const diffView = page.locator('[data-slot="session-review-diff-wrapper"]').first()
+  await expect(diffView).toBeVisible()
+  await expect(diffView.getByText("const version = 2", { exact: false }).first()).toBeVisible()
+  await page.locator('[data-component="session-review"]').first().screenshot({
+    path: test.info().outputPath("review.png"),
+    animations: "disabled",
+  })
+  const review = page.locator('[data-component="session-review"]').first()
+  await review.evaluate((el) => (el.style.width = "340px"))
+  await expect(toggle.locator("span[data-slot=session-review-expand-all-label]")).toBeHidden()
+  await expect(toggle).toHaveAccessibleName(/Collapse all|收起全部/)
+  const order = review.getByRole("combobox", { name: "Sort changes" })
+  await order.selectOption("size")
+  await expect(name).toHaveAttribute("title", "src/mobile/connection-state.ts")
+  await order.selectOption("path")
+  await expect(name).toHaveAttribute("title", file)
+  const search = review.getByRole("searchbox")
+  await search.fill("src\\MOBILE  connection")
+  await expect(name).toHaveAttribute("title", "src/mobile/connection-state.ts")
+  await expect(review.getByRole("status")).toContainText("1 / 2")
+  await expect(toggle).toHaveAccessibleName(/Expand all|展开全部/)
+  await toggle.click()
+  await expect(diffView).toBeVisible()
+  await toggle.click()
+  await search.fill("missing-file")
+  await expect(toggle).toBeDisabled()
+  await search.press("Escape")
+  await expect(search).toHaveValue("")
+  await expect(name).toHaveAttribute("title", file)
+  await expect(diffView).toBeVisible()
+  await toggle.click()
+  await expect(diffView).toBeHidden()
+  await search.press("Enter")
+  const selected = review.locator('[data-file][data-slot="accordion-item"][data-selected]')
+  await expect(selected).toHaveAttribute("data-file", file)
+  await expect(diffView).toBeVisible()
+  await review.getByRole("button", { name: "Next change" }).click()
+  await expect(selected).toHaveAttribute("data-file", "src/mobile/connection-state.ts")
+  await search.press("Shift+Enter")
+  await expect(selected).toHaveAttribute("data-file", file)
+  await expect.poll(() => review.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+  const reopen = async () => {
+    await page.reload()
+    const launcher = page.locator('[data-launcher="review"]')
+    await expect(launcher.or(navigator).first()).toBeVisible()
+    if (await launcher.isVisible()) await launcher.click()
+  }
+  await reopen()
+  await expect(navigator.getByText("Remaining 1 / 2")).toBeVisible()
+  diff.patch = diff.patch.replace("version = 2", "version = 3")
+  diff.after = "const version = 3\n"
+  await reopen()
+  await expect(navigator.getByText("Remaining 2 / 2")).toBeVisible()
+})
+
+test("clean git history exposes review progress and directory navigation", async ({ page }) => {
+  await prepareDock(page, "ses_git_history")
+  const commit = { hash: "a".repeat(40), subject: "Review navigation", author: "Editor", date: "2026-01-01", parents: [], refs: [] }
+  await page.route((url) => url.pathname === "/git", (route) => route.fulfill({ json: {
+    changes: [], log: [commit], branches: [{ name: "main" }],
+    branch: { branch: "main", ahead: 0, behind: 0 }, remotes: [], stashes: [],
+  } }))
+  await page.route("**/git/commit/**", (route) => route.fulfill({ json: {
+    ...commit, body: "", authorEmail: "test@example.invalid",
+    files: ["src/app.ts", "src/ui/panel.ts"].map((file) => ({ file, additions: 1, deletions: 0, binary: false })),
+  } }))
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  await page.locator('[data-component="composer-context"]').first().getByRole("button", { name: "main" }).click()
+  await page.locator('[data-action="prompt-git-graph"]').click()
+  const dialog = page.getByRole("dialog", { name: "Git graph" })
+  await dialog.getByText("Review navigation").first().click()
+  const review = dialog.locator('[data-component="review-navigator"]')
+  await review.getByText("Remaining 2 / 2").click()
+  await review.getByRole("checkbox").first().check()
+  await expect(review.getByText("Remaining 1 / 2")).toBeVisible()
+  await review.getByText("panel.ts", { exact: true }).click()
+  await expect(dialog.locator(".bg-selected").filter({ hasText: "src/ui/panel.ts" })).toBeVisible()
+  await page.reload()
+  await page.locator('[data-component="composer-context"]').first().getByRole("button", { name: "main" }).click()
+  await page.locator('[data-action="prompt-git-graph"]').click()
+  await dialog.getByText("Review navigation").first().click()
+  await expect(review.getByText("Remaining 1 / 2")).toBeVisible()
+  await page.setViewportSize({ width: 640, height: 540 })
+  await expect(review).toBeInViewport()
+  expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+})
+
+test("large conversation search skips excluded turns and limits rendered matches", async ({ page }) => {
+  const id = "ses_index_perf"
+  await prepareDock(page, id)
+  await page.addInitScript(() => {
+    const matchAll = String.prototype.matchAll
+    String.prototype.matchAll = function (pattern) {
+      if (String(this).startsWith("archive-probe")) {
+        const data = document.documentElement.dataset
+        data.turnScans = String(Number(data.turnScans ?? 0) + 1)
+      }
+      return matchAll.call(this, pattern)
+    }
+  })
+  await page.route((url) => url.pathname === "/session/" + id + "/message", (route) => route.fulfill({
+    json: Array.from({ length: 400 }, (_, i) => {
+      const messageID = "msg_" + String(i).padStart(4, "0")
+      return {
+        info: { id: messageID, sessionID: id, role: "user", time: { created: 1700000000000 + i },
+          agent: "build", model: { providerID: "fixture", modelID: "fixture" } },
+        parts: [{ id: "prt_" + messageID, sessionID: id, messageID, type: "text",
+          text: "archive-probe " + i + " " + "sample ".repeat(100) + (i % 4 === 0 ? " rare-text" : "") }],
+      }
+    }),
+  }))
+  await page.goto("/" + workspaceSlug() + "/session/" + id, { waitUntil: "commit" })
+  await page.locator('[data-action="find-conversation"]').first().click()
+  const search = page.locator('[data-component="conversation-search"]')
+  const input = search.getByRole("searchbox")
+  await input.fill("rare")
+  await expect(search.getByText("1 / 100")).toBeVisible()
+  const scans = () => page.evaluate(() => Number(document.documentElement.dataset.turnScans))
+  const before = await scans()
+  await input.fill("rare-text")
+  await expect(search.locator("mark").first()).toHaveText("rare-text")
+  expect(await scans() - before).toBe(100)
+  await input.fill("sample")
+  await expect(search.getByText("1 / 40000")).toBeVisible()
+  await expect(search.locator("[data-slot=conversation-hit]")).toHaveCount(40)
+})
+
+test("desktop wallpaper keeps only a blurred thumbnail across reloads", async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 900 })
+  await prepareDock(page, "ses_wallpaper")
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  const controls = page.locator('[data-action="wallpaper"]')
+  const open = async () => {
+    await page.locator('[data-app-startup-screen="ready"]').waitFor()
+    await page.locator('[data-action="rail-menu-trigger"]').click()
+    await page.locator('[data-action="rail-menu-open-settings"]').click()
+    await expect(controls.getByRole("button").last()).toBeEnabled()
+  }
+  await open()
+  const picker = controls.locator('input[type="file"]')
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    canvas.getContext("2d")!.fillRect(0, 0, 300, 150)
+    return canvas.toDataURL().split(",")[1]
+  })
+  await picker.setInputFiles({ name: "sky.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") })
+  const range = controls.getByRole("slider")
+  await expect(range).toHaveValue("10", { timeout: 10000 })
+  await range.press("ArrowRight")
+  await page.screenshot({ path: "e2e/test-results/wall-controls.png" })
+  await picker.setInputFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("bad") })
+  await expect(controls.getByRole("alert")).toBeVisible({ timeout: 5000 })
+  await page.reload()
+  const frame = page.locator('[data-component="conv-frame"]').first()
+  await expect.poll(() => frame.evaluate((node) => getComputedStyle(node, "::before").opacity)).toBe("0.11")
+  await page.screenshot({ path: "e2e/test-results/wall-frame.png" })
+  await open()
+  await expect(range).toHaveValue("11", { timeout: 5000 })
+  await controls.getByRole("button", { name: /Remove|移除/ }).click()
+  await expect(range).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--desktop-wallpaper"))).toBe("")
 })

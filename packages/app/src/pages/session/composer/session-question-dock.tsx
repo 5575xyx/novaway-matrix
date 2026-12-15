@@ -209,19 +209,21 @@ export const SessionQuestionDock: Component<{
   }
 
   const replyMutation = useMutation(() => ({
-    mutationFn: (answers: QuestionAnswer[]) => sdk.client.question.reply({ requestID: props.request.id, answers }),
+    mutationFn: (answers: QuestionAnswer[]) =>
+      sdk.client.question.reply({ requestID: props.request.id, answers }, { throwOnError: true }),
     onMutate: () => {
       props.onSubmit()
     },
-    onSuccess: () => {
+    onSuccess: (_, answers) => {
       replied = true
       cache.delete(props.request.id)
+      props.onAnswered?.(answers)
     },
     onError: fail,
   }))
 
   const rejectMutation = useMutation(() => ({
-    mutationFn: () => sdk.client.question.reject({ requestID: props.request.id }),
+    mutationFn: () => sdk.client.question.reject({ requestID: props.request.id }, { throwOnError: true }),
     onMutate: () => {
       props.onSubmit()
     },
@@ -234,18 +236,12 @@ export const SessionQuestionDock: Component<{
 
   const sending = createMemo(() => replyMutation.isPending || rejectMutation.isPending)
 
-  const reply = async (answers: QuestionAnswer[]) => {
+  const reject = () => {
     if (sending()) return
-    props.onAnswered?.(answers)
-    await replyMutation.mutateAsync(answers)
+    rejectMutation.mutate()
   }
 
-  const reject = async () => {
-    if (sending()) return
-    await rejectMutation.mutateAsync()
-  }
-
-  const submit = () => void reply(questions().map((_, i) => store.answers[i] ?? []))
+  const submit = () => replyMutation.mutate(questions().map((_, i) => [...(store.answers[i] ?? [])]))
 
   const answered = (i: number) => {
     if ((store.answers[i]?.length ?? 0) > 0) return true
@@ -307,7 +303,7 @@ export const SessionQuestionDock: Component<{
   }
 
   const nav = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) return
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
 
     if (event.key === "Escape") {
       event.preventDefault()
@@ -432,22 +428,34 @@ export const SessionQuestionDock: Component<{
       onKeyDown={nav}
       header={
         <>
-          <div data-slot="question-header-title">{summary()}</div>
-          <div data-slot="question-progress">
-            <For each={questions()}>
-              {(_, i) => (
-                <button
-                  type="button"
-                  data-slot="question-progress-segment"
-                  data-active={i() === store.tab}
-                  data-answered={answered(i())}
-                  disabled={sending()}
-                  onClick={() => jump(i())}
-                  aria-label={`${language.t("ui.tool.questions")} ${i() + 1}`}
-                />
-              )}
-            </For>
+          <div data-slot="question-header-title">
+            <Icon name="bubble-5" size="small" />
+            <span title={question()?.header}>{question()?.header || language.t("ui.tool.questions")}</span>
+            <span data-slot="question-hint">
+              {language.t(multi() ? "ui.question.multiHint" : "ui.question.singleHint")}
+            </span>
           </div>
+          <Show when={total() > 1}>
+            <div data-slot="question-progress" role="group" aria-label={summary()}>
+              <For each={questions()}>
+                {(item, i) => (
+                  <button
+                    type="button"
+                    data-slot="question-progress-segment"
+                    aria-current={i() === store.tab ? "step" : undefined}
+                    title={item.question}
+                    data-active={i() === store.tab}
+                    data-answered={answered(i())}
+                    disabled={sending()}
+                    onClick={() => jump(i())}
+                    aria-label={`${language.t("ui.tool.questions")} ${i() + 1}: ${item.question}`}
+                  >
+                    {i() + 1}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
         </>
       }
       footer={
@@ -462,7 +470,7 @@ export const SessionQuestionDock: Component<{
               </Button>
             </Show>
             <Button
-              variant={last() ? "primary" : "secondary"}
+              variant="primary"
               size="large"
               disabled={sending()}
               onClick={next}
@@ -477,10 +485,7 @@ export const SessionQuestionDock: Component<{
       <div data-slot="question-text" class="overflow-auto">
         {question()?.question}
       </div>
-      <Show when={multi()} fallback={<div data-slot="question-hint">{language.t("ui.question.singleHint")}</div>}>
-        <div data-slot="question-hint">{language.t("ui.question.multiHint")}</div>
-      </Show>
-      <div data-slot="question-options">
+      <div data-slot="question-options" role={multi() ? "group" : "radiogroup"} aria-label={question()?.question}>
         <For each={options()}>
           {(opt, i) => (
             <Option
@@ -545,11 +550,13 @@ export const SessionQuestionDock: Component<{
               <textarea
                 ref={focusCustom}
                 data-slot="question-custom-input"
+                aria-label={customLabel()}
                 placeholder={customPlaceholder()}
                 value={input()}
                 rows={1}
                 disabled={sending()}
                 onKeyDown={(e) => {
+                  if (e.isComposing || e.keyCode === 229) return
                   if (e.key === "Escape") {
                     e.preventDefault()
                     setStore("editing", false)

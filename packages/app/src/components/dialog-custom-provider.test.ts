@@ -4,6 +4,34 @@ import { validateCustomProvider } from "./dialog-custom-provider-form"
 const t = (key: string) => key
 
 describe("validateCustomProvider", () => {
+  test("keeps protocol overrides separate from discovery and strips full endpoint paths", () => {
+    const result = validateCustomProvider({
+      form: {
+        providerID: "mixed",
+        name: "Mixed",
+        baseURL: "https://example.org/v1/responses",
+        apiKey: "",
+        models: [
+          { row: "1", id: "one", name: "One", type: "text", err: {} },
+          { row: "2", id: "two", name: "Two", type: "text", protocol: "chat", discovered: "anthropic", err: {} },
+          { row: "3", id: "three", name: "Three", type: "image", err: {} },
+        ],
+        headers: [],
+        err: {},
+      },
+      t,
+      disabledProviders: [],
+      existingProviderIDs: new Set(),
+    })
+    expect(result.result?.config).toMatchObject({
+      npm: "@ai-sdk/openai",
+      apiProtocol: "auto",
+      options: { baseURL: "https://example.org/v1" },
+      modelProtocols: { two: "chat" },
+      discoveredProtocols: { one: "responses", two: "anthropic" },
+    })
+  })
+
   test("builds trimmed config payload", () => {
     const result = validateCustomProvider({
       form: {
@@ -29,6 +57,7 @@ describe("validateCustomProvider", () => {
       key: undefined,
       config: {
         npm: "@ai-sdk/openai-compatible",
+        apiProtocol: "auto",
         name: "Custom Provider",
         env: ["CUSTOM_PROVIDER_KEY"],
         options: {

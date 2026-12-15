@@ -13,6 +13,7 @@ type Visibility = "show" | "hide"
 type User = ModelKey & { visibility: Visibility; favorite?: boolean }
 type Store = {
   user: User[]
+  favorites?: ModelKey[]
   recent: ModelKey[]
   variant?: Record<string, string | undefined>
 }
@@ -125,6 +126,13 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
       update(model, state ? "show" : "hide")
     }
 
+    const favorites = createMemo(() => new Set((store.favorites ?? []).map(modelKey)))
+    const toggleFavorite = (model: ModelKey) => {
+      const key = modelKey(model)
+      const current = store.favorites ?? []
+      setStore("favorites", favorites().has(key) ? current.filter((item) => modelKey(item) !== key) : [...current, model])
+    }
+
     const push = (model: ModelKey) => {
       const uniq = uniqueBy([model, ...store.recent], (x) => `${x.providerID}:${x.modelID}`)
       if (uniq.length > RECENT_LIMIT) uniq.pop()
@@ -155,6 +163,8 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
       find,
       visible,
       setVisibility,
+      favorites,
+      toggleFavorite,
       recent: {
         list: createMemo(() => store.recent),
         push,

@@ -80,3 +80,38 @@ describe("Lexora browser resource ownership", () => {
     expect(() => context.onEnvironmentChange(notify)).toThrow()
   })
 })
+
+test("Office downloads keep the object URL alive after the initiating click", async () => {
+  const { context } = fixture()
+  const create = URL.createObjectURL
+  const revoke = URL.revokeObjectURL
+  const click = HTMLAnchorElement.prototype.click
+  const timeout = window.setTimeout
+  const revoked: string[] = []
+  const scheduled: Array<() => void> = []
+  let url = "blob:office-export"
+  let clickedAttached = false
+  URL.createObjectURL = (() => url) as typeof URL.createObjectURL
+  URL.revokeObjectURL = ((value) => revoked.push(value)) as typeof URL.revokeObjectURL
+  HTMLAnchorElement.prototype.click = function () {
+    clickedAttached = this.isConnected && this.download === "report.xlsx" && this.href === url
+  }
+  window.setTimeout = ((callback: TimerHandler) => {
+    if (typeof callback === "function") scheduled.push(callback as () => void)
+    return 1
+  }) as typeof window.setTimeout
+  try {
+    expect(await context.resources.saveFile({ name: "report.xlsx", data: new Uint8Array([1]) })).toBe(true)
+    expect(clickedAttached).toBe(true)
+    expect(revoked).toEqual([])
+    expect(document.querySelector("a[download='report.xlsx']")).toBeNull()
+    scheduled[0]()
+    expect(revoked).toEqual([url])
+    expect(document.querySelector("a[download='report.xlsx']")).toBeNull()
+  } finally {
+    URL.createObjectURL = create
+    URL.revokeObjectURL = revoke
+    HTMLAnchorElement.prototype.click = click
+    window.setTimeout = timeout
+  }
+})

@@ -81,6 +81,10 @@ export function useTodoSection(): () => StatusPanelSection | null {
       bodyHeight: "max-h-64",
       children: (
         <div class="flex flex-col gap-0.5 px-2 pb-2">
+          <div data-slot="todo-progress">
+            <progress aria-label={language.t("session.todo.title")} value={current.done} max={current.total} />
+            <span>{current.done}/{current.total}</span>
+          </div>
           <For each={list}>
             {(todo) => {
               const done = isTodoDone(todo)

@@ -30,6 +30,11 @@ export function SessionContextUsage() {
 
   const messages = createMemo(() => (params.id ? (sync.data.message[params.id] ?? []) : []))
   const context = createMemo(() => getSessionContext(messages(), providers.all(), sync.data.config?.compaction))
+  const usage = () => {
+    const value = context()?.usage
+    return value == null ? "—" : value + "%"
+  }
+  const hint = () => language.t("context.usage.view") + " · " + usage()
   const cost = createMemo(() => (open() ? usd().format(getSessionTotalCost(messages())) : ""))
 
   return (
@@ -45,12 +50,14 @@ export function SessionContextUsage() {
             type: "button",
             "data-action": "prompt-context-usage",
             class: "flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-hover",
-            "aria-label": language.t("context.usage.view"),
+            "aria-label": hint(),
+            title: hint(),
+            "data-budget": context()?.budget?.status,
           } as Record<string, unknown>
         }
         trigger={
           <div class="flex items-center justify-center">
-            <ProgressCircle size={16} strokeWidth={2} percentage={context()?.usage ?? 0} />
+            <ProgressCircle size={16} strokeWidth={2} percentage={Math.min(100, context()?.usage ?? 0)} />
           </div>
         }
       >
@@ -61,13 +68,15 @@ export function SessionContextUsage() {
                 <>
                   <StatRow
                     label={language.t("context.usage.tokens")}
-                    value={ctx().total.toLocaleString(language.intl())}
+                    value={ctx().total.toLocaleString(language.intl()) + (ctx().limit ? " / " + ctx().limit!.toLocaleString(language.intl()) : "")}
                   />
-                  <StatRow label={language.t("context.usage.usage")} value={`${ctx().usage ?? 0}%`} />
+                  <StatRow label={language.t("context.usage.usage")} value={usage()} />
                   <Show when={ctx().budget}>
                     {(budget) => (
                       <span class="text-12-regular text-foreground-subtle">
-                        {language.t("context.usage.remaining", { percent: budget().percentLeft ?? 0 })}
+                        {sync.data.config?.compaction?.auto === false
+                          ? language.t("context.usage.available", { count: Math.max(0, budget().effective - ctx().total).toLocaleString(language.intl()) })
+                          : language.t("context.usage.remaining", { percent: budget().percentLeft ?? 0 })}
                       </span>
                     )}
                   </Show>

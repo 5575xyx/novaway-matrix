@@ -26,7 +26,7 @@ export function PageHeader(props: {
 }) {
   const language = useLanguage()
   return (
-    <div class="flex shrink-0 flex-col border-b border-border px-4 py-3" data-window-drag>
+    <div data-wb="topbar" class="flex shrink-0 flex-col border-b border-border px-4 py-3" data-window-drag>
       <div class="flex items-center gap-2">
         <Show when={props.onBack}>
           <Button variant="ghost" size="small" onClick={() => props.onBack?.()}>
@@ -48,7 +48,7 @@ export function PageHeader(props: {
             </span>
           )}
         </Show>
-        <span class="shrink-0 text-14-medium text-foreground">{props.title}</span>
+        <h1 class="min-w-0 text-14-medium text-foreground">{props.title}</h1>
         <Show when={props.actions}>
           <div class="flex shrink-0 items-center gap-1.5">{props.actions}</div>
         </Show>

@@ -407,11 +407,11 @@ export const SettingsKeybinds: Component = () => {
   })
 
   return (
-    <div class="flex h-full flex-col overflow-y-auto no-scrollbar px-4 pb-10 sm:px-8 lg:px-10">
-      <div class="sticky top-0 z-10 bg-[linear-gradient(to_bottom,var(--popover)_calc(100%_-_24px),transparent)]">
+    <div data-wb="settings-page" class="flex h-full flex-col overflow-y-auto no-scrollbar px-4 pb-10 sm:px-8 lg:px-10">
+      <header class="sticky top-0 z-10">
         <div class="mx-auto flex w-full max-w-[1040px] flex-col gap-4 pt-8 pb-6">
           <div class="flex items-center justify-between gap-4">
-            <h2 class="text-24-semibold tracking-tight text-foreground">{language.t("settings.shortcuts.title")}</h2>
+            <h2 class="flex items-center gap-3 text-24-semibold tracking-tight text-foreground"><span data-wb="heading-icon" aria-hidden="true"><Icon name="keyboard" size="normal" /></span>{language.t("settings.shortcuts.title")}</h2>
             <Button size="small" variant="secondary" onClick={resetAll} disabled={!hasOverrides()}>
               {language.t("settings.shortcuts.reset.button")}
             </Button>
@@ -422,6 +422,12 @@ export const SettingsKeybinds: Component = () => {
             <TextField
               variant="ghost"
               type="text"
+              aria-label={language.t("settings.shortcuts.search.placeholder")}
+              onKeyDown={(event: KeyboardEvent) => {
+                if (event.key !== "Escape" || event.isComposing || !store.filter) return
+                event.stopPropagation()
+                setStore("filter", "")
+              }}
               value={store.filter}
               onChange={(v) => setStore("filter", v)}
               placeholder={language.t("settings.shortcuts.search.placeholder")}
@@ -432,11 +438,11 @@ export const SettingsKeybinds: Component = () => {
               class="flex-1"
             />
             <Show when={store.filter}>
-              <IconButton icon="circle-x" variant="ghost" onClick={() => setStore("filter", "")} />
+              <IconButton icon="circle-x" variant="ghost" aria-label={language.t("knowledge.search.clear")} onClick={() => setStore("filter", "")} />
             </Show>
           </div>
         </div>
-      </div>
+      </header>
 
       <div class="mx-auto flex w-full max-w-[1040px] flex-col gap-8">
         <For each={GROUPS}>

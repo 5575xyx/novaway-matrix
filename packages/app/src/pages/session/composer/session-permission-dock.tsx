@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js"
+import { createMemo, For, Show } from "solid-js"
 import type { PermissionRequest } from "@novaway/sdk/v2"
 import { Button } from "@novaway/ui/button"
 import { DockPrompt } from "@novaway/ui/dock-prompt"
@@ -11,6 +11,16 @@ export function SessionPermissionDock(props: {
   onDecide: (response: "once" | "always" | "reject") => void
 }) {
   const language = useLanguage()
+
+  const scopes = createMemo(() => {
+    const request = props.request
+    const always = request.always ?? []
+    const distinct = always.length !== request.patterns.length || always.some((item, i) => item !== request.patterns[i])
+    return [
+      { label: language.t("session.permission.scope"), patterns: request.patterns },
+      { label: language.t("session.permission.alwaysScope"), patterns: distinct ? always : [] },
+    ].filter((scope) => scope.patterns.length > 0)
+  })
 
   const toolDescription = () => {
     const key = `settings.permissions.tool.${props.request.permission}.description`
@@ -27,13 +37,15 @@ export function SessionPermissionDock(props: {
           <span data-slot="permission-icon">
             <Icon name="warning" size="normal" />
           </span>
-          <div data-slot="permission-header-title">{language.t("notification.permission.title")}</div>
+          <div data-slot="permission-header-title">
+            {language.t("notification.permission.title")}
+            <code>{props.request.permission}</code>
+          </div>
         </div>
       }
       footer={
         <>
-          <div />
-          <div data-slot="permission-footer-actions">
+          <div data-slot="permission-footer-actions" aria-busy={props.responding}>
             <Button variant="ghost" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
               {language.t("ui.permission.deny")}
             </Button>
@@ -59,16 +71,14 @@ export function SessionPermissionDock(props: {
         </div>
       </Show>
 
-      <Show when={props.request.patterns.length > 0}>
-        <div data-slot="permission-row">
-          <span data-slot="permission-spacer" aria-hidden="true" />
-          <div data-slot="permission-patterns">
-            <For each={props.request.patterns}>
-              {(pattern) => <code class="text-12-regular text-foreground break-all">{pattern}</code>}
-            </For>
+      <For each={scopes()}>
+        {(scope) => (
+          <div data-slot="permission-patterns" role="group" aria-label={scope.label}>
+            <span>{scope.label}</span>
+            <For each={scope.patterns}>{(pattern) => <code dir="auto">{pattern}</code>}</For>
           </div>
-        </div>
-      </Show>
+        )}
+      </For>
     </DockPrompt>
   )
 }

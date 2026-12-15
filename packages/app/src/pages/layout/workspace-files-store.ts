@@ -1,4 +1,6 @@
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { useQueryClient } from "@tanstack/solid-query"
+import { loadPathQuery } from "@/context/global-sync/bootstrap"
 import type { GitSnapshotResponses } from "@novaway/sdk/v2"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useGlobalSync } from "@/context/global-sync"
@@ -73,6 +75,21 @@ type GitStatus = WorkspaceSnapshot["changes"][number]["status"]
 export type DirectoryStatusCounts = Partial<Record<GitStatus, number>>
 
 type WorkspaceChange = Pick<WorkspaceSnapshot["changes"][number], "file" | "status">
+
+// Git snapshot paths start at the worktree, while the file API resolves against the open directory.
+export function workspaceChanges<T extends { file: string }>(changes: T[], worktree: string, directory: string) {
+  const prefix = worktree && workspaceWatchPath(worktree, directory)
+  if (!prefix) return changes
+  const windows = /^[a-z]:/i.test(worktree) || worktree.replaceAll("\\", "/").startsWith("//")
+  const base = (windows ? prefix.toLowerCase() : prefix) + "/"
+  return changes.flatMap((change) => {
+    const file = change.file.replaceAll("\\", "/")
+    if (!(windows ? file.toLowerCase() : file).startsWith(base)) return []
+    const relative = file.slice(base.length)
+    if (!relative || relative.split("/").includes("..")) return []
+    return [{ ...change, file: relative }]
+  })
+}
 
 export const sameWorkspaceChanges = (previous: readonly WorkspaceChange[], next: readonly WorkspaceChange[]) =>
   previous === next ||
@@ -213,6 +230,7 @@ export function createWorkspaceFiles(
   const globalSync = useGlobalSync()
   const globalSDK = useGlobalSDK()
   const [openDirs, setOpenDirs] = createSignal<Record<string, WorkspaceEntry[]>>({})
+  const queryClient = useQueryClient()
   const [changes, setChanges] = createSignal<WorkspaceSnapshot["changes"]>([], { equals: sameWorkspaceChanges })
   const [gitStatusAvailable, setGitStatusAvailable] = createSignal(false)
   const [rootLoaded, setRootLoaded] = createSignal(false)
@@ -270,14 +288,18 @@ export function createWorkspaceFiles(
       return gitRequest.promise
     }
     try {
-      const promise = readGitSnapshot({
-        key: gitSnapshotKey(globalSDK.url, directory()),
-        load: () => sdk().git.snapshot(),
-        maxAgeMs: fresh ? 0 : undefined,
-      })
-        .then((r) => {
+      const root = directory()
+      const promise = Promise.all([
+        readGitSnapshot({
+          key: gitSnapshotKey(globalSDK.url, root),
+          load: () => sdk().git.snapshot(),
+          maxAgeMs: fresh ? 0 : undefined,
+        }),
+        queryClient.ensureQueryData(loadPathQuery(root, sdk())),
+      ])
+        .then(([r, path]) => {
           if (gen !== requestGen) return
-          setChanges(r.data?.changes ?? [])
+          setChanges(workspaceChanges(r.data?.changes ?? [], path.worktree, root))
           setGitStatusAvailable(true)
         })
         .catch(() => {

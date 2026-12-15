@@ -19,6 +19,8 @@ export type MergeResult = { merged: State; conflicted: boolean; conflicts: strin
 
 /** Conservative three-way merge for clients that resumed a stale workflow state. */
 export function merge(base: State, local: State, remote: State): MergeResult {
+  if (base.turnID !== remote.turnID || local.turnID !== remote.turnID)
+    return { merged: remote, conflicted: true, conflicts: ["turnID"] }
   const conflicts: string[] = []
   if (local.route !== base.route && remote.route !== base.route && local.route !== remote.route) conflicts.push("route")
   const route = conflicts.includes("route") ? remote.route : local.route !== base.route ? local.route : remote.route

@@ -3,13 +3,13 @@
  *
  * 普通文件使用一行紧凑头部；代码文件通过 `mode="code"` 使用编辑器式头部，
  * 不再显示「视图 / 编辑」这类与代码编辑无关的入口。高频动作直接摆在手上，
- * 低频动作按类型收进一个菜单。窄面板下文件名先截断，控件永不溢出。
+ * 低频动作按类型收进一个菜单。窄面板下优先保留文件名，工具放不下时整组换行。
  */
 import { For, Show } from "solid-js"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { Icon, type IconProps } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
-import { getFilename } from "@novaway/core/util/path"
+import { getDirectory, getFilename } from "@novaway/core/util/path"
 import { useLanguage } from "@/context/language"
 import { PREVIEW_ACTIVE_CLASS } from "./office-ribbon"
 
@@ -105,9 +105,10 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
 
   return (
     <div
-      class="flex h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b border-border px-2.5"
+      class="flex min-h-10 shrink-0 flex-wrap items-center gap-1.5 border-b px-2.5 py-1"
       data-print-hide
       data-component="file-preview-header"
+      data-save-state={props.saveStatus}
       data-editor-mode={props.mode ?? "default"}
     >
       {/* 文件树开关放在最左：树展开时它贴着树与预览的分界，收起后仍留在同一位置，
@@ -129,7 +130,7 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
           onClick={() => props.onToggleTree?.()}
         />
       </Show>
-      <div class="flex min-w-0 flex-1 items-center gap-1.5">
+      <div data-slot="preview-identity" class="flex min-w-0 items-center gap-1.5">
         {props.onPreviewInBrowser ? (
           <IconButton
             icon={iconOf(props.path)}
@@ -144,21 +145,27 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
         ) : (
           <Icon name={iconOf(props.path)} size="small" class="shrink-0 text-foreground-subtlest" />
         )}
-        <span class="min-w-0 truncate text-ui-sm font-medium text-foreground" title={props.path}>
-          {filename()}
-        </span>
+        <div data-slot="preview-path" class="min-w-0" title={props.path}>
+          <div class="truncate text-ui-sm font-medium text-foreground">{filename()}</div>
+          <Show when={/[\\/]/.test(props.path)}>
+            <div data-slot="preview-directory" class="truncate" dir="rtl">
+              <bdi dir="ltr">{getDirectory(props.path)}</bdi>
+            </div>
+          </Show>
+        </div>
         <Show when={props.mode === "code" && props.languageLabel}>
-          <span class="shrink-0 rounded bg-surface px-1.5 py-px font-mono text-11-regular text-foreground-subtlest">
+          <span data-slot="preview-language" class="shrink-0 font-mono">
             {props.languageLabel}
           </span>
         </Show>
         <Show when={props.badge}>
-          <span class="shrink-0 rounded-full bg-surface px-1.5 py-px text-ui-xs text-foreground-subtle">
+          <span data-slot="preview-badge" class="shrink-0 text-ui-xs text-foreground-subtle">
             {props.badge}
           </span>
         </Show>
         <Show when={status()}>
           <span
+            role="status"
             class="shrink-0 text-ui-xs"
             classList={{
               "text-foreground-subtle": props.saveStatus === "dirty",
@@ -171,7 +178,7 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
         </Show>
       </div>
 
-      <div class="flex shrink-0 items-center gap-0.5">
+      <div data-slot="preview-actions" class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5">
         <Show when={props.onUndo}>
           <IconButton
             icon="lu-undo"
@@ -206,6 +213,7 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
         </Show>
         <Show when={props.onSave}>
           <IconButton
+            data-action="file-preview-save"
             icon="lu-save"
             variant="ghost"
             size="small"

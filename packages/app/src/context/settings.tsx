@@ -51,6 +51,9 @@ export interface Settings {
     startup: boolean
   }
   appearance: {
+    density?: "compact" | "standard" | "comfortable"
+    showRecent?: boolean
+    toolDetails?: "auto" | "compact" | "expanded"
     fontSize: number
     fontStyle: "sans" | "serif" | "kai" | "fangsong" | "yuan" | "xingkai" | "lishu"
     /** 内容宽度的连续取值（px）；未设置时回退到 contentWidth 档位。 */
@@ -181,6 +184,9 @@ const defaultSettings: Settings = {
     startup: true,
   },
   appearance: {
+    density: "standard",
+    toolDetails: "auto",
+    showRecent: true,
     fontSize: 15,
     fontStyle: "sans",
     contentWidth: "standard",
@@ -224,7 +230,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
   name: "Settings",
   init: () => {
     // 保持同一个 key（v3，带迁移版本号字段）：换 key 会连用户自定义的快捷键一起丢掉。
-    const [store, setStore, _, ready] = persisted("settings.v3", createStore<Settings>(defaultSettings))
+    const [store, setStore, _, ready] = persisted("settings.v3", createStore<Settings>(structuredClone(defaultSettings)))
 
     /**
      * 一次性默认值迁移（见 `Settings.defaultsVersion` 的注释）。
@@ -266,6 +272,26 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       }
     })
 
+    const [wallpaper, updateWallpaper, , wallpaperReady] = persisted(
+      "desktop-wallpaper.v1",
+      createStore({ image: "", strength: 10 }),
+    )
+    createEffect(() => {
+      if (typeof document === "undefined") return
+      const root = document.documentElement
+      if (!wallpaper.image.startsWith("data:image/png;base64,")) {
+        root.style.removeProperty("--desktop-wallpaper")
+        root.style.removeProperty("--wallpaper-alpha")
+        return
+      }
+      root.style.setProperty("--desktop-wallpaper", `url("${wallpaper.image}")`)
+      root.style.setProperty("--wallpaper-alpha", String(Math.min(16, Math.max(4, wallpaper.strength)) / 100))
+    })
+
+    const density = () => store.appearance?.density ?? "standard"
+    createEffect(() => {
+      if (typeof document !== "undefined") document.documentElement.dataset.density = density()
+    })
     const fontSize = withFallback(() => store.appearance?.fontSize, defaultSettings.appearance.fontSize)
     createEffect(() => {
       if (typeof document === "undefined") return
@@ -274,6 +300,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
 
     return {
       ready,
+      wallpaper,
+      wallpaperReady,
+      updateWallpaper,
+      defaults: defaultSettings,
       get current() {
         return store
       },
@@ -366,6 +396,18 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
       },
       appearance: {
+        density,
+        setDensity(value: NonNullable<Settings["appearance"]["density"]>) {
+          setStore("appearance", "density", value)
+        },
+        toolDetails: () => store.appearance?.toolDetails ?? "auto",
+        setToolDetails(value: NonNullable<Settings["appearance"]["toolDetails"]>) {
+          setStore("appearance", "toolDetails", value)
+        },
+        showRecent: () => store.appearance?.showRecent ?? true,
+        setShowRecent(value: boolean) {
+          setStore("appearance", "showRecent", value)
+        },
         fontSize: withFallback(() => store.appearance?.fontSize, defaultSettings.appearance.fontSize),
         fontStyle: withFallback(() => store.appearance?.fontStyle, defaultSettings.appearance.fontStyle),
         setFontStyle(value: "sans" | "serif" | "kai" | "fangsong" | "yuan" | "xingkai" | "lishu") {

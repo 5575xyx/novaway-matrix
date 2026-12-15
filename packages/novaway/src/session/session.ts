@@ -1045,7 +1045,7 @@ const rawLayer: Layer.Layer<
         const info = yield* get(input.sessionID).pipe(Effect.option)
         if (Option.isSome(info)) yield* reviewSessionEnd({ session: info.value }).pipe(Effect.ignore)
       }
-      yield* patch(input.sessionID, { time: { archived: input.time } })
+      yield* patch(input.sessionID, { time: { archived: input.time ?? null } })
     })
 
     const setModel = Effect.fn("Session.setModel")(function* (input: {

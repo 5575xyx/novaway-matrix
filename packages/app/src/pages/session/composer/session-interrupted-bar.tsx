@@ -1,4 +1,5 @@
 import { createMemo, Show } from "solid-js"
+import { createStore } from "solid-js/store"
 import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
 import { Tooltip } from "@novaway/ui/tooltip"
@@ -9,7 +10,15 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useSessionKey } from "@/pages/session/session-layout"
 
-const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const errorMessage = (error: unknown) => {
+  if (typeof error === "string") return error.trim()
+  if (!error || typeof error !== "object") return ""
+  const data = "data" in error ? error.data : undefined
+  if (data && typeof data === "object" && "message" in data && typeof data.message === "string") {
+    return data.message.trim()
+  }
+  return "message" in error && typeof error.message === "string" ? error.message.trim() : ""
+}
 
 /**
  * 输入框上方的「任务中断」提示条。
@@ -30,7 +39,7 @@ export function SessionInterruptedBar() {
 
   const sessionID = createMemo(() => route.params.id)
 
-  /** 意外中断的现场（原因 + 所属用户消息）；null 表示不该显示这条。 */
+  /** 意外中断的现场（原因 + 中断的回复）；null 表示不该显示这条。 */
   const interrupted = createMemo(() => {
     const id = sessionID()
     if (!id) return
@@ -39,29 +48,33 @@ export function SessionInterruptedBar() {
     const messages = sync.data.message[id] ?? []
     const user = messages.findLast((message) => message.role === "user")
     if (!user) return
-    const attempts = messages.filter((message) => message.role === "assistant" && message.parentID === user.id)
-    const last = attempts.at(-1)
-    if (!last || last.role !== "assistant") return
-    // 用户主动停止：这是用户的决定，不给「继续」。
-    if (last.error?.name === "MessageAbortedError") return
-    const data = last.error?.data
-    const reason =
-      typeof data === "object" && data !== null && "message" in data && typeof data.message === "string"
-        ? data.message
-        : undefined
-    if (last.error) return { userMessageID: user.id, reason: reason ?? "" }
-    if (typeof last.time.completed !== "number") return { userMessageID: user.id, reason: reason ?? "" }
-    return
+    const last = messages.findLast((message) => message.role === "assistant" && message.parentID === user.id)
+    if (!last || last.role !== "assistant" || last.error?.name === "MessageAbortedError") return
+    if (!last.error && typeof last.time.completed === "number") return
+    return { id: last.id, reason: errorMessage(last.error) }
   })
 
-  const reason = createMemo(() => interrupted()?.reason ?? "")
-
+  const reason = () => interrupted()?.reason ?? ""
+  const [state, setState] = createStore({
+    pending: {} as Partial<Record<string, boolean>>,
+    failure: undefined as { id: string; message: string } | undefined,
+  })
+  const resuming = () => !!state.pending[sessionID() ?? ""]
+  const failure = () => (state.failure?.id === interrupted()?.id ? state.failure?.message : undefined)
   const resume = () => {
     const id = sessionID()
-    if (!id) return
-    void sdk.client.session.resume({ sessionID: id }).catch((error) => {
-      showToast({ title: language.t("session.error.resume.failed"), description: errorMessage(error) })
-    })
+    const attempt = interrupted()
+    if (!id || !attempt || resuming()) return
+    setState("pending", id, true)
+    setState("failure", undefined)
+    void sdk.client.session
+      .resume({ sessionID: id }, { throwOnError: true, signal: AbortSignal.timeout(30_000) })
+      .catch((error: unknown) => {
+        if (sessionID() !== id || interrupted()?.id !== attempt.id) return
+        const message = errorMessage(error) || language.t("common.requestFailed")
+        setState("failure", { id: attempt.id, message })
+      })
+      .finally(() => setState("pending", id, undefined))
   }
 
   const copy = () => {
@@ -79,6 +92,7 @@ export function SessionInterruptedBar() {
     <Show when={interrupted()}>
       <div
         data-component="session-interrupted-bar"
+        aria-busy={resuming()}
         class="relative mb-1.5 flex w-full items-center gap-2 overflow-hidden rounded-xl px-2.5 py-1.5 backdrop-blur-xl"
         style={{
           // 中断状态统一使用主题警告色；半透明通过覆盖层 opacity 实现，避免改变主题色相。
@@ -104,7 +118,7 @@ export function SessionInterruptedBar() {
         >
           <Icon name="warning" size="small" style={{ color: "var(--text-on-warning-base)" }} />
         </span>
-        <span class="relative z-10 shrink-0 text-13-medium text-foreground">
+        <span role="status" class="relative z-10 shrink-0 text-13-medium text-foreground">
           {language.t("session.error.resume.title")}
         </span>
         <Tooltip
@@ -138,6 +152,7 @@ export function SessionInterruptedBar() {
             variant="secondary"
             size="small"
             data-action="session-error-resume"
+            disabled={resuming()}
             class="shrink-0"
             style={{
               background: "var(--interrupted-amber)",
@@ -146,9 +161,17 @@ export function SessionInterruptedBar() {
             }}
             onClick={resume}
           >
-            {language.t("session.error.resume.action")}
+            <Show when={resuming()}>
+              <Icon name="refresh" size="small" class="animate-spin" />
+            </Show>
+            {language.t(failure() ? "run.action.retry" : "session.error.resume.action")}
           </Button>
         </Tooltip>
+        <Show when={failure()}>
+          <div role="alert" data-slot="resume-error" class="relative z-10 order-2 w-full text-ui-xs text-critical-base">
+            <strong>{language.t("session.error.resume.failed")}</strong> · {failure()}
+          </div>
+        </Show>
       </div>
     </Show>
   )

@@ -1,4 +1,4 @@
-import { Show, createMemo } from "solid-js"
+import { Show, createMemo, type JSX } from "solid-js"
 import { useNavigate } from "@solidjs/router"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { IconButton } from "@novaway/ui/icon-button"
@@ -11,7 +11,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { decode64 } from "@/utils/base64"
 import { displaySessionTitle } from "@/utils/session-title"
 
-export function WorkspaceHeader(props: { embedded?: boolean }) {
+export function WorkspaceHeader(props: { embedded?: boolean; children?: JSX.Element }) {
   const navigate = useNavigate()
   const language = useLanguage()
   const globalSync = useGlobalSync()
@@ -73,13 +73,13 @@ export function WorkspaceHeader(props: { embedded?: boolean }) {
           </>
         )}
       </Show>
-      <span class="text-ui-base font-medium text-foreground truncate max-w-[240px]">
+      <span data-slot="workspace-title" class="text-ui-base font-medium text-foreground truncate max-w-[240px]">
         {workspaceAvailable() || params.id
           ? displaySessionTitle(session()?.title, language.t("workspace.header.untitled"))
           : language.t("sidebar.globalChat.title")}
       </span>
       <Show when={workspaceAvailable()}>
-        <span class="text-ui-xs text-foreground-subtle truncate max-w-[180px] hidden md:block border border-border rounded-md px-1.5 py-0.5">
+        <span data-slot="workspace-branch" title={directory()} class="text-ui-xs text-foreground-subtle truncate max-w-[180px] hidden md:block">
           {branch()
             ? language.t("workspace.header.projectBranch", { project: dirName(), branch: branch() })
             : dirName()}
@@ -89,6 +89,7 @@ export function WorkspaceHeader(props: { embedded?: boolean }) {
           而且那才是真正能改的地方 —— 顶栏这份是只读的重复信息，还挤占标题宽度。 */}
       <div class="flex-1" />
       <WorkflowStatus />
+      {props.children}
       <SessionHeader />
       <DropdownMenu>
         <DropdownMenu.Trigger

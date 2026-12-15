@@ -17,6 +17,7 @@ import type { SplitEdge } from "./pane-layout"
 import { CHAT_SESSION_DRAG } from "./chat-drop"
 import { chatGroups, chatTabGroup } from "./chat-pane-layout"
 import { ContextMenu } from "@novaway/ui/context-menu"
+import { displaySessionTitle } from "@/utils/session-title"
 import { pathKey } from "@/utils/path-key"
 
 function ChatCompanionPicker(props: { group: string }) {
@@ -72,6 +73,11 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
   const [insertion, setInsertion] = createSignal<string>()
   const pane = layout.chatCompanion.layout
   const tabs = () => pane()?.groups[props.group]?.tabs ?? []
+  const title = (id: string, index: number) => {
+    const name = sync.session.get(id)?.title
+    const fallback = language.t("workspace.header.untitled")
+    return displaySessionTitle(name === id ? undefined : name, tabs().length > 1 ? fallback + " " + (index + 1) : fallback)
+  }
   const others = () => {
     const current = pane()
     return current ? chatGroups(current).filter((id) => id !== props.group) : []
@@ -119,14 +125,14 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
     >
       <div class="flex min-w-0 overflow-x-auto no-scrollbar">
         <For each={tabs()}>
-          {(id) => (
+          {(id, index) => (
             <ContextMenu>
               <ContextMenu.Trigger
                 onKeyDown={openPaneContextMenu}
                 as="div"
+                data-slot="chat-tab"
                 class="flex min-w-0 shrink-0 items-center gap-0.5 rounded-lg hover:bg-hover"
                 classList={{
-                  "bg-surface ring-1 ring-inset ring-border": pane()?.groups[props.group]?.active === id,
                   "shadow-[inset_2px_0_var(--border-interactive-base)]": insertion() === id,
                 }}
                 onDragOver={(event: DragEvent) => allow(event, id)}
@@ -144,9 +150,11 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
                 <button
                   type="button"
                   class="max-w-40 truncate px-2 py-1 text-ui-xs"
+                  aria-current={pane()?.groups[props.group]?.active === id ? "page" : undefined}
+                  title={title(id, index())}
                   onClick={() => layout.chatCompanion.update({ type: "select", group: props.group, tab: id })}
                 >
-                  {sync.session.get(id)?.title ?? id}
+                  {title(id, index())}
                 </button>
                 <IconButton
                   icon="close-small"

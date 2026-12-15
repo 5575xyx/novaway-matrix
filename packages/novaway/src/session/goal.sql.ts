@@ -1,6 +1,11 @@
 import { index, sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core"
 import { SessionTable } from "./session.sql"
 
+export type GoalStop = {
+  reason: "user" | "blocked" | "max_tokens" | "max_active_ms" | "iteration_limit" | "error" | "interrupted"
+  detail?: string
+}
+
 export interface GoalProgress {
   readonly total: number
   readonly completed: number
@@ -23,6 +28,7 @@ export const GoalTable = sqliteTable("goal", {
   tags: text({ mode: "json" }).$type<string[]>().default([]),
   /** 目标循环的持久执行参数，跨进程恢复时继续使用同一套边界。 */
   execution_config: text("execution_config"),
+  stop: text({ mode: "json" }).$type<GoalStop>(),
   /** 目标暂停区间；用于从执行时长预算中排除人工等待。 */
   paused_at: integer("paused_at", { mode: "timestamp_ms" }),
   paused_duration_ms: integer("paused_duration_ms").notNull().default(0),
@@ -41,6 +47,8 @@ export const GoalBudgetTable = sqliteTable(
       .primaryKey()
       .references(() => GoalTable.id, { onDelete: "cascade" }),
     session_id: text("session_id").notNull(),
+    max_tokens: integer(),
+    max_active_ms: integer(),
     turns: integer("turns").notNull().default(0),
     tokens: integer("tokens").notNull().default(0),
     session_tokens_total: integer("session_tokens_total").notNull().default(0),

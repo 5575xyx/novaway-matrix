@@ -1251,6 +1251,13 @@ export type AgentConfig = {
 }
 
 export type ProviderConfig = {
+  apiProtocol?: "auto" | "chat" | "responses" | "anthropic" | "gemini"
+  modelProtocols?: {
+    [key: string]: "inherit" | "auto" | "chat" | "responses" | "anthropic" | "gemini"
+  }
+  discoveredProtocols?: {
+    [key: string]: "chat" | "responses" | "anthropic" | "gemini"
+  }
   api?: string
   name?: string
   env?: Array<string>
@@ -3329,6 +3336,7 @@ export type ProviderAuthMethod = {
 }
 
 export type ProviderModelDiscoveryPayload = {
+  protocol?: "auto" | "chat" | "responses" | "anthropic" | "gemini"
   providerID?: string
   baseURL: string
   apiKey: string
@@ -3341,6 +3349,7 @@ export type ProviderModelDiscoveryResult = {
   models: Array<{
     id: string
     name: string
+    protocol?: "chat" | "responses" | "anthropic" | "gemini"
     inputModalities?: Array<string>
     outputModalities?: Array<string>
     contextLength?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
@@ -16050,7 +16059,7 @@ export type SessionUpdateData = {
       variant?: string
     }
     time?: {
-      archived?: number
+      archived?: number | null
     }
   }
   path: {

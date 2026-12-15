@@ -126,9 +126,21 @@ export function buildLexoraContext(host: OfficeEditorContext): LexoraViewContext
         const link = document.createElement("a")
         link.href = url
         link.download = options.name
-        link.click()
-        URL.revokeObjectURL(url)
-        return true
+        link.style.position = "fixed"
+        link.style.left = "-10000px"
+        document.body.append(link)
+        try {
+          link.click()
+          // Chromium resolves the download after click returns; revoking in the
+          // same task races the download manager for large Office exports.
+          link.remove()
+          window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
+          return true
+        } catch (error) {
+          link.remove()
+          URL.revokeObjectURL(url)
+          throw error
+        }
       },
     },
     environment,

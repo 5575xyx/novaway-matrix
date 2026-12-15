@@ -200,7 +200,7 @@ export const startMonitor = (input: MonitorInput, deps: Deps): Effect.Effect<Inf
       title: input.label,
       metadata: {
         command: input.command,
-        pattern: input.pattern,
+        ...(input.pattern !== undefined ? { pattern: input.pattern } : {}),
         timeout: input.timeout,
         sessionID: input.sessionID,
         // 会话归属键：卡片可见性（ownsBackgroundJob）、事件归属与取消清扫都认这两个键。
@@ -309,7 +309,7 @@ export const startSubscribe = (input: SubscribeInput, deps: Deps): Effect.Effect
       metadata: {
         command: input.url,
         url: input.url,
-        pattern: input.match,
+        ...(input.match !== undefined ? { pattern: input.match } : {}),
         every: input.every,
         timeout: input.timeout,
         // Header values are never written: a resume without them is refused

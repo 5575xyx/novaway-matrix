@@ -70,7 +70,7 @@ export const ExpertCard: Component<{
           </div>
         )}
       </Show>
-      <div class="mt-3 line-clamp-2 min-h-8 text-ui-xs leading-4 text-foreground-subtle">
+      <div class="mt-3 line-clamp-2 min-h-10 text-13-regular leading-5 text-foreground-subtle">
         {props.expert.description || language.t("expertCenter.expert.ready" as never)}
       </div>
       <Show when={props.expert.capabilities?.length}>
@@ -105,11 +105,10 @@ export const ExpertCard: Component<{
   )
 
   const classes =
-    "group w-full overflow-hidden rounded-2xl border border-border/80 border-t-2 bg-background/90 p-3 text-left shadow-sm backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-border-focus hover:shadow-md"
+    "group w-full overflow-hidden rounded-xl border bg-background text-left"
   return (
     <div
       class={classes}
-      style={{ "border-top-color": theme().accent }}
       data-executor-kind="expert"
       role={props.onClick ? "button" : undefined}
       tabIndex={props.onClick ? 0 : undefined}

@@ -1,4 +1,6 @@
 import windowState from "electron-window-state"
+import { createWindowZoom } from "./window-zoom"
+import { getStore } from "./store"
 import { app, BrowserWindow, net, nativeTheme, protocol } from "electron"
 import { existsSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
@@ -148,8 +150,8 @@ export function createMainWindow(onUnloadCanceled?: () => void) {
   })
 
   state.manage(win)
+  windowZoom.attach(win)
   loadWindow(win, "index.html")
-  wireZoom(win)
 
   win.once("ready-to-show", () => {
     win.show()
@@ -388,14 +390,11 @@ function isTrustedRendererUrl(value?: string) {
   return url.origin === new URL(devUrl).origin
 }
 
-function wireZoom(win: BrowserWindow) {
-  win.webContents.setZoomFactor(1)
-  win.webContents.on("zoom-changed", () => {
-    if (win.isDestroyed()) return
-    win.webContents.setZoomFactor(1)
-    updateTitlebar(win)
-  })
-}
+export const windowZoom = createWindowZoom(
+  () => getStore().get("window.zoomFactor"),
+  (factor) => getStore().set("window.zoomFactor", factor),
+  updateTitlebar,
+)
 
 function upsertKeyValue(obj: Record<string, any>, keyToChange: string, value: any) {
   const keyToChangeLower = keyToChange.toLowerCase()

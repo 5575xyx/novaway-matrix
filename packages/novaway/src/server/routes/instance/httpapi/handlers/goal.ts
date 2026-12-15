@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { Goal } from "@/session/goal"
+import { SessionPrompt } from "@/session/prompt"
 import { SessionID } from "@/session/schema"
 import { SuperAgentStore } from "@/super-agent"
 import { startSuperAgentRun } from "@/super-agent/launcher"
@@ -14,6 +15,7 @@ import { notFound } from "../errors"
 export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handlers) =>
   Effect.gen(function* () {
     const goal = yield* Goal.Service
+    const prompt = yield* SessionPrompt.Service
     const superAgent = yield* SuperAgentStore
     const provider = yield* Provider.Service
     const sessions = yield* Session.Service
@@ -31,6 +33,9 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
             title: g.title,
             description: g.description ?? undefined,
             status: g.status,
+            stop: g.stop,
+            usage: g.usage,
+            activeMs: g.activeMs,
             priority: g.priority,
             successCriteria: g.successCriteria ?? undefined,
             deadline: g.deadline?.toISOString(),
@@ -130,7 +135,7 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
               payload: { status: run.status, goalId, source: "goal.create-and-launch" },
             })
           }
-          const started = yield* startSuperAgentRun({ store: superAgent, sessions, provider, toolRegistry }, run.id)
+          const started = yield* startSuperAgentRun({ store: superAgent, sessions, provider, toolRegistry }, run.id, "pause")
           if (!started) return yield* notFound(`没有 Super-Agent run ${run.id}`)
           const createdGoal = yield* goal.get({ goalId, sessionId })
           if (!createdGoal) return yield* notFound(`没有 Goal ${goalId}`)
@@ -183,7 +188,7 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
               payload: { status: run.status, goalId: current.id, source: "goal.launch" },
             })
           }
-          const started = yield* startSuperAgentRun({ store: superAgent, sessions, provider, toolRegistry }, run.id)
+          const started = yield* startSuperAgentRun({ store: superAgent, sessions, provider, toolRegistry }, run.id, "pause")
           if (!started) return yield* notFound(`没有 Super-Agent run ${run.id}`)
           const linked = yield* goal.get({ goalId: current.id, sessionId })
           return {
@@ -204,6 +209,9 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
             title: g.title,
             description: g.description ?? undefined,
             status: g.status,
+            stop: g.stop,
+            usage: g.usage,
+            activeMs: g.activeMs,
             priority: g.priority,
             successCriteria: g.successCriteria ?? undefined,
             deadline: g.deadline?.toISOString(),
@@ -234,22 +242,29 @@ export const goalHandlers = HttpApiBuilder.group(InstanceHttpApi, "goal", (handl
               deadline: ctx.payload.deadline ? new Date(ctx.payload.deadline) : undefined,
             })
             .pipe(Effect.catchTag("NotFoundError", (error) => Effect.fail(notFound(error.message))))
+          const pause =
+            ctx.payload.status === "paused" && updated.status === "paused" && updated.executionConfig?.mode !== "durable"
+          const sessionId = SessionID.make(updated.sessionId)
+          if (pause) yield* prompt.stopGoal(sessionId, updated.id)
+          const current = pause ? (yield* goal.get({ sessionId, goalId: updated.id })) ?? updated : updated
           return {
-            id: updated.id,
-            sessionId: updated.sessionId,
-            parentId: updated.parentId ?? undefined,
-            title: updated.title,
-            description: updated.description ?? undefined,
-            status: updated.status,
-            priority: updated.priority,
-            successCriteria: updated.successCriteria ?? undefined,
-            deadline: updated.deadline?.toISOString(),
-            progress: updated.progress,
-            tags: updated.tags,
-            executionConfig: updated.executionConfig ?? undefined,
-            runLeaseUntil: updated.runLeaseUntil?.toISOString(),
-            createdAt: updated.createdAt.toISOString(),
-            updatedAt: updated.updatedAt.toISOString(),
+            id: current.id,
+            sessionId: current.sessionId,
+            parentId: current.parentId ?? undefined,
+            title: current.title,
+            description: current.description ?? undefined,
+            status: current.status,
+            stop: current.stop,
+            activeMs: current.activeMs,
+            priority: current.priority,
+            successCriteria: current.successCriteria ?? undefined,
+            deadline: current.deadline?.toISOString(),
+            progress: current.progress,
+            tags: current.tags,
+            executionConfig: current.executionConfig ?? undefined,
+            runLeaseUntil: current.runLeaseUntil?.toISOString(),
+            createdAt: current.createdAt.toISOString(),
+            updatedAt: current.updatedAt.toISOString(),
           }
         }),
       )

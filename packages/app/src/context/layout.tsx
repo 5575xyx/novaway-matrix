@@ -922,6 +922,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         // 换回「按工作区」等别的分组方式时这两份数据照旧留着 ——
         // 视图偏好不该把用户整理出来的结果丢掉。
         taskGroups: [] as TaskGroup[],
+        taskLabels: {} as Record<string, { name: string; color: string }>,
         taskGroupOf: {} as Record<string, string>,
         sessionTabs: {} as Record<string, SessionTabs>,
         sessionView: {} as Record<string, SessionView>,
@@ -935,7 +936,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         },
         statusPanel: {
           workspaces: {} as Record<string, { collapsed: boolean; open: Record<string, boolean> }>,
-          workspacesDefault: { collapsed: false, open: {} as Record<string, boolean> },
+          workspacesDefault: { collapsed: true, open: {} as Record<string, boolean> },
         },
         /**
          * 置顶。存的是**置顶时间**而不是布尔值：多个置顶项之间要按"最近置顶的在上"
@@ -1261,6 +1262,17 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       if (!workspace || !server.key) return undefined
       return JSON.stringify([server.key, workspace])
     })
+    const [lastVisit, setLastVisit] = createSignal<{ directory: string; id: string }>()
+    const [chatFocus, setChatFocus] = createSignal(false)
+    const canFocusChat = createMemo(() => viewportWidth() >= 768)
+    createEffect(() => {
+      workspacePaneKey()
+      setChatFocus(false)
+    })
+    createEffect(() => {
+      if (!canFocusChat()) setChatFocus(false)
+    })
+
     const readSidePane = () => resolveWorkspaceSidePane(store.sidePaneWorkspacesV1, store.sidePane, workspacePaneKey())
 
     createEffect(() => {
@@ -1397,11 +1409,20 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           else next[key] = Date.now()
           setStore("pinned", "projects", next)
         },
+        setSessions(ids: string[], pinned: boolean) {
+          const next = { ...(store.pinned?.sessions ?? {}) }
+          const time = Date.now()
+          for (const id of ids) {
+            if (pinned) next[id] ??= time
+            else delete next[id]
+          }
+          setStore("pinned", "sessions", reconcile(next))
+        },
         toggleSession(id: string) {
           const next = { ...(store.pinned?.sessions ?? {}) }
           if (next[id] !== undefined) delete next[id]
           else next[id] = Date.now()
-          setStore("pinned", "sessions", next)
+          setStore("pinned", "sessions", reconcile(next))
         },
       },
       projects: {
@@ -1452,6 +1473,16 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           setStore("mode", "hasSelected", false)
         },
       },
+      lastVisit,
+      setLastVisit,
+      lastFileTab: (key: string) => {
+        const tabs = store.sessionTabs[key]
+        return tabs?.active?.startsWith("file://") ? tabs.active : tabs?.all.findLast((tab) => tab.startsWith("file://"))
+      },
+      chatFocus,
+      canFocusChat,
+      setChatFocus,
+      toggleChatFocus: () => setChatFocus((value) => !value && canFocusChat()),
       sidebar: {
         opened: createMemo(() => store.sidebar.opened),
         open() {
@@ -1510,6 +1541,16 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           setStore("taskListView", "recency", value)
         },
         /** 自定义分组的组定义（按用户创建顺序）。 */
+        labels: () => store.taskLabels ?? {},
+        label: (id: string) => store.taskLabels?.[id],
+        setLabel(ids: string[], label?: { name: string; color: string }) {
+          const next = { ...store.taskLabels }
+          for (const id of ids) {
+            if (label) next[id] = { ...label }
+            else delete next[id]
+          }
+          setStore("taskLabels", reconcile(next))
+        },
         groups: createMemo<TaskGroup[]>(() => store.taskGroups ?? []),
         createGroup(name: string) {
           const id = `group-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -1621,25 +1662,30 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           })
         },
         /**
-         * 面板宽度。用户拖过（widthCustom）就用持久化的像素值；
-         * 没拖过就跟随「窗口 45%」的默认值
-         * （下限取 ResizeHandle 的 min 320）。
+         * Keep the empty launcher compact. Opening a tool restores the full working width.
          */
         width: createMemo(() => {
           const pane = readSidePane()
           if (pane?.widthCustom && typeof pane.width === "number") return pane.width
+          if (!pane.tabs?.length) return Math.min(400, Math.max(320, Math.round(viewportWidth() * 0.25)))
           return Math.max(320, Math.round(viewportWidth() * 0.45))
         }),
         open() {
+          setChatFocus(false)
           writeSidePane({ opened: true })
         },
         close() {
           updateSidePane({ type: "close" })
         },
         toggle() {
+          if (chatFocus()) {
+            setChatFocus(false)
+            if (readSidePane().opened) return
+          }
           updateSidePane({ type: "toggle" })
         },
         add(tab: SidePaneTab, group?: SidePaneGroup) {
+          setChatFocus(false)
           updateSidePane({ type: "add", tab, group })
         },
         /**
@@ -1649,6 +1695,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
          * 整页跳转会把主线上下文从眼前挪走，回来还得再找。
          */
         openSession(tab: SidePaneSessionTab, group?: SidePaneGroup) {
+          setChatFocus(false)
           updateSidePane({ type: "addSession", tab, group })
         },
         /**
@@ -1742,7 +1789,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       statusPanel: {
         collapsed(directory: string) {
           return () =>
-            store.statusPanel.workspaces[directory]?.collapsed ?? store.statusPanel.workspacesDefault.collapsed ?? false
+            store.statusPanel.workspaces[directory]?.collapsed ?? store.statusPanel.workspacesDefault.collapsed ?? true
         },
         open(directory: string, sectionId: string, defaultOpen?: boolean) {
           return () => {
@@ -1754,24 +1801,24 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         },
         setCollapsed(directory: string, value: boolean) {
           setStore("statusPanel", "workspaces", directory, (current) => {
-            const base = current ?? { collapsed: store.statusPanel.workspacesDefault.collapsed ?? false, open: {} }
+            const base = current ?? { collapsed: store.statusPanel.workspacesDefault.collapsed ?? true, open: {} }
             return { ...base, collapsed: value }
           })
         },
         toggleCollapsed(directory: string) {
           const current =
-            store.statusPanel.workspaces[directory]?.collapsed ?? store.statusPanel.workspacesDefault.collapsed ?? false
+            store.statusPanel.workspaces[directory]?.collapsed ?? store.statusPanel.workspacesDefault.collapsed ?? true
           this.setCollapsed(directory, !current)
         },
         setOpen(directory: string, sectionId: string, value: boolean) {
           setStore("statusPanel", "workspaces", directory, (current) => {
-            const base = current ?? { collapsed: store.statusPanel.workspacesDefault.collapsed ?? false, open: {} }
+            const base = current ?? { collapsed: store.statusPanel.workspacesDefault.collapsed ?? true, open: {} }
             return { ...base, open: { ...base.open, [sectionId]: value } }
           })
         },
         toggleOpen(directory: string, sectionId: string, defaultOpen?: boolean) {
           setStore("statusPanel", "workspaces", directory, (current) => {
-            const base = current ?? { collapsed: store.statusPanel.workspacesDefault.collapsed ?? false, open: {} }
+            const base = current ?? { collapsed: store.statusPanel.workspacesDefault.collapsed ?? true, open: {} }
             const open = base.open[sectionId] ?? defaultOpen ?? false
             return { ...base, open: { ...base.open, [sectionId]: !open } }
           })
@@ -1900,13 +1947,16 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           terminal: {
             opened: terminalOpened,
             open() {
+              setChatFocus(false)
               setTerminalOpened(true)
             },
             close() {
               setTerminalOpened(false)
             },
             toggle() {
-              setTerminalOpened(!terminalOpened())
+              const show = chatFocus() || !terminalOpened()
+              setChatFocus(false)
+              setTerminalOpened(show)
             },
           },
           reviewPanel: {

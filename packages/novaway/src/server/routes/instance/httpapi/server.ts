@@ -11,6 +11,7 @@ import {
 } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
 import { AppFileSystem } from "@novaway/core/filesystem"
+import { CrossSpawnSpawner } from "@novaway/core/cross-spawn-spawner"
 import { AppProcess } from "@novaway/core/process"
 import { Agent } from "@/agent/agent"
 import { BackgroundJob } from "@/background/job"
@@ -454,6 +455,7 @@ export function createRoutes(
       Worktree.appLayer,
       AppFileSystem.defaultLayer,
       AppProcess.defaultLayer,
+      CrossSpawnSpawner.defaultLayer,
       FetchHttpClient.layer,
       HttpServer.layerServices,
     ]),

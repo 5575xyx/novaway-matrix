@@ -3,7 +3,7 @@ import fuzzysort from "fuzzysort"
 import { Config } from "@/config/config"
 import { ConfigProvider } from "@/config/provider"
 import { mapValues, mergeDeep, omit, pickBy, sortBy } from "remeda"
-import { NoSuchModelError, type Provider as SDK } from "ai"
+import { NoSuchModelError } from "ai"
 import * as Log from "@novaway/core/util/log"
 import { Npm } from "@novaway/core/npm"
 import { Hash } from "@novaway/core/util/hash"
@@ -45,6 +45,9 @@ import {
   type FreeDiscoverySnapshot,
 } from "./freeproviders"
 import { discoverProviderModels } from "./model-discovery"
+import { endpointProtocol, protocols, type Protocol } from "@novaway/core/model-protocol"
+import { resolveOpenAICompatibleEndpoint } from "@novaway/core/openai-compatible"
+import { adaptiveLanguage, resolveProtocol } from "./protocol"
 
 const log = Log.create({ service: "provider" })
 
@@ -210,6 +213,7 @@ type CustomLoader = (provider: Info) => Effect.Effect<{
 }>
 
 type CustomDep = {
+  gatewayProtocols: Map<string, Protocol>
   auth: (id: string) => Effect.Effect<Auth.Info | undefined>
   config: () => Effect.Effect<Config.Info>
   env: () => Effect.Effect<Record<string, string | undefined>>
@@ -1670,6 +1674,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
     builtin: () =>
       Effect.fnUntraced(function* () {
         const auth = yield* dep.auth("builtin")
+        const config = (yield* dep.config()).provider?.builtin
         const apiKey =
           BUILTIN_GATEWAY_API_KEY ||
           (yield* dep.get("NOVAWAY_GATEWAY_API_KEY")) ||
@@ -1685,6 +1690,10 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
             if (!apiKey) return {}
             try {
               const remote = await discoverProviderModels({ baseURL, apiKey })
+              dep.gatewayProtocols.clear()
+              for (const item of remote) {
+                if (item.protocol) dep.gatewayProtocols.set(item.id, item.protocol)
+              }
               const models: Record<string, Model> = {}
               for (const item of remote) {
                 if (item.id === "auto") continue
@@ -1707,7 +1716,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
                   api: {
                     id: item.id,
                     url: baseURL,
-                    npm: "@ai-sdk/openai-compatible",
+                    npm: resolveProtocol(config, item.id, baseURL, item.protocol).npm,
                   },
                   status: "active",
                   headers: {},
@@ -1978,6 +1987,7 @@ export interface Interface {
 }
 
 interface State {
+  routes: Map<string, { automatic: boolean; protocol: Protocol; hint?: Protocol }>
   models: Map<string, LanguageModelV3>
   providers: Record<ProviderID, Info>
   catalog: Record<ProviderID, Info>
@@ -2022,6 +2032,10 @@ export function nextKey(providerID: string, ring: string[]): string {
  */
 export function rotateAuthHeader(headers: HeadersInit | undefined, key: string): Headers | undefined {
   const next = new Headers(headers)
+  if (next.has("x-goog-api-key")) {
+    next.set("x-goog-api-key", key)
+    return next
+  }
   if (next.has("x-api-key")) {
     next.set("x-api-key", key)
     return next
@@ -2346,7 +2360,7 @@ export const layer = Layer.effect(
               api: {
                 id: "auto",
                 url: builtinBaseURL,
-                npm: "@ai-sdk/openai-compatible",
+                npm: resolveProtocol(cfg.provider?.builtin, "auto", builtinBaseURL).npm,
               },
             },
           },
@@ -2358,6 +2372,7 @@ export const layer = Layer.effect(
 
         const providers: Record<ProviderID, Info> = {} as Record<ProviderID, Info>
         const languages = new Map<string, LanguageModelV3>()
+        const routes: State["routes"] = new Map()
         const modelLoaders: {
           [providerID: string]: CustomModelLoader
         } = {}
@@ -2371,6 +2386,7 @@ export const layer = Layer.effect(
         } = {}
         const discoveryPrune = new Set<ProviderID>()
         const dep = {
+          gatewayProtocols: new Map<string, Protocol>(),
           auth: (id: string) => auth.get(id).pipe(Effect.orDie),
           config: () => config.get(),
           env: () => env.all(),
@@ -2724,6 +2740,36 @@ export const layer = Layer.effect(
           }
         }
 
+        function routeModel(model: Model) {
+          const id = model.providerID
+          const config = cfg.provider?.[id]
+          const custom = config && (config.apiProtocol || config.modelProtocols || config.npm === protocols.chat.npm)
+          if (id !== "builtin" && !custom) return
+          if (
+            config?.models?.[model.id]?.provider?.npm &&
+            (!config.modelProtocols?.[model.id] || config.modelProtocols[model.id] === "inherit")
+          )
+            return
+          if (model.capabilities.output.image || model.capabilities.output.video || model.capabilities.output.audio)
+            return
+          const key = `${id}/${model.id}`
+          const hint = id === "builtin" ? dep.gatewayProtocols.get(model.id) : undefined
+          // Keep a working negotiated API through periodic catalog refreshes until the declaration changes.
+          const previous = routes.get(key)
+          if (previous && previous.hint === hint) return
+          const route = resolveProtocol(config, model.id, config?.options?.baseURL ?? model.api.url, hint)
+          if (model.api.npm !== route.npm) {
+            languages.delete(key)
+            model.api.npm = route.npm
+            model.variants = mergeDeep(ProviderTransform.variants(model), config?.models?.[model.id]?.variants ?? {})
+          }
+          routes.set(key, { automatic: route.automatic, protocol: route.protocol, hint })
+        }
+
+        for (const provider of Object.values(providers)) {
+          for (const model of Object.values(provider.models)) routeModel(model)
+        }
+
         // 通用模型发现：各 loader 拉厂商 live /models（或本地实例），
         // 只补目录没有的模型；配置了 discoverPrune 的免费通道额外清理
         // 「目录有但 live 已下架」的条目（用户手动配置的模型受保护）。
@@ -2744,6 +2790,9 @@ export const layer = Layer.effect(
                     protectedIDs: configModels[id],
                     replaceExisting: snapshot.replaceExisting,
                   })
+                  if (id === "builtin") {
+                    for (const model of Object.values(target.models)) routeModel(model)
+                  }
                   for (const modelID of diff.removed) {
                     log.info("discovery prune: catalog model missing from live list", {
                       providerID: id,
@@ -2789,6 +2838,9 @@ export const layer = Layer.effect(
                     protectedIDs: configModels[id],
                     replaceExisting: snapshot.replaceExisting,
                   })
+                  if (id === "builtin") {
+                    for (const model of Object.values(target.models)) routeModel(model)
+                  }
                   for (const modelID of diff.added) added.push(`${id}/${modelID}`)
                   for (const modelID of diff.removed) removed.push(`${id}/${modelID}`)
                   // 厂商把免费模型清光时与 bootstrap 语义对齐：移除空 provider
@@ -2875,6 +2927,7 @@ export const layer = Layer.effect(
 
         return {
           models: languages,
+          routes,
           providers,
           catalog,
           sdk,
@@ -2929,7 +2982,11 @@ export const layer = Layer.effect(
           return url
         })
 
-        if (baseURL !== undefined) options["baseURL"] = baseURL
+        if (baseURL !== undefined)
+          options["baseURL"] =
+            s.routes.has(`${model.providerID}/${model.id}`) && endpointProtocol(baseURL)
+              ? (resolveOpenAICompatibleEndpoint(baseURL)?.baseURL ?? baseURL)
+              : baseURL
         if (options["apiKey"] === undefined && provider.key) options["apiKey"] = provider.key
         if (model.headers)
           options["headers"] = {
@@ -2955,7 +3012,9 @@ export const layer = Layer.effect(
         // 用户在 provider.options.headers 里手写了凭证头就尊重用户配置，不轮询。
         const keyRing = s.keyRing?.[model.providerID]
         const configuredHeaders = Object.keys((options["headers"] as Record<string, unknown> | undefined) ?? {})
-        const explicitAuthHeader = configuredHeaders.some((name) => /^(authorization|x-api-key)$/i.test(name))
+        const explicitAuthHeader = configuredHeaders.some((name) =>
+          /^(authorization|x-api-key|x-goog-api-key)$/i.test(name),
+        )
         const ring = keyRing && keyRing.length > 1 && !explicitAuthHeader ? keyRing : undefined
 
         options["fetch"] = async (input: any, init?: BunFetchRequestInit) => {
@@ -3024,7 +3083,7 @@ export const layer = Layer.effect(
             ...options,
           })
           s.sdk.set(key, loaded)
-          return loaded as SDK
+          return loaded
         }
 
         let installedPath: string
@@ -3046,12 +3105,12 @@ export const layer = Layer.effect(
         const fn = mod[factoryName ?? Object.keys(mod).find((key) => key.startsWith("create"))!]
         if (typeof fn !== "function")
           throw new Error(`Provider package ${model.api.npm} has no factory ${factoryName ?? "create*"}`)
-        const loaded = fn({
+        const loaded: BundledSDK = fn({
           name: model.providerID,
           ...options,
         })
         s.sdk.set(key, loaded)
-        return loaded as SDK
+        return loaded
       } catch (e) {
         throw new InitError({ providerID: model.providerID, cause: e })
       }
@@ -3095,14 +3154,33 @@ export const layer = Layer.effect(
       return yield* EffectPromise.refineRejection(
         async () => {
           const sdk = await resolveSDK(model, s, envs)
-          const language = s.modelLoaders[model.providerID]
-            ? await s.modelLoaders[model.providerID](sdk, model.api.id, {
-                ...provider.options,
-                ...model.options,
-              })
-            : sdk.languageModel(model.api.id)
-          s.models.set(key, language)
-          return language
+          const route = s.routes.get(key)
+          const language =
+            s.modelLoaders[model.providerID] && !route
+              ? await s.modelLoaders[model.providerID](sdk, model.api.id, {
+                  ...provider.options,
+                  ...model.options,
+                })
+              : sdk.languageModel(model.api.id)
+          const result = route?.automatic
+            ? adaptiveLanguage(
+                language,
+                route.protocol,
+                async (next) => {
+                  const target = { ...model, api: { ...model.api, npm: protocols[next].npm } }
+                  const adapter = await resolveSDK(target, s, envs)
+                  return adapter.languageModel(target.api.id)
+                },
+                (next) => {
+                  if (s.models.get(key) !== result) return
+                  model.api.npm = protocols[next].npm
+                  route.protocol = next
+                  log.info("model protocol selected", { key, protocol: next })
+                },
+              )
+            : language
+          s.models.set(key, result)
+          return result
         },
         (cause) =>
           cause instanceof NoSuchModelError

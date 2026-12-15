@@ -19,9 +19,32 @@ type ModelInfo = {
     input: Array<string>
   }
   reasoning?: boolean
-  limit: {
+  limit?: {
     context: number
   }
+}
+
+export const ModelSummary: Component<{ model: ModelInfo }> = (props) => {
+  const language = useLanguage()
+  const details = () => {
+    const item = props.model
+    const limit = item.limit?.context
+    return [
+      item.provider.name,
+      limit && Number.isFinite(limit) && limit > 0
+        ? language.t("model.summary.context", { count: limit.toLocaleString(language.intl()) })
+        : undefined,
+      (item.capabilities?.reasoning ?? item.reasoning) && language.t("model.summary.reasoning"),
+      (item.capabilities?.input?.image ?? item.modalities?.input?.includes("image")) && language.t("model.input.image"),
+      (item.capabilities?.input?.pdf ?? item.modalities?.input?.includes("pdf")) && "PDF",
+    ].filter(Boolean).join(" · ")
+  }
+  return (
+    <span data-component="model-summary" class="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
+      <span class="truncate text-13-medium text-foreground" title={props.model.name}>{props.model.name}</span>
+      <span class="whitespace-normal break-words text-12-regular text-foreground-subtle" title={details()}>{details()}</span>
+    </span>
+  )
 }
 
 export const ModelTooltip: Component<{ model: ModelInfo; latest?: boolean }> = (props) => {
@@ -52,7 +75,7 @@ export const ModelTooltip: Component<{ model: ModelInfo; latest?: boolean }> = (
     return `${sourceName(props.model)} ${props.model.name}${suffix}`
   }
   const inputs = () => {
-    if (props.model.capabilities) {
+    if (props.model.capabilities?.input) {
       const input = props.model.capabilities.input
       const order: Array<InputKey> = ["text", "image", "audio", "video", "pdf"]
       const entries = order.filter((key) => input[key]).map((key) => inputLabel(key))
@@ -72,7 +95,7 @@ export const ModelTooltip: Component<{ model: ModelInfo; latest?: boolean }> = (
       ? language.t("model.tooltip.reasoning.allowed")
       : language.t("model.tooltip.reasoning.none")
   }
-  const context = () => language.t("model.tooltip.context", { limit: props.model.limit.context.toLocaleString() })
+  const context = () => props.model.limit?.context
 
   return (
     <div class="flex flex-col gap-1 py-1">
@@ -84,8 +107,14 @@ export const ModelTooltip: Component<{ model: ModelInfo; latest?: boolean }> = (
           </div>
         )}
       </Show>
-      <div class="text-12-regular text-foreground-subtle">{reasoning()}</div>
-      <div class="text-12-regular text-foreground-subtle">{context()}</div>
+      <Show when={(props.model.capabilities?.reasoning ?? props.model.reasoning) !== undefined}>
+        <div class="text-12-regular text-foreground-subtle">{reasoning()}</div>
+      </Show>
+      <Show when={Number.isFinite(context()) && (context() ?? 0) > 0}>
+        <div class="text-12-regular text-foreground-subtle">
+          {language.t("model.tooltip.context", { limit: context()?.toLocaleString(language.intl()) ?? "" })}
+        </div>
+      </Show>
     </div>
   )
 }

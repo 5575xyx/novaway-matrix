@@ -1,7 +1,13 @@
 import { resolveOpenAICompatibleEndpoint } from "@novaway/core/openai-compatible"
+import {
+  endpointProtocol,
+  protocols,
+  type Protocol,
+  type ProtocolChoice,
+  type ModelProtocol,
+} from "@novaway/core/model-protocol"
 
 const PROVIDER_ID = /^[a-z0-9][a-z0-9-_]*$/
-const OPENAI_COMPATIBLE = "@ai-sdk/openai-compatible"
 
 type Translator = (key: string, vars?: Record<string, string | number | boolean>) => string
 
@@ -18,6 +24,8 @@ export type HeaderErr = {
 export type ModelType = "text" | "image" | "video" | "audio"
 
 export type ModelRow = {
+  protocol?: ModelProtocol
+  discovered?: Protocol
   row: string
   id: string
   name: string
@@ -33,6 +41,7 @@ export type HeaderRow = {
 }
 
 export type FormState = {
+  protocol?: ProtocolChoice
   providerID: string
   name: string
   baseURL: string
@@ -67,6 +76,8 @@ export function validateCustomProvider(input: ValidateArgs) {
   const baseURL = input.form.baseURL.trim()
   const apiKey = input.form.apiKey.trim()
   const endpoint = resolveOpenAICompatibleEndpoint(baseURL)
+  const protocol = input.form.protocol ?? "auto"
+  const hint = endpointProtocol(baseURL)
 
   const env = apiKey.match(/^\{env:([^}]+)\}$/)?.[1]?.trim()
   const key = apiKey && !env ? apiKey : undefined
@@ -94,6 +105,17 @@ export function validateCustomProvider(input: ValidateArgs) {
   // 完全空白的行（没 id 也没名字）当作"没填"，不参与校验和保存 ——
   // 两步弹窗里用户可能把勾选的模型全取消了，留一个空行不该报"必填"。
   const rows = input.form.models.filter((m) => m.id.trim() || m.name.trim())
+  const modelProtocols = Object.fromEntries(
+    rows.flatMap((m) =>
+      m.type === "text" && m.protocol && m.protocol !== "inherit" ? [[m.id.trim(), m.protocol] as const] : [],
+    ),
+  )
+  const discoveredProtocols = Object.fromEntries(
+    rows.flatMap((m) => {
+      const value = m.discovered ?? hint
+      return value && m.type === "text" ? [[m.id.trim(), value] as const] : []
+    }),
+  )
 
   const seenModels = new Set<string>()
   const models = rows.map((m) => {
@@ -166,7 +188,10 @@ export function validateCustomProvider(input: ValidateArgs) {
       name,
       key,
       config: {
-        npm: OPENAI_COMPATIBLE,
+        npm: protocols[protocol === "auto" ? (hint ?? "chat") : protocol].npm,
+        apiProtocol: protocol,
+        ...(Object.keys(modelProtocols).length ? { modelProtocols } : {}),
+        ...(Object.keys(discoveredProtocols).length ? { discoveredProtocols } : {}),
         name,
         ...(env ? { env: [env] } : {}),
         options: {

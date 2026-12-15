@@ -1,3 +1,4 @@
+import { protocolIDs } from "@novaway/core/model-protocol"
 import { ProviderAuth } from "@/provider/auth"
 import { Provider } from "@/provider/provider"
 import { ProviderID } from "@/provider/schema"
@@ -31,6 +32,7 @@ export class ProviderAuthApiError extends Schema.ErrorClass<ProviderAuthApiError
 ) {}
 
 export const ProviderModelDiscoveryPayload = Schema.Struct({
+  protocol: Schema.optional(Schema.Literals(["auto", ...protocolIDs])),
   providerID: Schema.optional(ProviderID),
   baseURL: Schema.String,
   apiKey: Schema.String,
@@ -42,6 +44,7 @@ export const ProviderModelDiscoveryResult = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       name: Schema.String,
+      protocol: Schema.optional(Schema.Literals(protocolIDs)),
       inputModalities: Schema.optional(Schema.Array(Schema.String)),
       outputModalities: Schema.optional(Schema.Array(Schema.String)),
       contextLength: Schema.optional(Schema.Number),

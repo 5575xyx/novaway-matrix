@@ -1,4 +1,19 @@
-import { Show, createMemo } from "solid-js"
+import { useDialog } from "@novaway/ui/context/dialog"
+import { Dialog } from "@novaway/ui/dialog"
+import { Icon } from "@novaway/ui/icon"
+import { A } from "@solidjs/router"
+import { base64Encode } from "@novaway/core/util/encode"
+import { useCommand } from "@/context/command"
+import { useFile } from "@/context/file"
+import { useSDK } from "@/context/sdk"
+import { useGlobalSync } from "@/context/global-sync"
+import { usePermission } from "@/context/permission"
+import { useNotification } from "@/context/notification"
+import { Persist, persisted } from "@/utils/persist"
+import { createStore } from "solid-js/store"
+import { sessionStatusOf, sortedRootSessions } from "@/pages/layout/helpers"
+import { displaySessionTitle } from "@/utils/session-title"
+import { For, Show, createMemo } from "solid-js"
 import { useSync } from "@/context/sync"
 import { useLayout, appModeIsGroup } from "@/context/layout"
 import { useLanguage } from "@/context/language"
@@ -11,7 +26,7 @@ import { useOfficeAgent } from "@/pages/session/office-agent-context"
 import { useSettings } from "@/context/settings"
 import { formatRelativeTime } from "./relative-time"
 
-const ROOT_CLASS = "size-full flex flex-col"
+const ROOT_CLASS = "size-full min-h-0 overflow-y-auto overflow-x-hidden flex flex-col"
 
 interface NewSessionViewProps {
   worktree: string
@@ -25,8 +40,97 @@ interface NewSessionViewProps {
 
 export function NewSessionView(props: NewSessionViewProps) {
   const sync = useSync()
+  const globalSync = useGlobalSync()
+  const permission = usePermission()
+  const notification = useNotification()
+  const [usage, setUsage] = persisted(Persist.global("draft-shortcut-usage"), createStore<Record<string, number>>({}))
+  const sdk = useSDK()
+  const command = useCommand()
+  const files = useFile()
+  const actions = [
+    { id: "project.open", icon: "folder", label: "command.project.open" },
+    { id: "knowledge.open", icon: "book", label: "sidebar.knowledge" },
+    { id: "automation.open", icon: "lu-clock", label: "sidebar.automation" },
+  ] as const
+  const dialog = useDialog()
+  type Shortcut = typeof actions[number]
+  const [prefs, setPrefs] = persisted(Persist.global("draft-shortcut-order"), createStore({
+    order: [] as string[], hidden: [] as string[], pinned: [] as string[],
+  }))
+  const ordered = createMemo(() => {
+    const rank = (id: string) => {
+      const index = prefs.order.indexOf(id)
+      return index < 0 ? actions.length : index
+    }
+    return [...actions].sort((a, b) => Number(prefs.pinned.includes(b.id)) - Number(prefs.pinned.includes(a.id))
+      || rank(a.id) - rank(b.id) || (usage[b.id] ?? 0) - (usage[a.id] ?? 0))
+  })
+  const available = createMemo(() => ordered().filter((action) => action.id !== "project.open" || sdk.directory !== "global-chat"))
+  const shortcuts = createMemo(() => available().filter((action) => !prefs.hidden.includes(action.id)))
+  const toggle = (key: "hidden" | "pinned", id: string) => {
+    setPrefs(key, (list) => list.includes(id) ? list.filter((value) => value !== id) : [...list, id])
+  }
+  const pinned = (item: Shortcut) => prefs.pinned.includes(item.id)
+  const movable = (item: Shortcut, target?: Shortcut) => !!target && pinned(item) === pinned(target)
+  const move = (item: Shortcut, target: Shortcut) => {
+    if (!movable(item, target)) return
+    const ids = ordered().map((action) => action.id)
+    const index = ids.indexOf(target.id)
+    ids.splice(ids.indexOf(item.id), 1)
+    ids.splice(index, 0, item.id)
+    setPrefs("order", ids)
+  }
+  const customize = () => {
+    let dragging: Shortcut | undefined
+    dialog.show(() => (
+      <Dialog title={language.t("session.new.shortcuts.edit")}>
+        <div data-component="shortcut-editor" class="flex flex-col gap-2 px-4 pb-4">
+          <For each={available()}>
+            {(item, index) => {
+              const hidden = () => prefs.hidden.includes(item.id)
+              const neighbor = (delta: number) => available()[index() + delta]
+              return (
+                <div class="flex flex-wrap items-center gap-1 rounded-lg border border-border p-2" draggable="true"
+                  onDragStart={(event) => { dragging = item; event.dataTransfer?.setData("text/plain", item.id) }}
+                  onDragEnd={() => { dragging = undefined }}
+                  onDragOver={(event) => { if (dragging && movable(dragging, item)) event.preventDefault() }}
+                  onDrop={(event) => { event.preventDefault(); if (dragging) move(dragging, item) }}>
+                  <span class="mr-auto cursor-grab text-13-medium">{language.t(item.label)}</span>
+                  <button type="button" disabled={!movable(item, neighbor(-1))} aria-label={language.t("session.new.shortcuts.up")}
+                    onClick={() => move(item, neighbor(-1))}>↑</button>
+                  <button type="button" disabled={!movable(item, neighbor(1))} aria-label={language.t("session.new.shortcuts.down")}
+                    onClick={() => move(item, neighbor(1))}>↓</button>
+                  <button type="button" aria-pressed={pinned(item)} onClick={() => toggle("pinned", item.id)}>
+                    {language.t(pinned(item) ? "common.unpin" : "common.pin")}
+                  </button>
+                  <button type="button" onClick={() => toggle("hidden", item.id)}>
+                    {language.t(hidden() ? "session.new.shortcuts.show" : "session.new.shortcuts.hide")}
+                  </button>
+                </div>
+              )
+            }}
+          </For>
+          <button type="button" class="self-end" onClick={() => setPrefs({ order: [], hidden: [], pinned: [] })}>
+            {language.t("common.reset")}
+          </button>
+        </div>
+      </Dialog>
+    ))
+  }
+  const slug = () => sdk.directory === "global-chat" ? "global-chat" : base64Encode(sdk.directory)
   const language = useLanguage()
   const layout = useLayout()
+  const last = () => layout.lastVisit()?.directory === sdk.directory ? layout.lastVisit()?.id : undefined
+  const recent = createMemo(() => {
+    const sessions = sortedRootSessions(sync.data, Date.now())
+    const visit = sessions.find((item) => item.id === last() && !item.time.archived)
+    return visit ? [visit, ...sessions.filter((item) => item.id !== visit.id).slice(0, 2)] : sessions.slice(0, 3)
+  })
+  const lastPath = createMemo(() => {
+    const id = last()
+    const tab = id && layout.lastFileTab(slug() + "/" + id)
+    return tab ? files.pathFromTab(tab) : undefined
+  })
   const prompt = usePrompt()
   const office = useOfficeAgent()
   const settings = useSettings()
@@ -45,33 +149,34 @@ export function NewSessionView(props: NewSessionViewProps) {
 
   return (
     <div class={ROOT_CLASS}>
-      <div class="flex-1 flex flex-col items-center justify-center text-center">
+      <div class="flex-1 flex flex-col items-center justify-center text-center py-4">
         <div
           data-component="session-new-hero"
-          class="relative w-full max-w-2xl flex flex-col items-center text-center gap-8 px-6"
+          class="relative w-full max-w-[760px] flex flex-col items-center text-center gap-6 px-[clamp(12px,4%,32px)]"
         >
-          {/* 氛围层：一层会呼吸的极光辉光 + 被径向遮罩烧成圆的网格，纯装饰，
-              不参与布局、不吃点击（见 index.css 的 session-new-aurora）。 */}
           <div data-component="session-new-aurora" aria-hidden="true" />
-          {/* 问候语：草稿态空位（DraftEmptyState）——
-              按时段换一句问候、居中、大字，办公模式换成「今天有什么工作，交给我吧」。
-              组件里自带那枚巨大的品牌水印，只是氛围，不参与布局。 */}
           <DraftEmptyState class="z-10" />
           <Show when={sync.project}>
             {(project) => (
-              <div class="relative z-10 flex items-start justify-center gap-3 min-h-5">
-                <div class="text-ui-sm text-foreground-subtle leading-5 min-w-0 max-w-120 break-words text-center">
-                  {language.t("session.new.lastModified")}&nbsp;
-                  <span class="text-foreground-subtle">
-                    {formatRelativeTime(project().time.updated ?? project().time.created, language.intl())}
-                  </span>
-                </div>
+              <div data-component="draft-project">
+                <Icon name="folder" size="small" />
+                <span class="truncate" title={project().worktree}>
+                  {project().name || project().worktree.split(/[\\/]/).filter(Boolean).at(-1) || project().worktree}
+                </span>
+                <Show when={(project().time.updated ?? project().time.created) > 0}>
+                  <div class="text-ui-sm text-foreground-subtle leading-5 min-w-0 max-w-120 break-words text-center">
+                    {language.t("session.new.lastModified")}&nbsp;
+                    <span class="text-foreground-subtle">
+                      {formatRelativeTime(project().time.updated ?? project().time.created, language.intl())}
+                    </span>
+                  </div>
+                </Show>
               </div>
             )}
           </Show>
 
           {/* Prompt input for new session */}
-          <div class="relative z-10 w-full px-4 pointer-events-auto flex flex-col gap-3">
+          <div class="relative z-10 w-full pointer-events-auto flex flex-col gap-3">
             <div class="relative w-full">
               <PromptInput
                 ref={props.inputRef}
@@ -102,6 +207,68 @@ export function NewSessionView(props: NewSessionViewProps) {
                 }}
               />
             </Show>
+            <div data-component="draft-extras" inert={prompt.dirty()} classList={{ invisible: prompt.dirty() }}>
+            <Show when={!isOffice()}>
+              <div class="flex min-w-0 items-center justify-center gap-1">
+              <div data-component="draft-shortcuts" class="flex flex-wrap justify-center gap-2">
+                <For each={shortcuts()}>
+                  {(action) => (
+                    <button type="button" data-shortcut={action.id} onClick={() => {
+                      setUsage(action.id, (count) => (count ?? 0) + 1)
+                      command.trigger(action.id)
+                    }}>
+                      <Icon name={action.icon} size="small" />{language.t(action.label)}
+                    </button>
+                  )}
+                </For>
+              </div>
+              <button type="button" data-action="customize-shortcuts" onClick={customize}
+                class="flex size-7 shrink-0 items-center justify-center rounded-md text-foreground-subtle hover:bg-hover"
+                title={language.t("session.new.shortcuts.edit")} aria-label={language.t("session.new.shortcuts.edit")}>
+                <Icon name="sliders" size="small" />
+              </button>
+              </div>
+            </Show>
+            <Show when={settings.appearance.showRecent() && recent().length > 0}>
+              <section data-component="draft-recent" aria-label={language.t("sidebar.project.recentSessions")}>
+                <h2>{language.t("sidebar.project.recentSessions")}</h2>
+                <div>
+                  <For each={recent()}>
+                    {(session, index) => {
+                      const status = createMemo(() => sessionStatusOf(globalSync, permission, notification, session))
+                      const title = () => displaySessionTitle(session.title, language.t("workspace.header.untitled"))
+                      return (
+                        <A data-resume={session.id === last() ? "true" : undefined} href={`/${slug()}/session/${session.id}`} title={title()}>
+                          <span data-slot="recent-index" aria-hidden="true">
+                            <span>{String(index() + 1).padStart(2, "0")}</span>
+                            <Icon name="arrow-right" size="small" />
+                          </span>
+                          <div data-slot="recent-summary">
+                            <Show when={session.id === last()}>
+                              <strong class="text-12-medium text-interactive-base">{language.t("session.new.resume")}</strong>
+                            </Show>
+                            <span class="truncate" data-slot="draft-session-title">{title()}</span>
+                            <Show when={session.id === last() && lastPath()}>
+                              <span data-slot="recent-path" dir="auto" class="truncate" title={lastPath()}>{lastPath()}</span>
+                            </Show>
+                          </div>
+                          <div data-slot="recent-meta">
+                            <Show when={status() !== "idle"}>
+                              <span data-status={status()} class="text-12-medium">
+                                {language.t(status() === "failed" ? "statusPanel.background.failed"
+                                  : status() === "waiting" ? "sidebar.filter.waiting" : "sidebar.filter.running")}
+                              </span>
+                            </Show>
+                            <time>{formatRelativeTime(session.time.updated ?? session.time.created, language.intl())}</time>
+                          </div>
+                        </A>
+                      )
+                    }}
+                  </For>
+                </div>
+              </section>
+            </Show>
+            </div>
           </div>
         </div>
       </div>

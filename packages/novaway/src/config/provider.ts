@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { protocolIDs } from "@novaway/core/model-protocol"
 import { PositiveInt } from "@novaway/core/schema"
 import { ModelStatus } from "@/provider/model-status"
 
@@ -71,6 +72,9 @@ export const Model = Schema.Struct({
 })
 
 export const Info = Schema.Struct({
+  apiProtocol: Schema.optional(Schema.Literals(["auto", ...protocolIDs])),
+  modelProtocols: Schema.optional(Schema.Record(Schema.String, Schema.Literals(["inherit", "auto", ...protocolIDs]))),
+  discoveredProtocols: Schema.optional(Schema.Record(Schema.String, Schema.Literals(protocolIDs))),
   api: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
   env: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),

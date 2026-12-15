@@ -180,7 +180,7 @@ export const SessionItem = (props: SessionItemProps): JSX.Element => {
       >
         <A
           href={`/${props.slug}/session/${props.session.id}`}
-          class="flex flex-col gap-0.5 min-w-0 w-full text-left focus:outline-none px-2"
+          class="flex flex-col gap-0.5 min-w-0 w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-interactive-base rounded-lg ps-2 pe-9"
           onPointerDown={() => warm(2, "high")}
           onFocus={() => warm(2, "high")}
           onClick={() => {
@@ -225,7 +225,7 @@ export const SessionItem = (props: SessionItemProps): JSX.Element => {
             </Show>
             <Show
               when={editing()}
-              fallback={<span class="text-13-medium text-foreground min-w-0 flex-1 truncate">{titleText()}</span>}
+              fallback={<span title={titleText()} class="text-13-medium text-foreground min-w-0 flex-1 truncate">{titleText()}</span>}
             >
               <input
                 ref={(el) => {
@@ -277,7 +277,8 @@ export const SessionItem = (props: SessionItemProps): JSX.Element => {
                 as={IconButton}
                 icon="dot-grid"
                 variant="ghost"
-                class="size-6 rounded-md opacity-0 group-hover/session:opacity-100 pointer-events-none group-hover/session:pointer-events-auto transition-opacity"
+                class="size-7 rounded-md transition-opacity group-hover/session:opacity-100 group-focus-within/session:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100"
+                classList={{ "opacity-0": !selected() }}
                 aria-label={language.t("common.moreOptions")}
               />
               <DropdownMenu.Portal>

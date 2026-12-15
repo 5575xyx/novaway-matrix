@@ -1,14 +1,15 @@
 import { Button } from "@novaway/ui/button"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { Dialog } from "@novaway/ui/dialog"
-import { List, type ListRef } from "@novaway/ui/list"
+import { List } from "@novaway/ui/list"
 import { ProviderIcon } from "@novaway/ui/provider-icon"
 import { Tag } from "@novaway/ui/tag"
 import { Tooltip } from "@novaway/ui/tooltip"
 import { type Component, Show } from "solid-js"
 import { useLocal } from "@/context/local"
 import { popularProviders, useProviders } from "@/hooks/use-providers"
-import { ModelTooltip } from "./model-tooltip"
+import { modelIconId } from "@/utils/provider-icon"
+import { ModelSummary, ModelTooltip } from "./model-tooltip"
 import { useLanguage } from "@/context/language"
 
 type ModelState = ReturnType<typeof useLocal>["model"]
@@ -31,54 +32,60 @@ export const DialogSelectModelUnpaid: Component<{ model?: ModelState }> = (props
     })
   }
 
-  let listRef: ListRef | undefined
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") return
-    listRef?.onKeyDown(e)
-  }
-
   return (
     <Dialog
       title={language.t("dialog.model.select.title")}
-      class="overflow-y-auto [&_[data-slot=dialog-body]]:overflow-visible [&_[data-slot=dialog-body]]:flex-none"
+      class="wb-dialog model-picker overflow-y-auto [&_[data-slot=dialog-body]]:overflow-visible [&_[data-slot=dialog-body]]:flex-none"
     >
-      <div class="flex flex-col gap-3 px-2.5" onKeyDown={handleKeyDown}>
-        <div class="text-14-medium text-foreground px-2.5">{language.t("dialog.model.unpaid.freeModels.title")}</div>
-        <List
-          class="[&_[data-slot=list-scroll]]:overflow-visible"
-          ref={(ref) => (listRef = ref)}
-          items={model.list}
-          current={model.current()}
-          key={(x) => `${x.provider.id}:${x.id}`}
-          itemWrapper={(item, node) => (
-            <Tooltip
-              class="w-full"
-              placement="right-start"
-              gutter={12}
-              value={<ModelTooltip model={item} latest={item.latest} />}
-            >
-              {node}
-            </Tooltip>
-          )}
-          onSelect={(x) => {
-            model.set(x ? { modelID: x.id, providerID: x.provider.id } : undefined, {
-              recent: true,
-            })
-            dialog.close()
-          }}
-        >
-          {(i) => (
-            <div class="w-full flex items-center gap-x-2.5">
-              <span>{i.name}</span>
-              <Show when={i.latest}>
-                <Tag>{language.t("model.tag.latest")}</Tag>
-              </Show>
-            </div>
-          )}
-        </List>
-      </div>
-      <div class="px-1.5 pb-1.5">
-        <div class="w-full rounded-sm border border-border bg-surface">
+      <Show when={model.list().length > 0}>
+        <div class="flex flex-col gap-3 px-2.5">
+          <div class="text-14-medium text-foreground px-2.5">{language.t("dialog.model.unpaid.freeModels.title")}</div>
+          <List
+            class="[&_[data-slot=list-scroll]]:overflow-visible"
+            search={
+              model.list().length > 5
+                ? { placeholder: language.t("dialog.model.search.placeholder"), autofocus: true }
+                : false
+            }
+            filterKeys={["name", "id", "provider.name", "provider.id"]}
+            items={model.list}
+            current={model.current()}
+            key={(x) => `${x.provider.id}:${x.id}`}
+            itemWrapper={(item, node) => (
+              <Tooltip
+                class="w-full"
+                placement="right-start"
+                gutter={12}
+                value={<ModelTooltip model={item} latest={item.latest} />}
+              >
+                {node}
+              </Tooltip>
+            )}
+            onSelect={(x) => {
+              model.set(x ? { modelID: x.id, providerID: x.provider.id } : undefined, {
+                recent: true,
+              })
+              dialog.close()
+            }}
+          >
+            {(i) => (
+              <div class="min-w-0 flex-1 flex items-center gap-x-2.5">
+                <ProviderIcon
+                  id={modelIconId(i.provider.id, i.provider.name, i.id, i.name)}
+                  brand
+                  class="size-4 shrink-0"
+                />
+                <ModelSummary model={i} />
+                <Show when={i.latest}>
+                  <Tag>{language.t("model.tag.latest")}</Tag>
+                </Show>
+              </div>
+            )}
+          </List>
+        </div>
+      </Show>
+      <div class="px-4 pb-4">
+        <div class="model-provider-group">
           <div class="w-full flex flex-col items-start gap-4 px-1.5 pt-4 pb-4">
             <div class="px-2 text-14-medium text-foreground">{language.t("dialog.model.unpaid.addMore.title")}</div>
             <div class="w-full">
@@ -110,7 +117,7 @@ export const DialogSelectModelUnpaid: Component<{ model?: ModelState }> = (props
                 )}
               </List>
               <Button
-                variant="ghost"
+                variant="secondary"
                 class="w-full justify-start px-[11px] py-3.5 gap-4.5 text-14-medium"
                 icon="dot-grid"
                 onClick={all}

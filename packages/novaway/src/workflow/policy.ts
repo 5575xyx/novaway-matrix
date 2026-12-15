@@ -54,6 +54,19 @@ const generateID = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().
 export function classify(input: string): { route: Route; questionBudget: number } {
   const text = input.trim().toLowerCase()
   if (!text) return { route: "l1", questionBudget: 1 }
+  // A short mechanical qualifier must never lower the risk of the requested operation.
+  if (
+    /(critical infrastructure|security audit|compliance|\b(?:auth|authentication|authorization|oauth2?)\b|权限模型|安全审计|核心架构|灾备|data migration|数据迁移|production incident|生产事故)/i.test(
+      text,
+    )
+  )
+    return { route: "l4", questionBudget: 8 }
+  if (
+    /(architecture|architectural|major refactor|重构架构|架构|跨服务|分布式|migration|迁移|deploy|部署|infrastructure|基础设施|schema change|数据库结构)/i.test(
+      text,
+    )
+  )
+    return { route: "l3", questionBudget: 8 }
   // Short mechanical edits must win over the broad documentation/non-coding rule
   // (for example, "把按钮文案 typo 改掉" is a codebase change, not a writing request).
   if (
@@ -67,18 +80,6 @@ export function classify(input: string): { route: Route; questionBudget: number 
     )
   if (nonCoding && !/(code|coding|bug|fix|implement|实现|修复|代码|功能|开发|test|测试|改掉|修改)/i.test(text))
     return { route: "non-coding", questionBudget: 8 }
-  if (
-    /(critical infrastructure|security audit|compliance|auth|权限模型|安全审计|核心架构|灾备|data migration|数据迁移|production incident|生产事故)/i.test(
-      text,
-    )
-  )
-    return { route: "l4", questionBudget: 8 }
-  if (
-    /(architecture|architectural|major refactor|重构架构|架构|跨服务|分布式|migration|迁移|deploy|部署|infrastructure|基础设施|schema change|数据库结构)/i.test(
-      text,
-    )
-  )
-    return { route: "l3", questionBudget: 8 }
   if (
     /(module|multi-module|cross-module|api|endpoint|integration|plugin|workflow|模块|跨模块|接口|集成|插件|工作流|数据库|中型功能)/i.test(
       text,
@@ -154,9 +155,10 @@ export interface Interface {
   readonly setPhase: (input: { sessionID: SessionID; phase: Phase }) => Effect.Effect<State | undefined>
   readonly setVerification: (input: {
     sessionID: SessionID
+    turnID: string
     status: VerificationStatus
   }) => Effect.Effect<State | undefined>
-  readonly setDelivery: (input: { sessionID: SessionID; status: DeliveryStatus }) => Effect.Effect<State | undefined>
+  readonly finishTurn: (input: { sessionID: SessionID; turnID: string }) => Effect.Effect<State | undefined>
   readonly events: (sessionID: SessionID, limit?: number) => Effect.Effect<readonly Record<string, unknown>[]>
   readonly recordEvidence: (input: {
     sessionID: SessionID
@@ -238,13 +240,15 @@ export const layer = Layer.effect(
             .where(
               and(
                 eq(SessionWorkflowPolicyTable.session_id, state.sessionID),
+                eq(SessionWorkflowPolicyTable.turn_id, state.turnID),
                 eq(SessionWorkflowPolicyTable.revision, state.revision ?? 0),
               ),
             )
-            .run(),
+            .returning()
+            .get(),
         ),
       )
-      return { ...state, revision: (state.revision ?? 0) + 1 }
+      return result ? fromRow(result) : undefined
     })
 
     const beginTurn = Effect.fn("WorkflowPolicy.beginTurn")(function* (input: {
@@ -272,7 +276,7 @@ export const layer = Layer.effect(
         deliveryStatus: "not_started",
         updatedAt: now,
       }
-      yield* Effect.sync(() =>
+      const inserted = yield* Effect.sync(() =>
         Database.use((db) =>
           db
             .insert(SessionWorkflowPolicyTable)
@@ -304,14 +308,15 @@ export const layer = Layer.effect(
                 verification_status: state.verificationStatus,
                 delivery_status: state.deliveryStatus,
                 updated_at: now,
-                revision: 0,
+                revision: sql`${SessionWorkflowPolicyTable.revision} + 1`,
               },
             })
-            .run(),
+            .returning()
+            .get(),
         ),
       )
       yield* emit({ state, type: "turn.started", payload: { textLength: input.text.length } })
-      return state
+      return fromRow(inserted)
     })
 
     const consumeQuestion = Effect.fn("WorkflowPolicy.consumeQuestion")(function* (sessionID: SessionID) {
@@ -329,10 +334,10 @@ export const layer = Layer.effect(
             if (state.questionCalls >= state.questionBudget) return { allowed: false, state }
             const updatedAt = new Date()
             db.update(SessionWorkflowPolicyTable)
-              .set({ question_calls: state.questionCalls + 1, updated_at: updatedAt })
+              .set({ question_calls: state.questionCalls + 1, updated_at: updatedAt, revision: row.revision + 1 })
               .where(eq(SessionWorkflowPolicyTable.session_id, sessionID))
               .run()
-            return { allowed: true, state: { ...state, questionCalls: state.questionCalls + 1, updatedAt } }
+            return { allowed: true, state: { ...state, questionCalls: state.questionCalls + 1, updatedAt, revision: row.revision + 1 } }
           },
           { behavior: "immediate" },
         ),
@@ -395,29 +400,33 @@ export const layer = Layer.effect(
           verificationStatus: "pending",
           updatedAt: new Date(),
         }
-        yield* save(next)
-        yield* emit({ state: next, type: "route.escalated", payload: { skill: input.name } })
-        return next
+        const saved = yield* save(next)
+        if (!saved) return yield* read(input.sessionID)
+        yield* emit({ state: saved, type: "route.escalated", payload: { skill: input.name } })
+        return saved
       }
       const next =
         light && state.phase === "intake" ? { ...state, phase: "grill-me" as Phase, updatedAt: new Date() } : state
-      if (next !== state) yield* save(next)
-      yield* emit({ state: next, type: "skill.loaded", payload: { skill: input.name } })
-      return next
+      const saved = next === state ? state : yield* save(next)
+      if (!saved) return yield* read(input.sessionID)
+      yield* emit({ state: saved, type: "skill.loaded", payload: { skill: input.name } })
+      return saved
     })
 
     const update = Effect.fn("WorkflowPolicy.update")(function* (input: {
       sessionID: SessionID
+      turnID?: string
       mutate: (state: State) => State
       type: EventType
       payload?: Record<string, unknown>
     }) {
       const state = yield* read(input.sessionID)
-      if (!state) return undefined
+      if (!state || (input.turnID !== undefined && input.turnID !== state.turnID)) return undefined
       const next = input.mutate(state)
-      yield* save(next)
-      yield* emit({ state: next, type: input.type, payload: input.payload })
-      return next
+      const saved = yield* save(next)
+      if (!saved) return yield* read(input.sessionID)
+      yield* emit({ state: saved, type: input.type, payload: input.payload })
+      return saved
     })
     const setPhase = (input: { sessionID: SessionID; phase: Phase }) =>
       update({
@@ -426,20 +435,47 @@ export const layer = Layer.effect(
         type: "phase.changed",
         payload: { phase: input.phase },
       })
-    const setVerification = (input: { sessionID: SessionID; status: VerificationStatus }) =>
+    const setVerification = (input: { sessionID: SessionID; turnID: string; status: VerificationStatus }) =>
       update({
         sessionID: input.sessionID,
+        turnID: input.turnID,
         mutate: (state) => ({ ...state, verificationStatus: input.status, updatedAt: new Date() }),
         type: "verification.changed",
         payload: { status: input.status },
       })
-    const setDelivery = (input: { sessionID: SessionID; status: DeliveryStatus }) =>
-      update({
-        sessionID: input.sessionID,
-        mutate: (state) => ({ ...state, deliveryStatus: input.status, updatedAt: new Date() }),
-        type: "delivery.changed",
-        payload: { status: input.status },
-      })
+    const finishTurn = (input: { sessionID: SessionID; turnID: string }) =>
+      Effect.sync(() =>
+        Database.transaction(
+          (db) => {
+            const table = SessionWorkflowPolicyTable
+            const owner = and(eq(table.session_id, input.sessionID), eq(table.turn_id, input.turnID))
+            const row = db.select().from(table).where(owner).get()
+            if (!row) return
+            const state = fromRow(row)
+            const verified = state.verificationStatus === "passed" || state.verificationStatus === "not_required"
+            const status = verified && state.phase !== "blocked" ? "completed" : "blocked"
+            if (state.phase === status && state.deliveryStatus === status) return state
+            const now = new Date()
+            const saved = db.update(table)
+              .set({ phase: status, delivery_status: status, updated_at: now, revision: row.revision + 1 })
+              .where(owner)
+              .returning()
+              .get()
+            db.insert(SessionWorkflowEventTable).values({
+              id: generateID("wfe"),
+              session_id: input.sessionID,
+              turn_id: input.turnID,
+              type: "delivery.changed",
+              route: state.route,
+              phase: status,
+              payload: { status, verificationStatus: state.verificationStatus, revision: saved.revision },
+              created_at: now,
+            }).run()
+            return fromRow(saved)
+          },
+          { behavior: "immediate" },
+        ),
+      )
 
     const recordEvidence = Effect.fn("WorkflowPolicy.recordEvidence")(function* (input: {
       sessionID: SessionID
@@ -476,7 +512,15 @@ export const layer = Layer.effect(
       if ((state.revision ?? 0) !== input.expectedRevision)
         return yield* Effect.fail(new Error("workflow state conflict for " + input.sessionID))
       const next = { ...state, ...input.patch, updatedAt: new Date() }
+      if (
+        next.verificationStatus !== state.verificationStatus ||
+        next.deliveryStatus !== state.deliveryStatus ||
+        (next.phase === "completed") !== (state.phase === "completed") ||
+        (state.route === "l4" && next.route !== "l4") ||
+        (state.route === "l3" && !["l3", "l4"].includes(next.route))
+      ) return yield* Effect.fail(new Error("workflow state conflict: delivery is controlled by verification"))
       const saved = yield* save(next)
+      if (!saved) return yield* Effect.fail(new Error("workflow state conflict for " + input.sessionID))
       yield* emit({
         state: saved,
         type: "phase.changed",
@@ -507,7 +551,7 @@ export const layer = Layer.effect(
       recordSkill,
       setPhase,
       setVerification,
-      setDelivery,
+      finishTurn,
       recordEvidence,
       recordIntegration,
       updateState,

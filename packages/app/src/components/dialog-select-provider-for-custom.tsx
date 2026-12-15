@@ -54,7 +54,7 @@ export const DialogSelectProviderForCustom: Component<Props> = (props) => {
   }
 
   return (
-    <Dialog title={language.t("provider.custom.field.provider.label")} transition>
+    <Dialog class="wb-dialog" title={language.t("provider.custom.field.provider.label")} transition>
       <List
         search={{ placeholder: language.t("dialog.provider.search.placeholder"), autofocus: true }}
         emptyMessage={language.t("dialog.provider.empty")}

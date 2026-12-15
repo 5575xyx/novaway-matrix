@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect"
-import { asc, desc, eq, max, and, lt, lte, gt, inArray, isNull, or } from "drizzle-orm"
+import { asc, desc, eq, max, and, lt, lte, gt, inArray, isNull, or, sql } from "drizzle-orm"
 import { Database, type TxOrDb } from "@/storage/db"
 import {
   SuperAgentApprovalTable,
@@ -310,7 +310,7 @@ function fromReservationRow(row: typeof SuperAgentBudgetReservationTable.$inferS
  * compatibility path for runs created by older clients that linked the run after
  * creation (and for persisted rows from before Goal metadata was added).
  */
-function synchronizeLinkedGoal(db: TxOrDb, run: StoredSuperAgentRun, at: number) {
+function synchronizeLinkedGoal(db: TxOrDb, run: StoredSuperAgentRun, at: number, plannerFailed = false) {
   const nextStatus =
     run.status === "completed"
       ? "completed"
@@ -384,7 +384,22 @@ function synchronizeLinkedGoal(db: TxOrDb, run: StoredSuperAgentRun, at: number)
             ? ["in_progress"]
             : ["in_progress", "paused"]
     db.update(GoalTable)
-      .set({ status: nextStatus, progress, updated_at: new Date(at) })
+      .set({
+        status: nextStatus,
+        // Persist the clock in the same transaction as the run transition. Repeated graph
+        // projections must never restart a pause or account for the same interval twice.
+        ...(nextStatus === "paused"
+          ? { paused_at: new Date(at) }
+          : {
+              paused_duration_ms: sql`${GoalTable.paused_duration_ms} + coalesce(max(0, ${at} - ${GoalTable.paused_at}), 0)`,
+              paused_at: null,
+            }),
+        progress,
+        stop: nextStatus === "paused" && plannerFailed
+          ? { reason: "error", detail: "Planning failed. Check the configured model and resume to retry." }
+          : null,
+        updated_at: new Date(at),
+      })
       .where(and(eq(GoalTable.id, row.id), inArray(GoalTable.status, allowedStatuses)))
       .run()
   }
@@ -504,7 +519,7 @@ export const defaultLayer = Layer.effect(
             },
             evidence,
           )
-          return { acceptanceID: verification.acceptanceID, outcome: validity.outcome, evidenceIDs }
+          return { acceptanceID: verification.acceptanceID, outcome: validity.outcome, evidenceIDs, createdAt: verification.createdAt }
         })
       })
 
@@ -1628,7 +1643,7 @@ export const defaultLayer = Layer.effect(
               })
               .where(eq(SuperAgentRunTable.id, runID))
               .run()
-            synchronizeLinkedGoal(db, next, next.updatedAt)
+            synchronizeLinkedGoal(db, next, next.updatedAt, event.payload.code === "planner_failed")
             const sequence =
               (db
                 .select({ value: max(SuperAgentEventTable.sequence) })

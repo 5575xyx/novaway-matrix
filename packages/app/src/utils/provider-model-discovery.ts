@@ -1,3 +1,4 @@
+import type { ProtocolChoice } from "@novaway/core/model-protocol"
 import { filterRemoteModelsToFree } from "@novaway/core/free-provider-policy"
 import { parseRemoteProviderModels, type RemoteProviderModel } from "@novaway/core/openai-compatible"
 
@@ -18,6 +19,7 @@ export function filterFreeProviderModels(providerID: string | undefined, models:
 }
 
 type DiscoveryPayload = {
+  protocol?: ProtocolChoice
   providerID?: string
   baseURL: string
   apiKey: string
@@ -25,6 +27,7 @@ type DiscoveryPayload = {
 }
 
 export async function fetchOpenAICompatibleModels(input: {
+  protocol?: ProtocolChoice
   providerID?: string
   baseURL: string
   apiKey: string
@@ -33,6 +36,7 @@ export async function fetchOpenAICompatibleModels(input: {
 }) {
   const response = await input
     .discover({
+      ...(input.protocol ? { protocol: input.protocol } : {}),
       ...(input.providerID ? { providerID: input.providerID } : {}),
       baseURL: input.baseURL,
       apiKey: input.apiKey,

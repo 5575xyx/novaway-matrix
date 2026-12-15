@@ -14,6 +14,7 @@ import { TaskScheduler } from "@/super-agent/scheduler"
 import { Service as ToolRegistry } from "@/tool/registry"
 import { Provider } from "@/provider/provider"
 import * as Session from "@/session/session"
+import { needsModelPlan } from "@/super-agent/state"
 import { startSuperAgentRun } from "@/super-agent/launcher"
 import { Permission } from "@/permission"
 import { PluginRuntimeService } from "@/plugin/runtime/service"
@@ -159,6 +160,12 @@ export const superAgentHandlers = HttpApiBuilder.group(InstanceHttpApi, "super-a
         Effect.gen(function* () {
           const run = yield* find(ctx.params.runID)
           if (!run) return yield* notFound(`没有 Super-Agent run ${ctx.params.runID}`)
+          if (run.status === "paused" && needsModelPlan(run)) {
+            yield* move(run, "planning")
+            const retried = yield* startSuperAgentRun({ store, sessions, provider, toolRegistry }, run.id, "pause")
+            if (!retried) return yield* notFound("Run not found")
+            return view(retried)
+          }
           return view(yield* move(run, "running"))
         }),
       )

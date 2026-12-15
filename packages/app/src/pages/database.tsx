@@ -1,3 +1,4 @@
+import { createWorkbenchRail } from "@/components/workbench-rail"
 import { createMemo, createResource, createSignal, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useParams } from "@solidjs/router"
@@ -7,7 +8,6 @@ import { Checkbox } from "@novaway/ui/checkbox"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { Dialog } from "@novaway/ui/dialog"
-import { Select } from "@novaway/ui/select"
 import { Popover } from "@novaway/ui/popover"
 import { Spinner } from "@novaway/ui/spinner"
 import { TextField } from "@novaway/ui/text-field"
@@ -53,6 +53,21 @@ const DB_TYPES = [
   "oracle",
 ] as const
 type DbType = (typeof DB_TYPES)[number]
+
+const DB_LABELS: Record<DbType, string> = {
+  postgres: "PostgreSQL",
+  mysql: "MySQL",
+  mariadb: "MariaDB",
+  sqlite: "SQLite",
+  rqlite: "rqlite",
+  redis: "Redis",
+  mongodb: "MongoDB",
+  clickhouse: "ClickHouse",
+  starrocks: "StarRocks",
+  doris: "Doris",
+  sqlserver: "SQL Server",
+  oracle: "Oracle",
+}
 
 const DEFAULT_PORTS: Record<DbType, string> = {
   postgres: "5432",
@@ -117,7 +132,8 @@ function DatabaseList(props: {
   loadingNodes: Record<string, boolean>
   onToggleDatabase: (connection: string, database: string) => void
   onSelectTable: (connection: string, database: string, table: string) => void
-  onInsertTable: (table: string) => void
+  running: boolean
+  onInsertTable: (connection: string, database: string, table: string) => void
 }) {
   const language = useLanguage()
   return (
@@ -142,11 +158,12 @@ function DatabaseList(props: {
                 <button
                   type="button"
                   class="text-left w-full rounded-md px-2 py-1 text-12-medium text-foreground hover:bg-hover transition-colors flex items-center gap-1.5"
+                  aria-expanded={expanded()}
                   onClick={() => props.onToggleDatabase(props.connection.name, database)}
                 >
                   <Icon size="small" name={expanded() ? "chevron-down" : "chevron-right"} />
                   <Icon size="small" name="database" class="text-foreground-subtle" />
-                  <span>{database}</span>
+                  <span class="truncate" title={database}>{database}</span>
                 </button>
                 <Show when={expanded()}>
                   <div class="pl-6 flex flex-col gap-0.5">
@@ -158,6 +175,7 @@ function DatabaseList(props: {
                       columns={props.columns}
                       loadingNodes={props.loadingNodes}
                       onSelectTable={props.onSelectTable}
+                      running={props.running}
                       onInsertTable={props.onInsertTable}
                     />
                   </div>
@@ -179,7 +197,8 @@ function TableList(props: {
   columns: Record<string, ColumnInfo[]>
   loadingNodes: Record<string, boolean>
   onSelectTable: (connection: string, database: string, table: string) => void
-  onInsertTable: (table: string) => void
+  running: boolean
+  onInsertTable: (connection: string, database: string, table: string) => void
 }) {
   const language = useLanguage()
   return (
@@ -200,22 +219,23 @@ function TableList(props: {
             const columnKey = treeKey(["columns", props.connection, props.database, table])
             const columnLoading = () => props.loadingNodes[columnKey] ?? false
             return (
-              <div
-                class="group text-left w-full rounded-md px-2 py-1 text-12-regular text-foreground hover:bg-hover transition-colors flex items-center gap-1.5 cursor-pointer"
-                onClick={() => props.onSelectTable(props.connection, props.database, table)}
-              >
-                <Icon size="small" name="table" class="text-foreground-subtle" />
-                <span class="flex-1 truncate">{table}</span>
-                <Show when={columnLoading()}>
-                  <Spinner class="size-3" />
-                </Show>
+              <div class="group flex w-full min-w-0 items-center gap-1 rounded-md px-1 hover:bg-hover focus-within:bg-hover">
                 <button
                   type="button"
-                  class="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-selected"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    props.onInsertTable(table)
-                  }}
+                  class="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-2 text-left text-12-regular text-foreground"
+                  title={table}
+                  onClick={() => props.onSelectTable(props.connection, props.database, table)}
+                >
+                  <Icon size="small" name="table" class="text-foreground-subtle" />
+                  <span class="flex-1 truncate">{table}</span>
+                  <Show when={columnLoading()}><Spinner class="size-3" /></Show>
+                </button>
+                <button
+                  type="button"
+                  class="shrink-0 rounded p-1 text-foreground-subtle hover:bg-selected hover:text-foreground"
+                  disabled={props.running}
+                  onClick={() => props.onInsertTable(props.connection, props.database, table)}
+                  aria-label={`${language.t("database.quickQuery")} · ${table}`}
                   title={language.t("database.quickQuery")}
                 >
                   <Icon size="small" name="play" />
@@ -277,7 +297,7 @@ function QueryResultTable(props: {
           </pre>
         }
       >
-        <table class="w-full text-12-regular border-collapse border border-border rounded-md overflow-hidden">
+        <table data-wb="grid" class="w-full text-12-regular border-collapse border border-border rounded-md">
           <thead class="bg-surface text-foreground text-12-semibold sticky top-0">
             <tr>
               <For each={headers()}>
@@ -358,7 +378,7 @@ function TableStructure(props: {
           </div>
         }
       >
-        <table class="w-full text-12-regular border-collapse border border-border rounded-md overflow-hidden">
+        <table data-wb="grid" class="w-full text-12-regular border-collapse border border-border rounded-md">
           <thead class="bg-surface text-foreground text-12-semibold">
             <tr>
               <th class="px-3 py-2 text-left border-b border-border">{language.t("database.columns.name")}</th>
@@ -413,16 +433,11 @@ export function DatabasePage(props: { onBack: () => void }) {
     Persist.global("database.selectedDatabases", ["database.selectedDatabases.v1"]),
     [selectedDatabasesStore, setSelectedDatabasesStore],
   )
-  const selectedDatabases = createMemo(() => {
-    const result: Record<string, Set<string>> = {}
-    for (const connection of connections()) {
-      result[connection.name] = new Set(persistedSelected[connection.name] ?? [])
-    }
-    return result
-  })
+  const rail = createWorkbenchRail(() => language.t("database.connections.title"))
   const [selectedTable, setSelectedTable] = createSignal<{ connection: string; database: string; table: string }>()
   const [activeTab, setActiveTab] = createSignal<"data" | "structure">("data")
   const [query, setQuery] = createSignal("")
+  const [collapsed, setCollapsed] = createSignal(false)
   type Target = DatabaseQueryTarget<Connection, ReturnType<typeof currentServer>>
   const [queryState, setQueryState] = createSignal<{ target: Target; result?: QueryResult }>()
   const result = () => queryState()?.result
@@ -507,8 +522,11 @@ export function DatabasePage(props: { onBack: () => void }) {
     })
     const [saving, setSaving] = createSignal(false)
 
+    const canSave = () =>
+      !saving() && !!form.name.trim() &&
+      (form.type === "sqlite" || !form.sshEnabled || (!!form.sshHost.trim() && !!form.sshUser.trim()))
     const save = async () => {
-      if (!form.name.trim()) return
+      if (!canSave()) return
       setSaving(true)
       try {
         const network = form.type !== "sqlite"
@@ -562,8 +580,28 @@ export function DatabasePage(props: { onBack: () => void }) {
     }
 
     dialog.show(() => (
-      <Dialog title={language.t("database.connections.form.title")} transition class="w-[min(calc(100vw-40px),560px)]">
+      <Dialog
+        title={language.t("database.connections.form.title")}
+        transition
+        class="wb-dialog w-[min(calc(100vw-40px),560px)]"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => dialog.close()}>
+              {language.t("common.cancel")}
+            </Button>
+            <Button
+              variant="primary"
+              form="database-connection"
+              type="submit"
+              disabled={!canSave()}
+            >
+              {language.t("database.connections.form.save")}
+            </Button>
+          </>
+        }
+      >
         <form
+          id="database-connection"
           class="flex flex-col gap-3 px-2.5 pb-3 max-h-[70vh] overflow-y-auto"
           onSubmit={(event) => {
             event.preventDefault()
@@ -576,20 +614,26 @@ export function DatabasePage(props: { onBack: () => void }) {
             onChange={(value) => setForm("name", value)}
             autofocus
           />
-          <Select
-            options={[...DB_TYPES]}
-            current={form.type}
-            value={(value) => value}
-            label={(value) => value}
-            onSelect={(value) => {
-              if (!value) return
-              setForm("type", value)
-              // 换类型时把端口带成该类型的默认值，避免 mysql 连接还留着 5432。
-              setForm("port", DEFAULT_PORTS[value])
-            }}
-            variant="secondary"
-            size="small"
-          />
+          <fieldset data-wb="database-types">
+            <legend>{language.t("database.connections.form.type")}</legend>
+            <div>
+              <For each={DB_TYPES}>
+                {(type) => (
+                  <label>
+                    <input
+                      class="sr-only"
+                      type="radio"
+                      name="database-type"
+                      value={type}
+                      checked={form.type === type}
+                      onChange={() => setForm({ type, port: DEFAULT_PORTS[type] })}
+                    />
+                    {DB_LABELS[type]}
+                  </label>
+                )}
+              </For>
+            </div>
+          </fieldset>
 
           <Show when={form.type === "sqlite"}>
             <TextField
@@ -710,20 +754,7 @@ export function DatabasePage(props: { onBack: () => void }) {
             </div>
           </Show>
 
-          <div class="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => dialog.close()}>
-              {language.t("common.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                saving() || !form.name.trim() || (form.sshEnabled && (!form.sshHost.trim() || !form.sshUser.trim()))
-              }
-            >
-              {language.t("database.connections.form.save")}
-            </Button>
-          </div>
-        </form>
+          </form>
       </Dialog>
     ))
   }
@@ -863,6 +894,7 @@ export function DatabasePage(props: { onBack: () => void }) {
   }
 
   const selectTable = (connectionName: string, database: string, table: string) => {
+    rail.dismiss()
     setSelectedTable({ connection: connectionName, database, table })
     void loadColumns(connectionName, database, table)
     void loadTableData(connectionName, database, table)
@@ -886,11 +918,15 @@ export function DatabasePage(props: { onBack: () => void }) {
     })
   }
 
-  const insertTableQuery = (table: string) => {
-    const selected = selectedTable()
-    if (!selected) return
-    const connection = connectionByName(selected.connection)
-    if (!connection) return
+  const insertTableQuery = (name: string, database: string, table: string) => {
+    const connection = connectionByName(name)
+    if (!connection || running()) return
+    rail.dismiss()
+    setSelectedTable({ connection: name, database, table })
+    setQueryState(undefined)
+    setActiveTab("data")
+    void loadColumns(name, database, table)
+    setCollapsed(false)
     setQuery(defaultQueryFor(connection.type, table))
   }
 
@@ -905,6 +941,7 @@ export function DatabasePage(props: { onBack: () => void }) {
       showToast({ title: language.t("database.query.failed"), description: language.t("database.query.targetChanged") })
       return
     }
+    setActiveTab("data")
     const state = { target: previous?.target ?? target, result: previous?.result }
     setQueryState(state)
     setRunning(true)
@@ -951,6 +988,7 @@ export function DatabasePage(props: { onBack: () => void }) {
     const statements = sqlStatementCount(sql)
     dialog.show(() => (
       <ConfirmDialog
+        workbench
         open
         variant={destructive ? "danger" : "normal"}
         title={language.t(destructive ? "database.query.danger.title" : "database.query.write.title")}
@@ -997,27 +1035,22 @@ export function DatabasePage(props: { onBack: () => void }) {
   })
 
   return (
-    <div class="flex flex-col h-full bg-background">
+    <div ref={rail.observe} onKeyDown={rail.onKeyDown} data-workbench="database" class="flex flex-col h-full bg-background">
       {/* 顶行同时是窗口拖拽区。页面动作（刷新）跟在标题后面靠左放，
           窗口控制按钮由外层主页面 Header 统一承载。 */}
-      <div class="flex items-center justify-between border-b border-border px-4 py-3" data-window-drag>
-        <div class="flex items-center gap-3">
+      <div data-wb="topbar" class="flex items-center justify-between border-b border-border px-4 py-3" data-window-drag>
+        <div class="flex min-w-0 w-full items-center gap-3">
           <Button variant="ghost" size="small" icon="arrow-left" onClick={props.onBack}>
             {language.t("common.goBack")}
           </Button>
-          <span
-            class="grid size-8 shrink-0 place-items-center rounded-lg"
-            style={{
-              color: "var(--icon-interactive-base)",
-              background: "var(--surface-interactive-weak)",
-            }}
-          >
+          <span data-wb="page-icon">
             <Icon name="database" size="normal" />
           </span>
-          <div class="flex flex-col">
+          <div class="flex min-w-0 flex-1 flex-col">
             <h1 class="text-16-semibold text-foreground">{language.t("database.title")}</h1>
-            <span class="text-11-regular text-foreground-subtle">{language.t("database.subtitle")}</span>
+            <span class="truncate text-11-regular text-foreground-subtle">{language.t("database.subtitle")}</span>
           </div>
+          <rail.Toggle />
           <Button variant="ghost" size="small" icon="refresh" onClick={refreshAll}>
             {language.t("common.refresh")}
           </Button>
@@ -1025,7 +1058,7 @@ export function DatabasePage(props: { onBack: () => void }) {
       </div>
 
       <div class="flex-1 min-h-0 flex">
-        <div class="w-72 flex flex-col border-r border-border">
+        <div id={rail.id} data-wb="rail" hidden={!rail.expanded()} class="w-72 flex flex-col border-r border-border">
           <div class="flex items-center gap-2 border-b border-border px-3 py-2.5">
             <Icon name="server" size="small" class="text-foreground-subtle" />
             <span class="text-12-semibold text-foreground-subtle uppercase tracking-wide">
@@ -1063,13 +1096,9 @@ export function DatabasePage(props: { onBack: () => void }) {
                     const dbLoading = () => loadingNodes[dbKey] ?? false
                     const expanded = () => expandedConnections().has(connection.name)
                     const allDatabases = () => databases[connection.name] ?? []
-                    const selectedSet = () => selectedDatabases()[connection.name]
-                    const visibleDatabases = () => {
-                      const selected = selectedSet()
-                      if (!selected || selected.size === 0) return []
-                      return allDatabases().filter((db) => selected.has(db))
-                    }
-                    const selectedCount = () => selectedSet()?.size ?? 0
+                    const selectedSet = createMemo(() => new Set(persistedSelected[connection.name] ?? allDatabases()))
+                    const visibleDatabases = createMemo(() => allDatabases().filter((db) => selectedSet().has(db)))
+                    const selectedCount = () => visibleDatabases().length
                     const totalCount = () => allDatabases().length
                     return (
                       <div class="flex flex-col mb-2">
@@ -1080,6 +1109,7 @@ export function DatabasePage(props: { onBack: () => void }) {
                           <button
                             type="button"
                             class="text-left flex-1 rounded-md px-2 py-1.5 text-13-medium text-foreground hover:bg-hover transition-colors flex items-center gap-2"
+                            aria-expanded={expanded()}
                             onClick={() => toggleConnection(connection.name)}
                           >
                             <Icon size="small" name={expanded() ? "chevron-down" : "chevron-right"} />
@@ -1120,10 +1150,10 @@ export function DatabasePage(props: { onBack: () => void }) {
                                 {(db) => (
                                   <div class="flex items-center gap-2 py-1">
                                     <Checkbox
-                                      checked={selectedDatabases()[connection.name]?.has(db) ?? false}
+                                      checked={selectedSet().has(db)}
                                       onChange={(checked: boolean) => {
                                         setPersistedSelected(connection.name, (prev) => {
-                                          const next = new Set(prev ?? [])
+                                          const next = new Set(prev ?? allDatabases())
                                           if (checked) next.add(db)
                                           else next.delete(db)
                                           return Array.from(next)
@@ -1150,6 +1180,7 @@ export function DatabasePage(props: { onBack: () => void }) {
                               loadingNodes={loadingNodes}
                               onToggleDatabase={toggleDatabase}
                               onSelectTable={selectTable}
+                              running={running()}
                               onInsertTable={insertTableQuery}
                             />
                           </div>
@@ -1163,108 +1194,79 @@ export function DatabasePage(props: { onBack: () => void }) {
           </div>
         </div>
 
-        <div class="flex-1 min-w-0 flex flex-col">
-          <Show
-            when={selectedTable()}
-            fallback={
-              <div class="flex-1 flex items-center justify-center text-13-medium text-foreground-subtle">
-                {language.t("database.connection.select")}
-              </div>
-            }
-          >
+        <div hidden={rail.exclusive()} class="flex-1 min-w-0 min-h-0 flex flex-col">
+          <Show when={selectedTable()}>
             {(selected) => (
-              <>
-                <div class="flex items-center gap-1 px-4 pt-3 pb-0">
-                  <button
-                    type="button"
-                    class={`px-3 py-1.5 text-13-medium rounded-md transition-colors ${
-                      activeTab() === "data"
-                        ? "bg-surface text-foreground"
-                        : "text-foreground-subtle hover:bg-hover hover:text-foreground"
-                    }`}
-                    onClick={() => setActiveTab("data")}
-                  >
-                    {language.t("database.tab.data")}
-                  </button>
-                  <button
-                    type="button"
-                    class={`px-3 py-1.5 text-13-medium rounded-md transition-colors ${
-                      activeTab() === "structure"
-                        ? "bg-surface text-foreground"
-                        : "text-foreground-subtle hover:bg-hover hover:text-foreground"
-                    }`}
-                    onClick={() => setActiveTab("structure")}
-                  >
-                    {language.t("database.tab.structure")}
-                  </button>
+              <div class="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+                <div class="flex min-w-0 flex-1 items-center gap-2 text-13-medium text-foreground">
+                  <Icon name="database" size="small" />
+                  <span class="truncate" title={`${selected().connection} / ${selected().database} / ${selected().table}`}>
+                    <span class="text-foreground-subtle">{selected().database} / </span>{selected().table}
+                  </span>
                 </div>
-                <div class="flex-1 min-h-0 p-4 overflow-auto">
-                  <Show when={activeTab() === "data"}>
-                    <Show
-                      when={result()}
-                      fallback={
-                        <div class="flex h-full items-center justify-center text-13-medium text-foreground-subtle">
-                          {running() ? language.t("common.loading") : language.t("database.result.empty")}
-                        </div>
-                      }
-                    >
-                      <QueryResultTable result={result()!} loading={running()} offset={queryState()?.target.request.readOnly ? queryState()?.target.request.offset : undefined} onPage={changePage} />
-                    </Show>
-                  </Show>
-                  <Show when={activeTab() === "structure"}>
-                    <TableStructure
-                      connection={selected().connection}
-                      database={selected().database}
-                      table={selected().table}
-                      columns={selectedColumns}
-                      onRun={() => {
-                        const type = connectionByName(selected().connection)?.type ?? "postgres"
-                        setQuery(defaultQueryFor(type, selected().table))
-                        void runQuery()
-                      }}
-                    />
-                  </Show>
+                <div data-wb="segments">
+                  <For each={["data", "structure"] as const}>
+                    {(id) => <button type="button" aria-pressed={activeTab() === id} onClick={() => setActiveTab(id)}>
+                      {language.t(id === "data" ? "database.tab.data" : "database.tab.structure")}
+                    </button>}
+                  </For>
                 </div>
-              </>
+              </div>
             )}
           </Show>
-
-          <div class="h-48 flex flex-col border-t border-border">
-            <div class="px-3 py-2 text-12-semibold text-foreground-subtle uppercase tracking-wide border-b border-border">
-              {language.t("database.query.label")}
-            </div>
-            <div class="flex-1 min-h-0 p-3 flex gap-3">
-              <TextField
-                class="flex-1 min-h-0"
-                inputClass="size-full resize-none font-mono text-13-regular bg-surface rounded-md border border-border px-3 py-2 focus:outline-none focus:ring-1 focus:ring-border-hover"
-                multiline
-                value={query()}
-                onChange={setQuery}
-                placeholder={language.t("database.query.placeholder")}
-              />
-              <div class="flex flex-col gap-2">
-                <Button
-                  variant="primary"
-                  size="small"
-                  icon={running() ? undefined : "play"}
-                  onClick={() => void runQuery()}
-                  disabled={running()}
-                >
-                  {running() ? language.t("common.loading") : language.t("database.query.run")}
-                </Button>
-              </div>
-            </div>
-            <div class="h-1/2 min-h-0 border-t border-border p-3 overflow-auto">
-              <Show
-                when={result()}
-                fallback={
-                  <div class="text-13-medium text-foreground-subtle flex items-center justify-center h-full">
-                    {language.t("database.result.empty")}
-                  </div>
-                }
-              >
+          <div class="flex-1 min-h-0 p-4 overflow-auto" aria-busy={running()}>
+            <Show when={activeTab() === "structure" && selectedTable()} fallback={
+              <Show when={result()} fallback={
+                <div data-wb="empty" class="flex h-full flex-col items-center justify-center gap-4 text-13-medium text-foreground-subtle">
+                  <Show when={running()} fallback={
+                    <>
+                      <span><Icon name="database" size="large" /></span>
+                      {selectedTable() ? language.t("database.result.empty") : language.t(connections().length || loadingConnections() ? "database.connection.select" : "database.connection.start")}
+                      <Show when={!connections().length && !loadingConnections()}>
+                        <Button variant="primary" icon="plus-small" size="large" onClick={addConnection}>{language.t("database.connections.add")}</Button>
+                      </Show>
+                    </>
+                  }><Spinner class="size-5" />{language.t("common.loading")}</Show>
+                </div>
+              }>
                 <QueryResultTable result={result()!} loading={running()} offset={queryState()?.target.request.readOnly ? queryState()?.target.request.offset : undefined} onPage={changePage} />
               </Show>
+            }>
+              {(selected) => (
+                <TableStructure connection={selected().connection} database={selected().database} table={selected().table}
+                  columns={selectedColumns} onRun={() => {
+                    const type = connectionByName(selected().connection)?.type ?? "postgres"
+                    setQuery(defaultQueryFor(type, selected().table))
+                    void runQuery()
+                  }} />
+              )}
+            </Show>
+          </div>
+          <div data-wb="query" class="shrink-0 border-t border-border">
+            <div class="flex items-center gap-3 px-4 py-2">
+              <button type="button" class="flex shrink-0 items-center gap-2 text-13-medium text-foreground"
+                aria-expanded={!collapsed()} title={language.t(collapsed() ? "database.query.expand" : "database.query.collapse")}
+                onClick={() => setCollapsed(!collapsed())}>
+                <Icon name={collapsed() ? "chevron-right" : "chevron-down"} size="small" />
+                {language.t("database.query.label")}
+              </button>
+              <span class="min-w-0 flex-1 truncate text-12-regular text-foreground-subtle">{selectedTable()?.connection ?? connections()[0]?.name}</span>
+              <Show when={!collapsed()}>
+                <kbd>{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} ↵</kbd>
+                <Button variant="primary" size="small" icon={running() ? undefined : "play"}
+                  onClick={() => void runQuery()} disabled={running() || !query().trim() || !connections().length}>
+                  {running() ? language.t("common.loading") : language.t("database.query.run")}
+                </Button>
+              </Show>
+            </div>
+            <div hidden={collapsed()} class="px-4 pb-4" onKeyDown={(event) => {
+              if (event.isComposing || event.repeat || event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return
+              event.preventDefault()
+              event.stopPropagation()
+              runQuery()
+            }}>
+              <TextField multiline value={query()} onChange={setQuery} aria-label={language.t("database.query.label")}
+                placeholder={language.t("database.query.placeholder")} />
             </div>
           </div>
         </div>

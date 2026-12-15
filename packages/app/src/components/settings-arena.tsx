@@ -178,6 +178,7 @@ export const SettingsArena: Component = () => {
 
   return (
     <SettingsPage
+      icon="dot-grid"
       title={language.t("settings.arena.settingsTitle" as never)}
       description={language.t("settings.arena.settingsDescription" as never)}
     >

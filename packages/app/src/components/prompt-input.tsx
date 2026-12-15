@@ -20,7 +20,7 @@ import {
   Suspense,
   type JSX,
 } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, unwrap } from "solid-js/store"
 import { useLocal } from "@/context/local"
 import { selectionFromLines, type SelectedLineRange, useFile } from "@/context/file"
 import { SessionContextUsage } from "@/components/session-context-usage"
@@ -48,7 +48,7 @@ import { Icon, type IconProps } from "@novaway/ui/icon"
 import { FileIcon } from "@novaway/ui/file-icon"
 import { ImagePreview } from "@novaway/ui/image-preview"
 import { ProviderIcon } from "@novaway/ui/provider-icon"
-import { modelColor, modelIconId } from "@/utils/provider-icon"
+import { modelIconId } from "@/utils/provider-icon"
 import { Tooltip, TooltipKeybind } from "@novaway/ui/tooltip"
 import { Popover } from "@novaway/ui/popover"
 import { HoverCard } from "@novaway/ui/hover-card"
@@ -84,6 +84,7 @@ import {
 } from "./prompt-input/history"
 import { createPromptSubmit, type FollowupDraft } from "./prompt-input/submit"
 import {
+  type GoalRuntime,
   goalResumeStarted,
   goalResumeFailed,
   latestRecoverableGoal,
@@ -93,6 +94,7 @@ import {
   goalResumeStatusUnavailable,
   shouldRetryGoalResume,
 } from "./prompt-input/goal-resume"
+import { goalReview, goalStepLabel, goalSteps, type GoalRunDetail } from "./prompt-input/goal-review"
 import { PromptPopover, type AtOption, type SlashCommand } from "./prompt-input/slash-popover"
 import { PromptContextItems } from "./prompt-input/context-items"
 import { PromptImageAttachments } from "./prompt-input/image-attachments"
@@ -111,6 +113,7 @@ import { installedOfficeAgent } from "@/pages/session/office-agent-installed"
 import { DEFAULT_AGENT } from "@/context/agent-permission"
 import { Dialog as KobalteDialog } from "@kobalte/core/dialog"
 
+const GitHistory = lazy(() => import("@/pages/session/git-graph").then((module) => ({ default: module.GitGraphDialog })))
 const FileTree = lazy(() => import("@/components/file-tree"))
 const PromptVoiceDictation = lazy(() =>
   import("@/components/prompt-voice-dictation").then((module) => ({ default: module.PromptVoiceDictation })),
@@ -294,6 +297,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const sync = useSync()
   // 只有空白的新会话仍处于全局创建态。创建后会话使用独立 cwd 和普通
   // project scope，必须恢复标准工具、附件和工作区能力。
+  const workspaceFree = () => sdk.directory === "global-chat" && !routeParams.id
   const globalChat = () =>
     props.globalChat ??
     (sdk.directory === "global-chat" &&
@@ -313,6 +317,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const [projectMenuOpen, setProjectMenuOpen] = createSignal(false)
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = createSignal(false)
   const [branchMenuOpen, setBranchMenuOpen] = createSignal(false)
+  const [branchQuery, setBranchQuery] = createSignal("")
+  const filteredBranches = createMemo(() => {
+    const query = branchQuery().trim().toLocaleLowerCase()
+    return git.snapshot()?.branches.filter((branch) => branch.name.toLocaleLowerCase().includes(query)) ?? []
+  })
   const [availableWorktrees, setAvailableWorktrees] = createSignal<string[]>([])
   const createWorkspace = async () => {
     const project = currentProject()
@@ -363,9 +372,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       .then((result) => setAvailableWorktrees(result.data ?? []))
   }
   const workspaceLabel = (selection: string) => {
-    if (selection === "main") return "本地"
+    if (selection === "main") return language.t("workspace.type.local")
     const workspace = workspaces().find((directory) => directory === selection)
-    if (!workspace || workspace === currentProject()?.worktree) return "本地"
+    if (!workspace || workspace === currentProject()?.worktree) return language.t("workspace.type.local")
     return `Worktree · ${getFilename(workspace)}`
   }
   const selectWorkspace = (directory: string) => {
@@ -451,7 +460,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
 
   const mirror = { input: false }
-  const inset = 84
+  const inset = 8
   const space = `${inset}px`
 
   const scrollCursorIntoView = () => {
@@ -583,15 +592,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
   const working = createMemo(() => sync.data.session_working(sessionID() ?? ""))
   const [goalSessionID, setGoalSessionID] = createSignal<string>()
+  const goalDirectory = createMemo(() => pathKey(sdk.directory))
   const goalPersistence = createMemo(() => {
     const id = goalSessionID()
     if (!id) return undefined
-    return persisted(
-      Persist.session(sdk.directory, id, "goal-execution"),
-      createStore<{ goalId: string; title: string; launchKey?: string; startedAt?: number }>({
-        goalId: "",
-        title: "",
-      }),
+    const key = Persist.session(goalDirectory(), id, "goal-execution")
+    // Only the session key should recreate storage. Tracking reads during initialization
+    // would rebuild the store on every write and replay recovery indefinitely.
+    return untrack(() =>
+      persisted(
+        key,
+        createStore<{ goalId: string; title: string; launchKey?: string; startedAt?: number }>({
+          goalId: "",
+          title: "",
+        }),
+      ),
     )
   })
   const persistedGoal = createMemo(() => goalPersistence()?.[0])
@@ -599,7 +614,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     goalPersistence()?.[1](value)
   }
   // 目标模式计时使用这一枚时钟；普通工作状态统一由聊天区域底部显示。
-  const [workNow, setWorkNow] = createSignal(Date.now())
+  const [goalClock, setGoalClock] = createSignal<{ ms: number; at: number; until?: number; running: boolean }>()
+  const [goalElapsed, setGoalElapsed] = createSignal("")
   const [goalConfigOpen, setGoalConfigOpen] = createSignal(false)
   const [goalBudgetOpen, setGoalBudgetOpen] = createSignal(false)
   const [goalBudgetIndex, setGoalBudgetIndex] = createSignal(0)
@@ -628,6 +644,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     goalText?: string
     goalExecution?: { sessionID: string; goalId: string; title: string; startedAt?: number }
     goalState?: {
+      stop?: GoalRuntime["stop"]
+      usage?: Omit<NonNullable<GoalRuntime["usage"]>, "activeMs">
       status: string
       progress: number
       title?: string
@@ -647,7 +665,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       executionMode?: string
       superAgentRunId?: string
       runStatus?: string
-      review?: { evidence: number; verifications: number; failed: number; unverified: number }
+      steps?: ReturnType<typeof goalSteps>
+      review?: ReturnType<typeof goalReview>
     }
     longTaskRun?: { id: string; status: string }
     longTaskCreating: boolean
@@ -669,17 +688,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     goalExecution: undefined,
     longTaskRun: undefined,
     longTaskCreating: false,
-  })
-  const goalElapsed = createMemo(() => {
-    if (!store.goalStartedAt) return ""
-    const end = store.goalPaused && store.goalPausedAt ? store.goalPausedAt : workNow()
-    const seconds = Math.floor(Math.max(0, end - store.goalStartedAt) / 1000)
-    return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
-  })
-  createEffect(() => {
-    if (!store.goalStartedAt && !working()) return
-    const timer = setInterval(() => setWorkNow(Date.now()), 1000)
-    onCleanup(() => clearInterval(timer))
   })
   /*
    * 打开旧会话时对齐「角色 ↔ 档位」。
@@ -790,9 +798,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   createEffect(() => {
     const id = sessionID()
+    const previous = untrack(goalSessionID)
     setGoalSessionID(id)
-    const execution = store.goalExecution
-    if (!id || !execution || execution.sessionID === id) return
+    // A goal restored from storage may have no in-memory execution record.
+    if (!previous || previous === id || untrack(() => store.goalExecution?.sessionID === id)) return
     // Goal state is session-scoped. Never let a goal from the previous route
     // suppress creation of a new goal in the current session.
     setStore({
@@ -837,7 +846,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setStore("goalExecution", { sessionID: id, goalId: candidate.id, title: candidate.title })
         setStore({
           goalRunning: candidate.status === "in_progress",
-          goalPaused: candidate.status === "paused",
+          goalPaused: candidate.status === "paused" || candidate.status === "blocked",
         })
         prompt.goal.set({ goalMode: false, longTaskEnabled: candidate.executionConfig?.mode === "durable" })
         setPersistedGoal({ goalId: candidate.id, title: candidate.title })
@@ -874,16 +883,73 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const choosePlanMode = () => {
     permission.setMode(sessionID() ?? "", sdk.directory, "plan")
   }
+  const [goalSyncFailed, setGoalSyncFailed] = createSignal(false)
+  const durableNotice = createMemo(() => {
+    const state = store.goalState
+    if (goalSyncFailed()) return language.t("prompt.goal.status.disconnected" as never)
+    if (!state) return language.t("prompt.goal.status.syncing" as never)
+    if (state.executionMode !== "durable") return
+    const labels: Record<string, string> = {
+      waiting_approval: "approval",
+      waiting_input: "input",
+      waiting_external: "external",
+      verifying: "verifying",
+      failed: "failed",
+      cancelling: "cancelling",
+      ready: "syncing",
+    }
+    const status = state.runStatus
+    if (status && ["paused", "running", "planning", "needs_review"].includes(status)) return
+    return language.t(("prompt.goal.status." + (labels[status ?? ""] ?? "syncing")) as never)
+  })
+  const [goalRevision, refreshGoal] = createSignal(0)
   const goalPollingKey = createMemo(() => {
     const execution = activeGoal()
     if (!execution) return
-    return JSON.stringify([execution.sessionID, execution.goalId, sdk.directory])
+    return JSON.stringify([execution.sessionID, execution.goalId, goalDirectory()])
+  })
+  const goalLifetime = createMemo(() => {
+    if (!goalPollingKey()) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    return controller.signal
   })
   createEffect(() => {
+    goalPollingKey()
+    setGoalClock(undefined)
+    setGoalSyncFailed(false)
+  })
+  // Keep the clock separate from the plan snapshot. Calibrate on each poll and tick at second boundaries.
+  createEffect(() => {
+    const sample = goalClock()
+    const started = store.goalStartedAt
+    if (!goalPollingKey() || !store.goalState || (!sample && !started)) {
+      setGoalElapsed("")
+      return
+    }
+    if (goalSyncFailed() || (store.goalPaused && sample?.running)) return
+    const paused = store.goalPaused || (sample && !sample.running)
+    const pausedAt = store.goalPausedAt
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tick = () => {
+      const now = Date.now()
+      const end = Math.min(now, sample?.until ?? now)
+      const ms = sample
+        ? sample.ms + (paused ? 0 : Math.max(0, end - sample.at))
+        : Math.max(0, (pausedAt ?? now) - (started ?? now))
+      const seconds = Math.floor(ms / 1000)
+      setGoalElapsed([Math.floor(seconds / 60), String(seconds % 60).padStart(2, "0")].join(":"))
+      if (!paused && (sample?.until === undefined || now < sample.until)) timer = setTimeout(tick, 1000 - (ms % 1000))
+    }
+    tick()
+    onCleanup(() => clearTimeout(timer))
+  })
+  createEffect(() => {
+    goalRevision()
     if (!goalPollingKey()) return
     const execution = untrack(activeGoal)
     if (!execution) return
-    const directory = sdk.directory
+    const directory = untrack(() => sdk.directory)
     const client = globalSync.sdkForDirectory(directory)
     let disposed = false
     let refreshSequence = 0
@@ -894,9 +960,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const response = await client.goal
         .getGoal({ sessionId: execution.sessionID, goalId: execution.goalId }, { signal: AbortSignal.timeout(10_000) })
         .catch(() => undefined)
-      if (disposed || !response || requestSequence < latestResponseSequence) return
-      latestResponseSequence = requestSequence
-      const goal = response.data as
+      if (disposed || requestSequence < latestResponseSequence) return
+      const goal = response?.data as
         | {
             id: string
             status: string
@@ -907,6 +972,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             createdAt?: string | number
             updatedAt?: string | number
             runLeaseUntil?: string | number | null
+            stop?: GoalRuntime["stop"]
+            activeMs?: number
+            usage?: GoalRuntime["usage"]
             executionConfig?: {
               maxIterations?: number
               judgeModel?: string
@@ -920,7 +988,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             }
           }
         | undefined
-      if (!goal || goal.id !== execution.goalId) return
+      if (!goal || goal.id !== execution.goalId) {
+        latestResponseSequence = requestSequence
+        setGoalSyncFailed(true)
+        return
+      }
       const createdAt =
         typeof goal.createdAt === "number"
           ? goal.createdAt
@@ -936,6 +1008,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             : undefined
       const terminal = goal.status === "completed" || goal.status === "cancelled"
       if (terminal) {
+        latestResponseSequence = requestSequence
+        if (goal.status === "completed" && store.goalState && store.goalState.runStatus !== "needs_review" && !store.goalResuming) {
+          showToast({ title: language.t("prompt.goal.finished"), description: goal.title ?? execution.title })
+        }
         setStore("goalState", {
           status: goal.status,
           progress: goal.progress,
@@ -957,26 +1033,37 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         })
         return
       }
+      const sampledAt = Date.now()
       const runID = goal.executionConfig?.superAgentRunId
       const runDetail = runID
         ? await sdk
             .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}`, {
-              headers: { "x-novaway-directory": sdk.directory },
+              headers: { "x-novaway-directory": directory },
+              signal: AbortSignal.timeout(10_000),
             })
-            .then(async (response) => (response.ok ? ((await response.json()) as { status?: string }) : undefined))
+            .then(async (response) => (response.ok ? ((await response.json()) as GoalRunDetail) : undefined))
             .catch(() => undefined)
         : undefined
-      const runStatus = runDetail?.status
-      const localSessionStatus = !runID ? await client.session.status().catch(() => undefined) : undefined
       if (disposed || requestSequence < latestResponseSequence) return
-      const localSessionIdle =
-        localSessionStatus?.data !== undefined && localSessionStatus.data[execution.sessionID]?.type !== "busy"
+      const runStatus = runDetail?.status
+      if (runID && (runDetail?.id !== runID || !runStatus)) {
+        latestResponseSequence = requestSequence
+        setGoalSyncFailed(true)
+        return
+      }
       const runLeaseUntil =
         typeof goal.runLeaseUntil === "number"
           ? goal.runLeaseUntil
           : typeof goal.runLeaseUntil === "string"
             ? Date.parse(goal.runLeaseUntil)
             : undefined
+      const localSessionStatus =
+        !runID && goal.status === "in_progress" && runLeaseUntil !== undefined && runLeaseUntil <= Date.now()
+          ? await client.session.status(undefined, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined)
+          : undefined
+      if (disposed || requestSequence < latestResponseSequence) return
+      const localSessionIdle =
+        localSessionStatus?.data !== undefined && localSessionStatus.data[execution.sessionID]?.type !== "busy"
       const needsRecovery = goalNeedsRecovery({
         goalStatus: goal.status,
         runLeaseUntil,
@@ -987,28 +1074,44 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         runID && runStatus === "needs_review"
           ? await Promise.all([
               sdk.request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/evidence`, {
-                headers: { "x-novaway-directory": sdk.directory },
+                headers: { "x-novaway-directory": directory },
+                signal: AbortSignal.timeout(10_000),
               }),
               sdk.request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/verifications`, {
-                headers: { "x-novaway-directory": sdk.directory },
+                headers: { "x-novaway-directory": directory },
+                signal: AbortSignal.timeout(10_000),
               }),
             ])
               .then(async ([evidenceResponse, verificationResponse]) => {
                 if (!evidenceResponse.ok || !verificationResponse.ok) return undefined
                 const evidence = (await evidenceResponse.json()) as unknown[]
-                const verifications = (await verificationResponse.json()) as Array<{ outcome?: string }>
-                return {
-                  evidence: evidence.length,
-                  verifications: verifications.length,
-                  failed: verifications.filter((item) => item.outcome === "fail").length,
-                  unverified: verifications.filter((item) => item.outcome !== "pass").length,
-                }
+                const results = await verificationResponse.json()
+                return goalReview(evidence.length, results, runDetail?.goal?.acceptanceCriteria)
               })
               .catch(() => undefined)
           : undefined
       if (disposed || requestSequence < latestResponseSequence) return
+      // Only supersede older polls once the full response is ready, including run details.
+      latestResponseSequence = requestSequence
+      setGoalSyncFailed(false)
+      const activeMs = goal.usage?.activeMs ?? goal.activeMs
+      const running = runStatus
+        ? ["running", "planning", "ready", "verifying"].includes(runStatus)
+        : goal.status === "in_progress" && !needsRecovery
+      setGoalClock(
+        activeMs !== undefined && Number.isFinite(activeMs)
+          ? { ms: Math.max(0, activeMs), at: sampledAt, until: runID ? undefined : runLeaseUntil, running }
+          : undefined,
+      )
       const nextGoalState = {
         status: goal.status,
+        stop: goal.stop,
+        usage: goal.usage && {
+          turns: goal.usage.turns,
+          tokens: goal.usage.tokens,
+          maxTokens: goal.usage.maxTokens,
+          maxActiveMs: goal.usage.maxActiveMs,
+        },
         progress: goal.progress,
         title: goal.title,
         description: goal.description,
@@ -1017,21 +1120,26 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         executionMode: goal.executionConfig?.mode,
         superAgentRunId: runID,
         runStatus,
+        steps: goalSteps(runDetail),
         review,
       }
       const goalSnapshot = JSON.stringify(nextGoalState)
       if (goalSnapshot !== lastGoalSnapshot) {
         lastGoalSnapshot = goalSnapshot
-        setStore("goalState", nextGoalState)
+        setStore("goalState", () => nextGoalState)
       }
       const nextRunStatus = runStatus ?? goal.status
       if (runID && (store.longTaskRun?.id !== runID || store.longTaskRun.status !== nextRunStatus)) {
         setStore("longTaskRun", { id: runID, status: nextRunStatus })
       }
-      if (goal.status === "paused" || goal.status === "cancelled" || needsRecovery) {
+      if (!running) {
         setStore("goalPaused", true)
         const pausedAt = needsRecovery ? runLeaseUntil : updatedAt
-        if (!store.goalPausedAt && pausedAt && Number.isFinite(pausedAt)) setStore("goalPausedAt", pausedAt)
+        if (!store.goalPausedAt) setStore("goalPausedAt", pausedAt && Number.isFinite(pausedAt) ? pausedAt : Date.now())
+        return
+      }
+      if (store.goalPaused && !store.goalResuming) {
+        setStore({ goalPaused: false, goalPausedAt: undefined })
       }
     }
     void refresh().catch(() => undefined)
@@ -1041,29 +1149,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       clearInterval(pollTimer)
     })
   })
-  const refreshActiveGoal = async (execution: NonNullable<ReturnType<typeof activeGoal>>) => {
-    const response = await globalSync
-      .sdkForDirectory(sdk.directory)
-      .goal.getGoal({ sessionId: execution.sessionID, goalId: execution.goalId })
-      .catch(() => undefined)
-    const goal = response?.data as { status?: string } | undefined
-    if (goal?.status !== "completed" && goal?.status !== "cancelled") return
-    setStore({
-      goalRunning: false,
-      goalExecution: undefined,
-      goalState: { status: goal.status, progress: store.goalState?.progress ?? 0 },
-      goalStartedAt: undefined,
-      goalPausedAt: undefined,
-      goalPaused: false,
-      goalCancelling: false,
-      goalResuming: false,
-      longTaskRun: undefined,
-    })
-    setPersistedGoal({ goalId: "", title: "", launchKey: undefined, startedAt: undefined })
-  }
+  const goalControlsDisabled = createMemo(
+    () => !store.goalState || goalSyncFailed() || store.goalCancelling || store.goalResuming,
+  )
+  const goalCancelDisabled = createMemo(() => {
+    if (goalControlsDisabled()) return true
+    if (store.goalState?.executionMode !== "durable") return false
+    return !["draft", "planning", "ready", "running", "waiting_input", "waiting_approval", "paused", "needs_review"].includes(
+      store.goalState.runStatus ?? "",
+    )
+  })
   const stopGoalMode = async () => {
     const execution = activeGoal()
-    if (!execution || store.goalCancelling) return
+    if (!execution || goalCancelDisabled()) return
+    const key = goalPollingKey()
+    const client = globalSync.sdkForDirectory(sdk.directory)
     setStore("goalCancelling", true)
     const runID = store.goalState?.superAgentRunId
     try {
@@ -1073,19 +1173,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
           body: JSON.stringify({}),
         })
-        // A run that has already disappeared is reconciled by the Goal update
-        // below. Any other failure must remain visible and retryable.
-        if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`)
+        if (response.status !== 404) {
+          if (!response.ok) throw new Error("HTTP " + response.status)
+          const result = (await response.json()) as { id?: string; status?: string }
+          if (result.id !== runID || result.status !== "cancelled") throw new Error("Unexpected cancellation response")
+          // Linked runs already update the goal in the same transaction.
+          return
+        }
       }
-      await abort(execution.sessionID).catch(() => {})
-      await globalSync.sdkForDirectory(sdk.directory).goal.updateGoal({
-        sessionId: execution.sessionID,
-        goalId: execution.goalId,
-        status: "cancelled",
-      })
-      await refreshActiveGoal(execution)
+      if (!runID) await abort(execution.sessionID).catch(() => {})
+      await client.goal.updateGoal({ sessionId: execution.sessionID, goalId: execution.goalId, status: "cancelled" })
     } catch (error) {
-      setStore("goalCancelling", false)
+      if (goalPollingKey() !== key) return
       showToast({
         title: language.t("prompt.goal.cancelFailed" as never),
         description: `${language.t("prompt.goal.cancelFailedDescription" as never)}${
@@ -1093,6 +1192,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         }`,
         variant: "error",
       })
+    } finally {
+      if (goalPollingKey() === key) {
+        setStore("goalCancelling", false)
+        refreshGoal((value) => value + 1)
+      }
     }
   }
   const openGoalMode = () => {
@@ -1137,7 +1241,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         maxIterations: prompt.goal.state.goalMaxIterations,
         mode: durable ? "durable" : "interactive",
       }
-      let createdGoal: { id?: string } | undefined
+      let createdGoal: { id?: string; status?: string } | undefined
       const launchKey =
         durable && persistedGoal()?.goalId === "" && persistedGoal()?.title === title
           ? persistedGoal()?.launchKey
@@ -1189,12 +1293,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const startedAt = Date.now()
       setStore("goalExecution", { sessionID: id, goalId: createdGoal.id, title, startedAt })
       setPersistedGoal({ goalId: createdGoal.id, title, startedAt })
-      setStore("goalState", { status: "in_progress", progress: 0 })
+      const paused = createdGoal.status === "paused"
+      setStore("goalState", { status: paused ? "paused" : "in_progress", progress: 0, stop: undefined, usage: undefined })
       setStore({
-        goalRunning: true,
+        goalRunning: !paused,
         goalStartedAt: startedAt,
-        goalPausedAt: undefined,
-        goalPaused: false,
+        goalPausedAt: paused ? startedAt : undefined,
+        goalPaused: paused,
         goalCancelling: false,
         goalResuming: false,
         goalText: text.trim(),
@@ -1431,7 +1536,50 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const shellModeKey = "mod+shift+x"
   const normalModeKey = "mod+shift+e"
 
+  let goalToggle: HTMLButtonElement | undefined
+  let goalEdit: HTMLButtonElement | undefined
+  const goalCommand = (args?: string) => {
+    const action = args?.trim()
+    if (activeGoal()) {
+      if (action === "cancel") return void stopGoalMode()
+      if (action === "edit") return goalEdit?.click()
+      if (action === "pause" || action === "resume") {
+        if (store.goalState?.runStatus !== "needs_review" && store.goalPaused === (action === "resume"))
+          goalToggle?.click()
+        return
+      }
+      if (action && action !== "status") {
+        setEditorText(action)
+        prompt.set(
+          [{ type: "text", content: action, start: 0, end: action.length }, ...imageAttachments()],
+          action.length,
+        )
+        showToast({ title: language.t("prompt.goal.existing" as never) })
+      }
+      goalToggle?.focus()
+      return
+    }
+    if (action && ["pause", "resume", "cancel", "edit", "status"].includes(action)) {
+      showToast({ title: language.t("prompt.goal.none" as never) })
+      return
+    }
+    if (!prompt.goal.state.goalMode) openGoalMode()
+    if (!action) return focusEditorEnd()
+    setEditorText(action)
+    prompt.set([{ type: "text", content: action, start: 0, end: action.length }, ...imageAttachments()], action.length)
+    queueMicrotask(() => void handleSubmit(new Event("submit", { cancelable: true })))
+  }
+
   command.register("prompt-input", () => [
+    {
+      id: "prompt.goal",
+      title: language.t("prompt.goal.menuTitle" as never),
+      description: language.t("prompt.goal.slash" as never),
+      category: language.t("command.category.session"),
+      slash: "goal",
+      disabled: globalChat() || store.mode !== "normal",
+      onSelect: (_, args) => goalCommand(args),
+    },
     {
       id: "file.attach",
       title: language.t("prompt.action.attachFile"),
@@ -1509,7 +1657,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const restoreFocus = () => {
+    const previous = document.activeElement
     requestAnimationFrame(() => {
+      if (!editorRef?.isConnected) return
+      const active = document.activeElement
+      if (active && active !== document.body && active !== previous && active !== editorRef) return
+      if (shellRef?.querySelector('[data-action="prompt-model"][aria-expanded="true"]')) return
       const cursor = prompt.cursor() ?? promptLength(prompt.current())
       editorRef.focus()
       setCursorPosition(editorRef, cursor)
@@ -1988,6 +2141,77 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return parts
   }
 
+  const [menuHeight, setMenuHeight] = createSignal(320)
+  const [expandedEditor, setExpandedEditor] = createSignal(false)
+  const [versions, setVersions] = createSignal<{ parts: Prompt; text: string; time: number }[]>([])
+  const draftScope = () => JSON.stringify([sdk.directory, sessionID(), store.mode])
+  let snapshotTimer: number | undefined
+  const rememberDraft = () => {
+    if (store.mode !== "normal" || composing()) return
+    const parts = prompt.current().filter((part) => part.type !== "image")
+    const text = parts.map((part) => part.content).join("")
+    if (!text.trim() || versions()[0]?.text === text) return
+    const entry = { parts: structuredClone(unwrap(parts)), text, time: Date.now() }
+    setVersions((old) => [entry, ...old.filter((item) => item.text !== text)].slice(0, 10))
+  }
+  const clearVersions = () => {
+    window.clearTimeout(snapshotTimer)
+    setVersions([])
+  }
+  createEffect(on(draftScope, () => {
+    clearVersions()
+    setExpandedEditor(false)
+  }))
+  onCleanup(() => window.clearTimeout(snapshotTimer))
+  const toggleEditor = () => {
+    setExpandedEditor((open) => !open)
+    requestAnimationFrame(() => {
+      editorRef?.focus({ preventScroll: true })
+      queueScroll()
+    })
+  }
+  const showVersions = () => {
+    const scope = draftScope()
+    dialog.show(() => (
+      <Dialog title={language.t("prompt.drafts.title")}>
+        <div class="flex flex-col gap-2 px-4 pb-4" data-component="draft-history">
+          <p class="text-12-regular text-foreground-subtle">{language.t("prompt.drafts.hint")}</p>
+          <div class="max-h-[50vh] overflow-y-auto">
+            <For each={versions()} fallback={<p class="py-4 text-13-regular">{language.t("prompt.drafts.empty")}</p>}>
+              {(version) => (
+                <button type="button" class="block w-full rounded-lg p-2 text-left hover:bg-hover"
+                  onClick={() => {
+                    if (draftScope() !== scope || store.optimizing) return
+                    window.clearTimeout(snapshotTimer)
+                    rememberDraft()
+                    resetHistoryNavigation()
+                    mirror.input = false
+                    const length = promptLength(version.parts)
+                    prompt.set([...structuredClone(version.parts), ...imageAttachments()], length)
+                    dialog.close()
+                    requestAnimationFrame(() => {
+                      if (!editorRef?.isConnected || draftScope() !== scope) return
+                      editorRef.focus()
+                      setCursorPosition(editorRef, length)
+                      queueScroll()
+                    })
+                  }}>
+                  <span class="text-11-regular text-foreground-subtle">{new Date(version.time).toLocaleTimeString()}</span>
+                  <span class="line-clamp-2 whitespace-pre-wrap break-all text-13-regular">{version.text}</span>
+                </button>
+              )}
+            </For>
+          </div>
+          <Show when={versions().length}>
+            <button type="button" class="self-end rounded-md px-2 py-1 text-12-regular hover:bg-hover" onClick={clearVersions}>
+              {language.t("prompt.drafts.clear")}
+            </button>
+          </Show>
+        </div>
+      </Dialog>
+    ))
+  }
+
   const handleInput = () => {
     const rawParts = parseFromDOM()
     const images = imageAttachments()
@@ -2001,6 +2225,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const shouldReset =
       textContent.length === 0 && rawText.replace(/\n/g, "").length === 0 && !hasNonText && images.length === 0
 
+    window.clearTimeout(snapshotTimer)
+    if (!rawText.trim() && !hasNonText) rememberDraft()
+    else if (store.mode === "normal") snapshotTimer = window.setTimeout(rememberDraft, 1500)
     if (shouldReset) {
       closePopover()
       resetHistoryNavigation()
@@ -2241,7 +2468,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return true
   }
 
-  const { addAttachments, removeAttachment, handlePaste } = createPromptAttachments({
+  const { addAttachments, removeAttachment, moveAttachment, clearAttachments, handlePaste } = createPromptAttachments({
+    scope: () => JSON.stringify([params.dir, sessionID()]),
     editor: () => editorRef,
     isDialogActive: () => !!dialog.active,
     setDraggingType: (type) => setStore("draggingType", type),
@@ -2305,12 +2533,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
     shouldQueue: props.shouldQueue,
     onQueue: props.onQueue,
-    onAbort: props.onAbort,
+    onAbort: () => {
+      props.onAbort?.()
+      if (store.goalCancelling || store.goalPaused || !activeGoal()) return
+      // Interactive leases are paused by session.abort. Background runs have their own checkpoint endpoint.
+      if (store.goalState?.superAgentRunId && ["planning", "running"].includes(store.goalState.runStatus ?? "")) {
+        goalToggle?.click()
+      }
+    },
     onSubmit: props.onSubmit,
     transformPrompt,
     agentOverride: () =>
       props.agent ?? (officeWorkbenchMode() ? officeAgent()?.name : creovaAutoAgentMode() ? DEFAULT_AGENT : undefined),
-    goalExecution: () => store.goalExecution,
+    goalExecution: () => (store.goalPaused ? undefined : store.goalExecution),
     createGoal,
     goalMode: () => prompt.goal.state.goalMode,
     goalMaxIterations: () => prompt.goal.state.goalMaxIterations,
@@ -2323,7 +2558,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     language.t(pendingStop() === "requesting" ? "prompt.action.stopRequesting" : "prompt.action.stopWaiting")
   createEffect(() => {
     const id = sessionID()
-    if (id && pendingStop() && !working()) confirmStopped(id)
+    if (!id || !pendingStop() || working()) return
+    confirmStopped(id)
+    if (untrack(activeGoal)) refreshGoal((revision) => revision + 1)
   })
   onCleanup(disposeStopConfirmation)
 
@@ -2347,7 +2584,26 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     queueMicrotask(() => void handleSubmit(new Event("submit", { cancelable: true })))
   })
 
+  const interruptTask = () => {
+    if (working()) {
+      void abort()
+      return true
+    }
+    if (!activeGoal() || store.goalPaused || durableNotice() || store.goalState?.runStatus === "needs_review") return false
+    if (!goalToggle || goalToggle.disabled) return false
+    goalToggle.click()
+    return true
+  }
+
   const handleKeyDown = (event: KeyboardEvent) => {
+    if (!isImeComposing(event) && store.mode === "normal" && store.popover === null &&
+      ((event.key === "Escape" && expandedEditor()) ||
+        (event.code === "Space" && event.shiftKey && (event.ctrlKey || event.metaKey) && !event.altKey))) {
+      event.preventDefault()
+      event.stopPropagation()
+      toggleEditor()
+      return
+    }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "u") {
       event.preventDefault()
       if (store.mode !== "normal") return
@@ -2398,8 +2654,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return
       }
 
-      if (working()) {
-        void abort()
+      if (!isImeComposing(event) && interruptTask()) {
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2464,8 +2719,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         event.preventDefault()
         return
       }
-      if (working()) {
-        void abort()
+      if (!isImeComposing(event) && interruptTask()) {
         event.preventDefault()
       }
       return
@@ -2710,6 +2964,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
           }
           onRemove={removeAttachment}
+          onMove={moveAttachment}
+          onClear={clearAttachments}
           removeLabel={language.t("prompt.attachment.remove")}
         />
         <Show when={store.mode === "normal" || store.mode === "shell"}>
@@ -2725,19 +2981,53 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     {language.t("prompt.goal.title" as never, { title: goal().title })}
                   </div>
                   <div class="text-11-regular text-foreground-subtle">
-                    {store.goalState?.runStatus === "needs_review"
-                      ? language.t("prompt.goal.status.review" as never)
-                      : store.goalPaused
-                        ? language.t("prompt.goal.status.paused" as never)
-                        : store.goalState?.executionMode === "durable"
-                          ? language.t("prompt.goal.status.longRunning" as never)
-                          : language.t("prompt.goal.status.running" as never)}
-                    {goalElapsed() ? ` · ${goalElapsed()}` : ""}
+                    {durableNotice() ??
+                      (store.goalState?.runStatus === "needs_review"
+                        ? language.t("prompt.goal.status.review" as never)
+                        : store.goalPaused
+                          ? language.t(
+                              ({
+                                interrupted: "prompt.goal.status.interrupted",
+                                blocked: "prompt.goal.status.blocked",
+                                error: "prompt.goal.status.error",
+                                max_tokens: "prompt.goal.status.tokens",
+                                max_active_ms: "prompt.goal.status.time",
+                                iteration_limit: "prompt.goal.status.limit",
+                              }[store.goalState?.stop?.reason ?? store.goalState?.status ?? ""] ??
+                                "prompt.goal.status.paused") as never,
+                            )
+                          : store.goalState?.executionMode === "durable"
+                            ? language.t("prompt.goal.status.longRunning" as never)
+                            : language.t("prompt.goal.status.running" as never))}
+                    <Show when={goalElapsed()}>
+                      {(elapsed) => <span data-component="goal-elapsed" class="tabular-nums"> · {elapsed()}</span>}
+                    </Show>
+                    <Show when={store.goalState?.usage}>
+                      {(usage) => (
+                        <span data-component="goal-usage">
+                          {" · "}
+                          {usage().tokens.toLocaleString()} tokens
+                          <Show when={usage().maxTokens !== undefined}>
+                            {" · "}
+                            {language.t("prompt.goal.remaining" as never, {
+                              count: Math.max(0, (usage().maxTokens ?? 0) - usage().tokens).toLocaleString(),
+                            })}
+                          </Show>
+                        </span>
+                      )}
+                    </Show>
+                    <Show when={store.goalPaused && store.goalState?.stop?.detail}>
+                      {(detail) => (
+                        <div class="line-clamp-2 break-words" title={detail()}>
+                          {detail()}
+                        </div>
+                      )}
+                    </Show>
                     <Show when={store.goalState?.review}>
                       {(review) =>
                         ` · ${language.t("prompt.goal.evidence" as never, { count: review().evidence })} · ${language.t(
                           "prompt.goal.unverified" as never,
-                          { count: review().unverified },
+                          { count: review().pending.length },
                         )}`
                       }
                     </Show>
@@ -2745,73 +3035,193 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       {(state) => ` · ${state().progress}%`}
                     </Show>
                   </div>
+                  <Show when={goalSyncFailed()}>
+                    <button
+                      type="button"
+                      class="text-12-medium text-text-interactive-base hover:underline"
+                      onClick={() => refreshGoal((value) => value + 1)}
+                    >
+                      {language.t("session.connection.retry")}
+                    </button>
+                  </Show>
+                  <Show when={store.goalState?.review?.pending.length}>
+                    <div class="max-h-24 overflow-y-auto text-11-regular break-words" data-component="goal-review-pending">
+                      <For each={store.goalState?.review?.pending}>
+                        {(item) => <div>{item.text} · {item.reason || language.t("prompt.goal.noResult" as never)}</div>}
+                      </For>
+                    </div>
+                  </Show>
+                  <Show when={store.goalState?.steps}>
+                    {(steps) => (
+                      <div class="truncate text-11-regular text-foreground-subtle" data-component="goal-steps">
+                        {language.t("prompt.goal.steps", { done: steps().completed, total: steps().tasks.length })}
+                        <Show when={!goalSyncFailed() && store.goalState?.runStatus === "running" && steps().current}>
+                          {(title) => <span title={title()}> · {title()}</span>}
+                        </Show>
+                      </div>
+                    )}
+                  </Show>
+                  <Show when={store.goalState?.steps || store.goalState?.description || store.goalState?.successCriteria?.length}>
+                    <details class="mt-1 text-11-regular text-foreground-subtle">
+                      <summary class="cursor-pointer text-text-interactive-base">
+                        {language.t(store.goalState?.steps ? "prompt.goal.planDetails" : "prompt.goal.details")}
+                      </summary>
+                      <div class="max-h-36 overflow-y-auto whitespace-pre-wrap break-words py-1">
+                        <Show when={store.goalState?.steps}>
+                          {(steps) => (
+                            <ol class="mb-1 list-decimal pl-5" data-component="goal-plan">
+                              <For each={steps().tasks}>
+                                {(task) => (
+                                  <li>
+                                    <span class="text-foreground">{task.title}</span>
+                                    {" · "}
+                                    {language.t(goalStepLabel(task.status, store.goalState?.runStatus, goalSyncFailed()))}
+                                  </li>
+                                )}
+                              </For>
+                            </ol>
+                          )}
+                        </Show>
+                        {store.goalState?.description}
+                        <ul class="list-disc pl-4">
+                          <For each={store.goalState?.successCriteria}>{(criterion) => <li>{criterion}</li>}</For>
+                        </ul>
+                      </div>
+                    </details>
+                  </Show>
                 </div>
-                <Tooltip
-                  placement="top"
-                  value={
-                    store.goalState?.runStatus === "needs_review"
-                      ? language.t("prompt.goal.action.review" as never)
-                      : store.goalPaused
-                        ? language.t("prompt.goal.action.resume" as never)
-                        : language.t("prompt.goal.action.pause" as never)
-                  }
-                >
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="small"
-                    class="size-8 p-0"
-                    aria-label={
+                <Show when={!durableNotice()}>
+                  <Tooltip
+                    placement="top"
+                    value={
                       store.goalState?.runStatus === "needs_review"
                         ? language.t("prompt.goal.action.review" as never)
                         : store.goalPaused
                           ? language.t("prompt.goal.action.resume" as never)
                           : language.t("prompt.goal.action.pause" as never)
                     }
-                    disabled={store.goalCancelling || store.goalResuming}
-                    onClick={async () => {
-                      if (store.goalState?.runStatus === "needs_review") {
-                        const runID = store.goalState.superAgentRunId
-                        if (!runID) return
-                        const response = await sdk
-                          .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/verify-finish`, {
-                            method: "POST",
-                            headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                            body: JSON.stringify({
-                              verifierID: "builtin.artifact",
-                              summary: "用户从目标面板请求重新验证",
-                            }),
-                          })
-                          .catch(() => undefined)
-                        if (!response?.ok) {
-                          showToast({
-                            title: language.t("prompt.goal.reviewFailed" as never),
-                            description: language.t("prompt.goal.reviewFailedDescription" as never),
-                            variant: "error",
-                          })
-                        } else {
-                          showToast({
-                            title: language.t("prompt.goal.reviewStarted" as never),
-                            description: language.t("prompt.goal.reviewStartedDescription" as never),
-                          })
-                        }
-                        return
+                  >
+                    <Button
+                      ref={goalToggle}
+                      type="button"
+                      variant="ghost"
+                      size="small"
+                      class="size-8 p-0"
+                      aria-label={
+                        store.goalState?.runStatus === "needs_review"
+                          ? language.t("prompt.goal.action.review" as never)
+                          : store.goalPaused
+                            ? language.t("prompt.goal.action.resume" as never)
+                            : language.t("prompt.goal.action.pause" as never)
                       }
-                      if (!store.goalPaused) {
-                        const executionConfig = store.goalState?.executionConfig ?? {
-                          maxIterations: prompt.goal.state.goalMaxIterations,
+                      disabled={goalControlsDisabled()}
+                      onClick={async () => {
+                        if (store.goalState?.runStatus === "needs_review") {
+                          const runID = store.goalState.superAgentRunId
+                          if (!runID) return
+                          const key = goalPollingKey()
+                          setStore("goalResuming", true)
+                          const result = await sdk
+                            .request(sdk.url + "/super-agent/runs/" + encodeURIComponent(runID) + "/verify-finish", {
+                              method: "POST",
+                              signal: AbortSignal.timeout(60_000),
+                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                              body: JSON.stringify({ verifierID: "builtin.artifact", summary: "用户从目标面板请求重新验证" }),
+                            })
+                            .then(async (response) => {
+                              if (!response.ok) return
+                              const data = (await response.json()) as { run?: GoalRunDetail; completed?: boolean }
+                              if (data.run?.id !== runID) return
+                              if (data.completed === true && data.run.status === "completed") return "completed"
+                              if (data.completed === false && data.run.status === "needs_review") return "pending"
+                            })
+                            .catch(() => undefined)
+                          if (key !== goalPollingKey()) return
+                          setStore("goalResuming", false)
+                          refreshGoal((value) => value + 1)
+                          if (result) {
+                            showToast({
+                              title: language.t(
+                                (result === "completed" ? "prompt.goal.reviewPassed" : "prompt.goal.reviewPending") as never,
+                              ),
+                            })
+                          } else {
+                            showToast({
+                              title: language.t("prompt.goal.reviewFailed" as never),
+                              description: language.t("prompt.goal.reviewFailedDescription" as never),
+                              variant: "error",
+                            })
+                          }
+                          return
                         }
                         const runID = store.goalState?.superAgentRunId
                         if (runID) {
-                          const pausedRun = await sdk
-                            .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/pause`, {
-                              method: "POST",
-                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                              body: JSON.stringify({ reason: "user pause" }),
-                            })
-                            .then((response) => response.ok)
-                            .catch(() => false)
-                          if (!pausedRun) {
+                          const key = goalPollingKey()
+                          const resume = store.goalState?.runStatus === "paused"
+                          const action = resume ? "resume" : "pause"
+                          setStore("goalResuming", true)
+                          try {
+                            const result = await sdk
+                              .request(sdk.url + "/super-agent/runs/" + encodeURIComponent(runID) + "/" + action, {
+                                method: "POST",
+                                headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                                body: resume ? undefined : JSON.stringify({ reason: "user pause" }),
+                              })
+                              .then((response) => (response.ok ? response.json() : undefined))
+                              .catch(() => undefined)
+                            if (key !== goalPollingKey()) return
+                            if (result?.id !== runID || result.status !== (resume ? "running" : "paused")) {
+                              showToast({
+                                title: language.t(
+                                  (resume ? "prompt.goal.resumeFailed" : "prompt.goal.pauseFailed") as never,
+                                ),
+                                description: language.t(
+                                  (resume
+                                    ? "prompt.goal.resumeFailedDescription"
+                                    : "prompt.goal.pauseFailedDescription") as never,
+                                ),
+                                variant: "error",
+                              })
+                              return
+                            }
+                            setStore("goalState", "runStatus", result.status)
+                            setStore({ goalPaused: !resume, goalPausedAt: resume ? undefined : Date.now() })
+                          } finally {
+                            if (key === goalPollingKey()) {
+                              setStore("goalResuming", false)
+                              refreshGoal((revision) => revision + 1)
+                            }
+                          }
+                          return
+                        }
+                        const lifetime = goalLifetime()
+                        if (!lifetime || lifetime.aborted || goalControlsDisabled()) return
+                        const execution = { ...goal() }
+                        const deadline = () => AbortSignal.any([lifetime, AbortSignal.timeout(15_000)])
+                        setStore("goalResuming", true)
+                        if (!store.goalPaused) {
+                          const executionConfig = store.goalState?.executionConfig ?? {
+                            maxIterations: prompt.goal.state.goalMaxIterations,
+                          }
+                          const updated = await sdk
+                            .request(
+                              `${sdk.url}/session/${encodeURIComponent(execution.sessionID)}/goals/${encodeURIComponent(execution.goalId)}`,
+                              {
+                                method: "PATCH",
+                                signal: deadline(),
+                                headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+                                body: JSON.stringify({
+                                  status: "paused",
+                                  executionConfig: { ...executionConfig, pauseRequested: true },
+                                }),
+                              },
+                            )
+                            .then((response) => (response.ok ? response.json() : undefined))
+                            .catch(() => undefined)
+                          if (lifetime.aborted) return
+                          setStore("goalResuming", false)
+                          refreshGoal((revision) => revision + 1)
+                          if (updated?.id !== execution.goalId || updated.status !== "paused") {
                             showToast({
                               title: language.t("prompt.goal.pauseFailed" as never),
                               description: language.t("prompt.goal.pauseFailedDescription" as never),
@@ -2819,107 +3229,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             })
                             return
                           }
-                        }
-                        const updated = await sdk
-                          .request(
-                            `${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`,
-                            {
-                              method: "PATCH",
-                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                              body: JSON.stringify({
-                                status: "paused",
-                                executionConfig: { ...executionConfig, pauseRequested: true },
-                              }),
-                            },
-                          )
-                          .then((response) => response.ok)
-                          .catch(() => false)
-                        if (!updated) {
-                          if (runID)
-                            await sdk
-                              .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/resume`, {
-                                method: "POST",
-                                headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                              })
-                              .catch(() => undefined)
-                          showToast({
-                            title: language.t("prompt.goal.pauseFailed" as never),
-                            description: language.t("prompt.goal.pauseFailedDescription" as never),
-                            variant: "error",
-                          })
+                          const at = Date.now()
+                          if (typeof updated.activeMs === "number") setGoalClock({ ms: updated.activeMs, at, running: false })
+                          setStore({ goalPaused: true, goalPausedAt: at })
                           return
                         }
-                        if (runID) setStore("goalState", "runStatus", "paused")
-                        setStore({ goalPaused: true, goalPausedAt: Date.now() })
-                        return
-                      }
-                      if (store.goalResuming) return
-                      setStore("goalResuming", true)
-                      let unsubscribeResumeError: (() => void) | undefined
-                      let resumeErrorObserved = false
-                      try {
-                        const runID =
-                          store.goalState?.status === "cancelled" ? undefined : store.goalState?.superAgentRunId
-                        const executionConfig = store.goalState?.executionConfig ?? {
-                          maxIterations: prompt.goal.state.goalMaxIterations,
-                        }
-                        const sessionStatus = !runID
-                          ? await sdk.client.session.status().catch(() => undefined)
-                          : undefined
-                        if (!runID && !sessionStatus?.data) {
-                          showToast({
-                            title: language.t("prompt.goal.resumeFailed" as never),
-                            description: language.t("prompt.goal.resumeFailedDescription" as never),
-                            variant: "error",
-                          })
-                          return
-                        }
-                        const resumed = await sdk
-                          .request(
-                            `${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`,
-                            {
-                              method: "PATCH",
-                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                              body: JSON.stringify({
-                                ...(runID || sessionStatus?.data?.[goal().sessionID]?.type === "busy"
-                                  ? { status: "in_progress" }
-                                  : {}),
-                                executionConfig: { ...executionConfig, pauseRequested: false },
-                              }),
-                            },
-                          )
-                          .then((response) => response.ok)
-                          .catch(() => false)
-                        if (!resumed) {
-                          showToast({
-                            title: language.t("prompt.goal.resumeFailed" as never),
-                            description: language.t("prompt.goal.resumeFailedDescription" as never),
-                            variant: "error",
-                          })
-                          return
-                        }
-                        if (runID && store.goalState?.runStatus !== "running") {
-                          const resumedRun = await sdk
-                            .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/resume`, {
-                              method: "POST",
-                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                            })
-                            .then((response) => response.ok)
-                            .catch(() => false)
-                          if (!resumedRun) {
-                            await sdk
-                              .request(
-                                `${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/goals/${encodeURIComponent(goal().goalId)}`,
-                                {
-                                  method: "PATCH",
-                                  headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                                  body: JSON.stringify({
-                                    status: "paused",
-                                    executionConfig: { ...executionConfig, pauseRequested: true },
-                                  }),
-                                },
-                              )
-                              .catch(() => undefined)
+                        let unsubscribeResumeError: (() => void) | undefined
+                        let resumeErrorObserved = false
+                        try {
+                          const executionConfig = store.goalState?.executionConfig ?? {
+                            maxIterations: prompt.goal.state.goalMaxIterations,
+                          }
+                          const sessionStatus = await sdk.client.session.status(undefined, { signal: deadline() }).catch(() => undefined)
+                          if (lifetime.aborted) return
+                          // A new unrelated turn can be busy while a goal is paused. It must never count as a resume.
+                          if (!sessionStatus?.data || sessionStatus.data[execution.sessionID]?.type === "busy") {
                             showToast({
                               title: language.t("prompt.goal.resumeFailed" as never),
                               description: language.t("prompt.goal.resumeFailedDescription" as never),
@@ -2927,39 +3251,62 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             })
                             return
                           }
-                        }
-                        if (!runID) {
-                          const executionConfig = store.goalState?.executionConfig
-                          const resumeInteractiveGoal = () =>
-                            sdk
-                              .request(`${sdk.url}/session/${encodeURIComponent(goal().sessionID)}/prompt_async`, {
-                                method: "POST",
-                                headers: {
-                                  "content-type": "application/json",
-                                  "x-novaway-directory": sdk.directory,
-                                },
+                          const resumed = await sdk
+                            .request(
+                              `${sdk.url}/session/${encodeURIComponent(execution.sessionID)}/goals/${encodeURIComponent(execution.goalId)}`,
+                              {
+                                method: "PATCH",
+                                signal: deadline(),
+                                headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
                                 body: JSON.stringify({
-                                  goalResumeOnly: true,
-                                  parts: [],
-                                  goalExecution: {
-                                    goalId: goal().goalId,
-                                    maxIterations:
-                                      executionConfig?.maxIterations ?? prompt.goal.state.goalMaxIterations,
-                                    judgeModel: executionConfig?.judgeModel,
-                                    maxTokens: executionConfig?.maxTokens,
-                                    maxActiveMs: executionConfig?.maxActiveMs,
-                                    verifier: executionConfig?.verifier,
-                                    evidenceMinBytes: executionConfig?.evidenceMinBytes,
-                                    mode: "interactive",
-                                  },
+                                  executionConfig: { ...executionConfig, pauseRequested: false },
                                 }),
-                              })
-                              .catch(() => undefined)
-                          if (sessionStatus?.data?.[goal().sessionID]?.type !== "busy") {
+                              },
+                            )
+                            .then((response) => response.ok)
+                            .catch(() => false)
+                          if (lifetime.aborted) return
+                          if (!resumed) {
+                            showToast({
+                              title: language.t("prompt.goal.resumeFailed" as never),
+                              description: language.t("prompt.goal.resumeFailedDescription" as never),
+                              variant: "error",
+                            })
+                            return
+                          }
+                          {
+                            const executionConfig = store.goalState?.executionConfig
+                            const resumeInteractiveGoal = () =>
+                              sdk
+                                .request(`${sdk.url}/session/${encodeURIComponent(execution.sessionID)}/prompt_async`, {
+                                  method: "POST",
+                                  signal: deadline(),
+                                  headers: {
+                                    "content-type": "application/json",
+                                    "x-novaway-directory": sdk.directory,
+                                  },
+                                  body: JSON.stringify({
+                                    goalResumeOnly: true,
+                                    parts: [],
+                                    goalExecution: {
+                                      goalId: execution.goalId,
+                                      maxIterations:
+                                        executionConfig?.maxIterations ?? prompt.goal.state.goalMaxIterations,
+                                      judgeModel: executionConfig?.judgeModel,
+                                      maxTokens: executionConfig?.maxTokens,
+                                      maxActiveMs: executionConfig?.maxActiveMs,
+                                      verifier: executionConfig?.verifier,
+                                      evidenceMinBytes: executionConfig?.evidenceMinBytes,
+                                      mode: "interactive",
+                                    },
+                                  }),
+                                })
+                                .catch(() => undefined)
                             unsubscribeResumeError = sdk.event.on("session.error", (event) => {
-                              if (event.properties.sessionID === goal().sessionID) resumeErrorObserved = true
+                              if (event.properties.sessionID === execution.sessionID) resumeErrorObserved = true
                             })
                             const restarted = await resumeInteractiveGoal()
+                            if (lifetime.aborted) return
                             if (!restarted?.ok) {
                               // A rejected recovery may mean another process still owns the lease; do not overwrite its status.
                               showToast({
@@ -2969,96 +3316,101 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                               })
                               return
                             }
-                          }
-                          const resumeStartedAt = Date.now()
-                          const startDeadline = resumeStartedAt + GOAL_RESUME_START_TIMEOUT_MS
-                          let started = false
-                          let recoveryRetrySent = false
-                          let statusConsecutiveFailures = 0
-                          while (!started && Date.now() < startDeadline) {
-                            const [status, resumedGoal] = await Promise.all([
-                              sdk.client.session.status().catch(() => undefined),
-                              sdk.client.goal
-                                .getGoal({ sessionId: goal().sessionID, goalId: goal().goalId })
-                                .catch(() => undefined),
-                            ])
-                            if (!status?.data || !resumedGoal?.data) {
-                              statusConsecutiveFailures += 1
-                              if (goalResumeStatusUnavailable({ consecutiveFailures: statusConsecutiveFailures })) break
-                              await new Promise((resolve) => setTimeout(resolve, GOAL_RESUME_STATUS_RETRY_MS))
-                              continue
+                            const resumeStartedAt = Date.now()
+                            const startDeadline = resumeStartedAt + GOAL_RESUME_START_TIMEOUT_MS
+                            let started = false
+                            let recoveryRetrySent = false
+                            let statusConsecutiveFailures = 0
+                            while (!started && !lifetime.aborted && Date.now() < startDeadline) {
+                              const [status, resumedGoal] = await Promise.all([
+                                sdk.client.session.status(undefined, { signal: deadline() }).catch(() => undefined),
+                                sdk.client.goal
+                                  .getGoal({ sessionId: execution.sessionID, goalId: execution.goalId }, { signal: deadline() })
+                                  .catch(() => undefined),
+                              ])
+                              if (lifetime.aborted) return
+                              if (!status?.data || !resumedGoal?.data) {
+                                statusConsecutiveFailures += 1
+                                if (goalResumeStatusUnavailable({ consecutiveFailures: statusConsecutiveFailures }))
+                                  break
+                                await new Promise((resolve) => setTimeout(resolve, GOAL_RESUME_STATUS_RETRY_MS))
+                                continue
+                              }
+                              statusConsecutiveFailures = 0
+                              const sessionBusy = status?.data?.[execution.sessionID]?.type === "busy"
+                              const goalData = resumedGoal?.data
+                              const resumedStatus =
+                                goalData &&
+                                typeof goalData === "object" &&
+                                "status" in goalData &&
+                                typeof goalData.status === "string"
+                                  ? goalData.status
+                                  : undefined
+                              started = goalResumeStarted({ sessionBusy, goalStatus: resumedStatus })
+                              if (goalResumeFailed({ sessionBusy, errorObserved: resumeErrorObserved })) break
+                              if (
+                                !started &&
+                                shouldRetryGoalResume({
+                                  sessionBusy,
+                                  goalStatus: resumedStatus,
+                                  elapsedMs: Date.now() - resumeStartedAt,
+                                  retried: recoveryRetrySent,
+                                })
+                              ) {
+                                recoveryRetrySent = true
+                                const retry = await resumeInteractiveGoal()
+                                if (!retry?.ok) break
+                              }
+                              if (!started)
+                                await new Promise((resolve) => setTimeout(resolve, GOAL_RESUME_STATUS_RETRY_MS))
                             }
-                            statusConsecutiveFailures = 0
-                            const sessionBusy = status?.data?.[goal().sessionID]?.type === "busy"
-                            const goalData = resumedGoal?.data
-                            const resumedStatus =
-                              goalData &&
-                              typeof goalData === "object" &&
-                              "status" in goalData &&
-                              typeof goalData.status === "string"
-                                ? goalData.status
-                                : undefined
-                            started = goalResumeStarted({ sessionBusy, goalStatus: resumedStatus })
-                            if (goalResumeFailed({ sessionBusy, errorObserved: resumeErrorObserved })) break
-                            if (
-                              !started &&
-                              shouldRetryGoalResume({
-                                sessionBusy,
-                                goalStatus: resumedStatus,
-                                elapsedMs: Date.now() - resumeStartedAt,
-                                retried: recoveryRetrySent,
+                            if (lifetime.aborted) return
+                            if (!started) {
+                              // The lease owner may be remote and healthy even though this session is idle here. Keep its persisted state untouched.
+                              showToast({
+                                title: language.t("prompt.goal.resumeFailed" as never),
+                                description: language.t("prompt.goal.resumeFailedDescription" as never),
+                                variant: "error",
                               })
-                            ) {
-                              recoveryRetrySent = true
-                              const retry = await resumeInteractiveGoal()
-                              if (!retry?.ok) break
+                              return
                             }
-                            if (!started)
-                              await new Promise((resolve) => setTimeout(resolve, GOAL_RESUME_STATUS_RETRY_MS))
                           }
-                          if (!started) {
-                            // The lease owner may be remote and healthy even though this session is idle here. Keep its persisted state untouched.
-                            showToast({
-                              title: language.t("prompt.goal.resumeFailed" as never),
-                              description: language.t("prompt.goal.resumeFailedDescription" as never),
-                              variant: "error",
-                            })
-                            return
+                          const resumedAt = Date.now()
+                          const pauseDuration = store.goalPausedAt ? Math.max(0, resumedAt - store.goalPausedAt) : 0
+                          const startedAt = store.goalStartedAt ? store.goalStartedAt + pauseDuration : undefined
+                          setStore({
+                            goalPaused: false,
+                            goalPausedAt: undefined,
+                            goalStartedAt: startedAt,
+                          })
+                          if (startedAt) setPersistedGoal({ goalId: execution.goalId, title: execution.title, startedAt })
+                        } finally {
+                          unsubscribeResumeError?.()
+                          if (!lifetime.aborted) {
+                            setStore("goalResuming", false)
+                            refreshGoal((revision) => revision + 1)
                           }
                         }
-                        const resumedAt = Date.now()
-                        const pauseDuration = store.goalPausedAt ? Math.max(0, resumedAt - store.goalPausedAt) : 0
-                        const startedAt = store.goalStartedAt ? store.goalStartedAt + pauseDuration : undefined
-                        setStore({
-                          goalPaused: false,
-                          goalPausedAt: undefined,
-                          goalStartedAt: startedAt,
-                        })
-                        if (startedAt && !runID)
-                          setPersistedGoal({ goalId: goal().goalId, title: goal().title, startedAt })
-                        if (runID) return
-                      } finally {
-                        unsubscribeResumeError?.()
-                        setStore("goalResuming", false)
-                      }
-                    }}
-                  >
-                    <Icon
-                      name={
-                        store.goalState?.runStatus === "needs_review" ? "review" : store.goalPaused ? "play" : "pause"
-                      }
-                      size="small"
-                    />
-                  </Button>
-                </Tooltip>
+                      }}
+                    >
+                      <Icon
+                        name={
+                          store.goalState?.runStatus === "needs_review" ? "review" : store.goalPaused ? "play" : "pause"
+                        }
+                        size="small"
+                      />
+                    </Button>
+                  </Tooltip>
+                </Show>
                 <Tooltip placement="top" value={language.t("prompt.goal.action.edit" as never)}>
                   <Button
+                    ref={goalEdit}
                     type="button"
                     variant="ghost"
                     size="small"
                     class="size-8 p-0"
                     aria-label={language.t("prompt.goal.action.edit" as never)}
-                    disabled={store.goalCancelling}
+                    disabled={goalControlsDisabled()}
                     onClick={() => {
                       const execution = goal()
                       dialog.show(() => (
@@ -3104,7 +3456,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     size="small"
                     class="size-8 p-0 text-critical-base"
                     aria-label={language.t("prompt.goal.action.cancel" as never)}
-                    disabled={store.goalCancelling}
+                    disabled={goalCancelDisabled()}
                     onClick={() => void stopGoalMode()}
                   >
                     <Icon name="trash" size="small" />
@@ -3273,6 +3625,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
              * 表现就是「点了模型没反应」（标题栏那个选择器没有这段逻辑，所以是好的）。
              */
             if (!shellRef?.contains(target)) return
+            if (target.closest("button, input, select, [role=button]")) return
             if (
               target.closest(
                 '[data-action="prompt-add"], [data-action="prompt-attach"], [data-action="prompt-submit"], [data-action="prompt-optimize"], [data-action="prompt-optimize-undo"], [data-action="prompt-background"], [data-action="prompt-permission-mode"], [data-action="prompt-context-usage"], [data-action="prompt-model"], [data-action="prompt-thinking"], [data-action="prompt-expert"]',
@@ -3284,10 +3637,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           }}
         >
           <div
-            class="relative max-h-[240px] overflow-y-auto"
+            class="relative min-h-[62px] max-h-[196px] overflow-y-auto"
             ref={(el) => (scrollRef = el)}
             data-optimizing-content={store.optimizing ? "true" : "false"}
-            style={{ "scroll-padding-bottom": space }}
+            data-editor-expanded={expandedEditor()}
+            style={{
+              "scroll-padding-bottom": space,
+              height: expandedEditor() ? "min(46vh, 560px)" : undefined,
+              "max-height": expandedEditor() ? "min(46vh, 560px)" : undefined,
+            }}
           >
             <Show when={store.optimizing}>
               <div class="prompt-optimize-wave" aria-hidden="true" />
@@ -3325,7 +3683,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               style={{ "padding-bottom": space }}
             />
             <div
-              class="absolute top-0 inset-x-0 pl-3 pr-2 pt-2 text-14-regular text-foreground-subtle pointer-events-none whitespace-nowrap truncate"
+              class="absolute top-0 inset-x-0 pl-3 pr-2 pt-2 text-left text-14-regular text-foreground-subtle pointer-events-none whitespace-nowrap truncate"
               classList={{ "font-mono!": store.mode === "shell" }}
               style={{ "padding-bottom": space, display: prompt.dirty() ? "none" : undefined }}
             >
@@ -3334,67 +3692,97 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </div>
 
           <div
-            aria-hidden="true"
-            class="pointer-events-none absolute inset-x-0 bottom-0"
-            style={{
-              height: space,
-            }}
-          />
+            data-component="composer-toolbar"
+            class="flex flex-wrap items-center gap-1 px-2 pb-2"
+          >
+            <div class="order-last flex min-w-0 max-w-full items-center ms-auto">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept={ACCEPTED_FILE_TYPES.join(",")}
+                class="hidden"
+                onChange={(e) => {
+                  const list = e.currentTarget.files
+                  if (list) void addAttachments(Array.from(list))
+                  e.currentTarget.value = ""
+                }}
+              />
 
-          <div class="pointer-events-none absolute bottom-2 right-2 flex items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept={ACCEPTED_FILE_TYPES.join(",")}
-              class="hidden"
-              onChange={(e) => {
-                const list = e.currentTarget.files
-                if (list) void addAttachments(Array.from(list))
-                e.currentTarget.value = ""
-              }}
-            />
-
-            <div class="relative z-20 flex items-center gap-1 pointer-events-auto">
-              <Show when={!globalChat()}>
-                <Show
-                  when={voiceInputActive()}
-                  fallback={
+              <div
+                data-component="composer-tools"
+                class="relative z-20 flex min-w-0 flex-wrap justify-end items-center gap-1 pointer-events-auto"
+              >
+                <Show when={!globalChat()}>
+                  <Show when={voiceInputActive()}>
+                    <Suspense
+                      fallback={
+                        <Button type="button" variant="ghost" class="size-8 p-0" disabled aria-label="开始语音输入">
+                          <Icon name="microphone" size="small" />
+                        </Button>
+                      }
+                    >
+                      <PromptVoiceDictation
+                        enabled={voiceInputActive()}
+                        language={voiceLanguage()}
+                        mode={voiceMode()}
+                        engine={voiceEngine()}
+                        endpoint={voiceEndpoint()}
+                        model={voiceModel()}
+                        onText={insertVoiceText}
+                      />
+                    </Suspense>
+                  </Show>
+                </Show>
+                <Show when={store.optimizeSnapshot !== null && !store.optimizing}>
+                  <Tooltip placement="top" value="撤销优化，恢复原文">
                     <Button
+                      data-action="prompt-optimize-undo"
                       type="button"
                       variant="ghost"
                       class="size-8 p-0"
-                      disabled
-                      aria-label="开始语音输入"
-                      title="请先在设置 → 语音中启用语音输入"
+                      onMouseDown={(event: MouseEvent) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                      }}
+                      onClick={(event: MouseEvent) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        undoOptimize()
+                      }}
+                      disabled={store.mode !== "normal"}
+                      tabIndex={store.mode === "normal" ? undefined : -1}
+                      aria-label="撤销优化"
                     >
-                      <Icon name="microphone" size="small" />
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        class="size-4 text-interactive-base"
+                      >
+                        <path d="M3 7v6h6" />
+                        <path d="M3 13a9 9 0 1 0 3-7.7L3 7" />
+                      </svg>
                     </Button>
+                  </Tooltip>
+                </Show>
+                <Tooltip
+                  placement="top"
+                  value={
+                    store.optimizing
+                      ? "优化中..."
+                      : blank()
+                        ? "先输入内容再优化提示词"
+                        : store.optimizeSnapshot !== null
+                          ? "再次优化提示词"
+                          : "优化提示词"
                   }
                 >
-                  <Suspense
-                    fallback={
-                      <Button type="button" variant="ghost" class="size-8 p-0" disabled aria-label="开始语音输入">
-                        <Icon name="microphone" size="small" />
-                      </Button>
-                    }
-                  >
-                    <PromptVoiceDictation
-                      enabled={voiceInputActive()}
-                      language={voiceLanguage()}
-                      mode={voiceMode()}
-                      engine={voiceEngine()}
-                      endpoint={voiceEndpoint()}
-                      model={voiceModel()}
-                      onText={insertVoiceText}
-                    />
-                  </Suspense>
-                </Show>
-              </Show>
-              <Show when={store.optimizeSnapshot !== null && !store.optimizing}>
-                <Tooltip placement="top" value="撤销优化，恢复原文">
                   <Button
-                    data-action="prompt-optimize-undo"
+                    data-action="prompt-optimize"
                     type="button"
                     variant="ghost"
                     class="size-8 p-0"
@@ -3405,60 +3793,30 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onClick={(event: MouseEvent) => {
                       event.preventDefault()
                       event.stopPropagation()
-                      undoOptimize()
+                      void optimizePrompt()
                     }}
-                    disabled={store.mode !== "normal"}
+                    disabled={store.mode !== "normal" || store.optimizing}
                     tabIndex={store.mode === "normal" ? undefined : -1}
-                    aria-label="撤销优化"
+                    aria-label={store.optimizeSnapshot !== null ? "再次优化提示词" : "优化提示词"}
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      class="size-4 text-interactive-base"
+                    <Show
+                      when={store.optimizing}
+                      fallback={
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.5"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          class="size-4 text-interactive-base"
+                        >
+                          <path d="M15 4V2M15 16V14M8 9H10M3 9H5M6 12L4 14M11 6L13.5 3.5M13.5 14.5L11 17" />
+                          <path d="M9.5 5.5L15 11L13 13L7.5 7.5L9.5 5.5Z" fill="currentColor" opacity="0.3" />
+                          <path d="M13 13L18 18" stroke-width="2" />
+                        </svg>
+                      }
                     >
-                      <path d="M3 7v6h6" />
-                      <path d="M3 13a9 9 0 1 0 3-7.7L3 7" />
-                    </svg>
-                  </Button>
-                </Tooltip>
-              </Show>
-              <Tooltip
-                placement="top"
-                value={
-                  store.optimizing
-                    ? "优化中..."
-                    : blank()
-                      ? "先输入内容再优化提示词"
-                      : store.optimizeSnapshot !== null
-                        ? "再次优化提示词"
-                        : "优化提示词"
-                }
-              >
-                <Button
-                  data-action="prompt-optimize"
-                  type="button"
-                  variant="ghost"
-                  class="size-8 p-0"
-                  onMouseDown={(event: MouseEvent) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                  }}
-                  onClick={(event: MouseEvent) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    void optimizePrompt()
-                  }}
-                  disabled={store.mode !== "normal" || store.optimizing}
-                  tabIndex={store.mode === "normal" ? undefined : -1}
-                  aria-label={store.optimizeSnapshot !== null ? "再次优化提示词" : "优化提示词"}
-                >
-                  <Show
-                    when={store.optimizing}
-                    fallback={
                       <svg
                         viewBox="0 0 24 24"
                         fill="none"
@@ -3466,394 +3824,437 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         stroke-width="1.5"
                         stroke-linecap="round"
                         stroke-linejoin="round"
-                        class="size-4 text-interactive-base"
+                        class="size-4 text-interactive-base animate-optimize-spin"
                       >
-                        <path d="M15 4V2M15 16V14M8 9H10M3 9H5M6 12L4 14M11 6L13.5 3.5M13.5 14.5L11 17" />
-                        <path d="M9.5 5.5L15 11L13 13L7.5 7.5L9.5 5.5Z" fill="currentColor" opacity="0.3" />
+                        <path d="M15 4V2M15 16V14M8 9H10M3 9H5M6 12L4 14M11 6L13.5 3.5M13.5 14.5L11 17" opacity="0.4" />
+                        <path d="M9.5 5.5L15 11L13 13L7.5 7.5L9.5 5.5Z" fill="currentColor" opacity="0.4" />
                         <path d="M13 13L18 18" stroke-width="2" />
                       </svg>
+                    </Show>
+                  </Button>
+                </Tooltip>
+                <Show when={prompt.goal.state.goalMode && !activeGoal()}>
+                  <Popover
+                    placement="top-start"
+                    gutter={8}
+                    class="w-72"
+                    open={goalConfigOpen()}
+                    onOpenChange={(open) => {
+                      setGoalConfigOpen(open)
+                      if (!open) {
+                        setGoalBudgetOpen(false)
+                      }
+                    }}
+                    outsideIgnore={() => [goalLongTaskContent, goalIterationContent]}
+                    triggerAs="div"
+                    triggerProps={
+                      {
+                        role: "button",
+                        tabIndex: 0,
+                        "data-action": "prompt-goal-config",
+                        "aria-label": language.t("prompt.goal.label" as never),
+                        "aria-expanded": goalConfigOpen(),
+                        class:
+                          "group/goal flex h-8 shrink-0 items-center gap-1.5 appearance-none px-2.5 text-12-medium text-success-base transition-opacity hover:opacity-80",
+                        onKeyDown: (event: KeyboardEvent) => {
+                          if (event.key !== "Enter" && event.key !== " ") return
+                          if (event.target !== event.currentTarget) return
+                          event.preventDefault()
+                          setGoalConfigOpen((open) => !open)
+                        },
+                      } as Record<string, unknown>
+                    }
+                    trigger={
+                      <>
+                        <Icon name="target" size="small" class="shrink-0 text-success-base" />
+                        <span>{language.t("prompt.goal.label" as never)}</span>
+                        <span class="relative flex size-4 shrink-0 items-center justify-center">
+                          <Icon
+                            name="chevron-down"
+                            size="small"
+                            class="transition-opacity text-success-base group-hover/goal:opacity-0"
+                          />
+                          <button
+                            type="button"
+                            aria-label={language.t("prompt.goal.remove" as never)}
+                            class="absolute inset-0 flex size-4 items-center justify-center rounded opacity-0 transition-opacity group-hover/goal:opacity-100 hover:text-critical-base focus-visible:opacity-100 focus-visible:outline-none"
+                            onClick={(event) => {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              setGoalConfigOpen(false)
+                              if (activeGoal()) {
+                                void stopGoalMode()
+                              } else {
+                                setStore({
+                                  goalText: undefined,
+                                  goalStartedAt: undefined,
+                                  goalExecution: undefined,
+                                })
+                                prompt.goal.set({ goalMode: false, longTaskEnabled: false })
+                              }
+                            }}
+                          >
+                            <Icon
+                              name="close-small"
+                              size="small"
+                              class="text-success-base group-hover/goal:text-critical-base"
+                            />
+                          </button>
+                        </span>
+                      </>
                     }
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.5"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      class="size-4 text-interactive-base animate-optimize-spin"
-                    >
-                      <path d="M15 4V2M15 16V14M8 9H10M3 9H5M6 12L4 14M11 6L13.5 3.5M13.5 14.5L11 17" opacity="0.4" />
-                      <path d="M9.5 5.5L15 11L13 13L7.5 7.5L9.5 5.5Z" fill="currentColor" opacity="0.4" />
-                      <path d="M13 13L18 18" stroke-width="2" />
-                    </svg>
-                  </Show>
-                </Button>
-              </Tooltip>
-              <Show when={prompt.goal.state.goalMode && !activeGoal()}>
-                <Popover
-                  placement="top-start"
-                  gutter={8}
-                  class="w-72"
-                  open={goalConfigOpen()}
-                  onOpenChange={(open) => {
-                    setGoalConfigOpen(open)
-                    if (!open) {
-                      setGoalBudgetOpen(false)
-                    }
-                  }}
-                  outsideIgnore={() => [goalLongTaskContent, goalIterationContent]}
-                  triggerAs="div"
-                  triggerProps={
-                    {
-                      role: "button",
-                      tabIndex: 0,
-                      "data-action": "prompt-goal-config",
-                      "aria-label": language.t("prompt.goal.label" as never),
-                      "aria-expanded": goalConfigOpen(),
-                      class:
-                        "group/goal flex h-8 shrink-0 items-center gap-1.5 appearance-none px-2.5 text-12-medium text-success-base transition-opacity hover:opacity-80",
-                      onKeyDown: (event: KeyboardEvent) => {
-                        if (event.key !== "Enter" && event.key !== " ") return
-                        if (event.target !== event.currentTarget) return
-                        event.preventDefault()
-                        setGoalConfigOpen((open) => !open)
-                      },
-                    } as Record<string, unknown>
-                  }
-                  trigger={
-                    <>
-                      <Icon name="target" size="small" class="shrink-0 text-success-base" />
-                      <span>{language.t("prompt.goal.label" as never)}</span>
-                      <span class="relative flex size-4 shrink-0 items-center justify-center">
-                        <Icon
-                          name="chevron-down"
-                          size="small"
-                          class="transition-opacity text-success-base group-hover/goal:opacity-0"
-                        />
-                        <button
-                          type="button"
-                          aria-label={language.t("prompt.goal.remove" as never)}
-                          class="absolute inset-0 flex size-4 items-center justify-center rounded opacity-0 transition-opacity group-hover/goal:opacity-100 hover:text-critical-base focus-visible:opacity-100 focus-visible:outline-none"
-                          onClick={(event) => {
-                            event.preventDefault()
-                            event.stopPropagation()
-                            setGoalConfigOpen(false)
-                            if (activeGoal()) {
-                              void stopGoalMode()
-                            } else {
-                              setStore({
-                                goalText: undefined,
-                                goalStartedAt: undefined,
-                                goalExecution: undefined,
-                              })
-                              prompt.goal.set({ goalMode: false, longTaskEnabled: false })
-                            }
-                          }}
-                        >
-                          <Icon
-                            name="close-small"
-                            size="small"
-                            class="text-success-base group-hover/goal:text-critical-base"
-                          />
-                        </button>
-                      </span>
-                    </>
-                  }
-                >
-                  <div class="flex flex-col gap-1.5 p-2">
-                    <div class="px-2 pb-1 text-11-medium text-foreground-subtle">
-                      {language.t("prompt.goal.label" as never)}
-                    </div>
-                    <HoverCard
-                      placement="right-start"
-                      gutter={8}
-                      openDelay={160}
-                      closeDelay={220}
-                      contentRef={(el) => (goalIterationContent = el)}
-                      trigger={
-                        <button
-                          type="button"
-                          class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
-                            prompt.goal.state.longTaskEnabled
-                              ? "text-foreground-subtle"
-                              : "bg-surface-success-weak text-success-base"
-                          }`}
-                          data-action="prompt-goal-normal"
-                          onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: false })}
-                        >
-                          <Icon name="target" size="small" class="shrink-0 text-success-base" />
-                          <span class="min-w-0 flex-1 text-12-medium">{language.t("prompt.goal.normal" as never)}</span>
-                          <Show when={!prompt.goal.state.longTaskEnabled}>
-                            <Icon name="check" size="small" class="text-success-base" />
-                          </Show>
-                        </button>
-                      }
-                    >
-                      <div class="w-56 p-3">
-                        <div class="mb-1 text-12-medium text-foreground">
-                          {language.t("prompt.goal.normal" as never)}
+                    <div class="flex flex-col gap-1.5 p-2">
+                      <div class="px-2 pb-1 text-11-medium text-foreground-subtle">
+                        {language.t("prompt.goal.label" as never)}
+                      </div>
+                      <HoverCard
+                        placement="right-start"
+                        gutter={8}
+                        openDelay={160}
+                        closeDelay={220}
+                        contentRef={(el) => (goalIterationContent = el)}
+                        trigger={
+                          <button
+                            type="button"
+                            class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
+                              prompt.goal.state.longTaskEnabled
+                                ? "text-foreground-subtle"
+                                : "bg-surface-success-weak text-success-base"
+                            }`}
+                            data-action="prompt-goal-normal"
+                            onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: false })}
+                          >
+                            <Icon name="target" size="small" class="shrink-0 text-success-base" />
+                            <span class="min-w-0 flex-1 text-12-medium">
+                              {language.t("prompt.goal.normal" as never)}
+                            </span>
+                            <Show when={!prompt.goal.state.longTaskEnabled}>
+                              <Icon name="check" size="small" class="text-success-base" />
+                            </Show>
+                          </button>
+                        }
+                      >
+                        <div class="w-56 p-3">
+                          <div class="mb-1 text-12-medium text-foreground">
+                            {language.t("prompt.goal.normal" as never)}
+                          </div>
+                          <div class="mb-2 text-11-regular text-foreground-subtle">
+                            {language.t("prompt.goal.iterations" as never)}
+                          </div>
+                          <div class="flex flex-col gap-0.5">
+                            <For each={[5, 10, 15, 20, 50, 0]}>
+                              {(value) => (
+                                <button
+                                  type="button"
+                                  class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover ${
+                                    prompt.goal.state.goalMaxIterations === value
+                                      ? "bg-surface-success-weak text-success-base"
+                                      : "text-foreground"
+                                  }`}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    prompt.goal.set("goalMaxIterations", value)
+                                  }}
+                                >
+                                  <span>
+                                    {value === 0
+                                      ? language.t("prompt.goal.unlimited" as never)
+                                      : `${value} ${language.t("prompt.goal.rounds" as never)}`}
+                                  </span>
+                                  <Show when={prompt.goal.state.goalMaxIterations === value}>
+                                    <Icon name="check-small" size="small" class="size-4 shrink-0" />
+                                  </Show>
+                                </button>
+                              )}
+                            </For>
+                          </div>
                         </div>
-                        <div class="mb-2 text-11-regular text-foreground-subtle">
-                          {language.t("prompt.goal.iterations" as never)}
-                        </div>
-                        <div class="flex flex-col gap-0.5">
-                          <For each={[5, 10, 15, 20, 50, 0]}>
-                            {(value) => (
+                      </HoverCard>
+                      <HoverCard
+                        placement="right-start"
+                        gutter={8}
+                        openDelay={160}
+                        closeDelay={220}
+                        contentRef={(el) => (goalLongTaskContent = el)}
+                        trigger={
+                          <button
+                            type="button"
+                            class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
+                              prompt.goal.state.longTaskEnabled
+                                ? "bg-surface-success-weak text-success-base"
+                                : "text-foreground-subtle"
+                            }`}
+                            data-action="prompt-goal-long-task"
+                            onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: true })}
+                          >
+                            <Icon name="task" size="small" class="shrink-0" />
+                            <span class="min-w-0 flex-1 text-12-medium">
+                              {language.t("prompt.goal.longTask" as never)}
+                            </span>
+                            <Show when={prompt.goal.state.longTaskEnabled}>
+                              <Icon name="check" size="small" />
+                            </Show>
+                          </button>
+                        }
+                      >
+                        <div data-component="prompt-goal-long-task" class="w-72 p-3">
+                          <div class="mb-2 text-12-medium text-foreground">
+                            {language.t("prompt.goal.longTask" as never)}
+                          </div>
+                          <p class="mb-3 text-11-regular leading-4 text-foreground-subtle">
+                            {language.t("prompt.goal.longTaskDescription" as never)}
+                          </p>
+                          <label class="block">
+                            <span class="mb-1 block text-11-medium text-foreground-subtle">
+                              {language.t("prompt.goal.criteriaLabel" as never)}
+                            </span>
+                            <textarea
+                              class="h-16 w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 text-11-regular text-foreground outline-none focus:border-border-focus"
+                              placeholder={language.t("prompt.goal.criteriaPlaceholder" as never)}
+                              value={prompt.goal.state.longTaskCriteria}
+                              onInput={(event) => prompt.goal.set("longTaskCriteria", event.currentTarget.value)}
+                            />
+                          </label>
+                          <label class="mt-2 block">
+                            <span class="mb-1 block text-11-medium text-foreground-subtle">
+                              {language.t("prompt.goal.budgetLabel" as never)}
+                            </span>
+                            <div class="relative w-full">
                               <button
+                                ref={(element) => (goalBudgetTrigger = element)}
                                 type="button"
-                                class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover ${
-                                  prompt.goal.state.goalMaxIterations === value
-                                    ? "bg-surface-success-weak text-success-base"
-                                    : "text-foreground"
-                                }`}
+                                class="flex h-8 w-full items-center justify-between rounded-[7px] border border-border bg-background px-2.5 text-left text-11-regular text-foreground transition-colors hover:border-border-hover hover:bg-hover focus-visible:border-border-focus focus-visible:outline-none"
+                                aria-haspopup="listbox"
+                                aria-expanded={goalBudgetOpen()}
+                                aria-controls="prompt-goal-budget-listbox"
                                 onClick={(event) => {
                                   event.stopPropagation()
-                                  prompt.goal.set("goalMaxIterations", value)
+                                  setGoalBudgetOpen((open) => {
+                                    if (!open)
+                                      setGoalBudgetIndex(
+                                        Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                      )
+                                    return !open
+                                  })
+                                }}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Escape") {
+                                    if (!goalBudgetOpen()) return
+                                    event.preventDefault()
+                                    event.stopPropagation()
+                                    setGoalBudgetOpen(false)
+                                    requestAnimationFrame(() => goalBudgetTrigger?.focus())
+                                    return
+                                  }
+                                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                                    event.preventDefault()
+                                    event.stopPropagation()
+                                    const direction = event.key === "ArrowDown" ? 1 : -1
+                                    if (!goalBudgetOpen()) {
+                                      setGoalBudgetIndex(
+                                        Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                      )
+                                      setGoalBudgetOpen(true)
+                                      return
+                                    }
+                                    setGoalBudgetIndex(
+                                      (index) =>
+                                        (index + direction + goalBudgetValues.length) % goalBudgetValues.length,
+                                    )
+                                    return
+                                  }
+                                  if (event.key === "Enter" || event.key === " ") {
+                                    event.preventDefault()
+                                    event.stopPropagation()
+                                    if (!goalBudgetOpen()) {
+                                      setGoalBudgetIndex(
+                                        Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                      )
+                                      setGoalBudgetOpen(true)
+                                      return
+                                    }
+                                    const value = goalBudgetValues[goalBudgetIndex()]
+                                    if (value === undefined) return
+                                    prompt.goal.set("longTaskToolBudget", value)
+                                    setGoalBudgetOpen(false)
+                                  }
                                 }}
                               >
-                                <span>
-                                  {value === 0
-                                    ? language.t("prompt.goal.unlimited" as never)
-                                    : `${value} ${language.t("prompt.goal.rounds" as never)}`}
+                                <span class="min-w-0 truncate">
+                                  {prompt.goal.state.longTaskToolBudget === 0
+                                    ? language.t("prompt.goal.budgetAuto" as never)
+                                    : language.t("prompt.goal.budgetCalls" as never, {
+                                        count: prompt.goal.state.longTaskToolBudget,
+                                      })}
                                 </span>
-                                <Show when={prompt.goal.state.goalMaxIterations === value}>
-                                  <Icon name="check-small" size="small" class="size-4 shrink-0" />
-                                </Show>
+                                <Icon
+                                  name="chevron-down"
+                                  size="small"
+                                  class="ml-2 size-4 shrink-0 text-foreground-subtle"
+                                />
                               </button>
-                            )}
-                          </For>
-                        </div>
-                      </div>
-                    </HoverCard>
-                    <HoverCard
-                      placement="right-start"
-                      gutter={8}
-                      openDelay={160}
-                      closeDelay={220}
-                      contentRef={(el) => (goalLongTaskContent = el)}
-                      trigger={
-                        <button
-                          type="button"
-                          class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
-                            prompt.goal.state.longTaskEnabled
-                              ? "bg-surface-success-weak text-success-base"
-                              : "text-foreground-subtle"
-                          }`}
-                          data-action="prompt-goal-long-task"
-                          onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: true })}
-                        >
-                          <Icon name="task" size="small" class="shrink-0" />
-                          <span class="min-w-0 flex-1 text-12-medium">
-                            {language.t("prompt.goal.longTask" as never)}
-                          </span>
-                          <Show when={prompt.goal.state.longTaskEnabled}>
-                            <Icon name="check" size="small" />
-                          </Show>
-                        </button>
-                      }
-                    >
-                      <div data-component="prompt-goal-long-task" class="w-72 p-3">
-                        <div class="mb-2 text-12-medium text-foreground">
-                          {language.t("prompt.goal.longTask" as never)}
-                        </div>
-                        <p class="mb-3 text-11-regular leading-4 text-foreground-subtle">
-                          {language.t("prompt.goal.longTaskDescription" as never)}
-                        </p>
-                        <label class="block">
-                          <span class="mb-1 block text-11-medium text-foreground-subtle">
-                            {language.t("prompt.goal.criteriaLabel" as never)}
-                          </span>
-                          <textarea
-                            class="h-16 w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 text-11-regular text-foreground outline-none focus:border-border-focus"
-                            placeholder={language.t("prompt.goal.criteriaPlaceholder" as never)}
-                            value={prompt.goal.state.longTaskCriteria}
-                            onInput={(event) => prompt.goal.set("longTaskCriteria", event.currentTarget.value)}
-                          />
-                        </label>
-                        <label class="mt-2 block">
-                          <span class="mb-1 block text-11-medium text-foreground-subtle">
-                            {language.t("prompt.goal.budgetLabel" as never)}
-                          </span>
-                          <div class="relative w-full">
-                            <button
-                              ref={(element) => (goalBudgetTrigger = element)}
-                              type="button"
-                              class="flex h-8 w-full items-center justify-between rounded-[7px] border border-border bg-background px-2.5 text-left text-11-regular text-foreground transition-colors hover:border-border-hover hover:bg-hover focus-visible:border-border-focus focus-visible:outline-none"
-                              aria-haspopup="listbox"
-                              aria-expanded={goalBudgetOpen()}
-                              aria-controls="prompt-goal-budget-listbox"
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                setGoalBudgetOpen((open) => {
-                                  if (!open)
-                                    setGoalBudgetIndex(
-                                      Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
-                                    )
-                                  return !open
-                                })
-                              }}
-                              onKeyDown={(event) => {
-                                if (event.key === "Escape") {
-                                  if (!goalBudgetOpen()) return
-                                  event.preventDefault()
-                                  event.stopPropagation()
-                                  setGoalBudgetOpen(false)
-                                  requestAnimationFrame(() => goalBudgetTrigger?.focus())
-                                  return
-                                }
-                                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                                  event.preventDefault()
-                                  event.stopPropagation()
-                                  const direction = event.key === "ArrowDown" ? 1 : -1
-                                  if (!goalBudgetOpen()) {
-                                    setGoalBudgetIndex(
-                                      Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
-                                    )
-                                    setGoalBudgetOpen(true)
-                                    return
-                                  }
-                                  setGoalBudgetIndex(
-                                    (index) => (index + direction + goalBudgetValues.length) % goalBudgetValues.length,
-                                  )
-                                  return
-                                }
-                                if (event.key === "Enter" || event.key === " ") {
-                                  event.preventDefault()
-                                  event.stopPropagation()
-                                  if (!goalBudgetOpen()) {
-                                    setGoalBudgetIndex(
-                                      Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
-                                    )
-                                    setGoalBudgetOpen(true)
-                                    return
-                                  }
-                                  const value = goalBudgetValues[goalBudgetIndex()]
-                                  if (value === undefined) return
-                                  prompt.goal.set("longTaskToolBudget", value)
-                                  setGoalBudgetOpen(false)
-                                }
-                              }}
-                            >
-                              <span class="min-w-0 truncate">
-                                {prompt.goal.state.longTaskToolBudget === 0
-                                  ? language.t("prompt.goal.budgetAuto" as never)
-                                  : language.t("prompt.goal.budgetCalls" as never, {
-                                      count: prompt.goal.state.longTaskToolBudget,
-                                    })}
-                              </span>
-                              <Icon
-                                name="chevron-down"
-                                size="small"
-                                class="ml-2 size-4 shrink-0 text-foreground-subtle"
-                              />
-                            </button>
-                            <Show when={goalBudgetOpen()}>
-                              <div
-                                id="prompt-goal-budget-listbox"
-                                role="listbox"
-                                aria-label={language.t("prompt.goal.budgetLabel" as never)}
-                                class="absolute left-0 top-[calc(100%+4px)] z-30 w-full overflow-hidden rounded-lg border border-border bg-background p-1 shadow-lg"
-                              >
-                                <For each={goalBudgetValues}>
-                                  {(value, index) => (
-                                    <button
-                                      type="button"
-                                      role="option"
-                                      tabIndex={goalBudgetIndex() === index() ? 0 : -1}
-                                      aria-selected={prompt.goal.state.longTaskToolBudget === value}
-                                      class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none ${
-                                        prompt.goal.state.longTaskToolBudget === value
-                                          ? "bg-surface-success-weak text-success-base"
-                                          : "text-foreground"
-                                      }`}
-                                      onFocus={() => setGoalBudgetIndex(index())}
-                                      onKeyDown={(event) => {
-                                        if (event.key === "Escape") {
+                              <Show when={goalBudgetOpen()}>
+                                <div
+                                  id="prompt-goal-budget-listbox"
+                                  role="listbox"
+                                  aria-label={language.t("prompt.goal.budgetLabel" as never)}
+                                  class="absolute left-0 top-[calc(100%+4px)] z-30 w-full overflow-hidden rounded-lg border border-border bg-background p-1 shadow-lg"
+                                >
+                                  <For each={goalBudgetValues}>
+                                    {(value, index) => (
+                                      <button
+                                        type="button"
+                                        role="option"
+                                        tabIndex={goalBudgetIndex() === index() ? 0 : -1}
+                                        aria-selected={prompt.goal.state.longTaskToolBudget === value}
+                                        class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none ${
+                                          prompt.goal.state.longTaskToolBudget === value
+                                            ? "bg-surface-success-weak text-success-base"
+                                            : "text-foreground"
+                                        }`}
+                                        onFocus={() => setGoalBudgetIndex(index())}
+                                        onKeyDown={(event) => {
+                                          if (event.key === "Escape") {
+                                            event.preventDefault()
+                                            setGoalBudgetOpen(false)
+                                            requestAnimationFrame(() => goalBudgetTrigger?.focus())
+                                            return
+                                          }
+                                          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
                                           event.preventDefault()
+                                          const direction = event.key === "ArrowDown" ? 1 : -1
+                                          setGoalBudgetIndex(
+                                            (current) =>
+                                              (current + direction + goalBudgetValues.length) % goalBudgetValues.length,
+                                          )
+                                          requestAnimationFrame(() => {
+                                            const next = document.querySelector<HTMLButtonElement>(
+                                              `#prompt-goal-budget-listbox [role="option"][tabindex="0"]`,
+                                            )
+                                            next?.focus()
+                                          })
+                                        }}
+                                        onClick={(event) => {
+                                          event.stopPropagation()
+                                          setGoalBudgetIndex(index())
+                                          prompt.goal.set("longTaskToolBudget", value)
                                           setGoalBudgetOpen(false)
                                           requestAnimationFrame(() => goalBudgetTrigger?.focus())
-                                          return
-                                        }
-                                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
-                                        event.preventDefault()
-                                        const direction = event.key === "ArrowDown" ? 1 : -1
-                                        setGoalBudgetIndex(
-                                          (current) =>
-                                            (current + direction + goalBudgetValues.length) % goalBudgetValues.length,
-                                        )
-                                        requestAnimationFrame(() => {
-                                          const next = document.querySelector<HTMLButtonElement>(
-                                            `#prompt-goal-budget-listbox [role="option"][tabindex="0"]`,
-                                          )
-                                          next?.focus()
-                                        })
-                                      }}
-                                      onClick={(event) => {
-                                        event.stopPropagation()
-                                        setGoalBudgetIndex(index())
-                                        prompt.goal.set("longTaskToolBudget", value)
-                                        setGoalBudgetOpen(false)
-                                        requestAnimationFrame(() => goalBudgetTrigger?.focus())
-                                      }}
-                                    >
-                                      <span>
-                                        {value === 0
-                                          ? language.t("prompt.goal.budgetAuto" as never)
-                                          : language.t("prompt.goal.budgetCalls" as never, { count: value })}
-                                      </span>
-                                      <Show when={prompt.goal.state.longTaskToolBudget === value}>
-                                        <Icon name="check-small" size="small" class="size-4 shrink-0" />
-                                      </Show>
-                                    </button>
+                                        }}
+                                      >
+                                        <span>
+                                          {value === 0
+                                            ? language.t("prompt.goal.budgetAuto" as never)
+                                            : language.t("prompt.goal.budgetCalls" as never, { count: value })}
+                                        </span>
+                                        <Show when={prompt.goal.state.longTaskToolBudget === value}>
+                                          <Icon name="check-small" size="small" class="size-4 shrink-0" />
+                                        </Show>
+                                      </button>
+                                    )}
+                                  </For>
+                                </div>
+                              </Show>
+                            </div>
+                            <span class="mt-1 block text-10-regular text-foreground-subtlest">
+                              {language.t("prompt.goal.budgetHint" as never)}
+                            </span>
+                          </label>
+                        </div>
+                      </HoverCard>
+                    </div>
+                  </Popover>
+                </Show>
+                <Show when={!providersLoading()}>
+                  <Show when={store.mode !== "shell"}>
+                    <div
+                      data-component="prompt-model-control"
+                      class="min-w-0"
+                      style={providersShouldFadeIn() ? { animation: "fade-in 0.3s" } : undefined}
+                    >
+                      <Show
+                        when={providers.paid().length > 0}
+                        fallback={
+                          <TooltipKeybind
+                            placement="top"
+                            gutter={4}
+                            title={language.t("command.model.choose")}
+                            keybind={command.keybind("model.choose")}
+                          >
+                            <Button
+                              data-action="prompt-model"
+                              type="button"
+                              aria-label={language.t("dialog.model.select.title")}
+                              aria-haspopup="dialog"
+                              variant="ghost"
+                              size="normal"
+                              class="min-w-0 max-w-[320px] overflow-hidden text-13-medium text-foreground group"
+                              style={{ ...control(), "border-radius": "8px" }}
+                              onClick={() => {
+                                void import("@/components/dialog-select-model-unpaid").then((x) => {
+                                  dialog.show(() => <x.DialogSelectModelUnpaid model={local.model} />)
+                                })
+                              }}
+                            >
+                              <Show when={modelsCtx.autoMode()}>
+                                <Icon
+                                  name="autopilot"
+                                  class="size-4 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity duration-150"
+                                  style={{ "will-change": "opacity", transform: "translateZ(0)" }}
+                                />
+                              </Show>
+                              <Show when={!modelsCtx.autoMode() && local.model.current()?.provider?.id}>
+                                <ProviderIcon
+                                  id={modelIconId(
+                                    local.model.current()?.provider?.id,
+                                    local.model.current()?.provider?.name,
+                                    local.model.current()?.id,
+                                    local.model.current()?.name,
                                   )}
-                                </For>
-                              </div>
-                            </Show>
-                          </div>
-                          <span class="mt-1 block text-10-regular text-foreground-subtlest">
-                            {language.t("prompt.goal.budgetHint" as never)}
-                          </span>
-                        </label>
-                      </div>
-                    </HoverCard>
-                  </div>
-                </Popover>
-              </Show>
-              <Show when={!providersLoading()}>
-                <Show when={store.mode !== "shell"}>
-                  <div
-                    data-component="prompt-model-control"
-                    class="min-w-0"
-                    style={providersShouldFadeIn() ? { animation: "fade-in 0.3s" } : undefined}
-                  >
-                    <Show
-                      when={providers.paid().length > 0}
-                      fallback={
+                                  colorId={modelIconId(
+                                    local.model.current()?.provider?.id,
+                                    local.model.current()?.provider?.name,
+                                    local.model.current()?.id,
+                                    local.model.current()?.name,
+                                  )}
+                                  brand
+                                  class="size-4 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity duration-150"
+                                  style={{ "will-change": "opacity", transform: "translateZ(0)" }}
+                                />
+                              </Show>
+                              <span class="min-w-0 truncate">
+                                {modelsCtx.autoMode()
+                                  ? "Auto"
+                                  : (local.model.current()?.name ?? language.t("dialog.model.select.title"))}
+                              </span>
+                              <Icon name="chevron-down" size="small" class="shrink-0" />
+                            </Button>
+                          </TooltipKeybind>
+                        }
+                      >
                         <TooltipKeybind
                           placement="top"
                           gutter={4}
                           title={language.t("command.model.choose")}
                           keybind={command.keybind("model.choose")}
                         >
-                          <Button
-                            data-action="prompt-model"
-                            as="div"
-                            variant="ghost"
-                            size="normal"
-                            class="min-w-0 max-w-[320px] overflow-hidden text-13-medium text-foreground group"
-                            style={{ ...control(), "border-radius": "8px" }}
-                            onClick={() => {
-                              void import("@/components/dialog-select-model-unpaid").then((x) => {
-                                dialog.show(() => <x.DialogSelectModelUnpaid model={local.model} />)
-                              })
+                          <ModelSelectorPopover
+                            model={local.model}
+                            triggerAs={Button}
+                            triggerProps={{
+                              variant: "ghost",
+                              size: "normal",
+                              style: { ...control(), "border-radius": "8px" },
+                              class: "min-w-0 max-w-[320px] overflow-hidden text-13-medium text-foreground group",
+                              "data-action": "prompt-model",
                             }}
+                            onClose={restoreFocus}
                           >
                             <Show when={modelsCtx.autoMode()}>
                               <Icon
                                 name="autopilot"
-                                class="size-4 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity duration-150"
-                                style={{ "will-change": "opacity", transform: "translateZ(0)" }}
+                                class="size-4 shrink-0 text-icon-interactive-base transition-opacity duration-150"
                               />
                             </Show>
                             <Show when={!modelsCtx.autoMode() && local.model.current()?.provider?.id}>
@@ -3871,8 +4272,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                   local.model.current()?.name,
                                 )}
                                 brand
-                                class="size-4 shrink-0 opacity-40 group-hover:opacity-100 transition-opacity duration-150"
-                                style={{ "will-change": "opacity", transform: "translateZ(0)" }}
+                                class="size-4 shrink-0 text-icon-interactive-base transition-opacity duration-150"
                               />
                             </Show>
                             <span class="min-w-0 truncate">
@@ -3881,351 +4281,318 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                 : (local.model.current()?.name ?? language.t("dialog.model.select.title"))}
                             </span>
                             <Icon name="chevron-down" size="small" class="shrink-0" />
-                          </Button>
+                          </ModelSelectorPopover>
                         </TooltipKeybind>
-                      }
-                    >
-                      <TooltipKeybind
-                        placement="top"
-                        gutter={4}
-                        title={language.t("command.model.choose")}
-                        keybind={command.keybind("model.choose")}
-                      >
-                        <ModelSelectorPopover
-                          model={local.model}
-                          triggerAs={Button}
-                          triggerProps={{
-                            variant: "ghost",
-                            size: "normal",
-                            style: { ...control(), "border-radius": "8px" },
-                            class: "min-w-0 max-w-[320px] overflow-hidden text-13-medium text-foreground group",
-                            "data-action": "prompt-model",
-                          }}
-                          onClose={restoreFocus}
-                        >
-                          <Show when={modelsCtx.autoMode()}>
-                            <Icon
-                              name="autopilot"
-                              class="size-4 shrink-0 text-icon-interactive-base transition-opacity duration-150"
-                            />
-                          </Show>
-                          <Show when={!modelsCtx.autoMode() && local.model.current()?.provider?.id}>
-                            <ProviderIcon
-                              id={modelIconId(
-                                local.model.current()?.provider?.id,
-                                local.model.current()?.provider?.name,
-                                local.model.current()?.id,
-                                local.model.current()?.name,
-                              )}
-                              colorId={modelIconId(
-                                local.model.current()?.provider?.id,
-                                local.model.current()?.provider?.name,
-                                local.model.current()?.id,
-                                local.model.current()?.name,
-                              )}
-                              brand
-                              class="size-4 shrink-0 text-icon-interactive-base transition-opacity duration-150"
-                            />
-                          </Show>
-                          <span
-                            class="min-w-0 truncate"
-                            style={
-                              /* 模型名跟着厂商色走：DeepSeek 蓝、Anthropic 橙、Google 蓝…
-                                 没有品牌色时退回原来的品牌渐变。 */
-                              modelColor(
-                                local.model.current()?.provider?.id,
-                                local.model.current()?.provider?.name,
-                                local.model.current()?.id,
-                                local.model.current()?.name,
-                              )
-                                ? {
-                                    color: modelColor(
-                                      local.model.current()?.provider?.id,
-                                      local.model.current()?.provider?.name,
-                                      local.model.current()?.id,
-                                      local.model.current()?.name,
-                                    ),
-                                  }
-                                : { color: "var(--text-interactive-base)" }
-                            }
-                          >
-                            {modelsCtx.autoMode()
-                              ? "Auto"
-                              : (local.model.current()?.name ?? language.t("dialog.model.select.title"))}
-                          </span>
-                          <Icon name="chevron-down" size="small" class="shrink-0" />
-                        </ModelSelectorPopover>
-                      </TooltipKeybind>
-                    </Show>
-                  </div>
-                  <Show when={!modelsCtx.autoMode()}>
-                    <div
-                      data-component="prompt-thinking-control"
-                      class="shrink-0"
-                      style={providersShouldFadeIn() ? { animation: "fade-in 0.3s" } : undefined}
-                    >
-                      <ThinkingEffortPopover
-                        model={local.model}
-                        triggerStyle={{ ...control(), "border-radius": "8px" }}
-                        triggerClass="shrink-0 whitespace-nowrap"
-                      />
+                      </Show>
                     </div>
+                    <Show when={!modelsCtx.autoMode()}>
+                      <div
+                        data-component="prompt-thinking-control"
+                        class="shrink-0"
+                        style={providersShouldFadeIn() ? { animation: "fade-in 0.3s" } : undefined}
+                      >
+                        <ThinkingEffortPopover
+                          model={local.model}
+                          triggerStyle={{ ...control(), "border-radius": "8px" }}
+                          triggerClass="shrink-0 whitespace-nowrap"
+                        />
+                      </div>
+                    </Show>
                   </Show>
                 </Show>
-              </Show>
-              <Show when={pendingStop()}>
-                <span role="status" class="text-12-regular text-foreground-subtle">
-                  {pendingStopLabel()}
-                </span>
-              </Show>
-              <Tooltip
-                placement="top"
-                inactive={(!working() && blank()) || store.optimizing || agentsLoading() || providersLoading()}
-                value={agentsLoading() || providersLoading() ? "正在加载智能体和模型..." : tip()}
-              >
-                <IconButton
-                  data-action="prompt-submit"
-                  type="submit"
-                  disabled={
-                    stopping()
-                      ? !!pendingStop()
-                      : blank() ||
-                        officeUnavailable() ||
-                        store.optimizing ||
-                        agentsLoading() ||
-                        providersLoading() ||
-                        !local.agent.current() ||
-                        !local.model.current()
-                  }
-                  tabIndex={store.mode === "normal" ? undefined : -1}
-                  icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "paper-plane"}
-                  variant="primary"
-                  class="size-8"
-                  aria-label={
-                    stopping()
-                      ? pendingStop()
-                        ? pendingStopLabel()
-                        : language.t("prompt.action.stop")
-                      : language.t("prompt.action.send")
-                  }
-                />
-              </Tooltip>
-            </div>
-          </div>
-
-          <div class="pointer-events-none absolute bottom-2 left-2">
-            <div
-              aria-hidden={store.mode !== "normal"}
-              class="flex items-center gap-1 pointer-events-auto"
-              style={{
-                "pointer-events": buttonsSpring() > 0.5 ? "auto" : "none",
-              }}
-            >
-              <Show when={!globalChat()}>
-                <Popover
-                  open={addMenuOpen()}
-                  onOpenChange={(open) => {
-                    // 关闭时连同文件面板一起收起，下次打开回到菜单首层。
-                    if (!open) closeAddMenu()
-                    else setAddMenuOpen(true)
-                  }}
-                  gutter={6}
-                  // 子级浮层被 portal 到 body，不在 popover-content 里，得显式让父级认作“内部”。
-                  outsideIgnore={() => [flyouts.workspace, flyouts.teamMode].filter(Boolean) as HTMLElement[]}
-                  triggerAs="button"
-                  placement="top-start"
-                  triggerProps={
-                    {
-                      type: "button",
-                      "data-action": "prompt-add",
-                      disabled: store.mode !== "normal",
-                      tabIndex: store.mode === "normal" ? undefined : -1,
-                      style: buttons(),
-                      "aria-label": "添加",
-                      title: "添加",
-                      class:
-                        "flex size-8 items-center justify-center rounded-md text-interactive-base transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50",
-                    } as Record<string, unknown>
-                  }
-                  trigger={<Icon name="plus" class="size-4.5" />}
-                  class="w-64"
+                <Show when={pendingStop()}>
+                  <span role="status" class="text-12-regular text-foreground-subtle">
+                    {pendingStopLabel()}
+                  </span>
+                </Show>
+                <Tooltip
+                  placement="top"
+                  inactive={(!working() && blank()) || store.optimizing || agentsLoading() || providersLoading()}
+                  value={agentsLoading() || providersLoading() ? "正在加载智能体和模型..." : tip()}
                 >
-                  <div class="relative flex flex-col gap-1.5">
-                    <span class="px-1 pb-1 text-11-regular text-foreground-subtle">添加到本轮</span>
-                    <AddMenuGroup label="加内容">
+                  <IconButton
+                    data-action="prompt-submit"
+                    type="submit"
+                    disabled={
+                      stopping()
+                        ? !!pendingStop()
+                        : blank() ||
+                          officeUnavailable() ||
+                          store.optimizing ||
+                          agentsLoading() ||
+                          providersLoading() ||
+                          !local.agent.current() ||
+                          !local.model.current()
+                    }
+                    tabIndex={store.mode === "normal" ? undefined : -1}
+                    icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "paper-plane"}
+                    variant="primary"
+                    class="size-8"
+                    aria-label={
+                      stopping()
+                        ? pendingStop()
+                          ? pendingStopLabel()
+                          : language.t("prompt.action.stop")
+                        : language.t("prompt.action.send")
+                    }
+                  />
+                </Tooltip>
+              </div>
+            </div>
+
+            <div class="min-w-0 max-w-full">
+              <div
+                aria-hidden={store.mode !== "normal"}
+                inert={store.mode !== "normal"}
+                class="flex flex-wrap items-center gap-1 pointer-events-auto"
+                style={{
+                  "pointer-events": buttonsSpring() > 0.5 ? "auto" : "none",
+                }}
+              >
+                <Show when={!globalChat()}>
+                  <Popover
+                    open={addMenuOpen()}
+                    onOpenChange={(open) => {
+                      // 关闭时连同文件面板一起收起，下次打开回到菜单首层。
+                      if (!open) closeAddMenu()
+                      else {
+                        const trigger =
+                          shellRef?.querySelector('[data-action="prompt-add"]') ??
+                          editorRef.closest("form")?.querySelector('[data-action="prompt-add"]')
+                        setMenuHeight(
+                          Math.max(
+                            120,
+                            (trigger?.getBoundingClientRect().top ?? editorRef.getBoundingClientRect().top) - 52,
+                          ),
+                        )
+                        setAddMenuOpen(true)
+                      }
+                    }}
+                    gutter={6}
+                    // 子级浮层被 portal 到 body，不在 popover-content 里，得显式让父级认作“内部”。
+                    outsideIgnore={() => [flyouts.workspace, flyouts.teamMode].filter(Boolean) as HTMLElement[]}
+                    triggerAs="button"
+                    placement="top-start"
+                    triggerProps={
+                      {
+                        type: "button",
+                        "data-action": "prompt-add",
+                        disabled: store.mode !== "normal",
+                        tabIndex: store.mode === "normal" ? undefined : -1,
+                        style: buttons(),
+                        "aria-label": "添加",
+                        title: "添加",
+                        class:
+                          "flex size-8 items-center justify-center rounded-md text-interactive-base transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50",
+                      } as Record<string, unknown>
+                    }
+                    trigger={<Icon name="plus" class="size-4.5" />}
+                    class="w-64"
+                  >
+                    <div
+                      class="relative flex flex-col gap-1.5 overflow-y-auto"
+                      style={{ "max-height": menuHeight() + "px" }}
+                    >
                       <AddMenuItem
-                        action="prompt-attach"
-                        icon="link"
-                        title="附件"
-                        description="图片、文档或任意文件"
-                        hint={command.keybind("file.attach")}
+                        action="prompt-expand"
+                        icon="expand"
+                        hint="Ctrl+Shift+Space"
+                        title={language.t(expandedEditor() ? "prompt.drafts.collapse" : "prompt.drafts.expand")}
                         onSelect={() => {
                           closeAddMenu()
-                          void pick()
+                          toggleEditor()
                         }}
                       />
-                      <HoverCard
-                        placement="right-start"
-                        gutter={8}
-                        openDelay={120}
-                        closeDelay={180}
-                        open={addSubmenu() === "workspace"}
-                        onOpenChange={(open) => (open ? openSubmenu("workspace") : closeSubmenu("workspace"))}
-                        contentRef={(el) => (flyouts.workspace = el)}
-                        class="add-menu-flyout"
-                        trigger={
-                          <AddMenuItem
-                            action="prompt-open-file"
-                            icon="tree-structure"
-                            title="工作区文件"
-                            description="在项目里挑一个文件带进这一轮"
-                            hint="▸"
-                            onSelect={() => openSubmenu("workspace")}
-                          />
-                        }
-                      >
-                        <div class="flex flex-col">
-                          <div class="flex items-center gap-2 px-2 pb-2">
-                            <span class="text-12-medium text-foreground">工作区文件</span>
-                            <div class="flex-1" />
-                            <span class="text-11-regular text-foreground-subtlest">
-                              {workspaceQuery().trim() ? `${(workspaceHits() ?? []).length} 个匹配` : "点文件夹展开"}
-                            </span>
-                          </div>
-                          <div class="flex items-center gap-1.5 border-y border-border px-2 py-1.5">
-                            <Icon name="magnifying-glass" size="small" class="shrink-0 text-foreground-subtlest" />
-                            <input
-                              data-action="prompt-workspace-search"
-                              value={workspaceQuery()}
-                              onInput={(event) => setWorkspaceQuery(event.currentTarget.value)}
-                              placeholder="搜索当前项目文件"
-                              class="min-w-0 flex-1 bg-transparent text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest"
+                      <AddMenuItem
+                        action="prompt-history"
+                        icon="lu-clock"
+                        title={language.t("prompt.drafts.title")}
+                        onSelect={() => {
+                          closeAddMenu()
+                          showVersions()
+                        }}
+                      />
+                      <span class="px-1 pb-1 text-11-regular text-foreground-subtle">添加到本轮</span>
+                      <AddMenuGroup label="加内容">
+                        <AddMenuItem
+                          action="prompt-attach"
+                          icon="link"
+                          title="附件"
+                          description="图片、文档或任意文件"
+                          hint={command.keybind("file.attach")}
+                          onSelect={() => {
+                            closeAddMenu()
+                            void pick()
+                          }}
+                        />
+                        <HoverCard
+                          placement="right-start"
+                          gutter={8}
+                          openDelay={120}
+                          closeDelay={180}
+                          open={addSubmenu() === "workspace"}
+                          onOpenChange={(open) => (open ? openSubmenu("workspace") : closeSubmenu("workspace"))}
+                          contentRef={(el) => (flyouts.workspace = el)}
+                          class="add-menu-flyout"
+                          trigger={
+                            <AddMenuItem
+                              action="prompt-open-file"
+                              icon="tree-structure"
+                              title="工作区文件"
+                              description="在项目里挑一个文件带进这一轮"
+                              hint="▸"
+                              onSelect={() => openSubmenu("workspace")}
                             />
-                          </div>
-                          <div class="max-h-[320px] min-h-[120px] overflow-y-auto p-1">
-                            <Show
-                              when={workspaceQuery().trim()}
-                              fallback={
-                                <Suspense
+                          }
+                        >
+                          <div class="flex flex-col">
+                            <div class="flex items-center gap-2 px-2 pb-2">
+                              <span class="text-12-medium text-foreground">工作区文件</span>
+                              <div class="flex-1" />
+                              <span class="text-11-regular text-foreground-subtlest">
+                                {workspaceQuery().trim() ? `${(workspaceHits() ?? []).length} 个匹配` : "点文件夹展开"}
+                              </span>
+                            </div>
+                            <div class="flex items-center gap-1.5 border-y border-border px-2 py-1.5">
+                              <Icon name="magnifying-glass" size="small" class="shrink-0 text-foreground-subtlest" />
+                              <input
+                                data-action="prompt-workspace-search"
+                                value={workspaceQuery()}
+                                onInput={(event) => setWorkspaceQuery(event.currentTarget.value)}
+                                placeholder="搜索当前项目文件"
+                                class="min-w-0 flex-1 bg-transparent text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest"
+                              />
+                            </div>
+                            <div class="max-h-[320px] min-h-[120px] overflow-y-auto p-1">
+                              <Show
+                                when={workspaceQuery().trim()}
+                                fallback={
+                                  <Suspense
+                                    fallback={
+                                      <div class="px-2 py-3 text-12-regular text-foreground-subtlest">
+                                        {language.t("common.loading")}
+                                      </div>
+                                    }
+                                  >
+                                    <FileTree
+                                      path=""
+                                      onFileClick={(node) => pickWorkspaceFile(node.path)}
+                                      draggable={false}
+                                    />
+                                  </Suspense>
+                                }
+                              >
+                                <Show
+                                  when={!workspaceHits.loading}
                                   fallback={
-                                    <div class="px-2 py-3 text-12-regular text-foreground-subtlest">
-                                      {language.t("common.loading")}
-                                    </div>
+                                    <div class="px-2 py-3 text-12-regular text-foreground-subtlest">搜索中…</div>
                                   }
                                 >
-                                  <FileTree
-                                    path=""
-                                    onFileClick={(node) => pickWorkspaceFile(node.path)}
-                                    draggable={false}
-                                  />
-                                </Suspense>
-                              }
-                            >
-                              <Show
-                                when={!workspaceHits.loading}
-                                fallback={<div class="px-2 py-3 text-12-regular text-foreground-subtlest">搜索中…</div>}
-                              >
-                                <For each={workspaceHits() ?? []}>
-                                  {(path) => (
-                                    <button
-                                      type="button"
-                                      data-action="prompt-workspace-file"
-                                      onClick={() => pickWorkspaceFile(path)}
-                                      class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
-                                    >
-                                      <FileIcon node={{ path, type: "file" }} class="size-4 shrink-0" />
-                                      <span class="min-w-0 flex-1 truncate text-12-regular text-foreground">
-                                        {path.split(/[\\/]/).pop()}
-                                      </span>
-                                      <span class="max-w-[160px] shrink-0 truncate text-11-regular text-foreground-subtlest">
-                                        {path.split(/[\\/]/).slice(0, -1).join("/")}
-                                      </span>
-                                    </button>
-                                  )}
-                                </For>
-                                <Show when={(workspaceHits() ?? []).length === 0}>
-                                  <div class="px-2 py-3 text-12-regular text-foreground-subtlest">没有匹配的文件</div>
+                                  <For each={workspaceHits() ?? []}>
+                                    {(path) => (
+                                      <button
+                                        type="button"
+                                        data-action="prompt-workspace-file"
+                                        onClick={() => pickWorkspaceFile(path)}
+                                        class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                                      >
+                                        <FileIcon node={{ path, type: "file" }} class="size-4 shrink-0" />
+                                        <span class="min-w-0 flex-1 truncate text-12-regular text-foreground">
+                                          {path.split(/[\\/]/).pop()}
+                                        </span>
+                                        <span class="max-w-[160px] shrink-0 truncate text-11-regular text-foreground-subtlest">
+                                          {path.split(/[\\/]/).slice(0, -1).join("/")}
+                                        </span>
+                                      </button>
+                                    )}
+                                  </For>
+                                  <Show when={(workspaceHits() ?? []).length === 0}>
+                                    <div class="px-2 py-3 text-12-regular text-foreground-subtlest">没有匹配的文件</div>
+                                  </Show>
                                 </Show>
                               </Show>
-                            </Show>
+                            </div>
+                            <div class="border-t border-border px-2.5 py-1.5 text-11-regular text-foreground-subtlest">
+                              点文件加入本轮上下文
+                            </div>
                           </div>
-                          <div class="border-t border-border px-2.5 py-1.5 text-11-regular text-foreground-subtlest">
-                            点文件加入本轮上下文
-                          </div>
-                        </div>
-                      </HoverCard>
-                      <AddMenuItem
-                        action="prompt-at"
-                        glyph="@"
-                        title="提及"
-                        description="引用文件、规则或 AI 员工"
-                        onSelect={() => insertTriggerChar("@")}
-                      />
-                      <AddMenuItem
-                        action="prompt-slash"
-                        glyph="/"
-                        title="命令与技能"
-                        description="运行命令、技能或 MCP 工具"
-                        onSelect={() => insertTriggerChar("/")}
-                      />
-                    </AddMenuGroup>
-                    <AddMenuGroup label="这一轮怎么跑">
-                      <AddMenuItem
-                        action="prompt-plan-mode"
-                        icon="checklist"
-                        title="计划模式"
-                        description="只读分析，写操作会被拒绝"
-                        active={planModeOn()}
-                        onSelect={() => {
-                          closeAddMenu()
-                          choosePlanMode()
-                        }}
-                      />
-                      <AddMenuItem
-                        action="prompt-goal-mode"
-                        icon="target"
-                        title={language.t("prompt.goal.menuTitle" as never)}
-                        description={language.t("prompt.goal.menuDescription" as never)}
-                        active={prompt.goal.state.goalMode}
-                        tone="success"
-                        onSelect={() => {
-                          closeAddMenu()
-                          openGoalMode()
-                        }}
-                      />
-                      <Show when={!globalChat()}>
-                        <TeamModeSelect
-                          sessionID={sessionID()}
-                          inAddMenu
-                          contentRef={(element) => (flyouts.teamMode = element)}
+                        </HoverCard>
+                        <AddMenuItem
+                          action="prompt-at"
+                          glyph="@"
+                          title="提及"
+                          description="引用文件、规则或 AI 员工"
+                          onSelect={() => insertTriggerChar("@")}
                         />
-                      </Show>
-                    </AddMenuGroup>
+                        <AddMenuItem
+                          action="prompt-slash"
+                          glyph="/"
+                          title="命令与技能"
+                          description="运行命令、技能或 MCP 工具"
+                          onSelect={() => insertTriggerChar("/")}
+                        />
+                      </AddMenuGroup>
+                      <AddMenuGroup label="这一轮怎么跑">
+                        <AddMenuItem
+                          action="prompt-plan-mode"
+                          icon="checklist"
+                          title="计划模式"
+                          description="只读分析，写操作会被拒绝"
+                          active={planModeOn()}
+                          onSelect={() => {
+                            closeAddMenu()
+                            choosePlanMode()
+                          }}
+                        />
+                        <AddMenuItem
+                          action="prompt-goal-mode"
+                          icon="target"
+                          title={language.t("prompt.goal.menuTitle" as never)}
+                          description={language.t("prompt.goal.menuDescription" as never)}
+                          active={prompt.goal.state.goalMode}
+                          tone="success"
+                          onSelect={() => {
+                            closeAddMenu()
+                            openGoalMode()
+                          }}
+                        />
+                        <Show when={!globalChat()}>
+                          <TeamModeSelect
+                            sessionID={sessionID()}
+                            inAddMenu
+                            contentRef={(element) => (flyouts.teamMode = element)}
+                          />
+                        </Show>
+                      </AddMenuGroup>
+                    </div>
+                  </Popover>
+                </Show>
+                <Show when={!globalChat()}>
+                  <div data-component="prompt-auto-accept" class="flex items-center">
+                    <PermissionModeSelect sessionID={sessionID()} />
                   </div>
-                </Popover>
-              </Show>
-              <Show when={!globalChat()}>
-                <div data-component="prompt-auto-accept" class="flex items-center">
-                  <PermissionModeSelect sessionID={sessionID()} />
-                </div>
-              </Show>
-              <SessionContextUsage />
-              <SessionBackgroundTrigger style={buttons()} />
+                </Show>
+                <SessionContextUsage />
+                <SessionBackgroundTrigger style={buttons()} />
+              </div>
             </div>
           </div>
         </div>
       </DockShellForm>
       <Show when={!props.embedded && !globalChat()}>
-        <div class="mx-auto mt-1 flex w-full min-w-0 items-center gap-1 px-3 text-13-regular text-foreground-subtle">
+        <div
+          data-component="composer-context"
+          class="mx-auto mt-1 flex w-full min-w-0 items-center gap-1 px-2 text-13-regular text-foreground-subtle"
+        >
           <Popover
             placement="top-start"
             gutter={8}
-            class="w-72"
+            class="w-72 max-w-[calc(100vw-24px)]"
             open={projectMenuOpen()}
             onOpenChange={setProjectMenuOpen}
-            onOpenAutoFocus={(event) => event.preventDefault()}
             triggerAs="button"
             triggerProps={{
+              title: workspaceFree() ? language.t("command.project.open") : currentProject()?.worktree || sdk.directory,
               type: "button",
               class:
                 "flex h-7 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-1.5 text-foreground-subtle transition-colors hover:bg-hover",
@@ -4233,7 +4600,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             trigger={
               <>
                 <Icon name="folder" size="small" class="shrink-0" />
-                <span class="truncate">{currentProject()?.name || getFilename(sdk.directory)}</span>
+                <span class="truncate">{workspaceFree() ? language.t("command.project.open") : currentProject()?.name || getFilename(sdk.directory)}</span>
                 <Icon name="chevron-down" size="small" class="shrink-0" />
               </>
             }
@@ -4244,6 +4611,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <button
                     type="button"
                     data-action="prompt-project-item"
+                    title={project.worktree}
                     onClick={() => {
                       setProjectMenuOpen(false)
                       layout.sidePane.close()
@@ -4255,7 +4623,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <Icon name="folder" size="small" class="shrink-0" />
                     <div class="min-w-0 flex-1">
                       <div class="truncate">{project.name || getFilename(project.worktree)}</div>
-                      <div class="truncate text-11-regular text-foreground-subtle">{project.worktree}</div>
+                      <div class="line-clamp-2 break-all text-12-regular text-foreground-subtle">
+                        {project.worktree}
+                      </div>
                     </div>
                     <Show when={project.worktree === currentProject()?.worktree}>
                       <Icon name="check" size="small" class="shrink-0 text-icon-interactive-base" />
@@ -4263,6 +4633,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   </button>
                 )}
               </For>
+              <button
+                type="button"
+                data-action="prompt-project-open"
+                onClick={() => {
+                  setProjectMenuOpen(false)
+                  command.trigger("project.open")
+                }}
+                class="flex items-center gap-2 rounded-md border-t border-border px-2 py-2 text-left text-12-regular text-foreground hover:bg-hover"
+              >
+                <Icon name="folder" size="small" class="shrink-0" />
+                {language.t("command.project.open")}
+              </button>
               <button
                 type="button"
                 data-action="prompt-project-create"
@@ -4283,175 +4665,223 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     </Suspense>
                   ))
                 }}
-                class="flex items-center gap-2 rounded-md border-t border-border px-2 py-2 text-left text-12-regular text-foreground transition-colors hover:bg-hover"
+                class="flex items-center gap-2 rounded-md px-2 py-2 text-left text-12-regular text-foreground transition-colors hover:bg-hover"
               >
                 <Icon name="plus" size="small" class="shrink-0" />
-                新建项目
+                {language.t("project.switch.create")}
               </button>
-              <button
-                type="button"
-                data-action="prompt-project-leave"
-                onClick={() => {
-                  setProjectMenuOpen(false)
-                  layout.sidePane.close()
-                  navigate("/global-chat/session")
-                }}
-                class="flex items-center gap-2 rounded-md px-2 py-2 text-left text-12-regular text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
-              >
-                <Icon name="close" size="small" class="shrink-0" />
-                不指定工作区
-              </button>
-            </div>
-          </Popover>
-          <Popover
-            placement="top-start"
-            gutter={8}
-            class="w-72"
-            open={workspaceMenuOpen()}
-            onOpenChange={(open) => {
-              setWorkspaceMenuOpen(open)
-              if (open) refreshWorktrees()
-            }}
-            onOpenAutoFocus={(event) => event.preventDefault()}
-            triggerAs="button"
-            triggerProps={{
-              type: "button",
-              class:
-                "flex h-7 max-w-48 items-center gap-1.5 rounded-md px-1.5 text-foreground-subtle transition-colors hover:bg-hover",
-            }}
-            trigger={
-              <>
-                <Icon name={workspaceSelection() === "main" ? "folder" : "branch"} size="small" />
-                <span class="truncate">{workspaceLabel(workspaceSelection())}</span>
-                <Icon name="chevron-down" size="small" />
-              </>
-            }
-          >
-            <div class="flex flex-col gap-1 p-1">
-              <div class="px-2 py-1 text-11-regular text-foreground-subtle">当前工作区</div>
-              <For each={workspaces()}>
-                {(directory) => {
-                  const selection = () => (directory === currentProject()?.worktree ? "main" : directory)
-                  return (
-                    <button
-                      type="button"
-                      data-action="prompt-workspace-item"
-                      onClick={() => {
-                        selectWorkspace(directory)
-                        setWorkspaceMenuOpen(false)
-                      }}
-                      class="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-12-regular text-foreground transition-colors hover:bg-hover"
-                    >
-                      <Icon name={selection() === "main" ? "folder" : "branch"} size="small" />
-                      <span class="min-w-0 flex-1 truncate">{workspaceLabel(selection())}</span>
-                      <Show when={workspaceSelection() === selection()}>
-                        <Icon name="check" size="small" class="text-icon-interactive-base" />
-                      </Show>
-                    </button>
-                  )
-                }}
-              </For>
-              <Show when={currentProject()?.vcs === "git" && !routeParams.id}>
+              <Show when={!workspaceFree()}>
                 <button
                   type="button"
-                  data-action="prompt-workspace-create"
-                  disabled={worktreeCreating()}
+                  data-action="prompt-project-leave"
                   onClick={() => {
-                    setWorkspaceMenuOpen(false)
-                    void createWorkspace()
+                    setProjectMenuOpen(false)
+                    layout.sidePane.close()
+                    navigate("/global-chat/session")
                   }}
-                  class="flex items-center gap-2 rounded-md border-t border-border px-2 py-2 text-left text-12-regular text-foreground transition-colors hover:bg-hover disabled:opacity-50"
+                  class="flex items-center gap-2 rounded-md px-2 py-2 text-left text-12-regular text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
                 >
-                  <Icon name="plus" size="small" />
-                  新建隔离会话（Worktree）
+                  <Icon name="close" size="small" class="shrink-0" />
+                  不指定工作区
                 </button>
               </Show>
             </div>
           </Popover>
-          <Popover
-            placement="top-start"
-            gutter={8}
-            class="w-72"
-            open={branchMenuOpen()}
-            onOpenChange={setBranchMenuOpen}
-            onOpenAutoFocus={(event) => event.preventDefault()}
-            triggerAs="button"
-            triggerProps={{
-              type: "button",
-              disabled: !git.snapshot() || git.busy(),
-              class:
-                "flex h-7 max-w-48 items-center gap-1.5 rounded-md px-1.5 text-foreground-subtle transition-colors hover:bg-hover disabled:opacity-50",
-            }}
-            trigger={
-              <>
-                <Icon name="branch" size="small" />
-                <span class="truncate">{git.snapshot()?.branch.branch ?? "Git 分支"}</span>
-                <Icon name="chevron-down" size="small" />
-              </>
-            }
-          >
-            <div class="flex max-h-72 flex-col gap-1 overflow-y-auto p-1">
-              <For each={git.snapshot()?.branches ?? []}>
-                {(branch) => (
+          <Show when={!workspaceFree()}>
+            <Popover
+              placement="top-start"
+              gutter={8}
+              class="w-72 max-w-[calc(100vw-24px)]"
+              open={workspaceMenuOpen()}
+              onOpenChange={(open) => {
+                setWorkspaceMenuOpen(open)
+                if (open) refreshWorktrees()
+              }}
+              triggerAs="button"
+              triggerProps={{
+                title:
+                  workspaceSelection() === "main" ? currentProject()?.worktree || sdk.directory : workspaceSelection(),
+                type: "button",
+                class:
+                  "flex h-7 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-1.5 text-foreground-subtle transition-colors hover:bg-hover",
+              }}
+              trigger={
+                <>
+                  <Icon name={workspaceSelection() === "main" ? "folder" : "branch"} size="small" />
+                  <span class="truncate">{workspaceLabel(workspaceSelection())}</span>
+                  <Icon name="chevron-down" size="small" />
+                </>
+              }
+            >
+              <div class="flex max-h-[min(60vh,320px)] flex-col gap-1 overflow-auto p-1">
+                <div class="px-2 py-1 text-12-regular text-foreground-subtle">
+                  {language.t("prompt.context.workspace")}
+                </div>
+                <For each={workspaces()}>
+                  {(directory) => {
+                    const selection = () => (directory === currentProject()?.worktree ? "main" : directory)
+                    return (
+                      <button
+                        type="button"
+                        data-action="prompt-workspace-item"
+                        title={directory}
+                        onClick={() => {
+                          selectWorkspace(directory)
+                          setWorkspaceMenuOpen(false)
+                        }}
+                        class="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-12-regular text-foreground transition-colors hover:bg-hover"
+                      >
+                        <Icon name={selection() === "main" ? "folder" : "branch"} size="small" />
+                        <span class="min-w-0 flex-1 truncate">{workspaceLabel(selection())}</span>
+                        <Show when={workspaceSelection() === selection()}>
+                          <Icon name="check" size="small" class="text-icon-interactive-base" />
+                        </Show>
+                      </button>
+                    )
+                  }}
+                </For>
+                <Show when={currentProject()?.vcs === "git" && !routeParams.id}>
                   <button
                     type="button"
-                    disabled={branch.name === git.snapshot()?.branch.branch || git.busy()}
+                    data-action="prompt-workspace-create"
+                    disabled={worktreeCreating()}
                     onClick={() => {
-                      setBranchMenuOpen(false)
-                      void git.checkout(branch.name)
+                      setWorkspaceMenuOpen(false)
+                      void createWorkspace()
                     }}
-                    class="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-12-regular text-foreground transition-colors hover:bg-hover disabled:opacity-50"
+                    class="flex items-center gap-2 rounded-md border-t border-border px-2 py-2 text-left text-12-regular text-foreground transition-colors hover:bg-hover disabled:opacity-50"
+                  >
+                    <Icon name="plus" size="small" />
+                    新建隔离会话（Worktree）
+                  </button>
+                </Show>
+              </div>
+            </Popover>
+            <Popover
+              placement="top-start"
+              gutter={8}
+              class="w-72 max-w-[calc(100vw-24px)]"
+              open={branchMenuOpen()}
+              onOpenChange={(open) => {
+                setBranchQuery("")
+                setBranchMenuOpen(open)
+              }}
+              triggerAs="button"
+              triggerProps={{
+                title: git.snapshot()?.branch.branch || language.t("git.branch.switch"),
+                type: "button",
+                disabled: !git.snapshot() || git.busy(),
+                class:
+                  "flex h-7 min-w-0 max-w-48 items-center gap-1.5 rounded-md px-1.5 text-foreground-subtle transition-colors hover:bg-hover disabled:opacity-50",
+              }}
+              trigger={
+                <>
+                  <Icon name="branch" size="small" />
+                  <span class="truncate">{git.snapshot()?.branch.branch ?? language.t("git.branch.switch")}</span>
+                  <Icon name="chevron-down" size="small" />
+                </>
+              }
+            >
+              <div data-component="branch-picker" class="flex max-h-[min(65vh,360px)] flex-col gap-1 p-2">
+                <label class="wb-search shrink-0">
+                  <Icon name="magnifying-glass" size="small" />
+                  <input
+                    type="search"
+                    value={branchQuery()}
+                    onInput={(event) => setBranchQuery(event.currentTarget.value)}
+                    aria-label={language.t("prompt.context.filterBranches")}
+                    placeholder={language.t("prompt.context.filterBranches")}
+                  />
+                </label>
+                <div class="flex min-h-0 flex-col gap-1 overflow-auto">
+                  <For
+                    each={filteredBranches()}
+                    fallback={
+                      <p role="status" class="p-3 text-center text-12-regular text-foreground-subtle">
+                        {language.t(branchQuery().trim() ? "prompt.context.noBranches" : "git.branch.manage.empty")}
+                      </p>
+                    }
+                  >
+                    {(branch) => (
+                      <button
+                        type="button"
+                        title={branch.name}
+                        aria-current={branch.name === git.snapshot()?.branch.branch ? "true" : undefined}
+                        disabled={branch.name === git.snapshot()?.branch.branch || git.busy()}
+                        onClick={() => {
+                          setBranchMenuOpen(false)
+                          void git.checkout(branch.name)
+                        }}
+                        class="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-12-regular text-foreground transition-colors hover:bg-hover disabled:opacity-50"
+                      >
+                        <Icon name="branch" size="small" />
+                        <span class="min-w-0 flex-1 truncate">{branch.name}</span>
+                        <Show when={branch.name === git.snapshot()?.branch.branch}>
+                          <Icon name="check" size="small" class="text-icon-interactive-base" />
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <Show when={git.snapshot()?.log?.length}>
+                  <button
+                    type="button"
+                    data-action="prompt-git-graph"
+                    class="flex shrink-0 items-center gap-2 rounded-md px-2 py-1 text-13-regular hover:bg-hover"
+                    onClick={() => {
+                      const commits = git.snapshot()?.log ?? []
+                      setBranchMenuOpen(false)
+                      dialog.show(() => <GitHistory commits={commits} />)
+                    }}
                   >
                     <Icon name="branch" size="small" />
-                    <span class="min-w-0 flex-1 truncate">{branch.name}</span>
-                    <Show when={branch.name === git.snapshot()?.branch.branch}>
-                      <Icon name="check" size="small" class="text-icon-interactive-base" />
-                    </Show>
+                    {language.t("git.graph.title")}
                   </button>
-                )}
-              </For>
-              <div class="flex items-center gap-1 border-t border-border p-1">
-                <input
-                  data-action="prompt-git-new-branch-input"
-                  type="text"
-                  value={newBranch()}
-                  onInput={(event) => setNewBranch(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter") return
-                    event.preventDefault()
-                    createBranch()
-                  }}
-                  placeholder={language.t("git.branch.newPlaceholder")}
-                  class="h-7 min-w-0 flex-1 rounded-md border border-border bg-input px-2 text-12-regular text-foreground outline-none"
-                />
-                <Button
-                  data-action="prompt-git-new-branch"
-                  size="small"
-                  variant="secondary"
-                  disabled={!newBranch().trim() || git.busy()}
-                  onClick={() => {
-                    createBranch()
-                    if (newBranch().trim()) return
-                    setBranchMenuOpen(false)
-                  }}
-                >
-                  {language.t("git.branch.create")}
-                </Button>
+                </Show>
+                <div class="flex shrink-0 items-center gap-1 border-t border-border pt-2">
+                  <input
+                    data-action="prompt-git-new-branch-input"
+                    aria-label={language.t("git.branch.newPlaceholder")}
+                    type="text"
+                    value={newBranch()}
+                    onInput={(event) => setNewBranch(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.isComposing || event.keyCode === 229 || event.key !== "Enter") return
+                      event.preventDefault()
+                      createBranch()
+                    }}
+                    placeholder={language.t("git.branch.newPlaceholder")}
+                    class="h-7 min-w-0 flex-1 rounded-md border border-border bg-input px-2 text-12-regular text-foreground outline-none"
+                  />
+                  <Button
+                    data-action="prompt-git-new-branch"
+                    size="small"
+                    variant="secondary"
+                    disabled={!newBranch().trim() || git.busy()}
+                    onClick={() => {
+                      createBranch()
+                      if (newBranch().trim()) return
+                      setBranchMenuOpen(false)
+                    }}
+                  >
+                    {language.t("git.branch.create")}
+                  </Button>
+                </div>
               </div>
-            </div>
-          </Popover>
-          <div class="flex-1" />
-          <Show when={git.snapshot()}>
-            {(snapshot) => (
-              <span class="shrink-0 text-11-regular text-foreground-subtlest">
-                <Show when={Number(snapshot().branch.ahead) > 0}>
-                  <span class="text-success-base">↑{Number(snapshot().branch.ahead)}</span>
-                </Show>
-                <Show when={Number(snapshot().branch.behind) > 0}>
-                  <span class="ml-1 text-warning-base">↓{Number(snapshot().branch.behind)}</span>
-                </Show>
-              </span>
-            )}
+            </Popover>
+            <div class="flex-1" />
+            <Show when={git.snapshot()}>
+              {(snapshot) => (
+                <span class="shrink-0 text-11-regular text-foreground-subtlest">
+                  <Show when={Number(snapshot().branch.ahead) > 0}>
+                    <span class="text-success-base">↑{Number(snapshot().branch.ahead)}</span>
+                  </Show>
+                  <Show when={Number(snapshot().branch.behind) > 0}>
+                    <span class="ml-1 text-warning-base">↓{Number(snapshot().branch.behind)}</span>
+                  </Show>
+                </span>
+              )}
+            </Show>
           </Show>
         </div>
       </Show>

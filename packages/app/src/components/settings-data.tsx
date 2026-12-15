@@ -82,7 +82,7 @@ export const SettingsData: Component = () => {
         <Dialog
           title={language.t(enough ? "settings.data.migrateTitle" : "settings.data.migrateNoSpace")}
           fit
-          class="w-[min(calc(100vw-32px),600px)]"
+          class="wb-dialog w-[min(calc(100vw-32px),600px)]"
           footer={
             <>
               <Button variant="ghost" autofocus onClick={() => dialog.close()}>
@@ -177,6 +177,7 @@ export const SettingsData: Component = () => {
 
   return (
     <SettingsPage
+      icon="database"
       title={language.t("settings.data.title" as never)}
       description={language.t("settings.data.description" as never)}
     >
@@ -224,7 +225,7 @@ export const SettingsData: Component = () => {
       >
         {(report) => (
           <>
-            <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div data-wb="metrics" class="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div class="rounded-lg border border-border bg-surface px-3 py-3 sm:col-span-2">
                 <div class="text-11-regular text-foreground-subtle">{language.t("settings.data.total" as never)}</div>
                 <div class="mt-1 text-20-semibold tabular-nums text-foreground">

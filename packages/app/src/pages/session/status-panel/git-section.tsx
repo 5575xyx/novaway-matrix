@@ -87,7 +87,7 @@ export function useGitSection(): () => StatusPanelSection | null {
       id: "git",
       // 标题是「Git 工具」。
       title: language.t("git.toolsTitle"),
-      summary: diffStat(current),
+      summary: current.dirty ? diffStat(current) : "Git",
       children: (
         <div class="flex flex-col gap-0.5 pb-1">
           {/* 「更改」行：整行可点，打开审查面板 ——

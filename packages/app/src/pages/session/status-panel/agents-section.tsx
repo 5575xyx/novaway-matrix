@@ -56,26 +56,33 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
   })
   const [draft, setDraft] = createSignal<{ sessionID: string; text: string } | undefined>(undefined)
 
-  let inflight = false
+  let pending: symbol | undefined
   const signature = (value: Overview) => JSON.stringify(value)
   const load = () => {
     const id = sessionID()
-    if (!id || inflight) return
-    inflight = true
+    if (!id || pending) return
+    const request = Symbol(id)
+    pending = request
     void sdk.client.team
       .overview({ directory: sdk.directory, sessionID: id })
       .then((result) => {
-        const overview = (result.data ?? EMPTY) as Overview
+        if (pending !== request || sessionID() !== id) return
+        const data = result.data
+        const overview = data && Array.isArray(data.members) && Array.isArray(data.tasks) ? data : EMPTY
         if (signature(overview) !== signature(store.overview)) setStore({ overview, error: "" })
       })
-      .catch((err: unknown) => setStore("error", messageOf(err)))
+      .catch((err: unknown) => {
+        if (pending === request && sessionID() === id) setStore("error", messageOf(err))
+      })
       .finally(() => {
-        inflight = false
+        if (pending === request) pending = undefined
       })
   }
 
   createEffect(
     on(sessionID, (id) => {
+      pending = undefined
+      setDraft(undefined)
       setStore({ overview: EMPTY, error: "" })
       if (id) load()
     }),
@@ -90,7 +97,10 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
     active: () => sync.data.session_working(sessionID()) || hasTeam(),
     immediate: false,
   })
-  onCleanup(() => poll.stop())
+  onCleanup(() => {
+    pending = undefined
+    poll.stop()
+  })
 
   const members = createMemo(() => visibleMembers(store.overview.members))
   // 概览每 2 秒刷新（用量也在变），但成员集合没变时保持同一个 Set，
@@ -232,7 +242,7 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
                                 <span title={member.agent}>{agentLabel(member.agent)}</span>
                                 <span class="text-foreground-subtlest">
                                   {" · "}
-                                  {value().activeForm ?? value().subject} · {value().status}
+                                  {value().activeForm ?? value().subject} · {taskStatusLabel(value())}
                                 </span>
                                 <Show when={usageLabel(value().usage, language.intl())}>
                                   {(label) => <span class="text-foreground-subtlest"> · {label()}</span>}

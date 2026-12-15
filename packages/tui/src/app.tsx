@@ -44,7 +44,7 @@ import { PermissionProvider } from "./context/permission"
 import { DialogModel } from "./component/dialog-model"
 import { useConnected } from "./component/use-connected"
 import { DialogMcp } from "./component/dialog-mcp"
-import { DialogWorkbench } from "./component/dialog-workbench"
+import { DialogWorkbench, WorkbenchPanel } from "./component/dialog-workbench"
 import { DialogStatus } from "./component/dialog-status"
 import { DialogMarketplace } from "./component/dialog-marketplace"
 import { DialogDebug } from "./component/dialog-debug"
@@ -132,6 +132,7 @@ const appBindingCommands = [
   "novaway.marketplace",
   "novaway.debug",
   "workbench.open",
+  "goal.open",
   "theme.switch",
   "theme.switch_mode",
   "theme.mode.lock",
@@ -874,6 +875,18 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
           dialog.replace(() => <DialogDebug />)
         },
         category: "系统",
+      },
+      {
+        name: "goal.open",
+        title: "管理当前会话目标",
+        category: "系统",
+        slashName: "goal",
+        run: () => {
+          const session = route.data.type === "session" ? sync.session.get(route.data.sessionID) : undefined
+          dialog.replace(() => (
+            <WorkbenchPanel view="goal" directory={session?.directory ?? project.instance.directory()} sessionID={session?.id} />
+          ))
+        },
       },
       {
         name: "workbench.open",

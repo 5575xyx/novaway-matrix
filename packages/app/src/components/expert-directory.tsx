@@ -40,6 +40,7 @@ export const ExpertDirectory: Component<{
   const [selected, setSelected] = createSignal<Selected>()
   const [loadFailures, setLoadFailures] = createSignal<ExecutorKind[]>([])
   const [launchFailed, setLaunchFailed] = createSignal(false)
+  let search!: HTMLInputElement
   let loadRevision = 0
   let disposed = false
   onCleanup(() => {
@@ -106,13 +107,22 @@ export const ExpertDirectory: Component<{
       ).values(),
     ].sort((a, b) => a.name.localeCompare(b.name)),
   )
-  const departmentFilter = () => (departments().some((item) => item.id === department()) ? department() : "")
+  const departmentFilter = createMemo(() =>
+    departments().some((item) => item.id === department()) ? department() : "",
+  )
   const filteredExperts = createMemo(() => {
     const needle = query().trim().toLocaleLowerCase()
     return experts().filter(
       (expert) =>
         (!departmentFilter() || expert.department?.id === departmentFilter()) &&
-        [expert.name, expert.position || expert.role || "", expert.description ?? "", ...(expert.capabilities ?? [])]
+        [
+          expert.name,
+          expert.position,
+          expert.role,
+          expert.department?.name,
+          expert.description,
+          ...(expert.capabilities ?? []),
+        ]
           .join(" ")
           .toLocaleLowerCase()
           .includes(needle),
@@ -166,15 +176,20 @@ export const ExpertDirectory: Component<{
   return (
     <div
       data-component="expert-directory"
+      data-workbench="teams"
       class="@container relative flex h-full min-h-0 min-w-0 flex-col bg-background"
     >
-      <header class="shrink-0 border-b border-border px-4 py-3">
+      <header inert={!!selected()} data-wb="topbar" class="shrink-0 border-b border-border px-4 py-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex min-w-0 items-center gap-2">
             <Button variant="ghost" size="small" aria-label={t("common.goBack")} onClick={props.onBack}>
               <Icon name="arrow-left" size="small" />
             </Button>
-            <h1 class="min-w-0 text-14-medium text-foreground">{t("expertCenter.directory.title")}</h1>
+            <span data-wb="page-icon"><Icon name="lu-users" /></span>
+            <div class="min-w-0">
+              <h1>{t("expertCenter.directory.title")}</h1>
+              <p class="text-12-regular text-foreground-subtle">{t("expertCenter.directory.hint")}</p>
+            </div>
           </div>
           <div class="flex items-center gap-1">
             <Button
@@ -211,12 +226,27 @@ export const ExpertDirectory: Component<{
             </Button>
           </div>
         </div>
-        <p class="mt-1.5 text-12-regular text-foreground-subtle">{t("expertCenter.directory.hint")}</p>
       </header>
-      <div class="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2.5">
+      <div inert={!!selected()} data-wb="directory-tools" class="flex shrink-0 flex-wrap items-center gap-3">
         <div
-          class="flex items-center gap-0.5 rounded-xl border border-border/80 bg-surface/60 p-0.5 shadow-sm max-w-full overflow-x-auto"
+          data-wb="segments"
+          class="max-w-full overflow-x-auto"
           role="tablist"
+          aria-label={t("expertCenter.directory.title")}
+          onKeyDown={(event) => {
+            const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+            const index = tabs.findIndex((tab) => tab === event.target)
+            const next = {
+              ArrowLeft: (index + tabs.length - 1) % tabs.length,
+              ArrowRight: (index + 1) % tabs.length,
+              Home: 0,
+              End: tabs.length - 1,
+            }[event.key]
+            if (index < 0 || next === undefined) return
+            event.preventDefault()
+            tabs[next].click()
+            tabs[next].focus()
+          }}
         >
           <For
             each={
@@ -232,11 +262,7 @@ export const ExpertDirectory: Component<{
                 type="button"
                 role="tab"
                 aria-selected={section() === value}
-                class="relative shrink-0 rounded-[10px] px-3 py-1.5 text-ui-xs transition-all duration-200"
-                classList={{
-                  "bg-background text-foreground shadow-sm ring-1 ring-border/80": section() === value,
-                  "text-foreground-subtle hover:bg-hover hover:text-foreground": section() !== value,
-                }}
+                tabIndex={section() === value ? 0 : -1}
                 onClick={() => {
                   setSection(value)
                   if (value !== "experts") setDepartment("")
@@ -244,7 +270,7 @@ export const ExpertDirectory: Component<{
               >
                 <span>{t(label)}</span>
                 <span
-                  class="ml-1.5 tabular-nums"
+                  class="tabular-nums"
                   classList={{
                     "text-icon-interactive-base": section() === value,
                     "text-foreground-subtlest": section() !== value,
@@ -270,20 +296,36 @@ export const ExpertDirectory: Component<{
             <For each={departments()}>{(item) => <option value={item.id}>{item.name}</option>}</For>
           </select>
         </Show>
-        <div class="relative w-full @2xl:ml-auto @2xl:w-64">
-          <span class="pointer-events-none absolute left-2 top-1/2 flex -translate-y-1/2" aria-hidden="true">
-            <Icon name="magnifying-glass" size="small" />
-          </span>
+        <div class="wb-search">
+          <Icon name="magnifying-glass" size="small" />
           <input
+            ref={search}
             value={query()}
             placeholder={t("expertCenter.directory.goalSearch")}
             aria-label={t("expertCenter.directory.goalSearch")}
-            class="h-8 w-full rounded-md border border-border bg-background pl-7 pr-2 text-ui-xs text-foreground outline-none placeholder:text-foreground-subtlest focus:border-border-focus"
             onInput={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.isComposing || !query()) return
+              event.stopPropagation()
+              event.preventDefault()
+              setQuery("")
+            }}
           />
+          <Show when={query()}>
+            <button
+              type="button"
+              aria-label={t("knowledge.search.clear")}
+              onClick={() => {
+                setQuery("")
+                search.focus()
+              }}
+            >
+              <Icon name="close" size="small" />
+            </button>
+          </Show>
         </div>
       </div>
-      <div class="min-h-0 flex-1 overflow-y-auto p-4">
+      <div inert={!!selected()} class="min-h-0 flex-1 overflow-y-auto p-4">
         <Show when={loadFailures().length > 0}>
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2">
             <span role="alert" class="text-ui-xs text-critical-base">
@@ -325,16 +367,12 @@ export const ExpertDirectory: Component<{
               </Show>
             }
           >
-            <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              <Show when={section() !== "experts"}>
-                <Show when={section() === "all"}>
-                  <div class="col-span-full mt-1 flex items-center gap-3">
-                    <span class="text-[11px] font-semibold uppercase tracking-[0.14em] text-foreground-subtlest">
-                      {t("expertCenter.directory.teams")}
-                    </span>
-                    <span class="h-px flex-1 bg-border" />
-                  </div>
-                </Show>
+            <div data-wb="directory-grid">
+              <Show when={section() !== "experts" && filteredTeams().length > 0}>
+                <div class="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h2 class="text-14-medium text-foreground">{t("expertCenter.directory.teams")}</h2>
+                  <span class="text-12-regular text-foreground-subtle">{t("expertCenter.team.startHint")}</span>
+                </div>
                 <For each={filteredTeams()}>
                   {(team) => (
                     <ExpertTeamCard
@@ -348,13 +386,13 @@ export const ExpertDirectory: Component<{
                   )}
                 </For>
               </Show>
-              <Show when={section() !== "teams"}>
-                <div class="col-span-full mt-4 flex items-center gap-3">
-                  <span class="text-[11px] font-semibold uppercase tracking-[0.14em] text-foreground-subtlest">
-                    {t("expertCenter.directory.experts")}
-                  </span>
-                  <span class="h-px flex-1 bg-border" />
-                </div>
+              <Show when={section() !== "teams" && filteredExperts().length > 0}>
+                <Show when={section() === "all"}>
+                  <div class="col-span-full mt-1 flex items-center gap-3">
+                    <h2 class="text-14-medium text-foreground">{t("expertCenter.directory.experts")}</h2>
+                    <span class="h-px flex-1 bg-border" />
+                  </div>
+                </Show>
                 <For each={filteredExperts()}>
                   {(expert) => (
                     <ExpertCard
@@ -383,6 +421,7 @@ export const ExpertDirectory: Component<{
             }}
           >
             <aside
+              aria-label={item().name}
               class="flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-border bg-background p-5 shadow-2xl"
               onKeyDown={(event) => {
                 if (event.key !== "Escape") return
@@ -391,7 +430,7 @@ export const ExpertDirectory: Component<{
                 closeDetails()
               }}
             >
-              <div class="flex items-center justify-between">
+              <div data-wb="detail-bar" class="flex items-center justify-between">
                 <span class="text-ui-xs font-medium uppercase tracking-[0.12em] text-foreground-subtlest">
                   {t("expertCenter.directory.details")}
                 </span>
@@ -419,7 +458,9 @@ export const ExpertDirectory: Component<{
                       <div class="min-w-0">
                         <h2 class="truncate text-xl font-semibold tracking-[-0.02em] text-foreground">{team().name}</h2>
                         <p class="mt-1 text-ui-xs text-foreground-subtle">
-                          {t("expertCenter.team.memberCount", { count: team().memberCount })}
+                          {team().memberCount === 1
+                            ? t("expertCenter.team.singleMember")
+                            : t("expertCenter.team.memberCount", { count: team().memberCount })}
                         </p>
                       </div>
                     </div>

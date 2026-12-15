@@ -47367,6 +47367,24 @@
       "ProviderConfig": {
         "type": "object",
         "properties": {
+          "apiProtocol": {
+            "type": "string",
+            "enum": ["auto", "chat", "responses", "anthropic", "gemini"]
+          },
+          "modelProtocols": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": ["inherit", "auto", "chat", "responses", "anthropic", "gemini"]
+            }
+          },
+          "discoveredProtocols": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": ["chat", "responses", "anthropic", "gemini"]
+            }
+          },
           "api": {
             "type": "string"
           },
@@ -58034,6 +58052,10 @@
       "ProviderModelDiscoveryPayload": {
         "type": "object",
         "properties": {
+          "protocol": {
+            "type": "string",
+            "enum": ["auto", "chat", "responses", "anthropic", "gemini"]
+          },
           "providerID": {
             "type": "string"
           },
@@ -58066,6 +58088,10 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "protocol": {
+                  "type": "string",
+                  "enum": ["chat", "responses", "anthropic", "gemini"]
                 },
                 "inputModalities": {
                   "type": "array",

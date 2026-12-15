@@ -1,5 +1,7 @@
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiError } from "effect/unstable/httpapi"
+import { InstanceContextMiddleware } from "../middleware/instance-context"
+import { WorkspaceRoutingMiddleware } from "../middleware/workspace-routing"
 import { ApiNotFoundError } from "../errors"
 import { ExecutionConfigSchema } from "@/session/goal"
 
@@ -101,3 +103,5 @@ export const GoalApi = HttpApiGroup.make("goal")
       error: [ApiNotFoundError],
     }),
   )
+  .middleware(InstanceContextMiddleware)
+  .middleware(WorkspaceRoutingMiddleware)

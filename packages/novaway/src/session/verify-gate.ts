@@ -1,3 +1,5 @@
+import { passedExecution } from "../verify/summary"
+
 /**
  * Completion gate for non-trivial work.
  *
@@ -40,7 +42,7 @@ const COMMAND_FIELD = FIELD(["Command run", "执行的命令", "运行命令"])
 const OUTPUT_FIELD = FIELD(["Output observed", "观察到的输出", "输出"])
 const RESULT_FIELD = FIELD(["Result", "结果"])
 
-const trimValue = (value: string) => value.replace(/^[`'"*]+|[`'"*]+$/g, "").trim()
+const trimValue = (value: string) => value.trim().replace(/^\*\*(?:\s+|$)/, "").replace(/^(`+|\*\*|["'])(.+)\1$/, "$2").trim()
 const isMissing = (value: string | undefined) =>
   !value || value.length === 0 || /^(n\/a|none|not run|no command|未运行|无)$/i.test(value)
 const asVerdict = (value: string | undefined): Verdict | undefined => {
@@ -53,6 +55,7 @@ const asVerdict = (value: string | undefined): Verdict | undefined => {
  * extracts the three fields each section must contain.
  */
 export function parseVerificationReport(text: string): VerificationReport {
+  const violations: string[] = []
   const lines = text.split(/\r?\n/)
   const checks: VerificationCheck[] = []
   let declared: Verdict | undefined
@@ -97,6 +100,7 @@ export function parseVerificationReport(text: string): VerificationReport {
     const verdict = VERDICT_LINE.exec(line)
     if (verdict) {
       flushField()
+      if (declared) violations.push("multiple final verdicts")
       declared = asVerdict(verdict[1])
       continue
     }
@@ -119,7 +123,8 @@ export function parseVerificationReport(text: string): VerificationReport {
     const result = RESULT_FIELD.exec(line)
     if (result) {
       flushField()
-      const value = asVerdict(RESULT_VALUE.exec(result[1]?.trim() ?? "")?.[1])
+      if (current?.result) violations.push("multiple results for one check")
+      const value = asVerdict(RESULT_VALUE.exec(trimValue(result[1] ?? ""))?.[1])
       if (value && current) current.result = value
       continue
     }
@@ -127,7 +132,6 @@ export function parseVerificationReport(text: string): VerificationReport {
   }
   flushSection()
 
-  const violations: string[] = []
   const evidenced = (check: VerificationCheck) => !isMissing(check.commandRun) && !isMissing(check.outputObserved)
 
   if (!declared) {
@@ -156,8 +160,8 @@ export function parseVerificationReport(text: string): VerificationReport {
   if (supporting.length === 0) violations.push("PASS without any `### Check:` entry")
   if (probes.length === 0) violations.push("PASS without an adversarial probe")
   for (const check of checks) {
-    if (check.result === "FAIL" && check.kind === "check") {
-      violations.push(`claim PASS while check "${check.title}" reports FAIL`)
+    if (check.result !== "PASS") {
+      violations.push(`claim PASS while ${check.kind} "${check.title}" reports ${check.result ?? "no result"}`)
     }
     if (!evidenced(check)) {
       violations.push(`"${check.title}" has no command run + observed output`)
@@ -181,7 +185,10 @@ const FILE_KEYS = ["filePath", "file_path", "path", "notebook_path", "target_fil
 type PartLike = {
   type?: string
   tool?: string
+  files?: readonly string[]
   state?: {
+    metadata?: unknown
+    output?: string
     status?: string
     input?: Record<string, unknown>
     time?: { start?: number; end?: number }
@@ -189,8 +196,44 @@ type PartLike = {
 }
 
 type MessageLike = {
-  info: { role?: string }
+  info: { role?: string; time?: { created: number; completed?: number } }
   parts: ReadonlyArray<PartLike>
+}
+
+/** A report alone cannot prove a command ran. Match each excerpt to the latest execution in this verifier. */
+export function verifyRecordedChecks(text: string, history: readonly MessageLike[], since: number) {
+  const report = parseVerificationReport(text)
+  if (report.verdict !== "PASS") return report
+  const executions = new Map<string, { output: string; ok: boolean; at: number }>()
+  for (const message of history) {
+    if (message.info.role !== "assistant") continue
+    for (const part of message.parts) {
+      if (part.type !== "tool" || !part.tool || !part.state) continue
+      const state = part.state
+      const start = state.time?.start
+      if (start === undefined || start < since) continue
+      const meta = state.metadata && typeof state.metadata === "object" ? state.metadata as Record<string, unknown> : {}
+      const shell = ["bash", "shell", "powershell", "run_verification"].includes(part.tool)
+      const command = shell ? meta.command ?? state.input?.command : part.tool + " " + JSON.stringify(state.input ?? {})
+      if (typeof command !== "string" || !command.trim()) continue
+      const key = command.trim()
+      const at = state.time?.end ?? start
+      const previous = executions.get(key)
+      if (previous && previous.at > at) continue
+      const output = state.output ?? ""
+      const ok = state.status === "completed" && state.time?.end !== undefined && meta.background !== true &&
+        meta.ok !== false && (!shell || passedExecution(meta, output))
+      executions.set(key, { output, at, ok: ok && (previous?.at !== at || previous.ok) })
+    }
+  }
+  for (const check of report.checks) {
+    const recorded = executions.get(check.commandRun ?? "")
+    if (!recorded?.ok || !recorded.output.replaceAll("\r\n", "\n").includes(check.outputObserved ?? "")) {
+      report.violations.push(`"${check.title}" lacks a matching successful execution and output after the last edit`)
+    }
+  }
+  if (report.violations.length) report.verdict = "UNVERIFIED"
+  return report
 }
 
 /**
@@ -202,19 +245,51 @@ export function collectEdits(
   input?: { since?: number; cwd?: string },
 ): EditRecord[] {
   const edits: EditRecord[] = []
+  const cwd = input?.cwd?.replaceAll("\\", "/").replace(/\/+$/, "")
+  const normalize = (raw: string) => {
+    const path = raw.replaceAll("\\", "/")
+    return cwd !== undefined && path.startsWith(cwd + "/") ? path.slice(cwd.length + 1) : path
+  }
   for (const message of messages) {
     if (message.info.role !== "assistant") continue
+    const recorded = new Set<string>()
     for (const part of message.parts) {
       if (part.type !== "tool" || !part.tool || !EDIT_TOOLS.has(part.tool)) continue
       const state = part.state
       if (state?.status !== "completed") continue
       const at = state.time?.end ?? state.time?.start ?? 0
       if (input?.since !== undefined && at < input.since) continue
-      const raw = FILE_KEYS.map((key) => state.input?.[key]).find((value): value is string => typeof value === "string")
-      if (!raw) continue
-      const normalized =
-        input?.cwd && raw.startsWith(input.cwd) ? raw.slice(input.cwd.length).replace(/^[/\\]+/, "") : raw
-      edits.push({ path: normalized, tool: part.tool, at })
+      const meta = state.metadata
+      const files = meta && typeof meta === "object" && "files" in meta ? meta.files : undefined
+      const paths = new Set<string>()
+      if (Array.isArray(files)) {
+        for (const file of files) {
+          if (!file || typeof file !== "object") continue
+          for (const name of [file.filePath ?? file.relativePath, file.movePath]) {
+            if (typeof name === "string" && name) paths.add(normalize(name))
+          }
+        }
+      }
+      if (!paths.size) {
+        const raw = FILE_KEYS.map((key) => state.input?.[key]).find((value) => typeof value === "string" && value)
+        if (typeof raw === "string") paths.add(normalize(raw))
+      }
+      for (const path of paths) {
+        recorded.add(path)
+        edits.push({ path, tool: part.tool, at })
+      }
+    }
+    // The processor also records snapshot deltas on failed shell calls and interrupted turns.
+    const at = message.info.time?.completed ?? message.info.time?.created ?? 0
+    if (input?.since !== undefined && at < input.since) continue
+    for (const part of message.parts) {
+      if (part.type !== "patch") continue
+      for (const raw of part.files ?? []) {
+        const path = normalize(raw)
+        if (recorded.has(path)) continue
+        recorded.add(path)
+        edits.push({ path, tool: "snapshot", at })
+      }
     }
   }
   return edits
@@ -323,17 +398,21 @@ export function evaluateVerificationGate(input: {
   edits: ReadonlyArray<EditRecord>
   verifications: ReadonlyArray<VerificationObservation>
   userText?: string
+  highRisk?: boolean
 }): GateDecision {
   if (skipRequested(input.userText)) return { action: "skip", reason: "verification skipped at the user's request" }
-  if (!isNonTrivial(input.edits)) return { action: "skip", reason: "below the non-trivial edit threshold" }
+  if (!input.highRisk && !isNonTrivial(input.edits)) return { action: "skip", reason: "below the non-trivial edit threshold" }
 
   const lastEditAt = Math.max(...input.edits.map((edit) => edit.at))
   const after = input.verifications.filter((item) => item.running === true || item.completedAt >= lastEditAt)
-  const completed = after.filter((item) => item.running !== true).toSorted((a, b) => a.completedAt - b.completedAt)
-  const latest = completed.at(-1)
+  const priority = { PASS: 0, PARTIAL: 1, UNVERIFIED: 2, FAIL: 3 }
+  const running = after.some((item) => item.running)
+  const latest = running ? undefined : after.toSorted((a, b) =>
+    a.completedAt - b.completedAt || priority[a.verdict] - priority[b.verdict],
+  ).at(-1)
 
   if (!latest) {
-    const reason = after.some((item) => item.running) ? "running" : "missing"
+    const reason = running ? "running" : "missing"
     return {
       action: "require",
       reason,

@@ -17,6 +17,7 @@ export type DiffStyle = "unified" | "split"
 type ReviewDiff = SnapshotFileDiff | VcsFileDiff
 
 export interface SessionReviewTabProps {
+  reviewScope?: string
   title?: JSX.Element
   empty?: JSX.Element
   diffs: () => ReviewDiff[]
@@ -131,6 +132,7 @@ export function SessionReviewTab(props: SessionReviewTabProps) {
 
   return (
     <SessionReview
+      reviewScope={props.reviewScope}
       title={props.title}
       empty={props.empty}
       scrollRef={(el) => {

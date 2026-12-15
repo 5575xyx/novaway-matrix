@@ -921,6 +921,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     readDirectory(directory: string) {
       return children.children[directoryKey(directory)]?.[0]
     },
+    directoryList: children.directoryList,
     directories: children.directories,
     agentRevision,
     peek: children.peek,
@@ -929,6 +930,12 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     queryOptions: queryOptionsApi,
     sdkForDirectory: sdkFor,
     // bootstrap,
+    configSaveFailed: () => updateConfigMutation.isError,
+    retryConfig: () => {
+      const config = updateConfigMutation.variables
+      if (!config || !updateConfigMutation.isError) return
+      return updateConfigMutation.mutateAsync(config).catch(() => undefined)
+    },
     updateConfig: updateConfigMutation.mutateAsync,
     project: projectApi,
     session: {

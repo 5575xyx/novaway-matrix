@@ -30,13 +30,21 @@ export const ExtensionsPage: Component<{
   const [tab, setTab] = createSignal<Tab>("market")
   const [refreshKey, setRefreshKey] = createSignal(0)
 
+  const [filter, setFilter] = createSignal("")
+  const matches = (text: string) => text.toLocaleLowerCase().includes(filter().trim().toLocaleLowerCase())
+  let main: HTMLElement | undefined
+  const switchTab = (value: Tab) => {
+    if (value !== tab()) setTab(value)
+    main?.scrollTo({ top: 0 })
+  }
+
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: "installed", label: language.t("settings.extensions.tab.installed") },
     { id: "market", label: language.t("settings.extensions.tab.market") },
   ]
 
   return (
-    <div class="flex h-full min-h-0 flex-col bg-background">
+    <div data-workbench="extensions" class="flex h-full min-h-0 flex-col bg-background">
       <div
         class="flex shrink-0 flex-wrap items-center justify-between gap-3 px-6 py-4"
         data-window-drag
@@ -47,48 +55,56 @@ export const ExtensionsPage: Component<{
             <Icon name="arrow-left" size="small" />
             {language.t("common.goBack")}
           </Button>
-          <span class="text-14-medium text-foreground">{language.t("settings.extensions.title")}</span>
+          <span data-wb="page-icon"><Icon name="dot-grid" /></span>
+          <h1>{language.t("settings.extensions.title")}</h1>
         </div>
-        <div class="flex-1" />
+        <nav data-wb="segments" class="flex gap-1" aria-label={language.t("settings.extensions.navigation")}>
+          {tabs.map((item) => (
+            <button
+              type="button"
+              class="flex h-10 items-center rounded-lg px-3 text-left text-13-medium transition-colors"
+              classList={{
+                "bg-background text-foreground shadow-sm": tab() === item.id,
+                "text-foreground-subtle hover:bg-hover hover:text-foreground": tab() !== item.id,
+              }}
+              aria-current={tab() === item.id ? "page" : undefined}
+              onClick={() => switchTab(item.id)}
+            >
+              <Icon name={item.id === "market" ? "dot-grid" : "archive"} size="small" />
+              {item.label}
+            </button>
+          ))}
+        </nav>
       </div>
-
       <div class="flex min-h-0 flex-1">
-        <aside class="w-44 shrink-0 border-r border-border/80 bg-surface/30 px-3 py-5">
-          <nav class="flex flex-col gap-1" aria-label={language.t("settings.extensions.navigation")}>
-            {tabs.map((item) => (
-              <button
-                type="button"
-                class="flex h-10 items-center rounded-lg px-3 text-left text-13-medium transition-colors"
-                classList={{
-                  "bg-background text-foreground shadow-sm": tab() === item.id,
-                  "text-foreground-subtle hover:bg-hover hover:text-foreground": tab() !== item.id,
-                }}
-                aria-current={tab() === item.id ? "page" : undefined}
-                onClick={() => setTab(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-        </aside>
-
-        <main class="min-w-0 flex-1 overflow-y-auto px-5 pb-10 sm:px-8">
+        <main ref={main} class="min-w-0 flex-1 overflow-y-auto px-5 pb-10 sm:px-8">
           <Show when={tab() === "installed"}>
-            <div class="mx-auto w-full max-w-[960px]">
-              <div class="flex items-center justify-between gap-4 py-10">
-                <div>
-                  <h1 class="text-[26px] leading-tight font-semibold text-foreground">
-                    {language.t("settings.market.manageTitle")}
-                  </h1>
-                  <p class="mt-2 text-13-regular text-foreground-subtle">{language.t("settings.market.manageHint")}</p>
+            <div data-wb="installed" class="mx-auto w-full max-w-[1120px]">
+              <header>
+                <div class="min-w-0 flex-1">
+                  <h1>{language.t("settings.market.manageTitle")}</h1>
+                  <p class="mt-1 text-13-regular text-foreground-subtle">{language.t("settings.market.manageHint")}</p>
                 </div>
-                <Button variant="secondary" onClick={() => setTab("market")}>
-                  {language.t("settings.extensions.tab.market")}
-                </Button>
-              </div>
+                <div class="wb-search">
+                  <Icon name="magnifying-glass" size="small" />
+                  <input
+                    type="search"
+                    value={filter()}
+                    aria-label={language.t("settings.extensions.find")}
+                    placeholder={language.t("settings.extensions.find")}
+                    onInput={(event) => setFilter(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape" || event.isComposing || !filter()) return
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setFilter("")
+                    }}
+                  />
+                </div>
+              </header>
               <div class="flex flex-col gap-8">
-                <InstalledExtensions directory={props.directory} refreshKey={refreshKey()} />
-                <BuiltinExtensions />
+                <InstalledExtensions matches={matches} directory={props.directory} refreshKey={refreshKey()} />
+                <BuiltinExtensions matches={matches} />
               </div>
             </div>
           </Show>

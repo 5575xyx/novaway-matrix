@@ -1,4 +1,6 @@
-import { Component, For, Show, createMemo, createResource, createSignal, onMount, type JSX } from "solid-js"
+import { Persist, persisted } from "@/utils/persist"
+import { createStore } from "solid-js/store"
+import { Component, createEffect, on, For, Show, createMemo, createResource, createSignal, onMount, type JSX } from "solid-js"
 import { Button } from "@novaway/ui/button"
 import { AiFixButton } from "./ai-fix-button"
 import { Icon } from "@novaway/ui/icon"
@@ -135,6 +137,28 @@ const playDemoSound = (id: string | undefined) => {
 const SHOW_SOUND_SETTINGS = false
 const COLOR_THEME_IDS = ["novaway", "osaka-jade", "gruvbox", "lucent-orng"] as const
 
+// Blur once at import time. Overscan keeps the blur away from transparent edges.
+async function wallpaperThumbnail(file: File) {
+  if (file.size > 20 * 1024 * 1024 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
+    throw new Error("Unsupported wallpaper")
+  const bitmap = await createImageBitmap(file, { resizeWidth: 192, resizeQuality: "medium" })
+  try {
+    const canvas = document.createElement("canvas")
+    canvas.width = 96
+    canvas.height = 60
+    const ctx = canvas.getContext("2d")
+    if (!ctx) throw new Error("Canvas unavailable")
+    const scale = Math.max(120 / bitmap.width, 84 / bitmap.height)
+    const w = 120 / scale
+    const h = 84 / scale
+    ctx.filter = "blur(4px)"
+    ctx.drawImage(bitmap, (bitmap.width - w) / 2, (bitmap.height - h) / 2, w, h, -12, -12, 120, 84)
+    return canvas.toDataURL()
+  } finally {
+    bitmap.close()
+  }
+}
+
 export const SettingsGeneral: Component = () => {
   const language = useLanguage()
   const theme = useTheme()
@@ -143,6 +167,46 @@ export const SettingsGeneral: Component = () => {
   const navigate = useNavigate()
   const layout = useLayout()
   const settings = useSettings()
+  const [picture, setPicture] = createStore({ busy: false, error: false })
+  let picker!: HTMLInputElement
+  const [history, setHistory] = persisted(Persist.global("general-recent-keys"), createStore({ ids: [] as string[] }))
+  const [modifiedOnly, setModifiedOnly] = createSignal(true)
+  const preferences = [
+    { id: "autoSave", label: () => language.t("settings.general.row.autoSave.title"), read: () => settings.general.autoSave(), initial: settings.defaults.general.autoSave, reset: () => settings.general.setAutoSave(settings.defaults.general.autoSave) },
+    { id: "releaseNotes", label: () => language.t("settings.general.row.releaseNotes.title"), read: () => settings.general.releaseNotes(), initial: settings.defaults.general.releaseNotes, reset: () => settings.general.setReleaseNotes(settings.defaults.general.releaseNotes) },
+    { id: "followup", label: () => language.t("settings.general.row.followup.title"), read: () => settings.general.followup(), initial: settings.defaults.general.followup, reset: () => settings.general.setFollowup(settings.defaults.general.followup) },
+    { id: "showNavigation", label: () => language.t("settings.general.row.showNavigation.title"), read: () => settings.general.showNavigation(), initial: settings.defaults.general.showNavigation, reset: () => settings.general.setShowNavigation(settings.defaults.general.showNavigation) },
+    { id: "showSearch", label: () => language.t("settings.general.row.showSearch.title"), read: () => settings.general.showSearch(), initial: settings.defaults.general.showSearch, reset: () => settings.general.setShowSearch(settings.defaults.general.showSearch) },
+    { id: "showTerminal", label: () => language.t("settings.general.row.showTerminal.title"), read: () => settings.general.showTerminal(), initial: settings.defaults.general.showTerminal, reset: () => settings.general.setShowTerminal(settings.defaults.general.showTerminal) },
+    { id: "showDatabase", label: () => language.t("settings.general.row.showDatabase.title"), read: () => settings.general.showDatabase(), initial: settings.defaults.general.showDatabase, reset: () => settings.general.setShowDatabase(settings.defaults.general.showDatabase) },
+    { id: "liveFileFollow", label: () => language.t("settings.general.row.liveFileFollow.title"), read: () => settings.general.liveFileFollow(), initial: settings.defaults.general.liveFileFollow, reset: () => settings.general.setLiveFileFollow(settings.defaults.general.liveFileFollow) },
+    { id: "startup", label: () => language.t("settings.updates.row.startup.title"), read: () => settings.updates.startup(), initial: settings.defaults.updates.startup, reset: () => settings.updates.setStartup(settings.defaults.updates.startup) },
+    { id: "density", label: () => language.t("settings.density.title"), read: () => settings.appearance.density(), initial: settings.defaults.appearance.density, reset: () => settings.appearance.setDensity(settings.defaults.appearance.density!) },
+    { id: "showRecent", label: () => language.t("settings.recent.title"), read: () => settings.appearance.showRecent(), initial: settings.defaults.appearance.showRecent, reset: () => settings.appearance.setShowRecent(settings.defaults.appearance.showRecent!) },
+    { id: "toolDetails", label: () => language.t("settings.toolDetails.title"), read: () => settings.appearance.toolDetails(), initial: settings.defaults.appearance.toolDetails, reset: () => settings.appearance.setToolDetails(settings.defaults.appearance.toolDetails!) },
+    { id: "fontSize", label: () => language.t("settings.general.appearance.fontSize.title"), read: () => settings.appearance.fontSize(), initial: settings.defaults.appearance.fontSize, reset: () => settings.appearance.setFontSize(settings.defaults.appearance.fontSize) },
+    { id: "fontStyle", label: () => language.t("settings.general.appearance.fontStyle.title"), read: () => settings.appearance.fontStyle(), initial: settings.defaults.appearance.fontStyle, reset: () => settings.appearance.setFontStyle(settings.defaults.appearance.fontStyle) },
+    { id: "contentWidth", label: () => language.t("settings.general.appearance.contentWidth.title"), read: () => settings.appearance.contentWidthPx() ?? settings.appearance.contentWidth(), initial: settings.defaults.appearance.contentWidth, reset: () => { settings.appearance.setContentWidthPx(undefined); settings.appearance.setContentWidth(settings.defaults.appearance.contentWidth) } },
+  ]
+  for (const field of preferences) {
+    createEffect(on(() => field.read(), () => {
+      if (!settings.ready()) return
+      setHistory("ids", (ids) => [field.id, ...ids.filter((id) => id !== field.id)].slice(0, 10))
+    }, { defer: true }))
+  }
+  const modified = createMemo(() => preferences.filter((field) => field.read() !== field.initial))
+  const shownPreferences = createMemo(() => modifiedOnly() ? modified() :
+    history.ids.flatMap((id) => preferences.filter((field) => field.id === id)))
+  const revealPreference = (button: HTMLElement, label: string) => {
+    const panel = button.closest('[role="tabpanel"]')
+    const row = Array.from(panel?.querySelectorAll<HTMLElement>("[data-setting-label]") ?? [])
+      .find((node) => node.dataset.settingLabel === label)
+    if (!row) return
+    row.scrollIntoView({ block: "center" })
+    row.querySelector<HTMLElement>("button, input, select")?.focus({ preventScroll: true })
+    row.setAttribute("data-search-hit", "")
+    window.setTimeout(() => row.removeAttribute("data-search-hit"), 2400)
+  }
 
   const linux = createMemo(() => platform.platform === "desktop" && platform.os === "linux")
   const desktop = createMemo(() => platform.platform === "desktop")
@@ -328,9 +392,12 @@ export const SettingsGeneral: Component = () => {
   })
 
   const GeneralSection = () => (
-    <div class="flex flex-col gap-1">
+    <div data-settings-anchor="basic" class="flex flex-col gap-1">
       <SettingsGroup>
-        <SettingsRow title="工作模式" description="清除当前模式记忆并返回模式选择首页。项目归属不会被删除。">
+        <SettingsRow
+          title={language.t("settings.general.mode.title")}
+          description={language.t("settings.general.mode.description")}
+        >
           <Button
             variant="secondary"
             size="small"
@@ -340,12 +407,12 @@ export const SettingsGeneral: Component = () => {
               showToast({
                 variant: "success",
                 icon: "circle-check",
-                title: "已重置工作模式",
-                description: "关闭设置后可以重新选择默认工作模式。",
+                title: language.t("settings.general.mode.done"),
+                description: language.t("settings.general.mode.hint"),
               })
             }}
           >
-            重新选择模式
+            {language.t("settings.general.mode.reset")}
           </Button>
         </SettingsRow>
 
@@ -362,7 +429,7 @@ export const SettingsGeneral: Component = () => {
             onSelect={(option) => {
               if (!option) return
               if (option.value === currentShell()) return
-              globalSync.updateConfig({ shell: option.value })
+              void globalSync.updateConfig({ shell: option.value }).catch(() => undefined)
             }}
             variant="secondary"
             size="small"
@@ -374,7 +441,7 @@ export const SettingsGeneral: Component = () => {
     </div>
   )
   const AdvancedSection = () => (
-    <div class="flex flex-col gap-1">
+    <div data-settings-anchor="advanced" class="flex flex-col gap-1">
       <h3 class="text-14-medium text-foreground pb-2">{language.t("settings.general.section.advanced")}</h3>
 
       <SettingsGroup>
@@ -516,10 +583,10 @@ export const SettingsGeneral: Component = () => {
   // 写入时合并现有 compaction 配置：其它字段（prune / tail_turns 等）保持不动。
   // 选百分比会清掉绝对阈值（threshold 优先于 threshold_percent）。
   const setCompaction = (patch: { auto?: boolean; threshold?: number; threshold_percent?: number }) =>
-    globalSync.updateConfig({ compaction: { ...compactionConfig(), ...patch } } as Config)
+    globalSync.updateConfig({ compaction: { ...compactionConfig(), ...patch } } as Config).catch(() => undefined)
 
   const ContextSection = () => (
-    <div class="flex flex-col gap-1">
+    <div data-settings-anchor="context" class="flex flex-col gap-1">
       <h3 class="text-14-medium text-foreground pb-2">{language.t("settings.general.section.context")}</h3>
 
       <SettingsGroup>
@@ -560,11 +627,11 @@ export const SettingsGeneral: Component = () => {
   )
 
   const AppearanceSection = () => (
-    <div class="flex flex-col gap-1">
+    <div data-settings-anchor="appearance" class="flex flex-col gap-1">
       <h3 class="text-14-medium text-foreground pb-2">{language.t("settings.general.section.appearance")}</h3>
 
       <SettingsGroup>
-        <div class="border-t border-border/80 px-4 py-4 first:border-t-0">
+        <div data-setting-label={language.t("settings.general.row.colorScheme.title")} data-setting-keywords="theme dark light 主题 深色 浅色" class="border-t border-border/80 px-4 py-4 first:border-t-0">
           <div class="grid grid-cols-1 items-center gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div class="flex min-w-0 flex-col gap-0.5">
               <span class="text-13-medium text-foreground">{language.t("settings.general.row.colorScheme.title")}</span>
@@ -587,7 +654,7 @@ export const SettingsGeneral: Component = () => {
           </div>
           <div
             data-action="settings-color-theme"
-            class="relative mt-4 grid w-full grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
+            class="relative mt-4 grid w-full gap-3"
           >
             <For each={colorThemeOptions()}>
               {(option) => (
@@ -604,22 +671,15 @@ export const SettingsGeneral: Component = () => {
                   style={{ "--theme-swatch": option.swatch }}
                   onClick={() => theme.setTheme(option.value)}
                 >
-                  <div class="h-[96px] rounded-md border border-border/70 bg-surface p-2.5">
-                    <div class="flex items-center gap-2">
-                      <span class="h-1.5 w-14 rounded-full bg-[var(--theme-swatch)]" />
-                      <span class="h-1.5 w-8 rounded-full bg-border" />
-                      <span class="ml-auto size-4 shrink-0 rounded-full border-2 border-[var(--theme-swatch)]" />
-                    </div>
-                    <div class="mt-2.5 h-[54px] rounded-md border border-border/70 bg-background p-2.5">
-                      <span
-                        class="block h-1.5 w-14 rounded-full"
-                        style={{ background: "color-mix(in srgb, var(--theme-swatch) 70%, transparent)" }}
-                      />
-                      <span class="mt-2 block h-1.5 w-9 rounded-full bg-border" />
-                    </div>
-                  </div>
-                  <span class="mt-1 block truncate text-center text-10-medium text-foreground-subtle">
-                    {option.label}
+                  <span class="wb-theme-preview" aria-hidden="true">
+                    <span class="wb-theme-nav"><i /><i /><i /><i /></span>
+                    <span class="wb-theme-canvas"><i /><i /><i /><i /></span>
+                  </span>
+                  <span class="wb-theme-caption">
+                    <span class="truncate">{option.label}</span>
+                    <Show when={theme.customInteractive() === null && theme.themeId() === option.value}>
+                      <Icon name="circle-check" size="small" />
+                    </Show>
                   </span>
                 </button>
               )}
@@ -637,17 +697,10 @@ export const SettingsGeneral: Component = () => {
               style={{ "--theme-swatch": customThemeSwatch() }}
               onClick={openCustomColorPicker}
             >
-              <div class="flex h-[96px] flex-col items-center justify-center gap-3 rounded-md border border-border/70 bg-surface">
-                <span
-                  class="size-9 rounded-full border-4 border-background shadow-sm"
-                  style={{ background: "var(--theme-swatch)" }}
-                />
-                <span class="text-10-medium text-foreground-subtle">
-                  {language.t("settings.general.appearance.theme.custom")}
-                </span>
-              </div>
-              <span class="mt-1 block truncate text-center text-10-medium text-foreground-subtle">
-                {theme.customInteractive() ?? language.t("settings.general.appearance.theme.custom")}
+              <span class="wb-color-preview" aria-hidden="true"><span /></span>
+              <span class="wb-theme-caption">
+                <span class="truncate">{theme.customInteractive() ?? language.t("settings.general.appearance.theme.custom")}</span>
+                <Show when={theme.customInteractive() !== null}><Icon name="circle-check" size="small" /></Show>
               </span>
               {/* 隐藏的 color input 放在卡片内部、盖住色块：原生取色器会锚定到
                   input 所在位置，放在这里弹窗才会贴着「自定义颜色」卡片出现。 */}
@@ -667,11 +720,77 @@ export const SettingsGeneral: Component = () => {
           </div>
         </div>
 
+        <SettingsRow title={language.t("settings.wallpaper.title")} description={language.t("settings.wallpaper.description")}>
+          <div data-action="wallpaper" class="flex flex-col items-end gap-2">
+            <input hidden type="file" ref={picker} accept="image/png,image/jpeg,image/webp"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0]
+                event.currentTarget.value = ""
+                if (!file) return
+                setPicture({ busy: true, error: false })
+                void wallpaperThumbnail(file)
+                  .then((image) => settings.updateWallpaper("image", image))
+                  .catch(() => setPicture("error", true))
+                  .finally(() => setPicture("busy", false))
+              }}
+            />
+            <div class="flex flex-wrap items-center justify-end gap-1">
+              <Show when={settings.wallpaper.image}>
+                <span aria-hidden="true" class="h-7 w-11 rounded-md border border-border bg-cover" style={{ "background-image": "var(--desktop-wallpaper)" }} />
+                <Button size="small" variant="ghost" disabled={picture.busy} onClick={() => {
+                  settings.updateWallpaper("image", "")
+                  setPicture("error", false)
+                }}>{language.t("settings.wallpaper.remove")}</Button>
+              </Show>
+              <Button size="small" variant="secondary" disabled={picture.busy || !settings.wallpaperReady()} onClick={() => picker.click()}>
+                {language.t(settings.wallpaper.image ? "settings.wallpaper.replace" : "settings.wallpaper.choose")}
+              </Button>
+            </div>
+            <Show when={settings.wallpaper.image}>
+              <label class="flex items-center gap-2 text-12-regular text-foreground-subtle">
+                {language.t("settings.wallpaper.strength")}
+                <input type="range" min="4" max="16" class="w-20" style={{ "accent-color": "var(--nw-ink)" }}
+                  value={settings.wallpaper.strength}
+                  onInput={(e) => settings.updateWallpaper("strength", e.currentTarget.valueAsNumber)} />
+                <span class="w-7 tabular-nums">{settings.wallpaper.strength}%</span>
+              </label>
+            </Show>
+            <Show when={picture.error}><span role="alert" class="max-w-48 text-12-regular">{language.t("settings.wallpaper.error")}</span></Show>
+          </div>
+        </SettingsRow>
+        <SettingsRow title={language.t("settings.density.title")}  description={language.t("settings.density.description")}>
+          <div data-wb="segments" data-action="settings-density">
+            <For each={["compact", "standard", "comfortable"] as const}>
+              {(value) => (
+                <button type="button" aria-pressed={settings.appearance.density() === value}
+                  onClick={() => settings.appearance.setDensity(value)}>
+                  {language.t(("settings.density." + value) as `settings.density.${typeof value}`)}
+                </button>
+              )}
+            </For>
+          </div>
+        </SettingsRow>
+        <SettingsRow title={language.t("settings.toolDetails.title")} description={language.t("settings.toolDetails.description")}>
+          <div data-wb="segments" class="flex-wrap" data-action="settings-tool-details">
+            <For each={["compact", "auto", "expanded"] as const}>
+              {(value) => (
+                <button type="button" aria-pressed={settings.appearance.toolDetails() === value}
+                  onClick={() => settings.appearance.setToolDetails(value)}>
+                  {language.t(("settings.toolDetails." + value) as `settings.toolDetails.${typeof value}`)}
+                </button>
+              )}
+            </For>
+          </div>
+        </SettingsRow>
+        <SettingsRow title={language.t("settings.recent.title")} description={language.t("settings.recent.description")}>
+          <Switch checked={settings.appearance.showRecent()} onChange={settings.appearance.setShowRecent}
+            aria-label={language.t("settings.recent.title")} />
+        </SettingsRow>
         <SettingsRow
           title={language.t("settings.general.appearance.fontStyle.title")}
           description={language.t("settings.general.appearance.fontStyle.description")}
         >
-          <div class="mt-4 grid w-full grid-cols-2 gap-3 sm:grid-cols-4" data-action="settings-font-style">
+          <div class="grid w-full gap-2" data-action="settings-font-style">
             <For each={fontStyleOptions()}>
               {(option) => (
                 <button
@@ -686,7 +805,7 @@ export const SettingsGeneral: Component = () => {
                   style={{ "font-family": option.preview }}
                   onClick={() => settings.appearance.setFontStyle(option.value)}
                 >
-                  <span class="block text-14-medium text-foreground">{option.sample}</span>
+                  <span class="block truncate text-14-medium text-foreground">{option.sample}</span>
                   <span class="mt-1 block truncate text-center text-10-medium text-foreground-subtle">
                     {option.label}
                   </span>
@@ -721,9 +840,10 @@ export const SettingsGeneral: Component = () => {
           title={language.t("settings.general.appearance.fontSize.title")}
           description={language.t("settings.general.appearance.fontSize.description")}
         >
-          <div class="flex items-center gap-3" data-action="settings-font-size">
+          <div class="flex items-center gap-3" data-setting-keywords="字体大小 字号 font size" data-action="settings-font-size">
             <input
               type="range"
+              aria-label={language.t("settings.general.appearance.fontSize.title")}
               min="12"
               max="16"
               step="1"
@@ -794,7 +914,7 @@ export const SettingsGeneral: Component = () => {
   )
 
   const UpdatesSection = () => (
-    <div class="flex flex-col gap-1">
+    <div data-settings-anchor="updates" class="flex flex-col gap-1">
       <h3 class="text-14-medium text-foreground pb-2">{language.t("settings.general.section.updates")}</h3>
 
       <SettingsGroup>
@@ -856,7 +976,28 @@ export const SettingsGeneral: Component = () => {
   )
 
   return (
-    <SettingsPage title={language.t("settings.tab.general")}>
+    <SettingsPage icon="sliders" sections={{basic:language.t("settings.tab.general"),context:language.t("settings.general.section.context"),advanced:language.t("settings.general.section.advanced"),appearance:language.t("settings.general.section.appearance"),updates:language.t("settings.general.section.updates")}} title={language.t("settings.tab.general")}>
+      <details data-component="preference-history" class="rounded-xl border border-border px-3 py-2 text-13-regular">
+        <summary class="cursor-pointer text-foreground-subtle">{language.t("settings.changes.title")} · {modified().length}</summary>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <For each={[true, false]}>{(mode) => (
+            <button type="button" aria-pressed={modifiedOnly() === mode} onClick={() => setModifiedOnly(mode)}
+              class="rounded-md px-2 py-1 hover:bg-hover" classList={{ "bg-selected": modifiedOnly() === mode }}>
+              {language.t(mode ? "settings.changes.modified" : "settings.changes.recent")}
+            </button>
+          )}</For>
+        </div>
+        <For each={shownPreferences()} fallback={<p class="py-2 text-foreground-subtle">{language.t("settings.changes.empty")}</p>}>
+          {(field) => (
+            <div class="flex items-center gap-2 border-t border-border py-1">
+              <button type="button" class="flex-1 rounded px-2 py-1 text-left hover:bg-hover"
+                onClick={(event) => revealPreference(event.currentTarget, field.label())}>{field.label()}</button>
+              <button type="button" disabled={field.read() === field.initial} onClick={field.reset}
+                class="rounded-md px-2 py-1 text-interactive-base hover:bg-hover disabled:opacity-40">{language.t("common.reset")}</button>
+            </div>
+          )}
+        </For>
+      </details>
       <GeneralSection />
 
       <ContextSection />
@@ -892,6 +1033,7 @@ const SettingsRow: Component<SettingsRowProps> = (props) => {
   return (
     <div
       data-row-hover
+      data-setting-label={typeof props.title === "string" ? props.title : undefined}
       class="group border-t border-border/80 px-4 py-4 transition-colors first:border-t-0 hover:bg-hover/40"
     >
       <div class="grid grid-cols-1 items-center gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">

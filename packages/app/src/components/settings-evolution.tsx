@@ -646,6 +646,7 @@ export const SettingsEvolution: Component<{ embedded?: boolean; directory?: stri
       </div>
 
       <ConfirmDialog
+        workbench
         open={showAutoApplyFileConfirm()}
         variant="danger"
         title={language.t("settings.evolution.config.autoApplyFile.confirm.title" as never)}

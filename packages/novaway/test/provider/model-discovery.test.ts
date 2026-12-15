@@ -2,6 +2,22 @@ import { describe, expect, test } from "bun:test"
 import { discoverProviderModels, ModelDiscoveryError } from "../../src/provider/model-discovery"
 
 describe("provider model discovery", () => {
+  test("uses native API key headers and preserves gateway hints", async () => {
+    for (const protocol of ["anthropic", "gemini"] as const) {
+      const models = await discoverProviderModels(
+        { baseURL: "https://example.org/v1", apiKey: "test", protocol },
+        async (_input, init) => {
+          const headers = new Headers(init?.headers)
+          expect(headers.has("authorization")).toBe(false)
+          expect(headers.get(protocol === "anthropic" ? "x-api-key" : "x-goog-api-key")).toBe("test")
+          if (protocol === "anthropic") expect(headers.has("anthropic-version")).toBe(true)
+          return Response.json({ data: [{ id: "one", wire_api: "responses" }] })
+        },
+      )
+      expect(models[0].protocol).toBe("responses")
+    }
+  })
+
   test("uses the documented SenseNova Token Plan models endpoint", async () => {
     const calls: { url: string; headers: Headers }[] = []
     const models = await discoverProviderModels(

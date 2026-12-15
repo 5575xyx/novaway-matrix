@@ -93,6 +93,8 @@ import { useDocumentReviewSection } from "@/pages/session/status-panel/document-
 import { usePlanApprovalSection } from "@/pages/session/status-panel/plan-approval-section"
 import { useHooksSection } from "@/pages/session/status-panel/hooks-section"
 import { useTempFilesSection } from "@/pages/session/status-panel/temp-files-section"
+import { revealConversationMatch } from "@/pages/session/conversation-match"
+import { ConversationSearch, createSavedTurns } from "@/pages/session/conversation-search"
 import { useSessionCommands } from "@/pages/session/use-session-commands"
 import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { Identifier } from "@/utils/id"
@@ -586,7 +588,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
   )
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
-  const sidePaneOpen = () => isDesktop() && layout.sidePane.opened()
+  const sidePaneOpen = () => isDesktop() && layout.sidePane.opened() && !layout.chatFocus()
   const size = createSizing()
 
   function normalizeTab(tab: string) {
@@ -650,6 +652,11 @@ export default function Page(props: { embedded?: boolean } = {}) {
   const centered = createMemo(() => isDesktop() && !desktopReviewOpen())
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
   const messages = createMemo(() => (params.id ? (sync.data.message[params.id] ?? []) : []))
+  const savedTurns = createMemo(
+    on([() => sdk.directory, () => params.id], ([directory, id]) =>
+      id ? createSavedTurns(directory, id) : undefined,
+    ),
+  )
   const messagesReady = createMemo(() => {
     const id = params.id
     if (!id) return true
@@ -1387,6 +1394,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     },
   )
 
+  // The first snapshot can already be busy or awaiting approval. Do not wait for a status change.
   createEffect(
     on(
       () => {
@@ -1418,7 +1426,6 @@ export default function Page(props: { embedded?: boolean } = {}) {
           }, 0)
         })
       },
-      { defer: true },
     ),
   )
 
@@ -1486,7 +1493,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     for (const stale of step.close) tabs().close(stale)
   }
   const followWrite = (raw: string) => {
-    if (!settings.general.liveFileFollow()) return
+    if (layout.chatFocus() || !settings.general.liveFileFollow()) return
     if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
     const normalized = untrack(() => file.normalize(raw))
     if (!normalized || isExcludedPath(normalized)) return
@@ -1496,7 +1503,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
       followTimer = undefined
       const target = followPending
       followPending = undefined
-      if (!target) return
+      if (!target || layout.chatFocus()) return
       if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
       // 面板真正打开时**再打一次**跟写标记：从写盘事件到预览挂载之间还隔着
       // 跟随防抖、面板动画与文件读取，只在 watcher 那一刻打点的话，窗口容易
@@ -1655,7 +1662,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     }
 
     // Prefer the open terminal over the composer when it can take focus
-    if (view().terminal.opened() || paneShowsTerminal()) {
+    if (!layout.chatFocus() && (view().terminal.opened() || paneShowsTerminal())) {
       const id = terminal.active()
       if (id && shouldFocusTerminalOnKeyDown(event) && focusTerminalById(id)) return
     }
@@ -1743,7 +1750,100 @@ export default function Page(props: { embedded?: boolean } = {}) {
     void revert({ sessionID, messageID })
   }
 
+  const [reading, setReading] = createSignal<{ id: string; message?: string; row?: string; top: number; offset: number; bottom: boolean }>()
+  let restoreFrame = 0
+  let cancelReadingRestore: (() => void) | undefined
+  createEffect(on(() => params.id, () => {
+    cancelReadingRestore?.()
+    setReading(undefined)
+  }))
+  onCleanup(() => cancelReadingRestore?.())
+  const readingPosition = (id: string) => {
+    const root = scroller
+    if (!root) return
+    const top = root.getBoundingClientRect().top
+    const center = top + root.clientHeight / 2
+    const row = Array.from(root.querySelectorAll<HTMLElement>("[data-message-id]")).find((node) =>
+      node.getBoundingClientRect().bottom >= center)
+    return {
+      id, message: row?.dataset.messageId, row: row?.dataset.timelineRow, top: root.scrollTop,
+      offset: row ? row.getBoundingClientRect().top - top : root.scrollTop,
+      bottom: root.scrollHeight - root.clientHeight - root.scrollTop < 4,
+    }
+  }
+  const returnToReading = () => {
+    const prior = reading()
+    const root = scroller
+    if (!root || !prior || params.id !== prior.id) return
+    clearSearchHighlight?.()
+    setReading(undefined)
+    if (prior.bottom) return resumeScroll()
+    const message = visibleUserMessages().find((item) => item.id === prior.message)
+    if (!message) {
+      root.scrollTop = prior.top
+      return
+    }
+    autoScroll.pause()
+    scrollToMessage(message, "auto")
+    // Virtual rows are measured over multiple frames after loading an older page.
+    // Stop adjusting immediately when the reader takes over.
+    const cancel = () => {
+      cancelAnimationFrame(restoreFrame)
+      root.removeEventListener("wheel", cancel)
+      root.removeEventListener("pointerdown", cancel)
+      root.removeEventListener("keydown", cancel)
+      cancelReadingRestore = undefined
+    }
+    cancelReadingRestore = cancel
+    root.addEventListener("wheel", cancel, { passive: true })
+    root.addEventListener("pointerdown", cancel)
+    root.addEventListener("keydown", cancel)
+    const selector = '[data-message-id="' + CSS.escape(message.id) + '"][data-timeline-row="' + CSS.escape(prior.row ?? "") + '"]'
+    let stable = 0
+    const restore = (left: number) => {
+      if (params.id !== prior.id || !left) return cancel()
+      const viewport = scroller ?? root
+      const row = viewport.querySelector<HTMLElement>(selector)
+      if (row) {
+        const delta = row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - prior.offset
+        if (Math.abs(delta) > 1) {
+          viewport.scrollTop += delta
+          stable = 0
+        } else if (++stable === 8) return cancel()
+      } else if (left % 6 === 0) revealMessage(message.id)
+      restoreFrame = requestAnimationFrame(() => restore(left - 1))
+    }
+    restoreFrame = requestAnimationFrame(() => restore(36))
+  }
+  let clearSearchHighlight: (() => void) | undefined
+  onCleanup(() => clearSearchHighlight?.())
+  const findConversation = () => {
+    const id = params.id
+    const saved = savedTurns()
+    if (!id || !saved) return
+    cancelReadingRestore?.()
+    const prior = readingPosition(id)
+    dialog.show(() => (
+      <ConversationSearch
+        id={id}
+        savedTurns={saved}
+        messages={visibleUserMessages()}
+        more={historyMore()}
+        loading={historyLoading()}
+        jump={(message, query, occurrence) => {
+          if (params.id !== id) return
+          setReading(prior)
+          clearSearchHighlight?.()
+          autoScroll.pause()
+          scrollToMessage(message, "auto")
+          if (query && scroller) clearSearchHighlight = revealConversationMatch(scroller, message.id, query, occurrence)
+        }}
+      />
+    ))
+  }
+
   useSessionCommands({
+    findConversation,
     registrationKey: props.embedded ? `session.embedded.${params.id}` : "session",
     isFocused: ownsChatFocus,
     navigateMessageByOffset,
@@ -1790,8 +1890,22 @@ export default function Page(props: { embedded?: boolean } = {}) {
   }
 
   const empty = (text: string) => (
-    <div class="h-full pb-64 -mt-4 flex flex-col items-center justify-center text-center gap-6">
-      <div class="text-14-regular text-foreground-subtle max-w-56">{text}</div>
+    <div data-slot="review-empty">
+      <div data-slot="review-empty-art" aria-hidden="true">
+        <svg width="72" height="54" viewBox="0 0 72 54" fill="none" stroke="currentColor" stroke-linecap="round">
+          <rect x="4.5" y="5.5" width="63" height="43" rx="6" fill="var(--background)" stroke-opacity=".46" />
+          <path d="M5 15.5H67M36 16V48" opacity=".3" />
+          <path d="M11 11H14M18 11H21M12 23H28M12 39H23M44 23H60M44 39H55" stroke-width="2" opacity=".6" />
+          <path d="M11 31H15M20 31H28" stroke="var(--diff-removed)" stroke-width="2" />
+          <path d="M43 31H49M46 28V34M54 31H61" stroke="var(--diff-added)" stroke-width="2" />
+        </svg>
+      </div>
+      <div>{text}</div>
+      <Show when={store.changes === "turn" && changesOptions().includes("git")}>
+        <Button size="small" variant="ghost" icon="branch" onClick={() => setStore("changes", "git")}>
+          {language.t("ui.sessionReview.title.git")}
+        </Button>
+      </Show>
     </div>
   )
 
@@ -1819,7 +1933,13 @@ export default function Page(props: { embedded?: boolean } = {}) {
 
   const reviewEmpty = (input: { loadingClass: string; emptyClass: string }) => {
     if (store.changes === "git" || store.changes === "branch") {
-      if (!reviewReady()) return <div class={input.loadingClass}>{language.t("session.review.loadingChanges")}</div>
+      if (!reviewReady()) {
+        return (
+          <div role="status" data-slot="review-loading" class={input.loadingClass}>
+            {language.t("session.review.loadingChanges")}
+          </div>
+        )
+      }
       return empty(reviewEmptyText())
     }
 
@@ -1844,6 +1964,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
   }) => (
     <Show when={!store.deferRender}>
       <SessionReviewTab
+        reviewScope={JSON.stringify([sdk.directory, params.id, store.changes])}
         title={changesTitle()}
         empty={reviewEmpty(input)}
         diffs={reviewDiffs}
@@ -2645,6 +2766,17 @@ export default function Page(props: { embedded?: boolean } = {}) {
               onSend: (id) => {
                 void sendFollowup(params.id!, id, { manual: true })
               },
+              onMove: (id, delta) => {
+                const sessionID = params.id
+                if (!sessionID || followupBusy(sessionID)) return
+                const items = [...queuedFollowups()]
+                const index = items.findIndex((entry) => entry.id === id)
+                const target = index + delta
+                if (index < 0 || target < 0 || target >= items.length) return
+                const [entry] = items.splice(index, 1)
+                items.splice(target, 0, entry)
+                setFollowup("items", sessionID, items)
+              },
               onEdit: editFollowup,
               onDelete: (id) => {
                 const sessionID = params.id
@@ -2789,7 +2921,35 @@ export default function Page(props: { embedded?: boolean } = {}) {
                     data-component="conv-frame"
                     data-chat-session={params.id}
                   >
-                    <WorkspaceHeader embedded={props.embedded} />
+                    <div data-slot="chat-shores" aria-hidden="true" />
+                    <WorkspaceHeader embedded={props.embedded}>
+                      <Show when={!props.embedded && !globalChatOnly()}>
+                        <Suspense fallback={null}>
+                          <SessionStatusPanel sections={statusSections()} />
+                        </Suspense>
+                      </Show>
+                    </WorkspaceHeader>
+                    <Show when={params.id && !mobileChanges() && recoveryState()}>
+                      {(state) => (
+                        <div
+                          role="status"
+                          data-slot="session-connection-status"
+                          data-state={state()}
+                          class="flex shrink-0 items-center justify-center gap-2 border-b border-border px-3 py-1 text-12-medium text-foreground-subtle"
+                        >
+                          {language.t(`session.connection.${state()}`)}
+                          <Show when={state() === "failed" || state() === "outputFailed"}>
+                            <Button
+                              size="small"
+                              variant="ghost"
+                              onClick={() => setRecoveryAttempt((value) => value + 1)}
+                            >
+                              {language.t("session.connection.retry")}
+                            </Button>
+                          </Show>
+                        </div>
+                      )}
+                    </Show>
                     <div class="relative flex-1 min-h-0 overflow-hidden flex flex-col md:flex-row">
                       {/* 消息列不再为状态面板留白:面板是纯悬浮浮层,
                       聊天区保持全宽 —— 主要内容是聊天,不能被右侧卡片挤压。 */}
@@ -2831,26 +2991,6 @@ export default function Page(props: { embedded?: boolean } = {}) {
                             {/* Session view (message timeline) */}
                             <Show when={params.id && !mobileChanges()}>
                               <div class="relative h-full">
-                                <Show when={recoveryState()}>
-                                  {(state) => (
-                                    <div
-                                      role="status"
-                                      data-slot="session-connection-status"
-                                      class="absolute top-3 left-1/2 z-20 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-border bg-surface-base px-3 py-1.5 text-12-medium text-foreground shadow-sm"
-                                    >
-                                      {language.t(`session.connection.${state()}`)}
-                                      <Show when={state() === "failed" || state() === "outputFailed"}>
-                                        <Button
-                                          size="small"
-                                          variant="ghost"
-                                          onClick={() => setRecoveryAttempt((value) => value + 1)}
-                                        >
-                                          {language.t("session.connection.retry")}
-                                        </Button>
-                                      </Show>
-                                    </div>
-                                  )}
-                                </Show>
                                 <Show
                                   when={timelineReady()}
                                   fallback={
@@ -2879,6 +3019,9 @@ export default function Page(props: { embedded?: boolean } = {}) {
                                 >
                                   <MessageTimeline
                                     actions={actions}
+                                    savedTurns={savedTurns()}
+                                    onFindConversation={findConversation}
+                                    onReturnToReading={reading() ? returnToReading : undefined}
                                     onReviewTurn={(messageID, files) => {
                                       setStore({
                                         changes: "turn",
@@ -2898,7 +3041,21 @@ export default function Page(props: { embedded?: boolean } = {}) {
                                     hasScrollGesture={hasScrollGesture}
                                     onUserScroll={markUserScroll}
                                     onHistoryScroll={historyLoader.onScrollerScroll}
-                                    onAutoScrollInteraction={autoScroll.handleInteraction}
+                                    onAutoScrollInteraction={(event) => {
+                                      autoScroll.handleInteraction()
+                                      if (!(event.target instanceof Element)) return
+                                      const control = event.target.closest(
+                                        '[data-tool="bash"] [data-slot="collapsible-trigger"], [data-slot="bash-copy"] button',
+                                      )
+                                      if (!control) return
+                                      // The output can be taller than the space below the command. Preserve the
+                                      // reading position before the virtualizer measures the expanded row.
+                                      requestAnimationFrame(() => {
+                                        if (!control.isConnected || control.getAttribute("aria-expanded") === "false") return
+                                        autoScroll.pause()
+                                        control.scrollIntoView({ block: "nearest", inline: "nearest" })
+                                      })
+                                    }}
                                     shouldAnchorBottom={() =>
                                       !location.hash &&
                                       !store.messageId &&
@@ -2982,13 +3139,8 @@ export default function Page(props: { embedded?: boolean } = {}) {
                         </Show>
                       </div>
 
-                      {/* Status Panel — conv-frame 已是 @container，形态由容器宽度裁决。
-                    面板里挂着 TanStack 查询，区块一旦重建就会新建查询资源并挂起；
-                    没有这层边界时，挂起会被会话页外层的 Suspense 接住，整页闪成空白。
-                    这里就地兜住：面板自己的异步只影响面板，不影响消息区。 */}
                       <Show when={!props.embedded && !globalChatOnly()}>
                         <Suspense fallback={null}>
-                          <SessionStatusPanel sections={statusSections()} />
                           <PluginSurfaceSlots
                             directory={sdk.directory}
                             slot="statusbar.item"

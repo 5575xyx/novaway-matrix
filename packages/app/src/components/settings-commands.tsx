@@ -107,12 +107,13 @@ export const SettingsCommands: Component<{ directory?: string }> = (props) => {
 
   return (
     <SettingsPage
+      icon="console"
       title={language.t("settings.commands.title" as never)}
       description={language.t("settings.commands.description" as never)}
     >
       <div>
         <div class="flex flex-wrap items-center gap-2 pb-3">
-          <Button variant="secondary" icon="plus-small" onClick={addCommand}>
+          <Button variant="primary" icon="plus-small" onClick={addCommand}>
             {language.t("settings.commands.action.add" as never)}
           </Button>
         </div>
@@ -120,7 +121,8 @@ export const SettingsCommands: Component<{ directory?: string }> = (props) => {
           <Show
             when={list().length > 0}
             fallback={
-              <div class="px-4 py-6 text-center text-13-regular text-foreground-subtle">
+              <div data-wb="command-empty" class="px-4 py-6 text-center text-13-regular text-foreground-subtle">
+                <AppIcon seed="commands" glyph="console" />
                 {language.t("settings.commands.empty" as never)}
               </div>
             }
@@ -219,7 +221,7 @@ const CommandDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),640px)]"
+      class="wb-dialog w-[min(calc(100vw-40px),640px)]"
       // 动作按钮固定在弹窗右下角：表单再长滚动的也只是字段，取消/保存永远可见。
       // 保存按钮用 `form` 关联到正文里的表单，回车提交的行为保持不变。
       footer={
@@ -227,7 +229,7 @@ const CommandDialog: Component<{
           <Button type="button" variant="secondary" disabled={saving()} onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-command-form" icon="check" disabled={saving()}>
+          <Button variant="primary" type="submit" form="settings-command-form" icon="check" disabled={saving()}>
             {language.t("settings.management.action.save" as never)}
           </Button>
         </>

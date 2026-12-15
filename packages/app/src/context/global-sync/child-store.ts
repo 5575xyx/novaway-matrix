@@ -1,4 +1,4 @@
-import { batch, createEffect, createRoot, getOwner, onCleanup, runWithOwner, untrack, type Owner } from "solid-js"
+import { batch, createEffect, createRoot, createSignal, getOwner, onCleanup, runWithOwner, untrack, type Owner } from "solid-js"
 import { createStore, reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import { Persist, persisted } from "@/utils/persist"
 import type { ProviderListResponse, Session, VcsInfo } from "@novaway/sdk/v2/client"
@@ -36,6 +36,7 @@ export function createChildStoreManager(input: {
     provider: () => ProviderListResponse
   }
 }) {
+  const [directoryList, setDirectoryList] = createSignal<string[]>([])
   const children: Record<string, [Store<State>, SetStoreFunction<State>]> = {}
   const vcsCache = new Map<string, VcsCache>()
   const metaCache = new Map<string, MetaCache>()
@@ -125,6 +126,7 @@ export function createChildStoreManager(input: {
       disposers.delete(key)
     }
     delete children[key]
+    queueMicrotask(() => setDirectoryList(Object.keys(children)))
     input.onDispose(key)
     return true
   }
@@ -261,6 +263,8 @@ export function createChildStoreManager(input: {
           })
           children[key] = child
           disposers.set(key, dispose)
+          // Publish after the child has finished initializing and its owner has returned.
+          queueMicrotask(() => setDirectoryList(Object.keys(children)))
 
           const onPersistedInit = (init: Promise<string> | string | null, run: () => void) => {
             if (!(init instanceof Promise)) return
@@ -377,6 +381,7 @@ export function createChildStoreManager(input: {
 
   return {
     children,
+    directoryList,
     directories: () => Object.keys(children),
     ensureChild,
     child,

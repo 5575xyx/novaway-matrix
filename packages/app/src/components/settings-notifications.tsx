@@ -6,12 +6,13 @@ import { Icon } from "@novaway/ui/icon"
 import { Switch } from "@novaway/ui/switch"
 import { showToast } from "@novaway/ui/toast"
 import { writeClipboard } from "@novaway/ui/util/clipboard"
+import { useLanguage } from "@/context/language"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useGlobalSync } from "@/context/global-sync"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 import { FeishuAppSetupGuide } from "./feishu-app-setup-guide"
-import { SettingsGroup, SettingsNumberField } from "./settings-parts"
+import { SettingsPage, SettingsGroup, SettingsNumberField } from "./settings-parts"
 
 const channelKindLabels: Record<string, string> = {
   feishu: "飞书",
@@ -30,6 +31,7 @@ function SettingsRow(props: {
 }) {
   return (
     <div
+      data-setting-label={typeof props.title === "string" ? props.title : undefined}
       data-row-hover
       class="group border-t border-border/80 px-4 py-4 transition-colors first:border-t-0 hover:bg-hover/40"
     >
@@ -130,6 +132,7 @@ function FeishuAppHelpTip() {
 }
 
 export const SettingsNotifications: Component = () => {
+  const language = useLanguage()
   const settings = useSettings()
   const globalSDK = useGlobalSDK()
   const globalSync = useGlobalSync()
@@ -285,15 +288,14 @@ export const SettingsNotifications: Component = () => {
   }
 
   return (
-    <div class="mx-auto flex h-full w-full max-w-[1040px] flex-col gap-5 overflow-y-auto px-4 pb-10 pt-8 sm:px-8 lg:px-10">
-      <header class="sticky top-0 z-10 bg-[linear-gradient(to_bottom,var(--popover)_calc(100%_-_24px),transparent)] pb-2">
-        <h2 class="text-24-semibold tracking-tight text-foreground">消息通知</h2>
-        <p class="mt-1 text-12-regular leading-relaxed text-foreground-subtle">
-          把 NovaWay 的通知转发到外部消息通道（飞书、Telegram、钉钉、企业微信、Slack）。
-        </p>
-      </header>
+    <SettingsPage
+      icon="speech-bubble"
+      title={language.t("settings.tabs.notifications")}
+      description={language.t("settings.jump.notificationHint")}
+      sections={{setup:language.t("settings.jump.setup"),alerts:language.t("settings.jump.alerts"),test:language.t("settings.jump.connectionTest"),channels:language.t("settings.jump.channels")}}
+    >
 
-      <div class="flex flex-col gap-1">
+      <div data-settings-anchor="setup" class="flex flex-col gap-1">
         <h3 class="pb-2 text-14-medium text-foreground">飞书连接配置</h3>
         <FeishuAppSetupGuide />
         <SettingsGroup>
@@ -393,7 +395,7 @@ export const SettingsNotifications: Component = () => {
         </SettingsGroup>
       </div>
 
-      <div class="flex flex-col gap-1">
+      <div data-settings-anchor="alerts" class="flex flex-col gap-1">
         <h3 class="pb-2 text-14-medium text-foreground">飞书通知</h3>
         <SettingsGroup>
           <SettingsRow
@@ -460,7 +462,7 @@ export const SettingsNotifications: Component = () => {
         </SettingsGroup>
       </div>
 
-      <div class="flex flex-col gap-1">
+      <div data-settings-anchor="test" class="flex flex-col gap-1">
         <h3 class="pb-2 text-14-medium text-foreground">连通测试</h3>
         <SettingsGroup>
           <SettingsRow
@@ -484,7 +486,7 @@ export const SettingsNotifications: Component = () => {
         </SettingsGroup>
       </div>
 
-      <div class="flex flex-col gap-1">
+      <div data-settings-anchor="channels" class="flex flex-col gap-1">
         <h3 class="pb-2 text-14-medium text-foreground">外部通道</h3>
         <SettingsGroup>
           <SettingsRow
@@ -559,6 +561,6 @@ export const SettingsNotifications: Component = () => {
           指向它；需要回调的通道（钉钉 / 企业微信 / Slack）再配置 host、port 与 path。
         </div>
       </div>
-    </div>
+    </SettingsPage>
   )
 }

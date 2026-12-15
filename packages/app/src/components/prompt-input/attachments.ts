@@ -1,4 +1,4 @@
-import { onMount } from "solid-js"
+import { onCleanup, onMount } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { showToast } from "@novaway/ui/toast"
 import { usePrompt, type ContentPart, type ImageAttachmentPart } from "@/context/prompt"
@@ -28,6 +28,7 @@ function dataUrl(file: File, mime: string) {
 }
 
 type PromptAttachmentsInput = {
+  scope: () => string
   editor: () => HTMLDivElement | undefined
   isDialogActive: () => boolean
   setDraggingType: (type: "image" | "@mention" | null) => void
@@ -44,50 +45,67 @@ export function createPromptAttachments(
   const prompt = usePrompt()
   const language = useLanguage()
 
-  const warn = () => {
-    showToast({
-      title: language.t("prompt.toast.pasteUnsupported.title"),
-      description: language.t("prompt.toast.pasteUnsupported.description"),
-    })
-  }
-
-  const add = async (file: File, toast = true) => {
-    const mime = await attachmentMime(file)
-    if (!mime) {
-      if (toast) warn()
-      return false
-    }
-
-    const editor = input.editor()
-    if (!editor) return false
-
-    const url = await dataUrl(file, mime)
-    if (!url) return false
-
-    const attachment: ImageAttachmentPart = {
-      type: "image",
-      id: uuid(),
-      filename: file.name,
-      mime,
-      dataUrl: url,
-    }
-    const cursor = prompt.cursor() ?? getCursorPosition(editor)
-    prompt.set([...prompt.current(), attachment], cursor)
-    return true
-  }
-
-  const addAttachment = (file: File) => add(file)
+  let disposed = false
+  onCleanup(() => { disposed = true })
 
   const addAttachments = async (files: File[], toast = true) => {
+    const scope = input.scope()
+    const current = () => !disposed && scope === input.scope()
+    const failed: File[] = []
+    const unsupported: string[] = []
     let found = false
-
     for (const file of files) {
-      const ok = await add(file, false)
-      if (ok) found = true
+      if (!current()) break
+      try {
+        const mime = await attachmentMime(file)
+        if (!mime) {
+          unsupported.push(file.name)
+          continue
+        }
+        const url = await dataUrl(file, mime)
+        const editor = input.editor()
+        if (!current() || !editor) break
+        if (!url) {
+          failed.push(file)
+          continue
+        }
+        const attachment: ImageAttachmentPart = {
+          type: "image", id: uuid(), filename: file.name, mime, dataUrl: url,
+        }
+        prompt.set([...prompt.current(), attachment], prompt.cursor() ?? getCursorPosition(editor))
+        found = true
+      } catch {
+        failed.push(file)
+      }
     }
-
-    if (!found && files.length > 0 && toast) warn()
+    if (toast && current() && unsupported.length) {
+      showToast({ title: language.t("prompt.toast.pasteUnsupported.title"), description: unsupported.join(", ") })
+    }
+    if (toast && current() && failed.length) {
+      showToast({
+        title: language.t("prompt.attachment.failed"),
+        description: failed.map((item) => item.name).join(", "),
+        actions: [{ label: language.t("run.action.retry"), onClick: () => { if (current()) void addAttachments(failed) } }],
+      })
+    }
     return found
+  }
+  const addAttachment = (file: File) => addAttachments([file])
+
+  const moveAttachment = (id: string, target: string) => {
+    const parts = prompt.current()
+    const images = parts.filter((part): part is ImageAttachmentPart => part.type === "image")
+    const from = images.findIndex((item) => item.id === id)
+    const to = images.findIndex((item) => item.id === target)
+    if (from < 0 || to < 0 || from === to) return
+    images.splice(to, 0, ...images.splice(from, 1))
+    let index = 0
+    prompt.set(parts.map((part) => part.type === "image" ? images[index++] : part), prompt.cursor())
+  }
+
+  const clearAttachments = () => {
+    prompt.set(prompt.current().filter((part) => part.type !== "image"), prompt.cursor())
+    input.focusEditor()
   }
 
   const removeAttachment = (id: string) => {
@@ -218,6 +236,8 @@ export function createPromptAttachments(
     addAttachment,
     addAttachments,
     removeAttachment,
+    moveAttachment,
+    clearAttachments,
     handlePaste,
   }
 }

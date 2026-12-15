@@ -12,6 +12,7 @@ export async function updateWithConflictRetry(input: {
     return await input.update(input.local.revision ?? 0, input.patch)
   } catch {
     const remote = await input.reload()
+    if (remote.turnID !== input.base.turnID || remote.turnID !== input.local.turnID) return remote
     const result = merge(input.base, { ...input.local, ...input.patch }, remote)
     return input.update(remote.revision ?? 0, {
       phase: result.merged.phase,

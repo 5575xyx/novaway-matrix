@@ -14,6 +14,7 @@ export type ConfirmDialogProps = {
   confirmText?: string
   cancelText?: string
   variant?: ConfirmVariant
+  workbench?: boolean
   onConfirm: () => void
   onClose: () => void
 }
@@ -45,9 +46,10 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           fit
           variant={isUninstall() ? "uninstall" : isDanger() ? "danger" : "default"}
           class="[&_[data-slot=dialog-title]]:flex-1"
+          classList={{ "wb-dialog": props.workbench }}
           footer={
             <>
-              <Button variant="ghost" size="large" onClick={props.onClose}>
+              <Button autofocus={props.workbench} variant="ghost" size="large" onClick={props.onClose}>
                 {props.cancelText || language.t("common.cancel")}
               </Button>
               <Button
@@ -63,8 +65,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
             </>
           }
         >
-          <div class="flex items-start gap-3 px-5 py-4">
-            <Show when={isDanger()}>
+          <div class="flex items-start gap-3 px-5 pb-4" classList={{ "pt-4": !props.workbench }}>
+            <Show when={isDanger() && !props.workbench}>
               <div
                 class="mt-0.5 grid size-9 shrink-0 place-items-center rounded-full"
                 classList={{

@@ -353,7 +353,7 @@ const AppIconCropper: Component<{
     <Dialog
       title="裁剪应用图标"
       description="拖动预览可调整位置，使用缩放滑块调整图标大小。"
-      class="w-full max-w-[620px] mx-auto"
+      class="wb-dialog w-full max-w-[620px] mx-auto"
       footer={
         <div class="flex justify-end gap-2">
           <Button variant="ghost" size="small" disabled={state.busy} onClick={() => dialog.close()}>
@@ -775,7 +775,7 @@ const AppIconGenerator: Component = () => {
     <Dialog
       title="自定义应用图标"
       description="选择图片生成模型，输入描述（可先优化提示词）；同时生成浅色与深色主题两个版本，预览确认后一并应用并保存。"
-      class="w-full max-w-[620px] mx-auto"
+      class="wb-dialog w-full max-w-[620px] mx-auto"
       footer={
         <div class="flex justify-end gap-2">
           <Button variant="ghost" size="small" onClick={() => dialog.close()}>

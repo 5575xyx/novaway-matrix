@@ -456,18 +456,13 @@
   overflow: hidden;
 
   [data-slot="bash-copy"] {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.15s ease;
-  }
-
-  &:hover [data-slot="bash-copy"],
-  &:focus-within [data-slot="bash-copy"] {
-    opacity: 1;
-    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px 5px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    color: var(--foreground-subtle);
   }
 
   [data-slot="bash-copy"] [data-component="icon-button"][data-variant="secondary"] {
@@ -485,9 +480,11 @@
     overflow-x: hidden;
     max-height: 240px;
 
-    scrollbar-width: none;
-    &::-webkit-scrollbar {
-      display: none;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+    &:focus-visible {
+      outline: 2px solid var(--border-interactive-base);
+      outline-offset: -2px;
     }
   }
 
@@ -603,7 +600,6 @@
 }
 
 [data-component="tool-part-wrapper"][data-status="done"] [data-slot="message-part-title-text"],
-[data-component="tool-part-wrapper"][data-status="done"] [data-slot="message-part-title-filename"],
 [data-component="tool-part-wrapper"][data-status="done"] [data-slot="basic-tool-tool-title"],
 [data-component="tool-part-wrapper"][data-status="done"] [data-slot="basic-tool-tool-subtitle"],
 [data-component="tool-part-wrapper"][data-status="done"] [data-slot="basic-tool-tool-arg"] {
@@ -1486,4 +1482,15 @@
   min-width: 0;
   box-sizing: border-box;
   overflow-x: hidden;
+}
+
+/* Limit the softer diff palette to inline chat previews. */
+[data-component="edit-content"],
+[data-component="apply-patch-file-diff"] {
+  --diffs-bg-addition-override: color-mix(in srgb, var(--diff-added) 6%, var(--panel));
+  --diffs-bg-deletion-override: color-mix(in srgb, var(--diff-removed) 6%, var(--panel));
+  --diffs-bg-addition-number-override: color-mix(in srgb, var(--diff-added) 12%, var(--panel));
+  --diffs-bg-deletion-number-override: color-mix(in srgb, var(--diff-removed) 12%, var(--panel));
+  --diffs-bg-addition-hover-override: color-mix(in srgb, var(--diff-added) 14%, var(--panel));
+  --diffs-bg-deletion-hover-override: color-mix(in srgb, var(--diff-removed) 14%, var(--panel));
 }

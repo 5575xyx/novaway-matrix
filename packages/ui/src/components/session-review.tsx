@@ -1,3 +1,4 @@
+import { ChangeFilter, ReviewNavigator, filterChanges, type ChangeOrder } from "./change-filter"
 import { Accordion } from "./accordion"
 import { Button } from "./button"
 import { DropdownMenu } from "./dropdown-menu"
@@ -13,7 +14,7 @@ import { useFileComponent } from "../context/file"
 import { useI18n } from "../context/i18n"
 import { getDirectory, getFilename } from "@novaway/core/util/path"
 import { checksum } from "@novaway/core/util/encode"
-import { createEffect, createMemo, For, Match, onCleanup, Show, Switch, untrack, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { type FileContent, type SnapshotFileDiff, type VcsFileDiff } from "@novaway/sdk/v2"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
@@ -91,6 +92,7 @@ function list(value: unknown): ReviewDiff[] {
 }
 
 export interface SessionReviewProps {
+  reviewScope?: string
   title?: JSX.Element
   empty?: JSX.Element
   split?: boolean
@@ -170,6 +172,7 @@ export const SessionReview = (props: SessionReviewProps) => {
   const anchors = new Map<string, HTMLElement>()
   const nodes = new Map<string, HTMLDivElement>()
   const [store, setStore] = createStore({
+    query: "",
     open: [] as string[],
     visible: {} as Record<string, boolean>,
     force: {} as Record<string, boolean>,
@@ -186,6 +189,13 @@ export const SessionReview = (props: SessionReviewProps) => {
     list(props.diffs).map((diff) => ({ ...normalize(diff), preloaded: diff.preloaded })),
   )
   const files = createMemo(() => items().map((diff) => diff.file))
+  const [changeOrder, setChangeOrder] = createSignal<ChangeOrder>("original")
+  const matches = createMemo(() => filterChanges(items(), store.query, changeOrder()))
+  const paths = createMemo(() => new Set(matches().map((item) => item.file)))
+  const expandedMatches = () => open().some((file) => paths().has(file))
+  createEffect(() => {
+    if (props.focusedComment?.file || props.focusedFile || !files().length) setStore("query", "")
+  })
   const grouped = createMemo(() => {
     const next = new Map<string, SessionReviewComment[]>()
     for (const comment of props.comments ?? []) {
@@ -266,9 +276,61 @@ export const SessionReview = (props: SessionReviewProps) => {
     queue()
   }
 
+  const toggleLabel = () => i18n.t(expandedMatches() ? "ui.sessionReview.collapseAll" : "ui.sessionReview.expandAll")
   const handleExpandOrCollapseAll = () => {
-    const next = open().length > 0 ? [] : files()
-    handleChange(next)
+    const retained = open().filter((path) => !paths().has(path))
+    handleChange(expandedMatches() ? retained : [...retained, ...paths()])
+  }
+
+  const [cursor, setCursor] = createSignal<string>()
+  let stepFrame = 0
+  let activeLine: HTMLElement | undefined
+  onCleanup(() => cancelAnimationFrame(stepFrame))
+  const changes = (row: HTMLElement) => {
+    const root = row.querySelector("diffs-container")?.shadowRoot
+    if (!root) return []
+    const lines = [...root.querySelectorAll<HTMLElement>("[data-line][data-line-type]")]
+    return lines.filter((line, index) => line.dataset.lineType?.startsWith("change-") &&
+      !lines[index - 1]?.dataset.lineType?.startsWith("change-") && line.getClientRects().length)
+  }
+  const navigate = (direction: 1 | -1, target?: string) => {
+    cancelAnimationFrame(stepFrame)
+    const root = scroll
+    const list = matches()
+    if (!root || !list.length) return
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-file][data-slot="accordion-item"]')]
+    const current = list.findIndex((file) => file.file === cursor())
+    const center = root.getBoundingClientRect().top + root.clientHeight / 2
+    const reveal = (line: HTMLElement) => {
+      activeLine = line
+      root.scrollTop += line.getBoundingClientRect().top - center
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) line.animate([{ outline: "2px solid currentColor" }, { outline: "2px solid transparent" }], 1200)
+    }
+    if (!target && current >= 0 && rows[current] && open().includes(list[current].file)) {
+      const lines = changes(rows[current])
+      const index = activeLine ? lines.indexOf(activeLine) : -1
+      const next = index >= 0 ? lines[index + direction] : undefined
+      if (next) {
+        reveal(next)
+        return
+      }
+    }
+    const index = target ? list.findIndex((item) => item.file === target) : current < 0 ? (direction === 1 ? 0 : list.length - 1) : (current + direction + list.length) % list.length
+    const file = list[index].file
+    const row = rows[index]
+    if (!row) return
+    activeLine = undefined
+    setCursor(file)
+    if (!open().includes(file) && list[index].additions + list[index].deletions > 0) handleChange([...open(), file])
+    root.scrollTop += row.getBoundingClientRect().top - root.getBoundingClientRect().top
+    queue()
+    const locate = (remaining: number) => {
+      if (!row.isConnected || cursor() !== file) return
+      const line = changes(row).at(direction === 1 ? 0 : -1)
+      if (line) reveal(line)
+      else if (remaining > 0) stepFrame = requestAnimationFrame(() => locate(remaining - 1))
+    }
+    stepFrame = requestAnimationFrame(() => locate(15))
   }
 
   const openFileLabel = () => i18n.t("ui.sessionReview.openFile")
@@ -359,15 +421,15 @@ export const SessionReview = (props: SessionReviewProps) => {
             <Button
               size="small"
               icon="chevron-grabber-vertical"
-              class="w-[106px] justify-start"
+              disabled={!matches().length}
+              data-slot="session-review-toggle-all"
+              aria-label={toggleLabel()}
+              title={toggleLabel()}
               onClick={handleExpandOrCollapseAll}
             >
               {/* 文案包一层：极窄容器宽度下由 CSS 只隐藏这段文字，图标保留。 */}
               <span data-slot="session-review-expand-all-label" class="truncate">
-                <Switch>
-                  <Match when={open().length > 0}>{i18n.t("ui.sessionReview.collapseAll")}</Match>
-                  <Match when={true}>{i18n.t("ui.sessionReview.expandAll")}</Match>
-                </Switch>
+                {toggleLabel()}
               </span>
             </Button>
           </Show>
@@ -375,6 +437,18 @@ export const SessionReview = (props: SessionReviewProps) => {
         </div>
       </div>
 
+      <ChangeFilter order={changeOrder()} onOrder={(order) => { setCursor(undefined); setChangeOrder(order) }} navigate={navigate}
+        query={store.query}
+        total={files().length}
+        count={matches().length}
+        onInput={(query) => {
+          setCursor(undefined)
+          setStore("query", query)
+          if (scroll) scroll.scrollTop = 0
+          queue()
+        }}
+      />
+      <ReviewNavigator scope={props.reviewScope} files={items()} matches={matches()} select={(file) => navigate(1, file)} />
       <ScrollView
         data-slot="session-review-scroll"
         viewportRef={(el) => {
@@ -391,7 +465,7 @@ export const SessionReview = (props: SessionReviewProps) => {
           <Show when={hasDiffs()} fallback={props.empty}>
             <div class="pb-6">
               <Accordion multiple value={open()} onChange={handleChange}>
-                <For each={items()}>
+                <For each={matches()}>
                   {(diff) => {
                     const file = diff.file
 
@@ -510,14 +584,14 @@ export const SessionReview = (props: SessionReviewProps) => {
                         id={diffId(file)}
                         data-file={file}
                         data-slot="session-review-accordion-item"
-                        data-selected={props.focusedFile === file ? "" : undefined}
+                        data-selected={(cursor() ?? props.focusedFile) === file ? "" : undefined}
                       >
                         <StickyAccordionHeader>
                           <Accordion.Trigger disabled={!diffCanRender()} class="cursor-default">
                             <div data-slot="session-review-trigger-content">
                               <div data-slot="session-review-file-info">
                                 <FileIcon node={{ path: file, type: "file" }} />
-                                <div data-slot="session-review-file-name-container">
+                                <div data-slot="session-review-file-name-container" title={file}>
                                   <Show when={file.includes("/")}>
                                     <span data-slot="session-review-directory">{`\u202A${getDirectory(file)}\u202C`}</span>
                                   </Show>

@@ -86,6 +86,7 @@ export const providerHandlers = HttpApiBuilder.group(InstanceHttpApi, "provider"
         models: filterRemoteModelsToFree(ctx.payload.providerID ?? "", discovered).map((model) => ({
           id: model.id,
           name: model.name,
+          ...(model.protocol ? { protocol: model.protocol } : {}),
           ...(model.inputModalities ? { inputModalities: model.inputModalities } : {}),
           ...(model.outputModalities ? { outputModalities: model.outputModalities } : {}),
           ...(model.contextLength !== undefined ? { contextLength: model.contextLength } : {}),

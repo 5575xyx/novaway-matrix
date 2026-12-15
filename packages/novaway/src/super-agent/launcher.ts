@@ -1,4 +1,5 @@
-import { Effect } from "effect"
+import { needsModelPlan } from "./state"
+import { Cause, Effect } from "effect"
 import { planGoalWithModel, materializeGoalPlan } from "./planner"
 import type { StoredSuperAgentRun, Interface as SuperAgentStoreInterface } from "./store"
 import type { SuperAgentRunStatus } from "./types"
@@ -14,6 +15,10 @@ export type SuperAgentStartDependencies = {
   readonly toolRegistry: ToolRegistryInterface
 }
 
+// Desktop retries and host recovery can request the same planning attempt concurrently.
+// A new checkpoint after a pause must be able to start immediately.
+const starts = new Map<string, Effect.Effect<StoredSuperAgentRun | undefined>>()
+
 /**
  * Start a persisted run, including model-backed planning.
  *
@@ -25,7 +30,21 @@ export type SuperAgentStartDependencies = {
 export function startSuperAgentRun(
   dependencies: SuperAgentStartDependencies,
   runID: string,
+  planningFailure: "fail" | "pause" = "fail",
 ): Effect.Effect<StoredSuperAgentRun | undefined> {
+  return Effect.gen(function* () {
+    const run = yield* dependencies.store.get(runID)
+    if (!run || !["draft", "planning", "ready"].includes(run.status)) return run
+    const key = JSON.stringify([runID, run.graph.version, run.checkpointID])
+    const start = yield* Effect.cached(startAttempt(dependencies, runID, planningFailure))
+    const pending = starts.get(key)
+    if (pending) return yield* pending
+    starts.set(key, start)
+    return yield* start.pipe(Effect.ensuring(Effect.sync(() => void starts.delete(key))))
+  })
+}
+
+function startAttempt(dependencies: SuperAgentStartDependencies, runID: string, planningFailure: "fail" | "pause") {
   const { store, sessions, provider, toolRegistry } = dependencies
   const move = (run: StoredSuperAgentRun, status: SuperAgentRunStatus) =>
     Effect.gen(function* () {
@@ -45,52 +64,65 @@ export function startSuperAgentRun(
       next = yield* move(next, "planning")
       if (!next) return undefined
     }
-    if (
-      next.status === "planning" &&
-      next.goal.planningMode === "model" &&
-      !next.goal.plan &&
-      next.graph.planHash === "initial"
-    ) {
-      if (!next.goal.sessionId) throw new Error("model planning requires a sessionId")
-      const session = yield* sessions.get(next.goal.sessionId as SessionID).pipe(Effect.orDie)
-      const selected = session.model
-        ? { providerID: session.model.providerID, modelID: session.model.id }
-        : yield* provider.defaultModel()
-      const model = yield* provider.getModel(selected.providerID, selected.modelID).pipe(Effect.orDie)
-      const language = yield* provider.getLanguage(model).pipe(Effect.orDie)
-      const definitions = yield* toolRegistry.all()
-      const failPlanning = (error: unknown): Effect.Effect<never, never, never> =>
-        Effect.gen(function* () {
-          const failure = error instanceof Error ? error : new Error(String(error))
-          yield* store
-            .transitionWithEvent(next!.id, "failed", {
-              type: "run_failed",
-              at: Date.now(),
-              payload: { code: "planner_failed", message: failure.message },
-            })
-            .pipe(Effect.orDie)
-          return yield* Effect.die(failure)
-        })
-      const plan = yield* Effect.tryPromise({
-        try: () =>
+    if (next.status === "planning" && needsModelPlan(next)) {
+      const run = next
+      // Pause and resume may return to planning without changing the graph version.
+      const isCurrent = (current: StoredSuperAgentRun | undefined) =>
+        current?.status === "planning" &&
+        current.graph.version === run.graph.version &&
+        current.checkpointID === run.checkpointID
+      const graph = yield* Effect.gen(function* () {
+        if (!run.goal.sessionId) throw new Error("model planning requires a sessionId")
+        const session = yield* sessions.get(run.goal.sessionId as SessionID).pipe(Effect.orDie)
+        const selected = session.model
+          ? { providerID: session.model.providerID, modelID: session.model.id }
+          : yield* provider.defaultModel()
+        const model = yield* provider.getModel(selected.providerID, selected.modelID).pipe(Effect.orDie)
+        const language = yield* provider.getLanguage(model).pipe(Effect.orDie)
+        const definitions = yield* toolRegistry.all()
+        const plan = yield* Effect.promise(() =>
           planGoalWithModel({
             model: language,
-            run: next!,
+            run,
             availableTools: definitions.map((definition) => definition.id),
           }),
-        catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-      }).pipe(Effect.catch(failPlanning))
-      const graph = yield* Effect.try({
-        try: () => materializeGoalPlan(next!, plan),
-        catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-      }).pipe(Effect.catch(failPlanning))
-      const planned = yield* store.updateGraph(next!.id, graph, next!.graph.version)
+        )
+        return materializeGoalPlan(run, plan)
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.gen(function* () {
+            if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+            const current = yield* store.get(run.id)
+            if (!isCurrent(current)) return undefined
+            // Background recovery must also preserve linked goals for retry.
+            if (planningFailure === "pause" || (run.goal.goalId && run.goal.sessionId)) {
+              yield* store.checkpoint(run.id, "planner_failed")
+              yield* store.transitionWithEvent(run.id, "paused", {
+                type: "run_status_changed",
+                at: Date.now(),
+                payload: { from: "planning", to: "paused", code: "planner_failed" },
+              })
+              return undefined
+            }
+            yield* store.transitionWithEvent(run.id, "failed", {
+              type: "run_failed",
+              at: Date.now(),
+              payload: { code: "planner_failed", message: "Model planning failed" },
+            })
+            return yield* Effect.failCause(cause)
+          }),
+        ),
+      )
+      if (!graph) return yield* store.get(run.id)
+      const current = yield* store.get(run.id)
+      if (!isCurrent(current)) return current
+      const planned = yield* store.updateGraph(run.id, graph, run.graph.version)
       if (!planned) return undefined
       yield* store.appendEvent({
         runID: planned.id,
         type: "model_plan_created",
         at: planned.updatedAt,
-        payload: { graphID: planned.graph.id, version: planned.graph.version, taskCount: plan.length },
+        payload: { graphID: planned.graph.id, version: planned.graph.version, taskCount: graph.nodes.length },
       })
       next = planned
     }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { passedExecution } from "../verify/summary"
 import { Effect, Option } from "effect"
 import type { Interface as ToolRegistryInterface } from "@/tool/registry"
 import type { Interface as SuperAgentStoreInterface } from "./store"
@@ -224,7 +225,7 @@ export function makeSuperAgentToolExecutor(input: {
           contentHash: hash(output),
           measured:
             input.evidenceKind === "test"
-              ? (result.metadata as { exit?: number } | undefined)?.exit === 0
+              ? passedExecution(result.metadata, output)
                 ? "pass"
                 : "fail"
               : "tool execution completed",

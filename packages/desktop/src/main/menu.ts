@@ -1,7 +1,7 @@
 import { Menu, shell } from "electron"
 
 import { UPDATER_ENABLED } from "./constants"
-import { createMainWindow } from "./windows"
+import { createMainWindow, windowZoom } from "./windows"
 
 type Deps = {
   trigger: (id: string) => void
@@ -80,9 +80,9 @@ export function createMenu(deps: Deps) {
         { role: "reload" },
         { role: "toggleDevTools" },
         { type: "separator" },
-        { role: "resetZoom" },
-        { role: "zoomIn" },
-        { role: "zoomOut" },
+        { label: "Actual Size", accelerator: "Cmd+0", click: () => windowZoom.set(1) },
+        { label: "Zoom In", accelerator: "Cmd+Plus", click: () => windowZoom.step("in") },
+        { label: "Zoom Out", accelerator: "Cmd+-", click: () => windowZoom.step("out") },
         { type: "separator" },
         { role: "togglefullscreen" },
       ],

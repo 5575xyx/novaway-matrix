@@ -201,6 +201,7 @@ export function TerminalPanel(props: { variant?: "frame" | "pane" }) {
       aria-hidden={!opened()}
       inert={!opened()}
       class="relative w-full shrink-0 overflow-hidden bg-background rounded-[var(--workspace-panel-radius)]"
+      hidden={layout.chatFocus()}
       data-component="terminal-frame"
       classList={{
         "border border-border": opened(),
@@ -298,15 +299,15 @@ export function TerminalPanel(props: { variant?: "frame" | "pane" }) {
               </Tabs>
               <div class="flex-1 min-h-0 relative">
                 <Show when={all().length === 0 && terminal.createError()}>
-                  <div class="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center">
-                    <div class="text-ui-base text-foreground">{language.t("terminal.connectError.title")}</div>
+                  <div data-component="terminal-connect-error" class="absolute inset-0 flex flex-col items-center gap-2 p-4 text-center">
+                    <div role="alert" class="text-ui-base font-medium text-foreground">{language.t("terminal.connectError.title")}</div>
                     <div class="text-ui-caption text-foreground-subtle">
                       {language.t("terminal.connectError.description")}
                     </div>
                     <div class="max-w-full break-all font-mono text-ui-caption text-foreground-subtle">
                       {terminal.createError()}
                     </div>
-                    <Button variant="secondary" size="small" onClick={() => terminal.new()}>
+                    <Button variant="secondary" size="small" icon="refresh" onClick={() => terminal.new()}>
                       {language.t("terminal.connectError.retry")}
                     </Button>
                   </div>

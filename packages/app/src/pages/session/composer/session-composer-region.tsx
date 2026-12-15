@@ -46,6 +46,7 @@ export function SessionComposerRegion(props: {
     onQueue: (draft: FollowupDraft) => void
     onAbort: () => void
     onSend: (id: string) => void
+    onMove: (id: string, delta: number) => void
     onEdit: (id: string) => void
     onDelete: (id: string) => void
     onEditLoaded: () => void
@@ -320,6 +321,7 @@ export function SessionComposerRegion(props: {
                   items={props.followup!.items}
                   sending={props.followup!.sending}
                   onSend={props.followup!.onSend}
+                  onMove={props.followup!.onMove}
                   onEdit={props.followup!.onEdit}
                   onDelete={props.followup!.onDelete}
                 />

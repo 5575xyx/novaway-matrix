@@ -369,5 +369,12 @@ export async function highlightCode(code: string, lang?: string) {
     lang: language,
     theme: "NovaWay",
     tabindex: false,
+    transformers: [
+      {
+        pre(node) {
+          node.properties["data-language"] = language
+        },
+      },
+    ],
   })
 }

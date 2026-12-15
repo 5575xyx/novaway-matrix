@@ -35,6 +35,7 @@ export type TaskRowProps = {
   /** 有子会话时显示展开/折叠箭头。 */
   expander?: { expanded: boolean; toggle: () => void }
   /** 已置顶（行首显示一个图钉）。 */
+  label?: { name: string; color: string }
   pinned?: boolean
   onTogglePin?: () => void
   /**
@@ -148,6 +149,13 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
           </button>
         )}
       </Show>
+      <Show when={props.label}>
+        {(label) => <span data-slot="task-label" title={label().name}
+          class="max-w-[28%] truncate rounded px-1 text-11-medium text-foreground"
+          style={{ "border-left": "3px solid " + label().color, background: "color-mix(in srgb, " + label().color + " 14%, transparent)" }}>
+          {label().name}
+        </span>}
+      </Show>
       <Show when={props.pinned}>
         <Icon name="pin" size="small" class="shrink-0 text-foreground-subtlest" />
       </Show>
@@ -175,7 +183,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
       </span>
       <Show
         when={editing()}
-        fallback={<span class="text-ui-caption text-foreground truncate flex-1 min-w-0">{props.title()}</span>}
+        fallback={<button type="button" aria-current={selected() ? "page" : undefined} title={props.title()} class="text-start text-ui-caption text-foreground truncate flex-1 min-w-0">{props.title()}</button>}
       >
         <input
           ref={inputRef}

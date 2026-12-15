@@ -1,4 +1,5 @@
-import { createEffect, createSignal, For, Show, type Component } from "solid-js"
+import { createEffect, createMemo, untrack, createSignal, For, Show, type Component } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
 import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
 import { Switch } from "@novaway/ui/switch"
@@ -96,26 +97,38 @@ function iconOf(item: ExtensionInfo): string | undefined {
  *
  * 与下方「扩展市场」区分：市场负责下载与安装，这里展示内核实际加载到的东西。
  */
-export const InstalledExtensions: Component<{ directory: string; refreshKey?: number }> = (props) => {
+export const InstalledExtensions: Component<{
+  directory: string
+  refreshKey?: number
+  matches: (text: string) => boolean
+}> = (props) => {
   // 扩展页挂在 layout 层（应用级），没有 Session 的 SDKProvider。
   const sdk = useGlobalSDK()
   const language = useLanguage()
-  const [items, setItems] = createSignal<ExtensionInfo[]>([])
+  const [items, setItems] = createStore<ExtensionInfo[]>([])
+  const apply = (rows: ExtensionInfo[]) => setItems(reconcile(rows, { key: "name" }))
+  const visible = createMemo(() =>
+    items.filter((item) =>
+      props.matches([displayNameOf(item, language.intl()), item.name, item.source, descriptionOf(item)].join(" ")),
+    ),
+  )
+  const [failed, setFailed] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [loading, setLoading] = createSignal(true)
 
   const load = () => {
-    setLoading(true)
-    void sdk.client.extension
+    setLoading(untrack(() => items.length === 0))
+    setFailed(false)
+    return sdk.client.extension
       .list({ directory: props.directory })
-      .then((result) => setItems((result.data ?? []) as ExtensionInfo[]))
-      .catch(() => setItems([]))
+      .then((result) => apply((result.data ?? []) as ExtensionInfo[]))
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false))
   }
 
   createEffect(() => {
     props.refreshKey
-    load()
+    void load()
   })
 
   const reload = () => {
@@ -123,7 +136,7 @@ export const InstalledExtensions: Component<{ directory: string; refreshKey?: nu
     void sdk.client.extension
       .reload({ directory: props.directory })
       .then((result) => {
-        setItems((result.data ?? []) as ExtensionInfo[])
+        apply((result.data ?? []) as ExtensionInfo[])
         showToast({ title: language.t("settings.extensions.reloaded") })
       })
       .catch((error: unknown) => showToast({ title: language.t("common.requestFailed"), description: text(error) }))
@@ -146,15 +159,28 @@ export const InstalledExtensions: Component<{ directory: string; refreshKey?: nu
       fallback={
         <div class="flex items-center gap-2 rounded-xl border border-border px-4 py-5 text-12-regular text-foreground-subtle">
           <Icon name="refresh" size="small" class="animate-spin text-icon-interactive-base" />
-          正在加载扩展…
+          {language.t("common.loading")}
         </div>
       }
     >
-      <Show when={items().length > 0}>
+      <Show
+        when={!failed()}
+        fallback={
+          <div role="alert" class="flex items-center justify-between gap-3 rounded-xl border border-border p-4">
+            {language.t("common.requestFailed")}
+            <Button size="small" icon="refresh" onClick={() => void load()}>
+              {language.t("common.refresh")}
+            </Button>
+          </div>
+        }
+      >
         <section>
           <div class="flex items-center gap-2 px-1 pb-4">
             <div class="min-w-0 flex-1">
-              <div class="text-13-medium text-foreground">{language.t("settings.extensions.installed")}</div>
+              <h2>
+                {language.t("settings.extensions.installed")}
+                <span>{visible().length}</span>
+              </h2>
               <div class="mt-0.5 text-12-regular text-foreground-subtle">
                 {language.t("settings.extensions.installedHint")}
               </div>
@@ -164,16 +190,26 @@ export const InstalledExtensions: Component<{ directory: string; refreshKey?: nu
               {language.t("settings.extensions.reload")}
             </Button>
           </div>
-          <div class="divide-y divide-border/60 rounded-2xl border border-border px-5">
-            <For each={items()}>
+          <div data-wb="installed-list" class="divide-y divide-border/60 rounded-2xl border border-border px-5">
+            <For
+              each={visible()}
+              fallback={
+                <p role="status">{language.t(items.length ? "settings.market.noMatch" : "settings.extensions.none")}</p>
+              }
+            >
               {(item) => {
-                const displayName = displayNameOf(item, language.intl())
+                const displayName = () => displayNameOf(item, language.intl())
                 return (
-                  <div class="flex min-w-0 items-center gap-4 py-5 transition-colors hover:bg-hover/30">
-                    <InstalledExtensionIcon src={iconOf(item)} seed={displayName} />
+                  <div
+                    data-enabled={item.enabled}
+                    class="flex min-w-0 items-center gap-4 py-5 transition-colors hover:bg-hover/30"
+                  >
+                    <InstalledExtensionIcon src={iconOf(item)} seed={displayName()} />
                     <div class="min-w-0 flex-1">
-                      <div class="flex min-w-0 items-center gap-2">
-                        <span class="min-w-0 truncate text-ui-base text-foreground">{displayName}</span>
+                      <div class="flex min-w-0 flex-wrap items-center gap-2">
+                        <span title={displayName()} class="min-w-0 truncate text-ui-base text-foreground">
+                          {displayName()}
+                        </span>
                         <Show when={item.version}>
                           <Tag>{item.version}</Tag>
                         </Show>
@@ -186,12 +222,12 @@ export const InstalledExtensions: Component<{ directory: string; refreshKey?: nu
                         <div class="mt-0.5 truncate text-ui-xs text-foreground-subtle">{descriptionOf(item)}</div>
                       </Show>
                       <Show when={item.error}>
-                        <div class="mt-0.5 truncate text-ui-xs text-critical-base">{item.error}</div>
+                        <div class="mt-0.5 break-words text-ui-xs text-critical-base">{item.error}</div>
                       </Show>
                       <For each={item.issues ?? []}>
                         {(issue) => (
                           <div
-                            class="mt-0.5 truncate text-ui-xs"
+                            class="mt-0.5 break-words text-ui-xs"
                             classList={{
                               "text-critical-base": issue.severity === "error",
                               "text-warning-base": issue.severity !== "error",
@@ -202,7 +238,10 @@ export const InstalledExtensions: Component<{ directory: string; refreshKey?: nu
                           </div>
                         )}
                       </For>
-                      <div class="mt-0.5 truncate font-mono text-ui-xs text-foreground-subtlest">{item.root}</div>
+                      <details>
+                        <summary>{language.t("settings.extensions.location")}</summary>
+                        <code>{item.root}</code>
+                      </details>
                     </div>
                     <Switch
                       disabled={busy()}
@@ -210,7 +249,7 @@ export const InstalledExtensions: Component<{ directory: string; refreshKey?: nu
                       onChange={(value: boolean) => toggle(item, value)}
                       hideLabel
                     >
-                      {displayName}
+                      {displayName()}
                     </Switch>
                   </div>
                 )

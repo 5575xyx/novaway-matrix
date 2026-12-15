@@ -115,7 +115,7 @@ export const UpdatePayload = Schema.Struct({
   ),
   time: Schema.optional(
     Schema.Struct({
-      archived: Schema.optional(Session.ArchivedTimestamp),
+      archived: Schema.optional(Schema.NullOr(Session.ArchivedTimestamp)),
     }),
   ),
 })
@@ -196,6 +196,7 @@ export const SessionPaths = {
   fork: `${root}/:sessionID/fork`,
   abort: `${root}/:sessionID/abort`,
   background: `${root}/:sessionID/background`,
+  backgroundRetry: `${root}/:sessionID/background/:jobID/retry`,
   backgroundCancel: `${root}/:sessionID/background/:jobID`,
   tempFiles: `${root}/:sessionID/temp-files`,
   tempFilesClean: `${root}/:sessionID/temp-files/clean`,
@@ -479,6 +480,18 @@ export const SessionApi = HttpApi.make("session")
             summary: "Clean temporary files",
             description:
               "Delete tracked temporary files. Files modified after creation are skipped unless force is used.",
+          }),
+        ),
+        HttpApiEndpoint.post("backgroundRetry", SessionPaths.backgroundRetry, {
+          params: { sessionID: SessionID, jobID: Schema.String },
+          query: WorkspaceRoutingQuery,
+          payload: Schema.Struct({ startedAt: Schema.Number }),
+          success: described(BackgroundJobInfo, "Restarted background watcher"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.background.retry",
+            summary: "Retry a failed background watcher",
           }),
         ),
         HttpApiEndpoint.delete("backgroundCancel", SessionPaths.backgroundCancel, {

@@ -86,6 +86,7 @@ import { uniqueSummaryDiffs } from "@/pages/session/message-timeline.summary-dif
 import { approveTurn, isTurnApproved, undoTurnApproval } from "@/pages/session/message-timeline.turn-review"
 import { previewCandidatesForTurn } from "./message-timeline.artifacts"
 import { isBareFileName, matchUniqueFileName } from "./output-file-path"
+import type { createSavedTurns } from "./conversation-search"
 import { TurnFoldView } from "./turn-fold-view"
 import { normalizePathForCompare, PREVIEW_CARD_VISIBLE_LIMIT, projectCitationText } from "./preview-card-extract"
 import { usePreview } from "@/context/preview"
@@ -925,6 +926,9 @@ function TimelineToolEvidenceRow(props: { images: EvidenceImage[] }) {
 
 export function MessageTimeline(props: {
   actions?: UserActions
+  savedTurns?: ReturnType<typeof createSavedTurns>
+  onFindConversation?: () => void
+  onReturnToReading?: () => void
   onReviewTurn?: (messageID: string, files: string[]) => void
   scroll: { overflow: boolean; bottom: boolean; jump: boolean }
   onResumeScroll: () => void
@@ -2378,7 +2382,10 @@ export function MessageTimeline(props: {
           const m = messageByID().get(userMessageRow().userMessageID)
           if (m?.role === "user") return m
         })
-        const assistantHeaderTime = createMemo(() => formatTurnHeaderTime(message()?.time?.created, language.intl()))
+        const created = () => message()?.time?.created
+        const assistantHeaderTime = createMemo(() =>
+          formatMessageTimeLabel(created(), language.intl(), language.t("session.turn.actions.yesterday")),
+        )
         return (
           <TimelineRowFrame row={userMessageRow}>
             <Show when={message()}>
@@ -2394,12 +2401,14 @@ export function MessageTimeline(props: {
                   {/* 头像和时间属于整轮回复，不属于某一条 assistant message。
                       因此从用户消息行就挂出来：请求刚发出时就能看到，而且无论后面
                       产生多少次思考、工具调用或重试，这一轮始终只有这一份头部。 */}
-                  <div data-component="assistant-message-header" class="mt-3 flex min-w-0 items-start gap-3">
-                    <div class="mt-0.5 flex size-8 shrink-0 items-start justify-center" aria-hidden="true">
-                      <ProviderAvatar id="builtin" class="size-8 rounded-lg" />
+                  <div data-component="assistant-message-header" class="flex min-w-0 items-center gap-2">
+                    <div class="flex size-6 shrink-0 items-center justify-center" aria-hidden="true">
+                      <ProviderAvatar id="builtin" class="size-6 rounded-md" />
                     </div>
                     <Show when={assistantHeaderTime()}>
-                      <div class="text-11-regular tabular-nums text-foreground-subtlest">{assistantHeaderTime()}</div>
+                      <time class="text-12-regular tabular-nums text-foreground-subtle" title={formatTurnHeaderTime(created(), language.intl())}>
+                        {assistantHeaderTime()}
+                      </time>
                     </Show>
                   </div>
                 </div>
@@ -2720,7 +2729,7 @@ export function MessageTimeline(props: {
     const todoActivityPhrase = useWorkingPhrase(() => props.row().activity)
     const totalLabel = createMemo(() => {
       const ms = totalDuration()
-      if (ms === undefined) return undefined
+      if (ms === undefined || (!live() && ms < 1000)) return undefined
       if (live()) {
         const phrase = todoActivityPhrase() || language.t("session.turn.fold.working")
         const seconds = Math.floor(ms / 1000)
@@ -2763,11 +2772,6 @@ export function MessageTimeline(props: {
             onClick={toggleOverview}
           >
             <Icon
-              name={expanded() ? "chevron-down" : "chevron-right"}
-              size="small"
-              class="shrink-0 text-foreground-subtlest"
-            />
-            <Icon
               name={live() ? "lu-loader" : "lu-list-checks"}
               size="small"
               class={live() ? "shrink-0 text-interactive-base novaway-spinner" : "shrink-0 text-foreground-subtlest"}
@@ -2776,13 +2780,16 @@ export function MessageTimeline(props: {
               {progressSummary()}
             </span>
             <Show when={total() > 1}>
-              <span class="shrink-0 text-12-regular tabular-nums text-foreground-subtlest">
-                {done()}/{total()}
+              <span data-slot="task-meter" aria-hidden="true" data-complete={done() === total()}>
+                <span style={{ transform: "scaleX(" + done() / total() + ")" }} />
               </span>
             </Show>
+            <span data-slot="task-chevron" class="shrink-0 text-foreground-subtlest">
+              <Icon name="chevron-down" size="small" />
+            </span>
           </button>
           <Show when={expanded()}>
-            <div class="ml-3 border-l border-border py-1 pl-3">
+            <div data-slot="task-list" class="ml-3 border-l border-border py-1 pl-3">
               <div class="mb-1 flex items-center justify-between gap-2 px-1.5">
                 <span class="text-12-medium text-foreground-subtle">{language.t("session.todo.grouped.overview")}</span>
                 <Show when={anyDetail()}>
@@ -2875,10 +2882,8 @@ export function MessageTimeline(props: {
             seen.add(part.id)
             if (part.tool === "bash") summary.commands += 1
             if (
-              part.tool === "edit" ||
-              part.tool === "write" ||
-              part.tool === "apply_patch" ||
-              part.tool === "multiedit"
+              part.state.status !== "error" &&
+              (part.tool === "edit" || part.tool === "write" || part.tool === "apply_patch" || part.tool === "multiedit")
             ) {
               const input = part.state.input as Record<string, unknown> | undefined
               const path = input?.filePath ?? input?.path ?? input?.file
@@ -2911,13 +2916,17 @@ export function MessageTimeline(props: {
 
   function TimelineTurnFold(props: { row: Accessor<TimelineRowByTag<"TurnFold">> }) {
     const foldKey = createMemo(() => TimelineRow.key(props.row()))
+    const toolSummary = createMemo(() => summarizeTurnTools(props.row().rows))
     const open = createMemo(() => {
       if (turnFoldTouched[foldKey()]) return turnFoldOpen[foldKey()] ?? false
-      return props.row().active === true
+      if (toolSummary().failed > 0) return true
+      const mode = settings.appearance.toolDetails()
+      return mode === "expanded" || (mode === "auto" && props.row().active === true)
     })
     const toggle = () => {
+      const next = !open()
+      setTurnFoldOpen(foldKey(), next)
       setTurnFoldTouched(foldKey(), true)
-      setTurnFoldOpen(foldKey(), !open())
     }
     // 这段还在跑(会话忙 + 本轮的末段)才走实时计时;前面的段早已收尾,用段自己的耗时。
     const stillWorking = createMemo(
@@ -2933,57 +2942,34 @@ export function MessageTimeline(props: {
       stillWorking() ? formatTurnDuration(liveDuration()) : formatTurnDuration(props.row().durationMs),
     )
     const foldActivityPhrase = useWorkingPhrase(() => props.row().activity)
-    const toolSummary = createMemo(() => summarizeTurnTools(props.row().rows))
+    const failure = createMemo(() => {
+      const count = toolSummary().failed
+      return count ? language.t("session.turn.fold.failed", { count }) : undefined
+    })
     const label = createMemo(() => {
       const summary = toolSummary()
-      const hasToolSummary = summary.commands > 0 || summary.edited > 0 || summary.failed > 0
-      if (hasToolSummary) {
-        const items: string[] = []
-        if (summary.commands > 0) {
-          items.push(
-            language.t(stillWorking() ? "session.turn.fold.runningCommands" : "session.turn.fold.ranCommands", {
-              count: summary.commands,
-            }),
-          )
-        }
-        if (summary.edited > 0) {
-          items.push(
-            language.t(stillWorking() ? "session.turn.fold.editingFiles" : "session.turn.fold.editedFiles", {
-              count: summary.edited,
-            }),
-          )
-        }
-        const result = items.join(` ${language.t("session.turn.fold.and")} `)
-        return summary.failed > 0
-          ? `${result} · ${language.t("session.turn.fold.failed", { count: summary.failed })}`
-          : result
+      const items: string[] = []
+      if (summary.commands > 0) {
+        const key = stillWorking() ? "runningCommands" : "ranCommands"
+        const count = summary.commands
+        items.push(language.t(`session.turn.fold.${key}${count === 1 ? "One" : ""}`, { count }))
       }
-      if (stillWorking()) {
-        const phrase = foldActivityPhrase() || language.t("session.turn.fold.working")
-        const ms = liveDuration()
-        if (ms === undefined) return phrase
-        const seconds = Math.floor(ms / 1000)
-        const elapsed =
-          seconds < 60
-            ? language.t("session.turn.fold.durationSec", { seconds })
-            : language.t("session.turn.fold.durationMinSec", {
-                minutes: Math.floor(seconds / 60),
-                seconds: seconds % 60,
-              })
-        return `${phrase} · ${elapsed}`
+      if (summary.edited > 0) {
+        const key = stillWorking() ? "editingFiles" : "editedFiles"
+        const count = summary.edited
+        items.push(language.t(`session.turn.fold.${key}${count === 1 ? "One" : ""}`, { count }))
       }
-      const steps = language.t("session.turn.fold.steps", {
-        count: props.row().stepCount ?? props.row().rows.length,
-      })
-      const completed = duration()
-      return completed ? `${steps} · ${completed}` : steps
+      if (items.length) return items.join(` ${language.t("session.turn.fold.and")} `)
+      if (stillWorking()) return foldActivityPhrase() || language.t("session.turn.fold.working")
+      const count = props.row().stepCount ?? props.row().rows.length
+      return language.t(count === 1 ? "session.turn.fold.stepsOne" : "session.turn.fold.steps", { count })
     })
     // 紧凑过程容器:一条左侧引导线 + 一行一条过程记录,不再框套框。
     const rail = () => (
       <div data-component="turn-fold-rows" data-tool-density="compact">
         <Index each={props.row().rows}>
           {(row) => (
-            <div class="min-w-0 w-full">
+            <div data-slot="fold-step" class="min-w-0 w-full">
               <TimelineRowDispatch row={row} />
             </div>
           )}
@@ -3008,107 +2994,124 @@ export function MessageTimeline(props: {
       )
     }
     return (
-      <TurnFoldView label={label()} open={open()} working={stillWorking()} onToggle={toggle}>
+      <TurnFoldView
+        label={label()}
+        duration={duration()}
+        failure={failure()}
+        open={open()}
+        working={stillWorking()}
+        onToggle={toggle}
+      >
         {rail()}
       </TurnFoldView>
     )
   }
 
-  /** 轮尾操作行:复制整轮正文 / 赞 / 踩 / 分叉 / 消息创建时间。
-   * 整轮 hover 或焦点停留时淡入。
-   * 赞踩是纯本地反馈,组件重挂/刷新即清空,不落库、不进 prompt。 */
-  function TimelineTurnActions(props: { row: Accessor<TimelineRowByTag<"TurnActions">> }) {
-    const userMessageID = createMemo(() => props.row().userMessageID)
-    const copyText = createMemo(() => props.row().copyText)
-    const [copied, setCopied] = createSignal(false)
-    const [feedback, setFeedback] = createSignal<"like" | "dislike" | undefined>(undefined)
+  // 收藏与会话搜索共用持久化记录，赞踩仅在当前操作行内展示。
+  function TimelineTurnActions(input: { row: Accessor<TimelineRowByTag<"TurnActions">> }) {
+    const userMessageID = createMemo(() => input.row().userMessageID)
+    const copyText = createMemo(() => input.row().copyText)
+    const [state, setState] = createStore({
+      copied: false,
+      feedback: undefined as "like" | "dislike" | undefined,
+    })
+    const pinned = () => props.savedTurns?.has(userMessageID()) ?? false
     let copyTimer: number | undefined
-    onCleanup(() => window.clearTimeout(copyTimer))
+    createEffect(() => {
+      userMessageID()
+      setState({ copied: false, feedback: undefined })
+      onCleanup(() => window.clearTimeout(copyTimer))
+    })
 
-    const timeLabel = createMemo(() =>
-      formatMessageTimeLabel(props.row().createdAt, language.intl(), language.t("session.turn.actions.yesterday")),
-    )
-
-    const handleCopy = () => {
+    const handleCopy = async () => {
+      const id = userMessageID()
       const text = copyText()
-      if (!text || !navigator.clipboard) return
-      void navigator.clipboard.writeText(text).then(() => {
-        setCopied(true)
-        window.clearTimeout(copyTimer)
-        copyTimer = window.setTimeout(() => setCopied(false), 1200)
-      })
+      if (!text) return
+      const copied = await writeClipboard(text)
+      if (id !== userMessageID()) return
+      window.clearTimeout(copyTimer)
+      setState("copied", copied)
+      if (!copied) return showToast({ variant: "error", title: language.t("toast.copyFailed.title") })
+      copyTimer = window.setTimeout(() => setState("copied", false), 1600)
     }
 
     const toggleFeedback = (next: "like" | "dislike") => {
-      setFeedback(feedback() === next ? undefined : next)
+      setState("feedback", (current) => (current === next ? undefined : next))
     }
 
     const handleFork = () => {
       void import("@/components/dialog-fork").then((x) => dialog.show(() => <x.DialogFork />))
     }
 
-    const copyLabel = () => language.t(copied() ? "session.turn.actions.copied" : "session.turn.actions.copy")
+    const copyLabel = () => language.t(state.copied ? "session.turn.actions.copied" : "session.turn.actions.copy")
     const likeLabel = () =>
-      language.t(feedback() === "like" ? "session.turn.actions.liked" : "session.turn.actions.like")
+      language.t(state.feedback === "like" ? "session.turn.actions.liked" : "session.turn.actions.like")
     const dislikeLabel = () =>
-      language.t(feedback() === "dislike" ? "session.turn.actions.disliked" : "session.turn.actions.dislike")
+      language.t(state.feedback === "dislike" ? "session.turn.actions.disliked" : "session.turn.actions.dislike")
 
     return (
       <div
         data-component="turn-actions"
         data-turn-actions={userMessageID()}
-        class="flex items-center gap-2 py-0.5 pl-1 opacity-0 transition-opacity duration-150 group-hover/turn:opacity-100 focus-within:opacity-100"
+        class="flex w-full min-w-0 items-center gap-0.5 py-1"
       >
         <Tooltip value={copyLabel()} placement="top" gutter={4}>
           <IconButton
-            icon={copied() ? "check" : "copy"}
-            size="large"
-            iconSize="normal"
+            icon={state.copied ? "check" : "copy"}
             variant="ghost"
             onMouseDown={(event) => event.preventDefault()}
             onClick={handleCopy}
             aria-label={copyLabel()}
-            data-copied={copied() ? "true" : undefined}
+            data-copied={state.copied ? "true" : undefined}
           />
         </Tooltip>
+        <Show when={props.savedTurns}>
+          {(saved) => (
+            <Tooltip value={language.t("session.find.pin")} placement="top" gutter={4}>
+              <IconButton
+                icon="pin"
+                variant="ghost"
+                disabled={!saved().ready()}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => saved().toggle(userMessageID())}
+                aria-label={language.t("session.find.pin")}
+                aria-pressed={pinned()}
+              />
+            </Tooltip>
+          )}
+        </Show>
         <Tooltip value={likeLabel()} placement="top" gutter={4}>
           <IconButton
             icon="lu-thumbs-up"
-            size="large"
-            iconSize="normal"
             variant="ghost"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => toggleFeedback("like")}
             aria-label={likeLabel()}
-            aria-pressed={feedback() === "like"}
+            aria-pressed={state.feedback === "like"}
           />
         </Tooltip>
         <Tooltip value={dislikeLabel()} placement="top" gutter={4}>
           <IconButton
             icon="lu-thumbs-down"
-            size="large"
-            iconSize="normal"
             variant="ghost"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => toggleFeedback("dislike")}
             aria-label={dislikeLabel()}
-            aria-pressed={feedback() === "dislike"}
+            aria-pressed={state.feedback === "dislike"}
           />
         </Tooltip>
         <Tooltip value={language.t("session.turn.actions.fork")} placement="top" gutter={4}>
           <IconButton
             icon="branch"
-            size="large"
-            iconSize="normal"
             variant="ghost"
             onMouseDown={(event) => event.preventDefault()}
             onClick={handleFork}
             aria-label={language.t("session.turn.actions.fork")}
           />
         </Tooltip>
-        <Show when={timeLabel()}>
-          <span class="select-none pl-1 text-12-regular tabular-nums text-foreground-subtlest">{timeLabel()}</span>
-        </Show>
+        <span data-slot="turn-status" role="status" class="truncate text-12-regular">
+          {state.copied ? copyLabel() : ""}
+        </span>
       </div>
     )
   }
@@ -3250,6 +3253,7 @@ export function MessageTimeline(props: {
             class="grid transition-[grid-template-rows] duration-300 ease-out"
             style={{ "grid-template-rows": open() ? "1fr" : "0fr" }}
             aria-hidden={!open()}
+            inert={!open()}
           >
             <div class="overflow-hidden">
               {/* 分区展开的过程区和轮次容器共用同一套紧凑样式:引导线 + 一行一条,不再框套框。 */}
@@ -3271,28 +3275,17 @@ export function MessageTimeline(props: {
 
   return (
     <div data-component="message-timeline" class="relative w-full h-full min-w-0">
-      <div
-        class="absolute left-1/2 -translate-x-1/2 bottom-6 z-[60] pointer-events-none transition-all duration-200 ease-out"
-        classList={{
-          "opacity-100 translate-y-0 scale-100": props.scroll.overflow && props.scroll.jump,
-          "opacity-0 translate-y-2 scale-95 pointer-events-none": !props.scroll.overflow || !props.scroll.jump,
-        }}
+      <button
+        type="button"
+        data-action="jump-to-latest"
+        disabled={!props.scroll.overflow || !props.scroll.jump}
+        aria-hidden={!props.scroll.overflow || !props.scroll.jump}
+        aria-label={language.t("session.messages.jumpToLatest")}
+        title={language.t("session.messages.jumpToLatest")}
+        onClick={resumeTimelineScroll}
       >
-        <button
-          class="pointer-events-auto flex items-center justify-center w-10 h-8 bg-transparent border-none cursor-pointer p-0 group"
-          onClick={resumeTimelineScroll}
-        >
-          <div
-            class="flex items-center justify-center w-8 h-6 rounded-[6px] border border-border bg-[color-mix(in_srgb,var(--popover)_80%,transparent)] backdrop-blur-[0.75px] transition-colors group-hover:border-[var(--border)] group-hover:[--icon-base:var(--foreground)]"
-            style={{
-              "box-shadow":
-                "0 51px 60px 0 color-mix(in srgb, var(--text-strong) 10%, transparent), 0 15px 18px 0 color-mix(in srgb, var(--text-strong) 12%, transparent), 0 6.386px 7.513px 0 color-mix(in srgb, var(--text-strong) 12%, transparent), 0 2.31px 2.717px 0 color-mix(in srgb, var(--text-strong) 20%, transparent)",
-            }}
-          >
-            <Icon name="arrow-down-to-line" size="small" />
-          </div>
-        </button>
-      </div>
+        <Icon name="arrow-down-to-line" size="small" />
+      </button>
       <ContextMenu>
         <ContextMenu.Trigger
           as="div"
@@ -3422,7 +3415,17 @@ export function MessageTimeline(props: {
                   </div>
                   <Show when={sessionID()} keyed>
                     {(id) => (
-                      <div class="shrink-0 flex items-center gap-3">
+                      <div class="shrink-0 flex items-center gap-1">
+                        <Show when={props.onReturnToReading}>
+                          <IconButton icon="lu-undo" variant="ghost" data-action="return-to-reading"
+                            aria-label={language.t("session.find.return")} title={language.t("session.find.return")}
+                            onClick={() => props.onReturnToReading?.()} />
+                        </Show>
+                        <Show when={props.onFindConversation}>
+                          <IconButton icon="magnifying-glass" variant="ghost" data-action="find-conversation"
+                            aria-label={language.t("session.find.title")} title={language.t("session.find.title")}
+                            onClick={() => props.onFindConversation?.()} />
+                        </Show>
                         <button
                           type="button"
                           class="hidden h-8 items-center gap-1.5 rounded-[7px] border border-border bg-background px-2.5 text-11-medium text-foreground-subtle outline-none transition-colors hover:border-interactive-hover/40 hover:text-interactive-base md:inline-flex"

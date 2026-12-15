@@ -22,15 +22,6 @@ const LANGUAGES = [
   { value: "ja-JP", label: "日本語" },
   { value: "ko-KR", label: "한국어" },
 ] as const
-const MODES = [
-  { value: "toggle", label: "点击切换" },
-  { value: "hold", label: "按住说话" },
-] as const
-
-const PROVIDERS = [
-  { value: "browser", label: "Chromium（浏览器在线识别）" },
-  { value: "local", label: "本地 Whisper（内置 / Native GPU）" },
-] as const
 
 type NativeVoiceModel = {
   id: string
@@ -88,21 +79,26 @@ export const SettingsVoice: Component = () => {
     setLocalVoiceConfig(nextVoice)
     writeVoiceSettingsStorage(nextVoice)
     const request = globalSync.updateConfig({ voice: nextVoice } as Config)
-    const timeout = new Promise<never>((_, reject) =>
-      window.setTimeout(() => reject(new Error("语音设置保存超时，请检查 NovaWay 服务连接")), 10_000),
+    let timer: number | undefined
+    const timeout = new Promise<never>(
+      (_, reject) => (timer = window.setTimeout(() => reject(new Error(language.t("settings.voice.timeout"))), 10_000)),
     )
     return Promise.race([request, timeout])
+      .finally(() => window.clearTimeout(timer))
       .then((result) => {
+        if (localVoiceConfig() !== nextVoice) return result
+        setSaveError(undefined)
         clearVoiceSettingsStorage()
         setLocalVoiceConfig({})
         return result
       })
       .catch((cause) => {
+        if (localVoiceConfig() !== nextVoice) return
         // Keep the local optimistic state so the user can still test the microphone
         // when the settings API is temporarily offline. The error remains visible
         // and the next successful config refresh will reconcile the persisted value.
         if (changingEnabled) setEnabledOverride(patch.enabled as boolean)
-        setSaveError(cause instanceof Error ? cause.message : "语音设置保存失败")
+        setSaveError(cause instanceof Error ? cause.message : language.t("settings.voice.saveFailed"))
         return undefined
       })
   }
@@ -205,7 +201,7 @@ export const SettingsVoice: Component = () => {
           [item.id]: {
             state: "error",
             type: "error",
-            message: cause instanceof Error ? cause.message : "模型下载失败",
+            message: cause instanceof Error ? cause.message : language.t("settings.voice.failed"),
           },
         }))
       })
@@ -213,8 +209,15 @@ export const SettingsVoice: Component = () => {
 
   return (
     <SettingsPage
-      title={language.t("settings.voice.title" as never)}
-      description={language.t("settings.voice.description" as never)}
+      icon="microphone"
+      sections={{
+        engine: language.t("settings.jump.engine"),
+        acceleration: language.t("settings.jump.acceleration"),
+        models: language.t("settings.jump.models"),
+        test: language.t("settings.jump.test"),
+      }}
+      title={language.t("settings.voice.title")}
+      description={language.t("settings.voice.description")}
     >
       <Show when={saveError()}>
         <div
@@ -224,37 +227,47 @@ export const SettingsVoice: Component = () => {
           {saveError()}
         </div>
       </Show>
-      <SettingsGroup>
+      <SettingsGroup anchor="engine">
         <SettingsRow
-          label={language.t("settings.voice.enabled.title" as never)}
-          description={language.t("settings.voice.enabled.description" as never)}
+          label={language.t("settings.voice.enabled.title")}
+          description={language.t("settings.voice.permission")}
           control={
             <Switch checked={enabled()} onChange={(value) => update({ enabled: value })} hideLabel>
-              {language.t("settings.voice.enabled.title" as never)}
+              {language.t("settings.voice.enabled.title")}
             </Switch>
           }
         />
         <SettingsRow
           layout="wide"
-          label={language.t("settings.voice.engine.title" as never)}
-          description="浏览器模式使用 Chromium 在线识别；本地模式默认使用内置 Whisper。清空服务地址后可使用 Native GPU 模型；填写地址则改用你配置的 Whisper 兼容服务。"
+          label={language.t("settings.voice.engine.title")}
+          description={
+            engine() === "browser" ? language.t("settings.voice.browserHint") : language.t("settings.voice.localHint")
+          }
           control={
-            <Select
-              options={PROVIDERS.map((item) => ({ ...item }))}
-              current={PROVIDERS.map((item) => ({ ...item })).find((item) => item.value === engine())}
-              value={(item) => item.value}
-              label={(item) => item.label}
-              onSelect={(item) => item && update({ engine: item.value })}
-              disabled={!enabled()}
-              variant="secondary"
-              size="small"
-              triggerVariant="settings"
-            />
+            <div
+              data-wb="segments"
+              data-voice-choice="engine"
+              role="group"
+              aria-label={language.t("settings.voice.engine.title")}
+            >
+              <For each={["browser", "local"] as const}>
+                {(value) => (
+                  <button
+                    type="button"
+                    aria-pressed={engine() === value}
+                    disabled={!enabled()}
+                    onClick={() => engine() !== value && update({ engine: value })}
+                  >
+                    {language.t(`settings.voice.${value}` as const)}
+                  </button>
+                )}
+              </For>
+            </div>
           }
         />
         <SettingsRow
-          label={language.t("settings.voice.language.title" as never)}
-          description={language.t("settings.voice.language.description" as never)}
+          label={language.t("settings.voice.language.title")}
+          description={language.t("settings.voice.language.description")}
           control={
             <Select
               options={LANGUAGES.map((item) => ({ ...item }))}
@@ -270,30 +283,39 @@ export const SettingsVoice: Component = () => {
           }
         />
         <SettingsRow
-          label={language.t("settings.voice.mode.title" as never)}
-          description={language.t("settings.voice.mode.description" as never)}
+          layout="wide"
+          label={language.t("settings.voice.mode.title")}
+          description={language.t("settings.voice.mode.description")}
           control={
-            <Select
-              options={MODES.map((item) => ({ ...item }))}
-              current={MODES.map((item) => ({ ...item })).find((item) => item.value === mode())}
-              value={(item) => item.value}
-              label={(item) => item.label}
-              onSelect={(item) => item && update({ mode: item.value })}
-              disabled={!enabled()}
-              variant="secondary"
-              size="small"
-              triggerVariant="settings"
-            />
+            <div
+              data-wb="segments"
+              data-voice-choice="mode"
+              role="group"
+              aria-label={language.t("settings.voice.mode.title")}
+            >
+              <For each={["toggle", "hold"] as const}>
+                {(value) => (
+                  <button
+                    type="button"
+                    aria-pressed={mode() === value}
+                    disabled={!enabled()}
+                    onClick={() => mode() !== value && update({ mode: value })}
+                  >
+                    {language.t(`settings.voice.${value}` as const)}
+                  </button>
+                )}
+              </For>
+            </div>
           }
         />
         <Show when={engine() === "local"}>
           <SettingsRow
             layout="wide"
-            label="本地服务地址（可选）"
-            description="留空使用内置 Whisper/Native GPU；填写 OpenAI 兼容的 /v1/audio/transcriptions 地址后，录音会发送给该本地服务。"
+            label={language.t("settings.voice.address")}
+            description={language.t("settings.voice.addressHint")}
             control={
               <TextField
-                label={language.t("settings.voice.endpoint.title" as never)}
+                label={language.t("settings.voice.endpoint.title")}
                 hideLabel
                 value={endpoint()}
                 onChange={(value) => update({ local_endpoint: value })}
@@ -308,22 +330,22 @@ export const SettingsVoice: Component = () => {
             when={endpoint().trim()}
             fallback={
               <SettingsRow
-                label="当前模型"
-                description="内置 Whisper/Native 模型只能通过下方模型卡片选择，不能手动修改模型标识。"
+                label={language.t("settings.voice.current")}
+                description={language.t("settings.voice.currentHint")}
                 control={
                   <div class="max-w-full truncate rounded-md border border-border bg-background px-3 py-2 text-12-regular text-foreground">
-                    {selectedModelLabel() || "尚未选择模型"}
+                    {selectedModelLabel() || language.t("settings.voice.none")}
                   </div>
                 }
               />
             }
           >
             <SettingsRow
-              label="服务模型标识"
-              description="当前填写了本地服务地址；这里填写该服务要求的模型名。"
+              label={language.t("settings.voice.identifier")}
+              description={language.t("settings.voice.identifierHint")}
               control={
                 <TextField
-                  label="服务模型标识"
+                  label={language.t("settings.voice.identifier")}
                   hideLabel
                   value={model()}
                   onChange={(value) => update({ local_model: value })}
@@ -337,20 +359,19 @@ export const SettingsVoice: Component = () => {
           </Show>
           <Show when={endpoint().trim()}>
             <div class="rounded-lg border border-warning-base/30 bg-surface-warning-base px-3 py-2 text-12-regular text-warning-base">
-              当前填写了本地服务地址，测试麦克风会把录音发送到该地址，不会使用下方 Native GPU 模型。要使用本机
-              GPU，请清空此地址，再点击 Native 模型的“选择”按钮。
+              {language.t("settings.voice.warning")}
             </div>
           </Show>
         </Show>
       </SettingsGroup>
-      <SettingsGroup>
+      <SettingsGroup anchor="acceleration">
         <SettingsRow
-          label="本地推理加速"
-          description="桌面端优先使用 Native GPU/Vulkan；浏览器模式尝试 WebGPU；不可用时自动使用 CPU/WASM。"
+          label={language.t("settings.voice.acceleration")}
+          description={language.t("settings.voice.accelerationHint")}
           control={
-            <span class="text-12-regular text-foreground-subtle">
+            <span data-wb="voice-device">
               {acceleration() === "checking"
-                ? "检测中…"
+                ? language.t("settings.voice.checking")
                 : acceleration() === "native-gpu"
                   ? "Native GPU"
                   : acceleration() === "webgpu"
@@ -360,11 +381,9 @@ export const SettingsVoice: Component = () => {
           }
         />
       </SettingsGroup>
-      <div>
-        <div class="text-15-medium text-foreground">本地语音模型</div>
-        <p class="mt-1 text-12-regular text-foreground-subtle">
-          下载模型后会缓存在这台电脑的浏览器中；下载完成后点击“选择”切换当前模型，不需要配置外部服务。
-        </p>
+      <div data-settings-anchor="models">
+        <h3>{language.t("settings.voice.models")}</h3>
+        <p class="mt-1 text-12-regular text-foreground-subtle">{language.t("settings.voice.modelsHint")}</p>
       </div>
       <SettingsGroup>
         <For each={VOICE_MODELS}>
@@ -375,10 +394,12 @@ export const SettingsVoice: Component = () => {
               <SettingsRow
                 layout="wide"
                 label={item.label}
-                description={`${item.description} ${item.languages} · ${item.quality} · ${item.size}`}
+                description={language.t(`settings.voice.${item.summary}` as const)}
                 control={
                   <Button
                     size="small"
+                    data-voice-model
+                    aria-pressed={selected()}
                     variant={selected() ? "secondary" : "ghost"}
                     disabled={status().state === "downloading"}
                     onClick={() => downloadModel(item.id)}
@@ -386,12 +407,12 @@ export const SettingsVoice: Component = () => {
                     {status().state === "downloading"
                       ? typeof status().progress === "number"
                         ? `${Math.round(status().progress ?? 0)}%`
-                        : "下载中…"
+                        : language.t("settings.voice.downloading")
                       : status().state === "ready"
                         ? selected()
-                          ? "使用中"
-                          : "选择"
-                        : "下载"}
+                          ? language.t("settings.voice.active")
+                          : language.t("settings.voice.select")
+                        : language.t("settings.voice.download")}
                   </Button>
                 }
                 detail={
@@ -403,13 +424,16 @@ export const SettingsVoice: Component = () => {
                     }
                   >
                     <div class="text-12-regular text-foreground-subtle">
+                      <Show when={status().state === "downloading"}>
+                        <progress data-wb="download" max={100} value={status().progress} aria-label={item.label} />
+                      </Show>
                       {status().state === "error"
                         ? status().message
                         : status().state === "ready" && status().device
                           ? status().device === "webgpu"
-                            ? "已下载 · 支持 WebGPU 加速"
-                            : "已下载 · 将使用 CPU/WASM"
-                          : "模型会保存在本机浏览器缓存中，首次下载后可离线使用。"}
+                            ? language.t("settings.voice.webgpu")
+                            : language.t("settings.voice.cpu")
+                          : language.t("settings.voice.cached")}
                     </div>
                   </Show>
                 }
@@ -420,11 +444,8 @@ export const SettingsVoice: Component = () => {
       </SettingsGroup>
       <Show when={nativeModels().length > 0}>
         <div>
-          <div class="text-15-medium text-foreground">Native 语音模型</div>
-          <p class="mt-1 text-12-regular text-foreground-subtle">
-            桌面端模型下载到本机，由 Native transcribe-cpp 推理；支持 GPU/Vulkan，GPU 不可用时回退
-            CPU。下载完成后点击“选择”即可切换当前模型。
-          </p>
+          <h3>{language.t("settings.voice.native")}</h3>
+          <p class="mt-1 text-12-regular text-foreground-subtle">{language.t("settings.voice.nativeHint")}</p>
         </div>
         <SettingsGroup>
           <For each={nativeModels()}>
@@ -440,6 +461,8 @@ export const SettingsVoice: Component = () => {
                   control={
                     <Button
                       size="small"
+                      data-voice-model
+                      aria-pressed={selected()}
                       variant={selected() ? "secondary" : "ghost"}
                       disabled={status().state === "downloading"}
                       onClick={() => downloadNativeModel(item)}
@@ -447,26 +470,29 @@ export const SettingsVoice: Component = () => {
                       {status().state === "downloading"
                         ? typeof status().progress === "number"
                           ? `${Math.round(status().progress ?? 0)}%`
-                          : "下载中…"
+                          : language.t("settings.voice.downloading")
                         : status().state === "error"
-                          ? "重试下载"
+                          ? language.t("settings.voice.retry")
                           : status().state === "ready"
                             ? selected()
-                              ? "使用中"
-                              : "选择"
-                            : "下载"}
+                              ? language.t("settings.voice.active")
+                              : language.t("settings.voice.select")
+                            : language.t("settings.voice.download")}
                     </Button>
                   }
                   detail={
                     <Show when={status().state === "downloading" || status().state === "error" || selected()}>
                       <div class="text-12-regular text-foreground-subtle">
+                        <Show when={status().state === "downloading"}>
+                          <progress data-wb="download" max={100} value={status().progress} aria-label={item.label} />
+                        </Show>
                         {status().state === "error"
                           ? status().message
                           : status().state === "downloading"
-                            ? "模型正在保存到本机，完成后即可离线测试。"
+                            ? language.t("settings.voice.saving")
                             : selected()
-                              ? "当前使用 · 测试麦克风将使用 Native 推理"
-                              : "已下载 · 支持 Native GPU/Vulkan"}
+                              ? language.t("settings.voice.nativeActive")
+                              : language.t("settings.voice.nativeReady")}
                       </div>
                     </Show>
                   }
@@ -476,11 +502,11 @@ export const SettingsVoice: Component = () => {
           </For>
         </SettingsGroup>
       </Show>
-      <SettingsGroup>
+      <SettingsGroup anchor="test">
         <SettingsRow
           layout="wide"
-          label="测试麦克风"
-          description="点击输入框旁的麦克风，说一句话确认模型、权限和识别结果都正常。"
+          label={language.t("settings.voice.test")}
+          description={language.t("settings.voice.testHint")}
           control={
             <PromptVoiceDictation
               enabled={enabled()}
@@ -500,10 +526,8 @@ export const SettingsVoice: Component = () => {
         />
       </SettingsGroup>
       <div class="rounded-xl border border-border bg-surface px-4 py-3">
-        <div class="text-13-medium text-foreground">{language.t("settings.voice.runtime.title" as never)}</div>
-        <p class="mt-1 text-12-regular text-foreground-subtle">
-          {language.t("settings.voice.runtime.description" as never)}
-        </p>
+        <div class="text-13-medium text-foreground">{language.t("settings.voice.runtime.title")}</div>
+        <p class="mt-1 text-12-regular text-foreground-subtle">{language.t("settings.voice.runtime.description")}</p>
       </div>
     </SettingsPage>
   )

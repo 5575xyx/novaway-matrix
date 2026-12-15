@@ -65,6 +65,7 @@ export const SettingsComputer: Component = () => {
 
   return (
     <SettingsPage
+      icon="window-cursor"
       title={language.t("settings.computer.title" as never)}
       description={language.t("settings.computer.description" as never)}
     >

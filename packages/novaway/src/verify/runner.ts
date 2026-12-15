@@ -27,6 +27,9 @@ export async function run(input: {
   sandbox?: Sandbox.Config
 }): Promise<RunResult> {
   const started = Date.now()
+  if (input.signal?.aborted) {
+    return { ...summarize({ output: "", exitCode: null }), command: input.command, output: "", durationMs: 0, summary: "cancelled" }
+  }
   const shell = Shell.acceptable(undefined)
   const timeoutMs = input.timeoutMs ?? 10 * 60 * 1000
 
@@ -60,9 +63,8 @@ export async function run(input: {
     let output = ""
     let timedOut = false
     const append = (chunk: Buffer) => {
-      if (output.length >= MAX_OUTPUT) return
       output += chunk.toString("utf8")
-      if (output.length > MAX_OUTPUT) output = output.slice(0, MAX_OUTPUT)
+      if (output.length > MAX_OUTPUT) output = output.slice(-MAX_OUTPUT)
     }
     child.stdout?.on("data", append)
     child.stderr?.on("data", append)
@@ -78,8 +80,9 @@ export async function run(input: {
     const finish = (code: number | null, extra = "") => {
       clearTimeout(timer)
       input.signal?.removeEventListener("abort", abort)
-      const outcome = summarize({ output: output + extra, exitCode: code, timedOut })
-      resolve({ ...outcome, command: input.command, output: tail(output), durationMs: Date.now() - started })
+      const cancelled = input.signal?.aborted === true
+      const outcome = summarize({ output: output + extra, exitCode: cancelled ? null : code, timedOut })
+      resolve({ ...outcome, ...(cancelled ? { summary: "cancelled" } : {}), command: input.command, output: tail(output + extra), durationMs: Date.now() - started })
     }
 
     child.on("error", (error) => finish(null, "\n" + error.message))

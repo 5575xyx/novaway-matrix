@@ -149,3 +149,19 @@ export function formatElapsed(started: unknown, end: unknown, now: number): stri
   const hours = Math.floor(minutes / 60)
   return `${hours}h ${minutes % 60}m`
 }
+
+// Bound work even for one huge line. Never start on a low surrogate or half a CRLF.
+export function backgroundTail(output: string, lines = 500, limit = 65_536) {
+  const start = Math.max(0, output.length - limit)
+  const window = output.slice(start)
+  let end = window.endsWith("\n") ? window.length - 1 : window.length
+  for (let n = 0; n < lines && end > 0; n++) {
+    const newline = window.lastIndexOf("\n", end - 1)
+    if (newline < 0) break
+    if (n === lines - 1) return { text: window.slice(newline + 1), clipped: "lines" as const }
+    end = newline
+  }
+  if (!start) return { text: window, clipped: undefined }
+  const skip = /^[\uDC00-\uDFFF]/.test(window) || (window[0] === "\n" && output[start - 1] === "\r")
+  return { text: skip ? window.slice(1) : window, clipped: "size" as const }
+}

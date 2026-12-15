@@ -23,6 +23,7 @@ import { UserMessage } from "@novaway/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 
 export type SessionCommandContext = {
+  findConversation: () => void
   registrationKey?: string
   isFocused?: () => boolean
   navigateMessageByOffset: (offset: number) => void
@@ -223,7 +224,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
   const openFile = () => {
     void import("@/components/dialog-select-file").then((x) => {
-      dialog.show(() => <x.DialogSelectFile />)
+      dialog.show(() => <x.DialogSelectFile mode={globalChatOnly() ? "global" : "all"} />)
     })
   }
 
@@ -262,9 +263,15 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     addSelectionToContext(path, selectionFromLines(range))
   }
 
+  const revealDockedTerminal = () => {
+    if (!layout.chatFocus() || !layout.sidePane.opened() || !layout.sidePane.tabs().includes("terminal")) return false
+    layout.sidePane.add("terminal")
+    return true
+  }
+
   const openTerminal = () => {
     if (terminal.all().length > 0) terminal.new()
-    view().terminal.open()
+    if (!revealDockedTerminal()) view().terminal.open()
   }
 
   const toggleReview = () => {
@@ -456,8 +463,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const fileCmds = () => [
     fileCommand({
       id: "file.open",
-      title: language.t("command.file.open"),
-      description: language.t("palette.search.placeholder"),
+      title: language.t(globalChatOnly() ? "sidebar.search" : "command.file.open"),
+      description: language.t(globalChatOnly() ? "palette.search.global" : "palette.search.placeholder"),
       // ⌥⌘O 也绑快速打开；保留 mod+k / mod+p 这两个既有习惯。
       keybind: "mod+k,mod+p,alt+mod+o",
       slash: "open",
@@ -489,7 +496,9 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.terminal.toggle"),
       keybind: "ctrl+`",
       slash: "terminal",
-      onSelect: () => view().terminal.toggle(),
+      onSelect: () => {
+        if (!revealDockedTerminal()) view().terminal.toggle()
+      },
     }),
     viewCommand({
       id: "preview.toggle",
@@ -562,6 +571,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
   const messageCmds = () => [
     sessionCommand({
+      id: "message.find",
+      title: language.t("session.find.title"),
+      keybind: "mod+alt+f",
+      disabled: !params.id,
+      onSelect: actions.findConversation,
+    }),
+    sessionCommand({
       id: "message.previous",
       title: language.t("command.message.previous"),
       description: language.t("command.message.previous.description"),
@@ -627,7 +643,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
         ? sessionCmds().filter((item) => ["session.new", "message.previous", "message.next"].includes(item.id))
         : sessionCmds()),
       ...(globalChatOnly() ? [] : shareCmds()),
-      ...(globalChatOnly() ? [] : fileCmds()),
+      ...(globalChatOnly() ? fileCmds().filter((item) => item.id === "file.open") : fileCmds()),
       ...(globalChatOnly() ? [] : contextCmds()),
       ...(globalChatOnly() ? viewCmds().filter((item) => item.id === "input.focus") : viewCmds()),
       ...(globalChatOnly() ? [] : terminalCmds()),

@@ -1,9 +1,12 @@
+import { endpointProtocol, parseProtocol, protocols, type Protocol } from "./model-protocol"
+
 export type OpenAICompatibleEndpoint = {
   baseURL: string
   modelsURL: string
 }
 
 export type RemoteProviderModel = {
+  protocol?: Protocol
   id: string
   name: string
   inputModalities?: string[]
@@ -15,7 +18,6 @@ export type RemoteProviderModel = {
   }
 }
 
-const STANDARD_CHAT_COMPLETIONS_PATH = "/chat/completions"
 const SENSENOVA_BASE_URL = "https://token.sensenova.cn/v1"
 const SENSENOVA_MODELS_URL = "https://token.sensenova.cn/v1/models"
 
@@ -40,7 +42,8 @@ function isSenseNova(url: URL) {
 
 export function parseRemoteProviderModels(payload: unknown): RemoteProviderModel[] {
   const data = typeof payload === "object" && payload !== null ? Reflect.get(payload, "data") : undefined
-  const rows = Array.isArray(payload) ? payload : Array.isArray(data) ? data : []
+  const models = typeof payload === "object" && payload !== null ? Reflect.get(payload, "models") : undefined
+  const rows = Array.isArray(payload) ? payload : Array.isArray(data) ? data : Array.isArray(models) ? models : []
   const seen = new Set<string>()
 
   return rows
@@ -48,15 +51,29 @@ export function parseRemoteProviderModels(payload: unknown): RemoteProviderModel
       if (typeof row === "string") return { id: row.trim(), name: row.trim() }
       if (typeof row !== "object" || row === null) return undefined
 
-      const id = Reflect.get(row, "id")
-      const name = Reflect.get(row, "name")
+      const resource = Reflect.get(row, "name")
+      const gemini = typeof resource === "string" && resource.startsWith("models/") && !Reflect.has(row, "id")
+      const id = gemini ? resource.slice(7) : Reflect.get(row, "id")
+      const name = gemini ? Reflect.get(row, "displayName") : (resource ?? Reflect.get(row, "display_name"))
       if (typeof id !== "string" || !id.trim()) return undefined
-      const inputModalities = Reflect.get(row, "input_modalities")
-      const outputModalities = Reflect.get(row, "output_modalities")
+      const inputModalities = Reflect.get(row, "input_modalities") ?? Reflect.get(row, "inputModalities")
+      const outputModalities = Reflect.get(row, "output_modalities") ?? Reflect.get(row, "outputModalities")
       const model: RemoteProviderModel = {
         id: id.trim(),
         name: typeof name === "string" && name.trim() ? name.trim() : id.trim(),
       }
+      const protocol = [
+        "protocol",
+        "api_protocol",
+        "api_type",
+        "wire_api",
+        "supported_endpoints",
+        "supported_endpoint_types",
+      ]
+        .flatMap((field) => Reflect.get(row, field))
+        .map(parseProtocol)
+        .find((value) => value !== undefined)
+      if (protocol || gemini) model.protocol = protocol ?? "gemini"
       if (Array.isArray(inputModalities))
         model.inputModalities = inputModalities.filter((item): item is string => typeof item === "string")
       if (Array.isArray(outputModalities))
@@ -84,7 +101,9 @@ export function parseRemoteProviderModels(payload: unknown): RemoteProviderModel
           model.pricing = { prompt: parsedPrompt, completion: parsedCompletion }
         }
       }
-      const contextLength = toNumber(Reflect.get(row, "context_length"))
+      const contextLength = toNumber(
+        Reflect.get(row, "context_length") ?? Reflect.get(row, "contextLength") ?? Reflect.get(row, "inputTokenLimit"),
+      )
       if (contextLength !== null && contextLength > 0) model.contextLength = contextLength
       return model
     })
@@ -113,13 +132,11 @@ export function resolveOpenAICompatibleEndpoint(input: string): OpenAICompatible
     }
   }
 
-  const completionPath = url.pathname.endsWith(STANDARD_CHAT_COMPLETIONS_PATH)
-    ? STANDARD_CHAT_COMPLETIONS_PATH
-    : undefined
+  const protocol = endpointProtocol(value)
   const isModelsURL = url.pathname.endsWith("/models")
   const base = new URL(url)
 
-  if (completionPath) base.pathname = base.pathname.slice(0, -completionPath.length) || "/"
+  if (protocol) base.pathname = base.pathname.slice(0, base.pathname.lastIndexOf(protocols[protocol].path)) || "/"
   if (isModelsURL) base.pathname = base.pathname.slice(0, -"/models".length) || "/"
 
   const baseURL = formatURL(base)

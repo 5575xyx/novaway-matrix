@@ -73,7 +73,7 @@ export class SuperAgentVerificationCoordinator {
       if (!verifier) return yield* Effect.fail(new Error(`verifier not found: ${input.verifierID}`))
       const verifications: Verification[] = []
       for (const criterion of run.goal.acceptanceCriteria.filter((item) => item.required)) {
-        const previous = existing.find((item) => item.acceptanceID === criterion.id && item.verifierID === verifier.id)
+        const previous = existing.findLast((item) => item.acceptanceID === criterion.id)
         if (previous) {
           const validity = verificationOutcomeAt(previous, evidence)
           const newerEvidence = evidence.some(
@@ -84,7 +84,8 @@ export class SuperAgentVerificationCoordinator {
           // Failed/unverified/stale results must be re-evaluated after repair.
           // Even a previous pass is not reusable once newer criterion-scoped
           // evidence exists.
-          if (validity.outcome === "pass" && !newerEvidence) {
+          if (previous.verifierID === verifier.id && previous.verifierVersion === verifier.version &&
+            validity.outcome === "pass" && !newerEvidence) {
             verifications.push(previous)
             continue
           }
@@ -102,7 +103,12 @@ export class SuperAgentVerificationCoordinator {
           evidenceIDs: result.evidenceIDs,
           reason: result.reason,
           ...(result.measured ? { measured: result.measured } : {}),
-          createdAt: Date.now(),
+          createdAt: Math.max(Date.now(), (previous?.createdAt ?? 0) + 1),
+        }
+        const validity = verificationOutcomeAt(verification, evidence)
+        if (validity.outcome !== verification.outcome) {
+          verification.outcome = validity.outcome
+          verification.reason = validity.reason
         }
         yield* store.verification(verification)
         yield* store.appendEvent({
@@ -113,7 +119,7 @@ export class SuperAgentVerificationCoordinator {
         })
         verifications.push(verification)
       }
-      const passed = verifications.every((item) => item.outcome === "pass")
+      const passed = verifications.length > 0 && verifications.every((item) => item.outcome === "pass")
       let verificationRun = verifying.run
       if (passed) {
         const settledTaskIDs = taskIDsSettledByEvidence(evidence, verifications)

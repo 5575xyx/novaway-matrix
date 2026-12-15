@@ -322,7 +322,7 @@ export function DialogSelectDirectory(props: DialogSelectDirectoryProps) {
   }
 
   return (
-    <Dialog title={props.title ?? language.t("command.project.open")}>
+    <Dialog class="file-palette" title={props.title ?? language.t("command.project.open")}>
       <List
         search={{ placeholder: language.t("dialog.directory.search.placeholder"), autofocus: true }}
         emptyMessage={language.t("dialog.directory.empty")}
@@ -379,7 +379,7 @@ export function DialogSelectDirectory(props: DialogSelectDirectoryProps) {
                   <span class="text-foreground-subtle whitespace-nowrap overflow-hidden overflow-ellipsis truncate min-w-0">
                     {getDirectory(path)}
                   </span>
-                  <span class="text-foreground whitespace-nowrap">{getFilename(path)}</span>
+                  <span class="max-w-[75%] shrink-0 truncate font-medium text-foreground" title={item.absolute}>{getFilename(path)}</span>
                   <span class="text-foreground-subtle whitespace-nowrap">/</span>
                 </div>
               </div>

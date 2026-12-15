@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { eq } from "drizzle-orm"
+import * as Runs from "../../src/super-agent/store"
 import { Goal } from "../../src/session/goal"
 import { allowGoalContinuation } from "../../src/session/goal-budget"
 import { GoalBudgetTable, GoalTable } from "../../src/session/goal.sql"
@@ -47,6 +48,53 @@ function seedGoal(sessionId: SessionID, id: string, status: "in_progress" | "pau
 }
 
 describe("GoalService", () => {
+  test("durable goals exclude time spent paused and waiting for approval after reload", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2Z")
+    const key = { sessionId, goalId: "goal-durable-clock" }
+    const id = "sa_durable_clock"
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const runs = yield* Runs.Service
+        yield* runs.createGoalLinked({
+          ...key,
+          id,
+          title: "Clock",
+          directory: "/tmp/clock",
+          executionConfig: { maxIterations: 5 },
+          goal: {
+            text: "Clock",
+            constraints: [],
+            source: "user",
+            requestedBy: "tester",
+            acceptanceCriteria: [{ id: "check", text: "passed", required: true }],
+          },
+        })
+        yield* runs.transition(id, "planning")
+        yield* runs.transition(id, "ready")
+        yield* runs.transition(id, "running")
+        yield* runs.checkpoint(id, "manual pause")
+        for (const status of ["paused", "waiting_approval"] as const) {
+          yield* runs.transition(id, status)
+          const row = Database.use((db) => db.select().from(GoalTable).where(eq(GoalTable.id, key.goalId)).get())
+          expect(row?.paused_at).toBeInstanceOf(Date)
+          const now = Date.now()
+          Database.use((db) => db.update(GoalTable).set({
+            created_at: new Date(now - 65_000),
+            paused_at: new Date(now - 60_000),
+            paused_duration_ms: 2_000,
+          }).where(eq(GoalTable.id, key.goalId)).run())
+          const paused = yield* Goal.Service.use((goals) => goals.get(key))
+          expect(paused).toMatchObject({ status: "paused", activeMs: 3000 })
+          yield* runs.transition(id, "running")
+          const resumed = yield* Goal.Service.use((goals) => goals.get(key))
+          expect(resumed?.status).toBe("in_progress")
+          expect(resumed?.activeMs).toBeGreaterThanOrEqual(3000)
+          expect(resumed?.activeMs).toBeLessThan(10_000)
+        }
+      }).pipe(Effect.provide(Runs.defaultLayer), Effect.provide(Goal.layer)),
+    )
+  })
+
   test("does not replace cancellation with a late completion", async () => {
     const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2P")
     seedGoal(sessionId, "goal-cancel-race", "cancelled")
@@ -177,6 +225,8 @@ describe("GoalService", () => {
         )
         expect((yield* goal.update({ goalId, sessionId, status: "paused", runGuard: next })).status).toBe("paused")
         yield* goal.update({ goalId, sessionId, status: "cancelled" })
+        expect((yield* goal.update({ goalId, sessionId, status: "paused" })).status).toBe("cancelled")
+        expect((yield* goal.update({ goalId, sessionId, status: "in_progress" })).status).toBe("cancelled")
         expect((yield* goal.update({ goalId, sessionId, status: "paused", runGuard: next })).status).toBe("cancelled")
       }),
     )
@@ -197,6 +247,12 @@ describe("GoalService", () => {
           status: "paused",
           executionConfig: { maxIterations: 2, pauseRequested: true },
         })
+        const input = { goalId: worker.goalId, sessionId }
+        yield* goal.budget({ ...input, startedAt: Date.now() })
+        const usage = { ...input, sessionTokensTotal: 0, additionalTokens: 15 }
+        expect((yield* goal.syncBudget({ ...usage, runGuard: worker }))?.tokens).toBe(15)
+        expect(yield* goal.syncBudget({ ...usage, runGuard: { owner: "other-worker" } })).toBeNull()
+        expect((yield* goal.get(input))?.status).toBe("paused")
         expect(yield* goal.renewRun(worker)).toBe(true)
         expect(yield* goal.renewRun({ ...worker, owner: "other-worker" })).toBe(false)
       }),

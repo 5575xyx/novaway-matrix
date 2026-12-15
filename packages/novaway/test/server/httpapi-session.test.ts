@@ -19,6 +19,7 @@ import { SessionPaths } from "../../src/server/routes/instance/httpapi/groups/se
 import { Session } from "@/session/session"
 import { MessageID, PartID, SessionID, type SessionID as SessionIDType } from "../../src/session/schema"
 import { MessageV2 } from "../../src/session/message-v2"
+import { BackgroundJobTable } from "@/background/job.sql"
 import { Database } from "@/storage/db"
 import { SessionMessageTable, SessionTable } from "@/session/session.sql"
 import { SessionMessage } from "@novaway/core/session-message"
@@ -199,6 +200,33 @@ afterEach(async () => {
 })
 
 describe("session HttpApi", () => {
+  it.instance("retry watcher checks ownership, credentials and stale attempts", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const current = yield* createSession({ permission: [{ permission: "monitor", pattern: "*", action: "allow" }] })
+      const other = yield* createSession()
+      const startedAt = Date.now() - 5000
+      const metadata = { sessionID: current.id, sessionId: current.id, command: "echo ready", timeout: 5, resumable: true }
+      Database.use((db) => db.insert(BackgroundJobTable).values([
+        { id: "job_retry_test", type: "monitor", status: "error", started_at: startedAt, metadata },
+        { id: "job_auth_test", type: "subscribe", status: "error", started_at: startedAt,
+          metadata: { ...metadata, auth: true, url: "https://example.invalid", every: 60 } },
+      ]).run())
+      const retry = (sessionID: string, jobID: string, time = startedAt) =>
+        request(pathFor(SessionPaths.backgroundRetry, { sessionID, jobID }), {
+          method: "POST", headers: { "x-novaway-directory": test.directory, "content-type": "application/json" },
+          body: JSON.stringify({ startedAt: time }),
+        })
+      expect((yield* retry(other.id, "job_retry_test")).status).toBe(404)
+      expect((yield* retry(current.id, "job_auth_test")).status).toBe(400)
+      expect((yield* retry(current.id, "job_retry_test", 1)).status).toBe(400)
+      const response = yield* retry(current.id, "job_retry_test")
+      expect(response.status).toBe(200)
+      expect((yield* json<{ id: string }>(response)).id).toBe("job_retry_test")
+      expect((yield* retry(current.id, "job_retry_test")).status).toBe(400)
+    }),
+  )
+
   it.instance("creates isolated conversations outside user project scope", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
@@ -491,6 +519,15 @@ describe("session HttpApi", () => {
         })
         expect(response.status).toBe(200)
         expect((yield* json<Session.Info>(response)).time.archived).toBe(-1)
+        const restored = yield* request(pathFor(SessionPaths.update, { sessionID: session.id }), {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ time: { archived: null } }),
+        })
+        expect(restored.status).toBe(200)
+        expect((yield* json<Session.Info>(restored)).time.archived).toBeUndefined()
+        const list = yield* request("/session", { headers })
+        expect((yield* json<Session.Info[]>(list)).some((row) => row.id === session.id)).toBe(true)
       }),
     { git: true, config: { formatter: false, lsp: false } },
   )

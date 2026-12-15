@@ -7,7 +7,7 @@ import { List } from "@novaway/ui/list"
 import { base64Encode } from "@novaway/core/util/encode"
 import { getDirectory, getFilename } from "@novaway/core/util/path"
 import { useNavigate } from "@solidjs/router"
-import { createMemo, createSignal, Match, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch } from "solid-js"
 import { formatKeybind, useCommand, type CommandOption } from "@/context/command"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useGlobalSync } from "@/context/global-sync"
@@ -16,6 +16,8 @@ import { useFile } from "@/context/file"
 import { useLanguage } from "@/context/language"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createSessionTabs } from "@/pages/session/helpers"
+import { sortedRootSessionsFrom } from "@/pages/layout/helpers"
+import { displaySessionTitle } from "@/utils/session-title"
 import { decode64 } from "@/utils/base64"
 import { getRelativeTime } from "@/utils/time"
 
@@ -36,9 +38,16 @@ type Entry = {
   updated?: number
 }
 
-type DialogSelectFileMode = "all" | "files"
+type DialogSelectFileMode = "all" | "files" | "global"
 
 const ENTRY_LIMIT = 5
+const COMMAND_ICONS: Record<string, "plus" | "folder" | "settings-gear" | "autopilot" | "terminal"> = {
+  "session.new": "plus",
+  "project.open": "folder",
+  "model.choose": "autopilot",
+  "settings.open": "settings-gear",
+  "terminal.toggle": "terminal",
+}
 const COMMON_COMMAND_IDS = [
   "session.new",
   "workspace.new",
@@ -100,6 +109,7 @@ const createSessionEntry = (
 })
 
 function createCommandEntries(props: {
+  global: () => boolean
   filesOnly: () => boolean
   command: ReturnType<typeof useCommand>
   language: ReturnType<typeof useLanguage>
@@ -119,7 +129,8 @@ function createCommandEntries(props: {
 
   const picks = createMemo(() => {
     const all = allowed()
-    const order = new Map<string, number>(COMMON_COMMAND_IDS.map((id, index) => [id, index]))
+    const ids = props.global() ? ["session.new", "project.open", "model.choose", "settings.open"] : COMMON_COMMAND_IDS
+    const order = new Map<string, number>(ids.map((id, index) => [id, index]))
     const picked = all.filter((option) => order.has(option.id))
     const base = picked.length ? picked : all.slice(0, ENTRY_LIMIT)
     const sorted = picked.length ? [...base].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)) : base
@@ -180,95 +191,6 @@ function createFileEntries(props: {
   return { recent, root }
 }
 
-function createSessionEntries(props: {
-  workspaces: () => string[]
-  label: (directory: string) => string
-  globalSDK: ReturnType<typeof useGlobalSDK>
-  language: ReturnType<typeof useLanguage>
-}) {
-  const state: {
-    token: number
-    inflight: Promise<Entry[]> | undefined
-    cached: Entry[] | undefined
-  } = {
-    token: 0,
-    inflight: undefined,
-    cached: undefined,
-  }
-
-  const sessions = (text: string) => {
-    const query = text.trim()
-    if (!query) {
-      state.token += 1
-      state.inflight = undefined
-      state.cached = undefined
-      return [] as Entry[]
-    }
-
-    if (state.cached) return state.cached
-    if (state.inflight) return state.inflight
-
-    const current = state.token
-    const dirs = props.workspaces()
-    if (dirs.length === 0) return [] as Entry[]
-
-    state.inflight = Promise.all(
-      dirs.map((directory) => {
-        const description = props.label(directory)
-        return props.globalSDK.client.session
-          .list({ directory, roots: true })
-          .then((x) =>
-            (x.data ?? [])
-              .filter((s) => !!s?.id)
-              .map((s) => ({
-                id: s.id,
-                title: s.title ?? props.language.t("command.session.new"),
-                description,
-                directory,
-                archived: s.time?.archived,
-                updated: s.time?.updated,
-              })),
-          )
-          .catch(
-            () =>
-              [] as {
-                id: string
-                title: string
-                description: string
-                directory: string
-                archived?: number
-                updated?: number
-              }[],
-          )
-      }),
-    )
-      .then((results) => {
-        if (state.token !== current) return [] as Entry[]
-        const seen = new Set<string>()
-        const category = props.language.t("command.category.session")
-        const next = results
-          .flat()
-          .filter((item) => {
-            const key = `${item.directory}:${item.id}`
-            if (seen.has(key)) return false
-            seen.add(key)
-            return true
-          })
-          .map((item) => createSessionEntry(item, category))
-        state.cached = next
-        return next
-      })
-      .catch(() => [] as Entry[])
-      .finally(() => {
-        state.inflight = undefined
-      })
-
-    return state.inflight
-  }
-
-  return { sessions }
-}
-
 export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFile?: (path: string) => void }) {
   const command = useCommand()
   const language = useLanguage()
@@ -279,13 +201,27 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
   const globalSDK = useGlobalSDK()
   const globalSync = useGlobalSync()
   const { params, tabs, view } = useSessionLayout()
+  const global = () => props.mode === "global"
   const filesOnly = () => props.mode === "files"
   const state = { cleanup: undefined as (() => void) | void, committed: false }
   const [grouped, setGrouped] = createSignal(false)
-  const commandEntries = createCommandEntries({ filesOnly, command, language })
-  const fileEntries = createFileEntries({ file, tabs, language })
+  const commandEntries = createCommandEntries({ global, filesOnly, command, language })
+  const fileEntries = createMemo(() => global() ? undefined : createFileEntries({ file, tabs, language }))
+  const recentTasks = createMemo(() => {
+    if (!global()) return []
+    const store = globalSync.child("global-chat", { bootstrap: false })[0]
+    const sessions = sortedRootSessionsFrom([store], Date.now(), layout.pinned.sessions(), layout.taskList.sortBy())
+    const category = language.t("sidebar.project.recentSessions")
+    return sessions.map((session) => createSessionEntry({
+      directory: "global-chat",
+      id: session.id,
+      title: displaySessionTitle(session.title, language.t("workspace.header.untitled")),
+      description: "",
+      updated: session.time.updated,
+    }, category))
+  })
 
-  const projectDirectory = createMemo(() => decode64(params.dir) ?? "")
+  const projectDirectory = createMemo(() => global() ? "" : decode64(params.dir) ?? "")
   const project = createMemo(() => {
     const directory = projectDirectory()
     if (!directory) return
@@ -314,16 +250,77 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
     return `${kind} : ${name || path}`
   }
 
-  const { sessions } = createSessionEntries({ workspaces, label, globalSDK, language })
+  const [term, setTerm] = createSignal("")
+  const [attempt, retry] = createSignal(0)
+  const [paths, setPaths] = createSignal<string[]>([])
+  const [matches, setMatches] = createSignal<Entry[]>([])
+  const [failed, setFailed] = createSignal<string[]>([])
+  const [fileError, setFileError] = createSignal(false)
+  const [finding, setFinding] = createSignal(false)
+  const [remaining, setRemaining] = createSignal(0)
+  const searching = () => finding() || remaining() > 0
+  const includeSessions = createMemo(() => !!term() && !filesOnly() && !global())
+
+  createEffect(() => {
+    const query = global() ? "" : term()
+    attempt()
+    setPaths([])
+    setFileError(false)
+    setFinding(!!query)
+    if (!query) return
+    const controller = new AbortController()
+    const { signal } = controller
+    onCleanup(() => controller.abort())
+    void file.searchPaletteFiles(query, signal).then(
+      (files) => { if (!signal.aborted) setPaths(files) },
+      () => { if (!signal.aborted) setFileError(true) },
+    ).finally(() => { if (!signal.aborted) setFinding(false) })
+  })
+
+  createEffect(() => {
+    attempt()
+    const dirs = includeSessions() ? [...new Set(workspaces())] : []
+    setFailed([])
+    setMatches([])
+    setRemaining(dirs.length)
+    if (!dirs.length) return
+    const controller = new AbortController()
+    const { signal } = controller
+    onCleanup(() => controller.abort())
+    for (const directory of dirs) {
+      void globalSDK.client.session.list({ directory, roots: true }, { signal, throwOnError: true })
+        .then(({ data }) => {
+          if (signal.aborted) return
+          const category = language.t("command.category.session")
+          const description = label(directory)
+          const rows = data.filter((session) => session?.id).map((session) => createSessionEntry({
+            id: session.id,
+            title: session.title ?? language.t("command.session.new"),
+            description,
+            directory,
+            archived: session.time?.archived,
+            updated: session.time?.updated,
+          }, category))
+          setMatches((prev) => uniqueEntries([...prev, ...rows]))
+        })
+        .catch(() => { if (!signal.aborted) setFailed((prev) => [...prev, directory]) })
+        .finally(() => { if (!signal.aborted) setRemaining((value) => value - 1) })
+    }
+  })
 
   const items = async (text: string) => {
     const query = text.trim()
-    setGrouped(query.length > 0)
+    const files = fileEntries()
+    setGrouped(!files || query.length > 0)
+    if (!files) {
+      if (query) return [...commandEntries.list(), ...recentTasks()]
+      return [...commandEntries.picks(), ...recentTasks().slice(0, ENTRY_LIMIT)]
+    }
 
     if (!query && filesOnly()) {
       const loaded = file.tree.state("")?.loaded
       const pending = loaded ? Promise.resolve() : file.tree.list("")
-      const next = uniqueEntries([...fileEntries.recent(), ...fileEntries.root()])
+      const next = uniqueEntries([...files.recent(), ...files.root()])
 
       if (loaded || next.length > 0) {
         void pending
@@ -331,21 +328,14 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
       }
 
       await pending
-      return uniqueEntries([...fileEntries.recent(), ...fileEntries.root()])
+      return uniqueEntries([...files.recent(), ...files.root()])
     }
 
-    if (!query) return [...commandEntries.picks(), ...fileEntries.recent()]
+    if (!query) return [...commandEntries.picks(), ...files.recent()]
 
-    if (filesOnly()) {
-      const files = await file.searchFiles(query)
-      const category = language.t("palette.group.files")
-      return files.map((path) => createFileEntry(path, category))
-    }
-
-    const [files, nextSessions] = await Promise.all([file.searchFiles(query), Promise.resolve(sessions(query))])
     const category = language.t("palette.group.files")
-    const entries = files.map((path) => createFileEntry(path, category))
-    return [...commandEntries.list(), ...nextSessions, ...entries]
+    const entries = paths().map((path) => createFileEntry(path, category))
+    return filesOnly() ? entries : [...commandEntries.list(), ...matches(), ...entries]
   }
 
   const handleMove = (item: Entry | undefined) => {
@@ -380,7 +370,8 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
 
     if (item.type === "session") {
       if (!item.directory || !item.sessionID) return
-      navigate(`/${base64Encode(item.directory)}/session/${item.sessionID}`)
+      const slug = item.directory === "global-chat" ? item.directory : base64Encode(item.directory)
+      navigate(`/${slug}/session/${item.sessionID}`)
       return
     }
 
@@ -394,16 +385,33 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
   })
 
   return (
-    <Dialog class="pt-3 pb-0 !max-h-[480px]" transition>
+    <Dialog class="file-palette pt-3 pb-0 !max-h-[480px]" transition>
+      <Show when={term() && (searching() || fileError() || failed().length)}>
+        <div role="status" data-slot="palette-status" class="flex flex-wrap items-center gap-2 px-4 pb-2 text-12-regular text-foreground-subtle">
+          <Show when={searching()}>{language.t("common.loading")}</Show>
+          <Show when={fileError()}>{language.t("palette.fileError")}</Show>
+          <Show when={failed().length}>
+            <span title={failed().join("\n")}>{language.t("palette.sessionError")} ({failed().length})</span>
+          </Show>
+          <Show when={fileError() || failed().length}>
+            <button type="button" class="rounded-md px-2 py-1 text-foreground hover:bg-surface-base-hover"
+              onClick={() => retry((value) => value + 1)}>{language.t("run.action.retry")}</button>
+          </Show>
+        </div>
+      </Show>
       <List
+        onFilter={(value) => setTerm(value.trim())}
+        preserveSelection
         search={{
-          placeholder: filesOnly()
-            ? language.t("session.header.searchFiles")
-            : language.t("palette.search.placeholder"),
+          placeholder: global()
+            ? language.t("palette.search.global")
+            : filesOnly()
+              ? language.t("session.header.searchFiles")
+              : language.t("palette.search.placeholder"),
           autofocus: true,
-          hideIcon: true,
+          hideIcon: false,
         }}
-        emptyMessage={language.t("palette.empty")}
+        emptyMessage={searching() ? language.t("common.loading") : language.t("palette.empty")}
         loadingMessage={language.t("common.loading")}
         items={items}
         key={(item) => item.id}
@@ -418,11 +426,11 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
               <div class="w-full flex items-center justify-between rounded-md pl-1">
                 <div class="flex items-center gap-x-3 grow min-w-0">
                   <FileIcon node={{ path: item.path ?? "", type: "file" }} class="shrink-0 size-4" />
-                  <div class="flex items-center text-14-regular">
+                  <div class="flex min-w-0 items-center text-14-regular">
                     <span class="text-foreground-subtle whitespace-nowrap overflow-hidden overflow-ellipsis truncate min-w-0">
                       {getDirectory(item.path ?? "")}
                     </span>
-                    <span class="text-foreground whitespace-nowrap">{getFilename(item.path ?? "")}</span>
+                    <span class="text-foreground truncate shrink-[0.25]" title={item.path}>{getFilename(item.path ?? "")}</span>
                   </div>
                 </div>
               </div>
@@ -431,13 +439,14 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
             <Match when={item.type === "command"}>
               <div class="w-full flex items-center justify-between gap-4">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="text-14-regular text-foreground whitespace-nowrap">{item.title}</span>
+                  <Icon name={COMMAND_ICONS[item.option?.id ?? ""] ?? "keyboard"} size="small" class="shrink-0 text-foreground-subtle" />
+                  <span class="text-14-regular text-foreground truncate shrink-[0.25]" title={item.title}>{item.title}</span>
                   <Show when={item.description}>
                     <span class="text-14-regular text-foreground-subtle truncate">{item.description}</span>
                   </Show>
                 </div>
                 <Show when={item.keybind}>
-                  <Keybind class="rounded-[4px]">{formatKeybind(item.keybind ?? "", language.t)}</Keybind>
+                  <Keybind class="shrink-0 rounded-[4px]">{formatKeybind(item.keybind ?? "", language.t)}</Keybind>
                 </Show>
               </div>
             </Match>

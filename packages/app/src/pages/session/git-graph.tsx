@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, type JSX } from "solid-js"
+import { ChangeFilter, ReviewNavigator, filterChanges, type ChangeOrder } from "@novaway/ui/change-filter"
+import { For, Show, onCleanup, createEffect, createMemo, createSignal, type JSX } from "solid-js"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { Dialog } from "@novaway/ui/dialog"
 import { Icon } from "@novaway/ui/icon"
@@ -136,7 +137,7 @@ function Row(props: RowProps): JSX.Element {
 
       <div class="flex min-w-0 flex-1 items-center gap-2 px-2 py-1">
         <div class="flex min-w-0 flex-1 items-center gap-1.5">
-          <span class="min-w-0 truncate text-ui-base text-foreground">{props.row.subject || props.row.hash}</span>
+          <span title={props.row.subject || props.row.hash} class="min-w-0 truncate text-ui-base text-foreground">{props.row.subject || props.row.hash}</span>
           <For each={props.row.refs ?? []}>
             {(ref) => {
               const item = classifyRef(ref)
@@ -204,16 +205,34 @@ type Detail = {
 function CommitDetail(props: { hash: string }) {
   const sdk = useSDK()
   const language = useLanguage()
+  const [query, setQuery] = createSignal("")
   const [detail, setDetail] = createSignal<Detail>()
   const [loading, setLoading] = createSignal(true)
+  let changeList: HTMLDivElement | undefined
+  const [activeChange, setActiveChange] = createSignal<string>()
+  const navigateChange = (direction: 1 | -1) => {
+    const list = matches()
+    if (!list.length) return
+    const current = list.findIndex((entry) => entry.file === activeChange())
+    const next = current < 0 ? (direction === 1 ? 0 : list.length - 1) : (current + direction + list.length) % list.length
+    setActiveChange(list[next].file)
+    changeList?.children[next]?.scrollIntoView({ block: "nearest" })
+  }
+  const [changeOrder, setChangeOrder] = createSignal<ChangeOrder>("original")
+  const matches = createMemo(() => filterChanges(detail()?.files ?? [], query(), changeOrder()))
 
   createEffect(() => {
     const hash = props.hash
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    setQuery("")
+    setActiveChange(undefined)
     setLoading(true)
     setDetail(undefined)
     void sdk.client.git.commit2
-      .detail({ hash, directory: sdk.directory })
+      .detail({ hash, directory: sdk.directory }, { signal: controller.signal })
       .then((result) => {
+        if (controller.signal.aborted) return
         const data = result.data
         if (!data) return setDetail(undefined)
         setDetail({
@@ -227,12 +246,14 @@ function CommitDetail(props: { hash: string }) {
         })
       })
       .catch((error: unknown) =>
-        showToast({
+        !controller.signal.aborted && showToast({
           title: language.t("common.requestFailed"),
           description: error instanceof Error ? error.message : String(error),
         }),
       )
-      .finally(() => setLoading(false))
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
   })
 
   return (
@@ -274,12 +295,21 @@ function CommitDetail(props: { hash: string }) {
                 <div class="text-12-medium text-foreground-subtle">
                   {language.t("git.graph.files", { count: value().files.length })}
                 </div>
-                <div class="flex flex-col rounded-lg border border-border">
-                  <For each={value().files}>
+                <ChangeFilter order={changeOrder()} onOrder={setChangeOrder} navigate={navigateChange}
+                  query={query()} total={value().files.length} count={matches().length}
+                  onInput={(text) => { setActiveChange(undefined); setQuery(text) }} />
+                <ReviewNavigator scope={JSON.stringify([sdk.directory, "commits"])} files={value().files} matches={matches()} revision={props.hash}
+                  select={(file) => {
+                    setActiveChange(file)
+                    const index = matches().findIndex((item) => item.file === file)
+                    changeList?.children[index]?.scrollIntoView({ block: "nearest" })
+                  }} />
+                <div ref={changeList} class="flex flex-col rounded-lg border border-border empty:hidden">
+                  <For each={matches()}>
                     {(file) => (
-                      <div class="flex items-center gap-2 border-t border-border px-2.5 py-1.5 text-12-regular first:border-t-0">
+                      <div classList={{ "bg-selected": activeChange() === file.file }} class="flex items-center gap-2 border-t border-border px-2.5 py-1.5 text-12-regular first:border-t-0">
                         <Icon name="code-lines" size="small" class="shrink-0 text-foreground-subtle" />
-                        <span class="min-w-0 flex-1 truncate text-foreground">{file.file}</span>
+                        <span title={file.file} dir="auto" class="min-w-0 flex-1 break-all select-text text-foreground">{file.file}</span>
                         <Show
                           when={!file.binary}
                           fallback={<span class="text-foreground-subtlest">{language.t("git.binary")}</span>}
@@ -313,7 +343,7 @@ export function GitGraphDialog(props: { commits: readonly GraphCommit[]; title?:
       transition
       class="w-[min(calc(100vw-40px),1040px)] overflow-hidden"
     >
-      <div class="flex min-h-0 gap-3 px-2.5 pb-3" style={{ height: "min(calc(100vh - 220px), 640px)" }}>
+      <div class="flex min-h-0 gap-3 px-2.5 pb-3 max-md:flex-col" style={{ height: "clamp(180px, calc(100dvh - 160px), 640px)" }}>
         <div class="min-w-0 flex-1 overflow-y-auto rounded-lg border border-border">
           <GitGraph
             commits={props.commits}
@@ -321,7 +351,7 @@ export function GitGraphDialog(props: { commits: readonly GraphCommit[]; title?:
             onSelect={(row) => setSelected(row)}
           />
         </div>
-        <aside class="flex w-[20rem] shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface/40 p-3">
+        <aside class="flex w-[20rem] max-md:w-full max-md:max-h-[60%] shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain rounded-lg border border-border bg-surface/40 p-3">
           <Show
             when={selected()}
             fallback={

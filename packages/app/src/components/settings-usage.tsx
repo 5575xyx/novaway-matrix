@@ -1,5 +1,5 @@
 import type { AssistantMessage } from "@novaway/sdk/v2/client"
-import { createMemo, For, Show, type Component } from "solid-js"
+import { createSignal, createMemo, For, Show, type Component } from "solid-js"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
 import { SettingsGroup, SettingsPage } from "./settings-parts"
@@ -70,7 +70,8 @@ export const SettingsUsage: Component<{ directory?: string }> = (props) => {
     return result
   })
 
-  const byModel = createMemo<ModelTotals[]>(() => {
+  const [metric, setMetric] = createSignal<"cost" | "input" | "output">("cost")
+  const models = createMemo<ModelTotals[]>(() => {
     const map = new Map<string, ModelTotals>()
     for (const message of rows()) {
       const providerID = message.providerID ?? "unknown"
@@ -86,15 +87,17 @@ export const SettingsUsage: Component<{ directory?: string }> = (props) => {
       current.cacheWrite += Number(message.tokens?.cache?.write) || 0
       map.set(key, current)
     }
-    return [...map.values()].sort((a, b) => b.cost - a.cost || b.input - a.input)
+    return [...map.values()]
   })
 
+  const byModel = createMemo(() => [...models()].sort((a, b) => b[metric()] - a[metric()] || b.input - a.input))
   const modelName = (providerID: string, modelID: string) => {
     const provider = globalSync.data.provider?.all?.find((item) => item.id === providerID)
     return provider?.models?.[modelID]?.name ?? modelID
   }
 
-  const number = (value: number) => new Intl.NumberFormat().format(Math.round(value))
+  const formatter = createMemo(() => new Intl.NumberFormat(language.intl()))
+  const number = (value: number) => formatter().format(Math.round(value))
   const money = (value: number) => `$${value.toFixed(value < 1 ? 4 : 2)}`
 
   const summary = createMemo(() => [
@@ -110,10 +113,11 @@ export const SettingsUsage: Component<{ directory?: string }> = (props) => {
 
   return (
     <SettingsPage
+      icon="chart"
       title={language.t("settings.usage.title" as never)}
       description={language.t("settings.usage.description" as never)}
     >
-      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div data-wb="metrics" class="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <For each={summary()}>
           {(item) => (
             <div class="flex flex-col gap-1 rounded-lg border border-border bg-surface px-3 py-3">
@@ -125,7 +129,20 @@ export const SettingsUsage: Component<{ directory?: string }> = (props) => {
       </div>
 
       <div>
-        <h3 class="pb-2 text-14-medium text-foreground">{language.t("settings.usage.byModel" as never)}</h3>
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-14-medium text-foreground">{language.t("settings.usage.byModel")}</h3>
+          <Show when={byModel().length > 0}>
+            <div data-wb="segments" class="max-w-full overflow-x-auto">
+              <For each={["cost", "input", "output"] as const}>
+                {(key) => (
+                  <button type="button" aria-pressed={metric() === key} onClick={() => setMetric(key)}>
+                    {language.t(`settings.usage.total.${key}` as const)}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
         <SettingsGroup>
           <Show
             when={byModel().length > 0}
@@ -137,19 +154,32 @@ export const SettingsUsage: Component<{ directory?: string }> = (props) => {
           >
             <For each={byModel()}>
               {(item) => (
-                <div class="flex min-w-0 items-center gap-3 border-t border-border px-4 py-3 first:border-t-0">
+                <div
+                  data-wb="model-usage"
+                  class="flex min-w-0 items-center gap-3 border-t border-border px-4 py-3 first:border-t-0"
+                >
                   <div class="flex min-w-0 flex-1 flex-col">
                     <span class="truncate text-13-medium text-foreground">
                       {modelName(item.providerID, item.modelID)}
                     </span>
                     <span class="mt-0.5 truncate text-11-regular text-foreground-subtle">
-                      {item.providerID} · {number(item.messages)} 条
+                      {item.providerID} · {language.t("settings.usage.total.messages")} {number(item.messages)}
                     </span>
                   </div>
                   <div class="flex shrink-0 items-center gap-4 text-11-regular tabular-nums text-foreground-subtle">
-                    <span title={language.t("settings.usage.total.input" as never)}>{number(item.input)}</span>
-                    <span title={language.t("settings.usage.total.output" as never)}>{number(item.output)}</span>
-                    <span class="min-w-14 text-right text-12-medium text-foreground">{money(item.cost)}</span>
+                    <For each={["input", "output", "cost"] as const}>
+                      {(key) => (
+                        <span data-current={metric() === key}>
+                          {language.t(`settings.usage.total.${key}` as const)}
+                          <strong>{key === "cost" ? money(item.cost) : number(item[key])}</strong>
+                        </span>
+                      )}
+                    </For>
+                  </div>
+                  <div class="wb-meter" aria-hidden="true">
+                    <span
+                      style={{ width: `${totals()[metric()] ? (100 * item[metric()]) / totals()[metric()] : 0}%` }}
+                    />
                   </div>
                 </div>
               )}

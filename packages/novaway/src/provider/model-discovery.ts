@@ -1,3 +1,4 @@
+import { endpointProtocol, type ProtocolChoice } from "@novaway/core/model-protocol"
 import {
   parseRemoteProviderModels,
   resolveOpenAICompatibleEndpoint,
@@ -30,6 +31,7 @@ function remoteError(body: string, status: number) {
 
 export async function discoverProviderModels(
   input: {
+    protocol?: ProtocolChoice
     baseURL: string
     apiKey: string
     headers?: Record<string, string>
@@ -41,8 +43,12 @@ export async function discoverProviderModels(
 
   const headers = new Headers(input.headers)
   headers.set("Accept", "application/json")
-  if (input.apiKey.trim() && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${input.apiKey.trim()}`)
+  const protocol = input.protocol && input.protocol !== "auto" ? input.protocol : endpointProtocol(input.baseURL)
+  if (protocol === "anthropic" && !headers.has("anthropic-version")) headers.set("anthropic-version", "2023-06-01")
+  if (input.apiKey.trim() && !["authorization", "x-api-key", "x-goog-api-key"].some((key) => headers.has(key))) {
+    if (protocol === "anthropic") headers.set("x-api-key", input.apiKey.trim())
+    else if (protocol === "gemini") headers.set("x-goog-api-key", input.apiKey.trim())
+    else headers.set("Authorization", `Bearer ${input.apiKey.trim()}`)
   }
 
   const response = await fetcher(endpoint.modelsURL, {

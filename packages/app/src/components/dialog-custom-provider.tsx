@@ -21,6 +21,7 @@ import {
 import { modelTypeOptions, type ModelType } from "@/utils/model-type"
 import { type FormState, headerRow, modelRow, validateCustomProvider } from "./dialog-custom-provider-form"
 import { SelectProviderCombobox } from "./select-provider-combobox"
+import { ProtocolSelect } from "./protocol-select"
 import { DialogSelectProvider } from "./dialog-select-provider"
 
 type Props = {
@@ -125,6 +126,7 @@ export function DialogCustomProvider(props: Props) {
   const setModel = (index: number, key: "id" | "name", value: string) => {
     batch(() => {
       setForm("models", index, key, value)
+      if (key === "id") setForm("models", index, "discovered", undefined)
       setForm("models", index, "err", key, undefined)
     })
   }
@@ -159,7 +161,7 @@ export function DialogCustomProvider(props: Props) {
       removeModel(index)
       return
     }
-    const payload = { id: model.id, name: model.name, type: inferModelType(model), err: {} }
+    const payload = { id: model.id, name: model.name, type: inferModelType(model), discovered: model.protocol, err: {} }
     const empty = form.models.findIndex((row) => !row.id.trim() && !row.name.trim())
     if (empty >= 0) {
       setForm("models", empty, (prev) => ({ ...prev, ...payload }))
@@ -175,6 +177,7 @@ export function DialogCustomProvider(props: Props) {
     mutationFn: () =>
       fetchOpenAICompatibleModels({
         baseURL: form.baseURL,
+        protocol: form.protocol,
         apiKey: form.apiKey,
         discover: async (payload) =>
           (await globalSDK.client.provider.models({ providerModelDiscoveryPayload: payload })).data,
@@ -326,6 +329,7 @@ export function DialogCustomProvider(props: Props) {
 
   return (
     <Dialog
+      class="wb-dialog"
       title={language.t("provider.custom.title")}
       action={
         <div class="flex items-center gap-1">
@@ -479,48 +483,57 @@ export function DialogCustomProvider(props: Props) {
                 </div>
                 <For each={form.models}>
                   {(m, i) => (
-                    <div class="flex items-start gap-2" data-row={m.row}>
-                      <div class="min-w-0 flex-1">
-                        <TextField
-                          label={language.t("provider.custom.models.id.label")}
-                          hideLabel
-                          placeholder={language.t("provider.custom.models.id.placeholder")}
-                          value={m.id}
-                          onChange={(v) => setModel(i(), "id", v)}
-                          validationState={m.err.id ? "invalid" : undefined}
-                          error={m.err.id}
+                    <div class="flex flex-col gap-1.5" data-row={m.row}>
+                      <div class="flex items-start gap-2">
+                        <div class="min-w-0 flex-1">
+                          <TextField
+                            label={language.t("provider.custom.models.id.label")}
+                            hideLabel
+                            placeholder={language.t("provider.custom.models.id.placeholder")}
+                            value={m.id}
+                            onChange={(v) => setModel(i(), "id", v)}
+                            validationState={m.err.id ? "invalid" : undefined}
+                            error={m.err.id}
+                          />
+                        </div>
+                        <div class="min-w-0 flex-1">
+                          <TextField
+                            label={language.t("provider.custom.models.name.label")}
+                            hideLabel
+                            placeholder={language.t("provider.custom.models.name.placeholder")}
+                            value={m.name}
+                            onChange={(v) => setModel(i(), "name", v)}
+                            validationState={m.err.name ? "invalid" : undefined}
+                            error={m.err.name}
+                          />
+                        </div>
+                        <div class="w-28 shrink-0">
+                          <Select
+                            size="small"
+                            options={modelTypeOptions(language.t)}
+                            current={modelTypeOptions(language.t).find((t) => t.value === m.type)}
+                            value={(t) => t.value}
+                            label={(t) => t.label}
+                            onSelect={(t) => t && setModelType(i(), t.value)}
+                            placeholder={language.t("provider.custom.models.type.placeholder")}
+                          />
+                        </div>
+                        <IconButton
+                          type="button"
+                          icon="trash"
+                          variant="ghost"
+                          class="mt-1.5"
+                          onClick={() => removeModel(i())}
+                          aria-label={language.t("provider.custom.models.remove")}
                         />
                       </div>
-                      <div class="min-w-0 flex-1">
-                        <TextField
-                          label={language.t("provider.custom.models.name.label")}
-                          hideLabel
-                          placeholder={language.t("provider.custom.models.name.placeholder")}
-                          value={m.name}
-                          onChange={(v) => setModel(i(), "name", v)}
-                          validationState={m.err.name ? "invalid" : undefined}
-                          error={m.err.name}
+                      <Show when={m.type === "text"}>
+                        <ProtocolSelect
+                          model
+                          value={m.protocol}
+                          onChange={(value) => setForm("models", i(), "protocol", value)}
                         />
-                      </div>
-                      <div class="w-28 shrink-0">
-                        <Select
-                          size="small"
-                          options={modelTypeOptions(language.t)}
-                          current={modelTypeOptions(language.t).find((t) => t.value === m.type)}
-                          value={(t) => t.value}
-                          label={(t) => t.label}
-                          onSelect={(t) => t && setModelType(i(), t.value)}
-                          placeholder={language.t("provider.custom.models.type.placeholder")}
-                        />
-                      </div>
-                      <IconButton
-                        type="button"
-                        icon="trash"
-                        variant="ghost"
-                        class="mt-1.5"
-                        onClick={() => removeModel(i())}
-                        aria-label={language.t("provider.custom.models.remove")}
-                      />
+                      </Show>
                     </div>
                   )}
                 </For>
@@ -562,6 +575,8 @@ export function DialogCustomProvider(props: Props) {
               validationState={form.err.baseURL ? "invalid" : undefined}
               error={form.err.baseURL}
             />
+            <ProtocolSelect value={form.protocol} onChange={(value) => setForm("protocol", value)} />
+            <span class="text-12-regular text-foreground-subtle">{language.t("provider.protocol.hint")}</span>
             <TextField
               label={language.t("provider.custom.field.apiKey.label")}
               placeholder={language.t("provider.custom.field.apiKey.placeholder")}

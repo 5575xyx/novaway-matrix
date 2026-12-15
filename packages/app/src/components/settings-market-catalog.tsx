@@ -86,7 +86,7 @@ const MarketplaceDetailsDialog: Component<{
   const dialog = useDialog()
   const language = useLanguage()
   return (
-    <Dialog title={props.title} class="w-[min(calc(100vw-40px),680px)]">
+    <Dialog title={language.t("settings.market.details")} class="wb-dialog w-[min(calc(100vw-40px),680px)]">
       <div data-component="marketplace-details-dialog" class="flex flex-col gap-5">
         <div class="flex items-start gap-3 rounded-xl border border-border bg-surface/60 p-4">
           <MarketplaceIcon src={props.entry.icon} seed={props.title} />
@@ -114,36 +114,60 @@ const MarketplaceDetailsDialog: Component<{
             </div>
           </div>
         </div>
-        <div class="max-h-[min(45vh,360px)] overflow-y-auto whitespace-pre-wrap break-words text-13-regular leading-6 text-foreground-subtle">
+        <div class="whitespace-pre-wrap break-words text-13-regular leading-6 text-foreground-subtle">
           {props.entry.longDescription ?? props.entry.description ?? language.t("settings.market.empty")}
         </div>
-        <div class="grid gap-2 rounded-lg border border-border/70 bg-background px-3 py-2 text-12-regular text-foreground-subtle sm:grid-cols-2">
+        <div data-wb="package-meta" class="grid gap-3 rounded-xl border border-border bg-surface p-4 text-12-regular text-foreground-subtle sm:grid-cols-2">
           <Show when={props.entry.author}>
-            <span>作者：{props.entry.author}</span>
+            <span>
+              <strong>{language.t("settings.market.meta.author")}</strong>
+              {props.entry.author}
+            </span>
           </Show>
           <Show when={props.entry.license}>
-            <span>许可证：{props.entry.license}</span>
+            <span>
+              <strong>{language.t("settings.market.meta.license")}</strong>
+              {props.entry.license}
+            </span>
           </Show>
           <Show when={props.entry.runtimeTargets?.length}>
-            <span>运行时：{props.entry.runtimeTargets?.join(", ")}</span>
+            <span>
+              <strong>{language.t("settings.market.meta.runtime")}</strong>
+              {props.entry.runtimeTargets?.join(", ")}
+            </span>
           </Show>
           <Show when={props.entry.capabilities?.length}>
-            <span>能力：{props.entry.capabilities?.join(", ")}</span>
+            <span>
+              <strong>{language.t("settings.market.meta.capabilities")}</strong>
+              {props.entry.capabilities?.join(", ")}
+            </span>
           </Show>
           <Show when={props.entry.permissions?.length}>
-            <span>权限：{props.entry.permissions?.join(", ")}</span>
+            <span>
+              <strong>{language.t("settings.market.meta.permissions")}</strong>
+              {props.entry.permissions?.join(", ")}
+            </span>
           </Show>
           <Show when={props.entry.categories?.length}>
-            <span>分类：{props.entry.categories?.map(marketCategoryLabel).join(", ")}</span>
+            <span>
+              <strong>{language.t("settings.market.meta.categories")}</strong>
+              {props.entry.categories?.map(marketCategoryLabel).join(", ")}
+            </span>
           </Show>
           <Show when={props.entry.releaseNotes}>
-            <span class="sm:col-span-2">更新说明：{props.entry.releaseNotes}</span>
+            <span class="sm:col-span-2">
+              <strong>{language.t("settings.market.meta.notes")}</strong>
+              {props.entry.releaseNotes}
+            </span>
           </Show>
           <Show when={props.entry.sha256}>
-            <span class="break-all font-mono sm:col-span-2">SHA-256：{props.entry.sha256}</span>
+            <span class="break-all font-mono sm:col-span-2">
+              <strong>SHA-256</strong>
+              {props.entry.sha256}
+            </span>
           </Show>
         </div>
-        <div class="flex justify-end border-t border-border pt-3">
+        <div data-wb="market-footer">
           <Button variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.close")}
           </Button>
@@ -158,16 +182,22 @@ const MarketplaceIcon: Component<{ src?: string; fallbackSrc?: string; seed: str
   const candidates = () => [props.src, props.fallbackSrc].filter((value): value is string => Boolean(value))
   const source = () => candidates()[attempt()]
   return (
-    <Show when={source()} fallback={<AppIcon seed={props.seed} fallback="mcp" class="shrink-0" />}>
-      <img
-        src={source()}
-        alt=""
-        class="size-9 shrink-0 rounded-[10px] object-cover"
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setAttempt((value) => value + 1)}
-      />
-    </Show>
+    <div class="relative size-9 shrink-0 overflow-hidden rounded-[10px]" aria-hidden="true">
+      <AppIcon seed={props.seed} fallback="mcp" class="size-full" />
+      <Show when={source()} keyed>
+        {(url) => (
+          <img
+            src={url}
+            alt=""
+            class="absolute inset-0 size-full bg-background object-cover opacity-0"
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onLoad={(event) => (event.currentTarget.style.opacity = "1")}
+            onError={() => setAttempt((value) => value + 1)}
+          />
+        )}
+      </Show>
+    </div>
   )
 }
 
@@ -213,16 +243,19 @@ const MarketplaceSourcesDialog: Component<MarketplaceSourcesDialogProps> = (prop
   const language = useLanguage()
   const dialog = useDialog()
   return (
-    <Dialog title={language.t("settings.market.sources")} class="w-[min(calc(100vw-40px),860px)]">
+    <Dialog title={language.t("settings.market.sources")} class="wb-dialog w-[min(calc(100vw-40px),860px)]">
       <div
         data-component="marketplace-sources-dialog"
-        class="flex max-h-[min(75vh,720px)] flex-col gap-4 overflow-y-auto"
+        class="flex flex-col gap-4"
       >
-        <div>
-          <div class="text-14-medium text-foreground">{language.t("settings.market.sources")}</div>
-          <div class="mt-1 text-12-regular text-foreground-subtle">{language.t("settings.market.sourcesHint")}</div>
-        </div>
-        <div class="flex flex-col gap-2 sm:flex-row">
+        <p class="text-13-regular leading-5 text-foreground-subtle">{language.t("settings.market.sourcesHint")}</p>
+        <form
+          data-wb="source-editor"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!props.sourceBusy()) props.onSave()
+          }}
+        >
           <input
             class="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-2 text-ui-xs text-foreground outline-none focus:border-border-focus"
             value={props.sourceName()}
@@ -253,12 +286,12 @@ const MarketplaceSourcesDialog: Component<MarketplaceSourcesDialogProps> = (prop
             autocomplete="off"
             disabled={props.sourceBusy() !== ""}
           />
-          <Button size="small" disabled={props.sourceBusy() !== ""} onClick={props.onSave}>
+          <Button variant="primary" type="submit" disabled={props.sourceBusy() !== ""}>
             {props.editingSource()
               ? language.t("settings.market.source.save")
               : language.t("settings.market.source.add")}
           </Button>
-        </div>
+        </form>
         <Show when={props.editingSource()}>
           <Button variant="ghost" size="small" class="self-start" onClick={props.onCancelEdit}>
             {language.t("common.cancel")}
@@ -330,7 +363,7 @@ const MarketplaceSourcesDialog: Component<MarketplaceSourcesDialogProps> = (prop
             )}
           </For>
         </div>
-        <div class="flex justify-end border-t border-border pt-3">
+        <div data-wb="market-footer">
           <Button variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.close")}
           </Button>
@@ -616,10 +649,16 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
   const [editingSource, setEditingSource] = createSignal<string>()
   const [sourceBusy, setSourceBusy] = createSignal("")
   const [search, setSearch] = createSignal(marketplaceSearchCache.get(props.directory) ?? "")
+  let searchInput: HTMLInputElement | undefined
+  const updateSearch = (value: string) => {
+    setSearch(value)
+    marketplaceSearchCache.set(props.directory, value)
+  }
   const [category, setCategory] = createSignal("all")
   const [typeFilter, setTypeFilter] = createSignal<MarketType | "all">("all")
   const [sourceFilter, setSourceFilter] = createSignal("all")
   const [sort, setSort] = createSignal<"featured" | "name" | "updated">("featured")
+  const hasFilters = () => !!search().trim() || category() !== "all" || typeFilter() !== "all" || sourceFilter() !== "all"
   const dialog = useDialog()
   const [updateConfirmation, setUpdateConfirmation] = createSignal<UpdateConfirmation>()
   const [uninstallConfirmation, setUninstallConfirmation] = createSignal<{
@@ -1263,6 +1302,7 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
   return (
     <section data-component="marketplace" class="pb-8">
       <ConfirmDialog
+        workbench
         open={Boolean(updateConfirmation())}
         title={language.t("settings.market.preview.title")}
         description={updateConfirmation()?.description ?? ""}
@@ -1282,6 +1322,7 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
         }}
       />
       <ConfirmDialog
+        workbench
         open={Boolean(uninstallConfirmation())}
         variant="uninstall"
         title={language.t("settings.market.uninstallConfirmTitle")}
@@ -1293,6 +1334,7 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
         onClose={() => setUninstallConfirmation(undefined)}
       />
       <ConfirmDialog
+        workbench
         open={Boolean(sourceConfirmation())}
         variant="danger"
         title={language.t("settings.market.source.remove")}
@@ -1303,19 +1345,24 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
         onConfirm={() => sourceConfirmation()?.onConfirm()}
         onClose={() => setSourceConfirmation(undefined)}
       />
-      <div class="flex flex-wrap items-center justify-end gap-2 py-3">
-        <input
-          class="mr-auto w-full rounded-lg border border-border bg-transparent px-3 py-2 text-13-regular text-foreground outline-none focus:border-border-focus sm:max-w-sm"
-          value={search()}
-          onInput={(event) => {
-            const value = event.currentTarget.value
-            setSearch(value)
-            marketplaceSearchCache.set(props.directory, value)
-          }}
-          placeholder={language.t("settings.market.search")}
-          aria-label={language.t("settings.market.search")}
-          spellcheck={false}
-        />
+      <div data-wb="market-tools" class="flex flex-wrap items-center justify-end gap-2 py-3">
+        <div class="wb-search mr-auto">
+          <Icon name="magnifying-glass" size="small" />
+          <input ref={searchInput} value={search()} onInput={(event) => updateSearch(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.isComposing && search()) {
+                event.stopPropagation()
+                updateSearch("")
+              }
+            }}
+            placeholder={language.t("settings.market.search")} aria-label={language.t("settings.market.search")}
+            spellcheck={false} />
+          <Show when={search()}>
+            <button type="button" aria-label={language.t("knowledge.search.clear")} onClick={() => { updateSearch(""); searchInput?.focus() }}>
+              <Icon name="close-small" size="small" />
+            </button>
+          </Show>
+        </div>
         <Button
           variant="ghost"
           size="small"
@@ -1374,7 +1421,11 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
           </h1>
           <p class="mt-3 text-base text-foreground-subtle">{language.t("settings.market.discoverHint")}</p>
         </div>
-        <div class="hidden shrink-0 items-center gap-3 pr-5 lg:flex" aria-hidden="true">
+        <div class="wb-market-art" aria-hidden="true">
+          <svg viewBox="0 0 280 144" fill="none" stroke="currentColor" stroke-width="1.25">
+            <path d="M0 71h40q8 0 8-8V44q0-8 8-8h51m57 70h36q8 0 8-8V63q0-8 8-8h64M73 144v-25q0-8 8-8h43q8 0 8-8V0" stroke-dasharray="4 4" />
+            <circle cx="48" cy="56" r="4"/><circle cx="208" cy="78" r="4"/><circle cx="132" cy="28" r="4"/>
+          </svg>
           <div class="-rotate-12 rounded-2xl border border-border bg-surface p-5">
             <Icon name="archive" size="large" />
           </div>
@@ -1452,7 +1503,7 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
       </Show>
 
       <div
-        class="flex items-center gap-2 overflow-x-auto pb-5"
+        data-wb="market-types" class="flex items-center gap-2 overflow-x-auto"
         aria-label={language.t("settings.market.type") as string}
       >
         <For each={marketTypeOptions()}>
@@ -1493,6 +1544,14 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
             <span class="ml-2 text-12-regular text-foreground-subtlest">{visibleEntries().length}</span>
           </Show>
         </h2>
+        <Show when={hasFilters()}>
+          <Button size="small" variant="ghost" onClick={() => {
+            updateSearch("")
+            setTypeFilter("all")
+            setSourceFilter("all")
+            setCategory("all")
+          }}>{language.t("common.reset")}</Button>
+        </Show>
         <select
           class="rounded-lg border border-border bg-panel px-3 py-2 text-ui-xs text-foreground outline-none focus:border-border-focus"
           value={category()}
@@ -1584,7 +1643,7 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
               when={store.loading}
               fallback={
                 <div class="col-span-full rounded-xl border border-dashed border-border px-3 py-8 text-center text-ui-xs text-foreground-subtle">
-                  {language.t("settings.market.empty")}
+                  {hasFilters() ? language.t("settings.market.noMatch") : language.t("settings.market.empty")}
                 </div>
               }
             >
@@ -1649,16 +1708,6 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
                             <Tag>{entry.version}</Tag>
                           </Show>
                         </div>
-                        <Show when={trustOf(entry) === "verified"}>
-                          <span
-                            class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-success-base/30 bg-surface-success-weak px-1.5 py-0.5 text-11-medium text-text-success-base"
-                            title={trustLabel(entry)}
-                            aria-label={trustLabel(entry)}
-                          >
-                            <Icon name="circle-check" size="small" />
-                            {trustLabel(entry)}
-                          </span>
-                        </Show>
                       </div>
                       <div class="mt-1 flex min-w-0 items-center gap-1 text-11-regular text-foreground-subtlest">
                         <span class="truncate" title={sourceNameOf(entry)}>

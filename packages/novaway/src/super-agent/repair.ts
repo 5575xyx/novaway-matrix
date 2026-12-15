@@ -86,6 +86,29 @@ export class SuperAgentRepairCoordinator {
     return Effect.gen(function* () {
       let run = yield* store.get(input.runID)
       if (!run) return yield* Effect.fail(new Error(`run not found: ${input.runID}`))
+      if (run.status !== "failed" && run.status !== "needs_review")
+        return yield* Effect.fail(new Error("run is not awaiting repair"))
+      const records = yield* store.verifications(run.id)
+      const ids = new Set(input.failedVerificationIDs)
+      const failed = records.filter((item) => ids.has(item.id))
+      if (!failed.length || failed.length !== ids.size || ids.size !== input.failedVerificationIDs.length)
+        return yield* Effect.fail(new Error("invalid repair verification IDs"))
+      const sourceID = input.sourceTaskID ?? failed[0]?.taskID ?? run.graph.rootTaskID
+      const source = run.graph.nodes.find((item) => item.id === sourceID)
+      if (!source) return yield* Effect.fail(new Error("repair source task not found"))
+      for (const failure of failed) {
+        if (failure.outcome !== "fail" || (failure.taskID && failure.taskID !== sourceID))
+          return yield* Effect.fail(new Error("verification is not a failure for this task"))
+        if (records.some((item) => item.id !== failure.id &&
+          item.acceptanceID === failure.acceptanceID && item.createdAt >= failure.createdAt))
+          return yield* Effect.fail(new Error("repair verification is superseded or ambiguous"))
+      }
+      const task = strategies.create(input.strategyID, {
+        runID: run.id,
+        failed,
+        sourceTask: source,
+        ...(input.input !== undefined ? { input: input.input } : {}),
+      })
       if (run.status === "failed") {
         const recovered = yield* store.transitionWithEvent(run.id, "needs_review", {
           type: "run_status_changed",
@@ -95,21 +118,6 @@ export class SuperAgentRepairCoordinator {
         if (!recovered) return yield* Effect.fail(new Error(`run not found: ${input.runID}`))
         run = recovered.run
       }
-      const failed = (yield* store.verifications(run.id)).filter((item) =>
-        input.failedVerificationIDs.includes(item.id),
-      )
-      if (failed.length === 0) return yield* Effect.fail(new Error("no failed verification found"))
-      const source =
-        run.graph.nodes.find((item) => item.id === input.sourceTaskID) ??
-        run.graph.nodes.find((item) => item.id === failed[0]?.taskID) ??
-        run.graph.nodes.find((item) => item.id === run.graph.rootTaskID)
-      if (!source) return yield* Effect.fail(new Error("repair source task not found"))
-      const task = strategies.create(input.strategyID, {
-        runID: run.id,
-        failed,
-        sourceTask: source,
-        ...(input.input !== undefined ? { input: input.input } : {}),
-      })
       const graph = {
         ...run.graph,
         version: run.graph.version + 1,

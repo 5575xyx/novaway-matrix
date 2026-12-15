@@ -101,7 +101,13 @@ app.whenReady().then(async () => {
     ipcMain.handle("get-keep-awake", (event) => awake.get(event.sender))
     ipcMain.handle("set-keep-awake", (event, value) => awake.set(event.sender, value))
   }
+  const zoom = process.env.PANE_ZOOM_HANDLER
+    ? require(process.env.PANE_ZOOM_HANDLER).createWindowZoom(() => 1, () => {}, () => {})
+    : undefined
+  zoom?.attach(win)
   const handlers = {
+    "get-zoom-factor": () => zoom?.current() ?? win.webContents.getZoomFactor(),
+    "set-zoom-factor": (value) => zoom ? zoom.set(value) : win.webContents.setZoomFactor(value),
     "await-initialization": () => ({ url: startup?.server ?? url }),
     "consume-initial-deep-links": () => startup?.links ?? [], "consume-initial-open-files": () => [],
     "get-default-server-url": () => null, "get-wsl-config": () => ({ enabled: false }),

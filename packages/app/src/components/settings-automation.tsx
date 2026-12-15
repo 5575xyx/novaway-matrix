@@ -8,8 +8,8 @@ import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
 import { SettingsGroup, SettingsNumberField, SettingsPage, SettingsRow } from "./settings-parts"
 
-const Section: Component<{ title: string; description?: string; children: JSX.Element }> = (props) => (
-  <div class="flex flex-col gap-2">
+const Section: Component<{ anchor: string; title: string; description?: string; children: JSX.Element }> = (props) => (
+  <div data-settings-anchor={props.anchor} class="flex flex-col gap-2">
     <h3 class="text-14-medium text-foreground">{props.title}</h3>
     {props.description ? <p class="text-12-regular text-foreground-subtle">{props.description}</p> : null}
     {props.children}
@@ -66,10 +66,17 @@ export const SettingsAutomation: Component = () => {
 
   return (
     <SettingsPage
+      icon="lu-zap"
+      sections={{
+        goal: language.t("settings.automation.section.goal"),
+        permission: language.t("settings.automation.section.permission"),
+        isolation: language.t("settings.automation.section.isolation"),
+      }}
       title={language.t("settings.automation.title" as never)}
       description={language.t("settings.automation.description" as never)}
     >
       <Section
+        anchor="goal"
         title="目标自主执行"
         description="目标未达成时继续规划、执行并验证。预算默认不限制，可按轮数、Token 与时长收紧。"
       >
@@ -88,7 +95,7 @@ export const SettingsAutomation: Component = () => {
               </Switch>
             }
             detail={
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div data-wb="subforms">
                 <SettingsRow
                   label="最大追加轮数（0 关闭）"
                   control={
@@ -148,6 +155,7 @@ export const SettingsAutomation: Component = () => {
       </Section>
 
       <Section
+        anchor="permission"
         title="自动权限判定"
         description="权限档位为「自主审批」时，需要询问的操作先由分类器判断是否放行；关闭后仍会询问你。"
       >
@@ -183,7 +191,11 @@ export const SettingsAutomation: Component = () => {
         </SettingsGroup>
       </Section>
 
-      <Section title="命令隔离" description="Shell 与验证命令通过所选后端隔离运行；后端不可用时不会静默降级。">
+      <Section
+        anchor="isolation"
+        title="命令隔离"
+        description="Shell 与验证命令通过所选后端隔离运行；后端不可用时不会静默降级。"
+      >
         <SettingsGroup>
           <SettingsRow
             label="命令 OS 沙盒"
@@ -203,7 +215,7 @@ export const SettingsAutomation: Component = () => {
               </Switch>
             }
             detail={
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div data-wb="subforms">
                 <SettingsRow
                   label="隔离后端"
                   description={windowsSandboxUnsupported ? "此平台暂无已验证后端。" : undefined}

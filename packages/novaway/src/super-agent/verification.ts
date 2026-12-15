@@ -49,7 +49,7 @@ export class VerifierRegistry {
 const evidenceForCriterion = (input: VerifierInput, kinds: readonly EvidenceKind[]) =>
   input.evidence.filter(
     (item) =>
-      kinds.includes(item.kind) && item.acceptanceIDs !== undefined && item.acceptanceIDs.includes(input.criterion.id),
+      item.runID === input.runID && kinds.includes(item.kind) && item.acceptanceIDs?.includes(input.criterion.id),
   )
 
 export const builtinTestVerifier: Verifier = {
@@ -91,7 +91,7 @@ export const builtinArtifactVerifier: Verifier = {
         reason: "latest artifact evidence failed",
       }
     }
-    if (passed.length === 0) {
+    if (passed.length !== latest.length) {
       return {
         outcome: "unverified",
         evidenceIDs: latest.map((item) => item.id),

@@ -11,6 +11,12 @@ import {
 } from "./goal-resume"
 
 describe("goal resume acknowledgement", () => {
+  test("restores blocked goals without treating them as running", () => {
+    const goal = {id: "blocked", title: "Waiting", status: "blocked", updatedAt: 3}
+    expect(latestRecoverableGoal([goal, {...goal, status: "completed", updatedAt: 4}])).toEqual(goal)
+    expect(goalResumeStarted({sessionBusy: false, goalStatus: goal.status})).toBe(false)
+  })
+
   test("does not treat the pre-existing paused state as a successful resume", () => {
     expect(goalResumeStarted({ sessionBusy: false, goalStatus: "paused" })).toBe(false)
     expect(goalResumeStarted({ sessionBusy: false, goalStatus: "in_progress" })).toBe(false)

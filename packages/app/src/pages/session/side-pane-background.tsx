@@ -1,17 +1,21 @@
-import { Show, createEffect, createMemo, createSignal, on } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { showToast } from "@novaway/ui/toast"
+import { writeClipboard } from "@novaway/ui/util/clipboard"
+import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
 
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import type { SidePaneSessionTab } from "@/context/layout"
-import { JOB_ICONS, jobKind, type BackgroundJob } from "./status-panel/background-section-model"
+import {
+  JOB_ICONS,
+  jobKind,
+  backgroundTail,
+  mergeBackgroundSnapshot,
+  type BackgroundJob,
+} from "./status-panel/background-section-model"
 
-/**
- * 只渲染尾部的行数。output 没有上限（shell 的 onOutput 每帧全量写回），
- * 整段塞进 DOM 会拖垮滚动；只展示
- * 固定 8KiB 尾窗。
- */
 const TAIL_LINES = 500
 
 /** 距底部多少像素以内仍算"贴着底部"。 */
@@ -23,9 +27,6 @@ const statusKey = (status: BackgroundJob["status"]) => {
   if (status === "error") return "statusPanel.background.failed"
   return "statusPanel.background.cancelled"
 }
-
-const statusClass = (status: BackgroundJob["status"]) =>
-  status === "running" ? "text-foreground novaway-breathe" : "text-foreground-subtlest"
 
 /**
  * 后台任务输出侧栏：
@@ -45,86 +46,153 @@ export function SidePaneBackgroundOutput(props: { tab: SidePaneSessionTab }) {
   const job = createMemo(() => jobs().find((item) => item.id === props.tab.jobID))
   const icon = () => (job() ? JOB_ICONS[jobKind(job()!)] : "dash")
   const title = () => props.tab.title || job()?.title || props.tab.jobID
-  const outputTail = createMemo(() => (job() ? tail(job()!) : { text: "", truncated: false }))
-
-  // 引导：任务不在缓存时拉一次全量。按 sessionID 记账，同一会话只补一次，
-  // 避免与"GET 之后任务依然不在"（持久化条数超限）形成死循环。
-  const attempted = new Set<string>()
-  createEffect(() => {
-    const sessionID = props.tab.sessionID
-    if (!sessionID || job() || attempted.has(sessionID)) return
-    attempted.add(sessionID)
-    void sdk.client.session
-      .background({ directory: sdk.directory, sessionID })
-      .then((result) => sync.set("backgroundJob", sessionID, result.data ?? []))
-      .catch(() => {})
-  })
-
-  const [follow, setFollow] = createSignal(true)
+  const [load, setLoad] = createSignal<"loading" | "missing" | "failed">("loading")
+  const [retry, setRetry] = createSignal(0)
+  const [frozen, setFrozen] = createSignal<ReturnType<typeof backgroundTail>>()
+  const outputTail = createMemo(() => frozen() ?? backgroundTail(job()?.output ?? "", TAIL_LINES))
   let viewport: HTMLDivElement | undefined
+  let lastTop = 0
+
+  createEffect(
+    on(
+      [() => props.tab.sessionID, () => props.tab.jobID, () => sdk.directory, retry] as const,
+      ([sessionID, , directory]) => {
+        setFrozen(undefined)
+        if (job()) return
+        setLoad("loading")
+        const controller = new AbortController()
+        onCleanup(() => controller.abort())
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+        void sdk.client.session
+          .background({ directory, sessionID }, { signal, throwOnError: true })
+          .then((result) => {
+            if (controller.signal.aborted) return
+            const live = sync.data.backgroundJob[sessionID] ?? []
+            sync.set("backgroundJob", sessionID, mergeBackgroundSnapshot(result.data ?? [], live))
+            setLoad("missing")
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) setLoad("failed")
+          })
+      },
+    ),
+  )
+
+  const copyOutput = async () => {
+    const text = outputTail().text
+    if (!text) return
+    const copied = await writeClipboard(text)
+    showToast(
+      copied
+        ? { variant: "success", icon: "circle-check", title: language.t("common.copied") }
+        : { variant: "error", title: language.t("toast.copyFailed.title") },
+    )
+  }
 
   const toBottom = () => {
     if (!viewport) return
     viewport.scrollTop = viewport.scrollHeight
-    setFollow(true)
+    setFrozen(undefined)
   }
 
   const handleScroll = () => {
     if (!viewport) return
-    setFollow(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < FOLLOW_THRESHOLD)
+    const nearEnd = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < FOLLOW_THRESHOLD
+    if (nearEnd) setFrozen(undefined)
+    if (!nearEnd && viewport.scrollTop < lastTop && !frozen()) setFrozen(outputTail())
+    lastTop = viewport.scrollTop
   }
 
-  // 输出变化时跟随底部。follow 为 false 时只读不写：用户正在往上翻历史，
-  // 此时不许抢滚动条；重新 follow（点击按钮/滚回底部）会立即再贴到底。
-  createEffect(
-    on(
-      () => job()?.output,
-      () => {
-        if (!follow()) return
-        if (!viewport) return
-        viewport.scrollTop = viewport.scrollHeight
-      },
-    ),
-  )
+  createEffect(() => {
+    outputTail()
+    if (frozen()) return
+    const frame = requestAnimationFrame(() => {
+      if (viewport && !frozen()) viewport.scrollTop = viewport.scrollHeight
+    })
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
 
   return (
     <Show
       when={job()}
       fallback={
-        <div class="flex h-full items-center justify-center px-6 text-center text-ui-xs text-foreground-subtlest">
-          {language.t("sidePane.background.missing")}
+        <div
+          role="status"
+          class="flex h-full flex-col gap-3 items-center justify-center px-6 text-center text-ui-xs text-foreground-subtle"
+        >
+          {load() === "loading"
+            ? language.t("common.loading")
+            : load() === "failed"
+              ? language.t("common.requestFailed")
+              : language.t("sidePane.background.missing")}
+          <Show when={load() !== "loading"}>
+            <Button variant="secondary" size="small" icon="refresh" onClick={() => setRetry((n) => n + 1)}>
+              {language.t("run.action.retry")}
+            </Button>
+          </Show>
         </div>
       }
     >
       {(current) => (
-        <div class="relative flex h-full min-h-0 flex-col">
+        <div data-component="background-output" class="relative flex h-full min-h-0 flex-col">
           <div class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
             <Icon name={icon()} size="small" class="shrink-0 text-foreground-subtlest" />
             <span class="min-w-0 flex-1 truncate text-ui-xs text-foreground" title={current().title ?? current().id}>
               {title()}
             </span>
-            <span class={`shrink-0 text-ui-xs tabular-nums ${statusClass(current().status)}`}>
+            <span data-state={current().status} class="shrink-0 text-ui-xs tabular-nums">
               {language.t(statusKey(current().status))}
             </span>
+            <Button
+              variant="ghost"
+              size="small"
+              icon="copy"
+              data-action="copy-background-output"
+              aria-label={language.t("sidePane.background.copy")}
+              title={language.t("sidePane.background.copy")}
+              disabled={!outputTail().text}
+              onClick={copyOutput}
+            />
           </div>
-          <div ref={(el) => (viewport = el)} class="flex-1 min-h-0 overflow-y-auto" onScroll={handleScroll}>
+          <Show when={current().status === "error" && current().error}>
+            <div role="alert" class="max-h-32 overflow-auto px-3 py-2 text-ui-xs text-critical-base break-words">
+              {current().error}
+            </div>
+          </Show>
+          <div
+            ref={(el) => {
+              viewport = el
+              const observer = new ResizeObserver(() => {
+                if (frozen()) return
+                el.scrollTop = el.scrollHeight
+                lastTop = el.scrollTop
+              })
+              observer.observe(el)
+              onCleanup(() => observer.disconnect())
+            }}
+            tabIndex={0}
+            aria-label={language.t("sidePane.background.title")}
+            class="flex-1 min-h-0 overflow-y-auto"
+            onScroll={handleScroll}
+          >
             <pre class="whitespace-pre-wrap break-words px-3 py-2 font-mono text-ui-xs leading-5 text-foreground-subtle">
-              <Show when={outputTail().truncated}>
+              <Show when={outputTail().clipped}>
                 <span class="text-foreground-subtlest">
-                  {language.t("sidePane.background.truncated", { count: TAIL_LINES })}
-                  {"\n"}
+                  {outputTail().clipped === "size"
+                    ? language.t("sidePane.background.limited")
+                    : language.t("sidePane.background.truncated", { count: TAIL_LINES })}
                 </span>
               </Show>
-              <Show when={current().output} fallback={language.t("sidePane.background.empty")}>
+              <Show when={outputTail().text} fallback={language.t("sidePane.background.empty")}>
                 {outputTail().text}
               </Show>
             </pre>
           </div>
-          <Show when={!follow()}>
+          <Show when={frozen()}>
             <button
               type="button"
               data-component="side-pane-background-follow"
-              class="absolute bottom-4 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-panel px-3 text-ui-xs text-foreground shadow-md transition-colors hover:bg-hover"
+              class="absolute bottom-4 left-1/2 flex whitespace-nowrap h-8 -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-panel px-3 text-ui-xs text-foreground shadow-md transition-colors hover:bg-hover"
               onClick={toBottom}
             >
               <Icon name="chevron-down" size="small" class="shrink-0" />
@@ -135,12 +203,4 @@ export function SidePaneBackgroundOutput(props: { tab: SidePaneSessionTab }) {
       )}
     </Show>
   )
-}
-
-/** 尾窗：超出行数只保留最后 TAIL_LINES 行（按行截断，不切半行）。 */
-function tail(job: BackgroundJob): { text: string; truncated: boolean } {
-  const text = job.output ?? ""
-  const lines = text.split("\n")
-  if (lines.length <= TAIL_LINES) return { text, truncated: false }
-  return { text: lines.slice(-TAIL_LINES).join("\n"), truncated: true }
 }

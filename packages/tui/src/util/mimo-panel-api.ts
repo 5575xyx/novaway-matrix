@@ -41,23 +41,30 @@ export const checkpointApi = {
 }
 
 // ---- 目标 ----
-export type GoalStatus = "pending" | "in_progress" | "completed" | "cancelled"
+export type GoalStatus = "blocked" | "paused" | "pending" | "in_progress" | "completed" | "cancelled"
 export type GoalItem = {
   id: string
   title: string
   description?: string
   status: GoalStatus
+  stop?: { reason: string; detail?: string }
+  executionConfig?: { mode?: string; superAgentRunId?: string; maxIterations?: number; pauseRequested?: boolean }
+  usage?: { tokens: number; maxTokens?: number; activeMs: number }
   priority: "high" | "medium" | "low"
   progress: number
   tags: string[]
   createdAt: string
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
 export const goalApi = {
   async list(client: NovawayClient, sessionID: string): Promise<GoalItem[]> {
     const res = await raw(client).get({ url: `/session/${sessionID}/goals` })
-    if (res.error) return []
-    return (res.data as GoalItem[]) ?? []
+    if (res.error || !Array.isArray(res.data)) throw new Error("Failed to load goals")
+    return res.data as GoalItem[]
   },
   async create(
     client: NovawayClient,
@@ -68,8 +75,61 @@ export const goalApi = {
     const res = await raw(client).post({ url: `/session/${sessionID}/goals`, body: { title, priority } })
     return !res.error
   },
-  async updateStatus(client: NovawayClient, goalID: string, status: GoalStatus): Promise<boolean> {
-    const res = await raw(client).patch({ url: `/goals/${goalID}`, body: { status } })
+  async updateStatus(
+    client: NovawayClient,
+    sessionID: string,
+    goal: GoalItem,
+    status: GoalStatus,
+    onWait?: (status: string) => void,
+  ): Promise<boolean> {
+    if (goal.status === "completed" || goal.status === "cancelled") return false
+    if (status !== "paused" && status !== "cancelled" && status !== "in_progress") return false
+    const url = `/session/${sessionID}/goals/${goal.id}`
+    if (goal.executionConfig?.mode === "durable") {
+      const id = goal.executionConfig.superAgentRunId
+      if (!id || goal.status === "pending") return false
+      const path = "/super-agent/runs/" + encodeURIComponent(id)
+      const current = await raw(client).get({ url: path })
+      const run = current.data
+      if (current.error || !isRecord(run) || run.id !== id || !isRecord(run.goal)) return false
+      if (run.goal.sessionId !== sessionID || run.goal.goalId !== goal.id) return false
+      // Approval and review waits are also shown as paused in the goal list.
+      const action = status === "paused" ? "pause" : status === "cancelled" ? "cancel" : "resume"
+      if (action === "resume" && run.status !== "paused") {
+        if (typeof run.status === "string") onWait?.(run.status)
+        return false
+      }
+      if (action === "pause" && run.status !== "running" && run.status !== "planning") return false
+      if (
+        action === "cancel" &&
+        !["paused", "planning", "running", "ready", "waiting_input", "waiting_approval", "needs_review"].includes(
+          String(run.status),
+        )
+      )
+        return false
+      const response = await raw(client).post({ url: path + "/" + action, ...(action === "pause" ? { body: {} } : {}) })
+      const updated = response.data
+      return (
+        !response.error &&
+        isRecord(updated) &&
+        updated.id === id &&
+        updated.status === (status === "in_progress" ? "running" : status)
+      )
+    }
+    const config = { maxIterations: 20, ...goal.executionConfig }
+    if (status === "in_progress") {
+      const start = goal.status === "pending"
+      const res = await raw(client).post({
+        url: `/session/${sessionID}/prompt_async`,
+        body: {
+          goalExecution: { ...config, goalId: goal.id },
+          goalResumeOnly: !start,
+          parts: start ? [{ type: "text", text: goal.description || goal.title }] : [],
+        },
+      })
+      return !res.error
+    }
+    const res = await raw(client).patch({ url, body: { status } })
     return !res.error
   },
 }

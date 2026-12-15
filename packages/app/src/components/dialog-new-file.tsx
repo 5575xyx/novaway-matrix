@@ -8,7 +8,7 @@ import { FileIcon } from "@novaway/ui/file-icon"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useFile } from "@/context/file"
-import { NEW_FILE_FORMATS, withExtension, type NewFileFormat } from "./new-file-model"
+import { formatGroups, NEW_FILE_FORMATS, withExtension, type NewFileFormat } from "./new-file-model"
 
 /**
  * 新建文件（「+ 新建」浮层）。
@@ -30,7 +30,19 @@ export function DialogNewFile(props: {
   const file = useFile()
   const platform = usePlatform()
 
-  const formats = createMemo(() => NEW_FILE_FORMATS)
+  const labels: Record<string, string> = { docx: "文字文档", xlsx: "电子表格", pptx: "演示文稿", pdf: "PDF" }
+  const groups = formatGroups()
+  const [query, setQuery] = createSignal("")
+  const choices = createMemo(() => {
+    const term = query().trim().toLowerCase().replace(/^\./, "")
+    if (!term) return groups
+    return groups.flatMap((group) => {
+      const items = group.items.filter((item) =>
+        [item.id, item.extension, item.label, labels[item.id] ?? "", group.label].some((label) => label.toLowerCase().includes(term)),
+      )
+      return items.length ? [{ ...group, items }] : []
+    })
+  })
   const workspaceDirectory = sdk.directory.replace(/\\/g, "/").replace(/\/$/, "")
   const [format, setFormat] = createSignal<NewFileFormat>(
     NEW_FILE_FORMATS.find((item) => item.id === "markdown") ?? NEW_FILE_FORMATS[0]!,
@@ -120,137 +132,32 @@ export function DialogNewFile(props: {
   }
 
   return (
-    <Dialog title="文件">
-      <div class="flex max-h-[75vh] flex-col gap-4 overflow-y-auto p-5">
-        <div class="flex flex-col gap-2">
-          <label class="text-14-medium text-foreground">新建文件类型</label>
-          <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <For each={formats()}>
-              {(item) => (
-                <button
-                  type="button"
-                  data-action={`new-file-format-${item.id}`}
-                  title={[item.label + ` (.${item.extension})`, item.hint].filter(Boolean).join(" — ")}
-                  aria-pressed={format().id === item.id}
-                  class={[
-                    "flex min-h-[76px] items-center gap-3 rounded-md border px-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive-focus",
-                    format().id === item.id
-                      ? "border-interactive-selected bg-hover text-foreground"
-                      : "border-border bg-surface text-foreground-subtle",
-                  ].join(" ")}
-                  onClick={() => {
-                    setFormat(item)
-                    setExtension(item.extension)
-                  }}
-                >
-                  <FileIcon node={{ path: `file.${item.extension}`, type: "file" }} class="size-8 shrink-0" />
-                  <span class="min-w-0 break-words text-13-medium text-foreground">
-                    {item.id === "docx"
-                      ? "文字文档"
-                      : item.id === "xlsx"
-                        ? "电子表格"
-                        : item.id === "pptx"
-                          ? "演示文稿"
-                          : item.id === "pdf"
-                            ? "PDF"
-                            : item.label}
-                  </span>
-                </button>
-              )}
-            </For>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          data-component="new-file-open-external"
-          class="flex min-h-24 items-center gap-4 rounded-xl border border-dashed border-border bg-surface px-5 text-left hover:border-interactive-hover hover:bg-hover"
-          onClick={() => {
-            if (!platform.openFilePickerDialog) {
-              setError("打开外部文件需要桌面版")
-              return
-            }
-            void platform.openFilePickerDialog({ title: "打开外部文件", multiple: true }).then((picked) => {
-              const paths = Array.isArray(picked) ? picked : picked ? [picked] : []
-              if (!paths.length) return
-              dialog.close()
-              props.onOpenExternal(paths)
-            })
-          }}
-        >
-          <Icon name="folder" size="large" class="text-icon-interactive-base" />
-          <span class="flex flex-col gap-1">
-            <span class="text-14-medium text-foreground">打开外部文件</span>
-            <span class="text-12-regular text-foreground-subtle">从电脑中选择并打开一个或多个文件</span>
-          </span>
-        </button>
-
-        <div class="flex flex-col gap-3">
-          <div class="flex flex-col gap-2">
-            <label class="text-14-medium text-foreground">文件名</label>
-            <div class="flex h-10 items-center rounded-[8px] border border-border bg-surface px-3 focus-within:border-interactive-focus">
-              <input
-                class="min-w-0 flex-1 bg-transparent text-14-regular text-foreground placeholder:text-foreground-subtle outline-none"
-                type="text"
-                data-action="new-file-name"
-                value={name()}
-                placeholder="输入文件名"
-                autofocus
-                onInput={(event) => {
-                  setName(event.currentTarget.value)
-                  if (error()) setError("")
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void submit()
-                }}
-              />
-              <span class="shrink-0 text-12-regular text-foreground-subtlest">.</span>
-              <input
-                class="w-16 bg-transparent text-12-regular text-foreground-subtlest outline-none"
-                aria-label="文件扩展名"
-                value={extension()}
-                onInput={(event) => setExtension(event.currentTarget.value.replace(/[\\/\\\\]/g, ""))}
-              />
-            </div>
-          </div>
-          <div class="flex flex-col gap-2">
-            <label class="text-14-medium text-foreground">保存位置</label>
-            <div class="flex gap-2">
-              <input
-                class="h-10 min-w-0 flex-1 rounded-[8px] border border-border bg-surface px-3 text-13-regular text-foreground-subtle outline-none focus:border-interactive-focus"
-                value={directory()}
-                aria-label="保存位置"
-                onInput={(event) => setDirectory(event.currentTarget.value)}
-              />
-              <Button
-                variant="secondary"
-                disabled={!platform.openDirectoryPickerDialog || browsing()}
-                onClick={() => void chooseDirectory()}
-              >
-                <Icon name="folder" size="small" />
-                选择文件夹
-              </Button>
-            </div>
-          </div>
-          <Show when={finalPath()}>
-            <span class="text-11-regular text-foreground-subtlest">将创建：{finalPath()}</span>
-          </Show>
-          <Show
-            when={
-              externalDirectory() && format().binary && extension().trim().replace(/^\./, "") === format().extension
-            }
+    <Dialog
+      class="wb-dialog new-file-dialog"
+      title="新建文件"
+      footer={
+        <>
+          <button
+            type="button"
+            data-component="new-file-open-external"
+            class="mr-auto flex items-center gap-2 text-13-medium text-foreground-subtle hover:text-foreground"
+            title="从电脑中选择并打开一个或多个文件"
+            onClick={() => {
+              if (!platform.openFilePickerDialog) {
+                setError("打开外部文件需要桌面版")
+                return
+              }
+              void platform.openFilePickerDialog({ title: "打开外部文件", multiple: true }).then((picked) => {
+                const paths = Array.isArray(picked) ? picked : picked ? [picked] : []
+                if (!paths.length) return
+                dialog.close()
+                props.onOpenExternal(paths)
+              })
+            }}
           >
-            <span class="text-11-regular text-critical-base">Office 和 PDF 文件目前只能创建在工作区内</span>
-          </Show>
-          <Show when={!extension().trim() || /[\\/.]/.test(extension().trim().replace(/^\./, ""))}>
-            <span class="text-11-regular text-critical-base">请输入不带点号的文件扩展名</span>
-          </Show>
-          <Show when={error()}>
-            <span class="text-12-regular text-critical-base">{error()}</span>
-          </Show>
-        </div>
-
-        <div class="flex items-center justify-end gap-3 pt-2">
+            <Icon name="folder" size="small" />
+            打开外部文件
+          </button>
           <Button variant="secondary" onClick={() => dialog.close()}>
             取消
           </Button>
@@ -269,7 +176,109 @@ export function DialogNewFile(props: {
           >
             {creating() ? "创建中…" : "创建并打开"}
           </Button>
+        </>
+      }
+    >
+      <div data-wb="new-file">
+        <div class="flex flex-col gap-3">
+          <div class="flex flex-col gap-2">
+            <label class="text-14-medium text-foreground">文件名</label>
+            <div class="flex h-10 items-center rounded-[8px] border border-border bg-surface px-3 focus-within:border-interactive-focus">
+              <input
+                class="min-w-0 flex-1 bg-transparent text-14-regular text-foreground placeholder:text-foreground-subtle outline-none"
+                type="text"
+                data-action="new-file-name"
+                aria-label="文件名"
+                value={name()}
+                placeholder="输入文件名"
+                autofocus
+                onInput={(event) => {
+                  setName(event.currentTarget.value)
+                  if (error()) setError("")
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.isComposing) void submit()
+                }}
+              />
+              <span class="shrink-0 text-12-regular text-foreground-subtlest">.</span>
+              <input
+                class="w-16 bg-transparent text-12-regular text-foreground-subtlest outline-none"
+                aria-label="文件扩展名"
+                value={extension()}
+                onInput={(event) => setExtension(event.currentTarget.value.replace(/[\\/\\\\]/g, ""))}
+              />
+            </div>
+          </div>
+          <div class="flex flex-col gap-2">
+            <label class="text-14-medium text-foreground">保存位置</label>
+            <div class="flex items-center gap-2">
+              <input
+                class="h-10 min-w-0 flex-1 rounded-[8px] border border-border bg-surface px-3 text-13-regular text-foreground-subtle outline-none focus:border-interactive-focus"
+                value={directory()}
+                aria-label="保存位置"
+                onInput={(event) => setDirectory(event.currentTarget.value)}
+              />
+              <Button
+                variant="secondary"
+                disabled={!platform.openDirectoryPickerDialog || browsing()}
+                onClick={() => void chooseDirectory()}
+              >
+                <Icon name="folder" size="small" />
+                选择文件夹
+              </Button>
+            </div>
+          </div>
+          <Show when={finalPath()}>
+            <span class="text-12-regular text-foreground-subtle [overflow-wrap:anywhere]">将创建：{finalPath()}</span>
+          </Show>
+          <Show
+            when={
+              externalDirectory() && format().binary && extension().trim().replace(/^\./, "") === format().extension
+            }
+          >
+            <span class="text-11-regular text-critical-base">Office 和 PDF 文件目前只能创建在工作区内</span>
+          </Show>
+          <Show when={!extension().trim() || /[\\/.]/.test(extension().trim().replace(/^\./, ""))}>
+            <span class="text-11-regular text-critical-base">请输入不带点号的文件扩展名</span>
+          </Show>
+          <Show when={error()}>
+            <span class="text-12-regular text-critical-base">{error()}</span>
+          </Show>
         </div>
+        <label class="wb-search">
+          <Icon name="magnifying-glass" size="small" />
+          <input type="search" aria-label="筛选文件格式" placeholder="搜索格式或扩展名" value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)} />
+        </label>
+        <For each={choices()} fallback={<p role="status" class="text-13-regular text-foreground-subtle">没有匹配的文件格式</p>}>
+          {(group) => (
+            <fieldset>
+              <legend>{group.label}</legend>
+              <div data-wb="formats">
+                <For each={group.items}>
+                  {(item) => (
+                    <button
+                      type="button"
+                      data-action={`new-file-format-${item.id}`}
+                      title={[item.label + ` (.${item.extension})`, item.hint].filter(Boolean).join(" — ")}
+                      aria-pressed={format().id === item.id}
+                      class="flex min-w-0 items-center gap-2 text-left"
+                      onClick={() => {
+                        setFormat(item)
+                        setExtension(item.extension)
+                      }}
+                    >
+                      <FileIcon node={{ path: `file.${item.extension}`, type: "file" }} class="size-5 shrink-0" />
+                      <span class="min-w-0 break-words text-13-medium text-foreground">
+                        {labels[item.id] ?? item.label}
+                      </span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </fieldset>
+          )}
+        </For>
       </div>
     </Dialog>
   )

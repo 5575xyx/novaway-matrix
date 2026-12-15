@@ -9,6 +9,7 @@ import type { EvidenceKind } from "./types"
 import type { Interface as SuperAgentStoreInterface } from "./store"
 import type { Interface as MCPInterface } from "@/mcp"
 import { makeSuperAgentToolExecutor } from "./tool-executor"
+import { passedExecution } from "../verify/summary"
 
 export type NativeToolExecutorInput = {
   registry: ToolRegistryInterface
@@ -124,12 +125,8 @@ export function createNativeToolExecutorEffect(input: NativeToolExecutorInput) {
           if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
           if (!input.store) return { type: "tool_completed" as const, tool: instruction.tool, output }
           const evidenceID = `${operationID}:evidence`
-          const exitCode =
-            rawMetadata && typeof rawMetadata === "object" && "exit" in rawMetadata
-              ? Number((rawMetadata as { exit?: unknown }).exit)
-              : undefined
           const measured =
-            input.evidenceKind === "test" ? (exitCode === 0 ? "pass" : "fail") : "tool execution completed"
+            input.evidenceKind === "test" ? (passedExecution(rawMetadata, output) ? "pass" : "fail") : "tool execution completed"
           yield* input.store.evidence({
             id: evidenceID,
             runID: run.id,

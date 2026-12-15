@@ -996,7 +996,7 @@ describe("durable Goal end-to-end lifecycle", () => {
         body: JSON.stringify({
           goal: {
             text: "execute one operation while two workers are online",
-            acceptanceCriteria: [],
+            acceptanceCriteria: [{ id: "exactly-once", text: "one process completes the operation", required: true }],
             goalId: goal.id,
             sessionId: session.id,
           },
@@ -1024,11 +1024,17 @@ describe("durable Goal end-to-end lifecycle", () => {
         ).status,
       ).toBe(200)
       expect((await request(`/super-agent/runs/${run.id}/start`, { method: "POST" })).status).toBe(200)
-      await waitForRunStatus(run.id, "completed")
+      await waitForRunStatus(run.id, "needs_review")
       const events = (await request(`/super-agent/runs/${run.id}/events`).then((response) =>
         response.json(),
       )) as Array<{ type: string }>
       expect(events.filter((event) => event.type === "tool_operation_started")).toHaveLength(1)
+      const actual = await (await request(`/super-agent/runs/${run.id}`)).json() as {
+        graph: { nodes: Array<{ id: string; status: string; attempts: number }> }
+      }
+      expect(actual.graph.nodes.find((node) => node.id === run.graph.rootTaskID)).toMatchObject({ status: "succeeded", attempts: 1 })
+      await recordExplicitPassAndFinish(run.id, run.graph.rootTaskID, "exactly-once")
+      await waitForRunStatus(run.id, "completed")
       await waitForGoalStatus(session.id, goal.id, "completed")
     } finally {
       await stopSecondaryServer()
@@ -1054,7 +1060,7 @@ describe("durable Goal end-to-end lifecycle", () => {
           body: JSON.stringify({
             goal: {
               text: `read the durable load fixture ${index}`,
-              acceptanceCriteria: [],
+              acceptanceCriteria: [{ id: "read-fixture", text: "read the expected fixture contents", required: true }],
               sessionId: loadSession.id,
             },
           }),
@@ -1081,7 +1087,7 @@ describe("durable Goal end-to-end lifecycle", () => {
           ).status,
         ).toBe(200)
         expect((await request(`/super-agent/runs/${run.id}/start`, { method: "POST" })).status).toBe(200)
-        return { id: run.id, sessionID: loadSession.id }
+        return { id: run.id, taskID: run.graph.rootTaskID }
       }),
     )
 
@@ -1106,17 +1112,20 @@ describe("durable Goal end-to-end lifecycle", () => {
           return response.ok ? ((await response.json()) as { status: string }).status : "unavailable"
         }),
       )
-      if (statuses.every((status) => status === "completed")) break
+      if (statuses.every((status) => status === "needs_review")) break
       await Bun.sleep(500)
     }
 
     for (const item of runs) {
       const run = (await (await request(`/super-agent/runs/${item.id}`)).json()) as {
         status: string
-        graph: { nodes: Array<{ status: string }> }
+        graph: { nodes: Array<{ status: string; output: string }> }
       }
-      expect(run.status).toBe("completed")
+      expect(run.status).toBe("needs_review")
       expect(run.graph.nodes[0]?.status).toBe("succeeded")
+      expect(run.graph.nodes[0]?.output).toContain("durable load input")
+      await recordExplicitPassAndFinish(item.id, item.taskID, "read-fixture")
+      await waitForRunStatus(item.id, "completed")
     }
   }, 1_800_000)
 })

@@ -476,6 +476,7 @@ export function DialogConnectProvider(props: { provider: string; mode?: "connect
       try {
         const models = await fetchOpenAICompatibleModels({
           providerID: props.provider,
+          protocol: globalSync.data.config.provider?.[props.provider]?.apiProtocol,
           baseURL,
           apiKey,
           discover: async (payload) =>
@@ -560,6 +561,12 @@ export function DialogConnectProvider(props: { provider: string; mode?: "connect
 
         const existing = { ...globalSync.data.config.provider?.[props.provider] }
         const patch: Record<string, unknown> = { ...existing }
+        const hints = remoteModels().flatMap((model) =>
+          model.protocol && selectedModels[model.id]?.id ? [[model.id, model.protocol]] : [],
+        )
+        if (hints.length && (existing.apiProtocol || existing.npm === "@ai-sdk/openai-compatible")) {
+          patch.discoveredProtocols = { ...existing.discoveredProtocols, ...Object.fromEntries(hints) }
+        }
         patch.models = modelConfig
 
         await globalSync.updateConfig({ provider: { [props.provider]: patch } })
@@ -829,6 +836,7 @@ export function DialogConnectProvider(props: { provider: string; mode?: "connect
 
   return (
     <Dialog
+      class="wb-dialog"
       title={
         <div class="flex min-w-0 items-center gap-3">
           <ProviderIcon id={props.provider} class="size-5 shrink-0 icon-strong-base" />

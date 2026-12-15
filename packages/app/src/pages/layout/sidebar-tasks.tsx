@@ -24,7 +24,7 @@ import { TaskRow } from "@/components/session/task-row"
 import { DialogDeleteSession } from "@/pages/layout/dialog-delete-session"
 import { createSidebarChildIndex } from "./sidebar-child-index"
 
-export type TaskFilter = "all" | "running" | "waiting" | "archived"
+export type TaskFilter = "all" | "running" | "waiting" | "failed" | "pinned" | "archived"
 
 export type TaskFilterBarId = TaskFilter | "projects"
 
@@ -57,6 +57,7 @@ type ProjectTaskListOptions = {
   filter: () => TaskFilter
   archived: () => Session[] | undefined
   sortNow: Accessor<number>
+  labelMatches: (id: string) => boolean
   pinned?: () => Record<string, number>
   sort?: Accessor<TaskSortBy>
   recency?: Accessor<TaskRecency>
@@ -83,15 +84,14 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
   const sessions = createMemo(
     () => {
       const filter = props.filter()
-      if (filter === "archived") return (props.archived() ?? []).filter((s) => !!s.time?.archived)
+      if (filter === "archived") return (props.archived() ?? []).filter((s) => !!s.time?.archived && props.labelMatches(s.id))
       const recency = props.recency?.() ?? "all"
-      if (filter === "all" && recency === "all") return sorted()
       const now = recency === "all" ? 0 : props.sortNow()
       return sorted().filter((session) => {
-        if (!withinRecency(session, recency, now)) return false
+        if (!props.labelMatches(session.id) || !withinRecency(session, recency, now)) return false
         if (filter === "all") return true
-        const status = sessionStatusOf(globalSync, permission, notification, session)
-        return status === filter || (filter === "running" && status === "failed")
+        if (filter === "pinned") return !!props.pinned?.()[session.id]
+        return sessionStatusOf(globalSync, permission, notification, session) === filter
       })
     },
     [],
@@ -145,22 +145,13 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
 
 export type TaskCounts = Record<TaskFilter, number>
 
-/**
- * 侧栏顶部分段（全部 / 运行中 / 待确认 / 已归档）各自的数量。
- *
- * 数字按「侧栏里所有已打开项目」聚合 —— 分段是侧栏级的筛选器，不是某个项目私有的。
- * 归档数量单算：归档会话不在 `globalSync` 的 store 里（那份列表只装非归档），
- * 而是 `useArchivedSessions` 单独拉的 `session.list({ archived: true })`。
- *
- * 状态口径与任务行一致（都走 `sessionStatusOf`），所以分段上的数字和列表里的
- * 状态点不会互相矛盾。"运行中"把失败也算进去 —— 两者的区别只是状态点颜色，
- * 而分段过滤本来就只有 running/waiting 两档（见 useProjectTaskList）。
- */
+// Count root sessions with the same time window and status rules as the task list.
 export function useTaskCounts(props: {
   projects: () => LocalProject[]
   /** `useArchivedSessions` 的产物：directory → 已归档会话列表。 */
   archived: () => Record<string, Session[] | undefined>
   sortNow: Accessor<number>
+  labelMatches: (id: string) => boolean
   pinned?: () => Record<string, number>
   /** 与下方列表同口径的时间窗；不传就按"全部"数。 */
   recency?: Accessor<TaskRecency>
@@ -170,7 +161,7 @@ export function useTaskCounts(props: {
   const notification = useNotification()
 
   return createMemo<TaskCounts>(() => {
-    const counts: TaskCounts = { all: 0, running: 0, waiting: 0, archived: 0 }
+    const counts: TaskCounts = { all: 0, running: 0, waiting: 0, failed: 0, pinned: 0, archived: 0 }
     const recency = props.recency?.() ?? "all"
     const now = recency === "all" ? 0 : props.sortNow()
     for (const project of props.projects()) {
@@ -188,18 +179,19 @@ export function useTaskCounts(props: {
         for (const session of roots(store)) {
           if (counted.has(session.id)) continue
           counted.add(session.id)
-          if (!withinRecency(session, recency, now)) continue
+          if (!props.labelMatches(session.id) || !withinRecency(session, recency, now)) continue
           counts.all += 1
+          if (props.pinned?.()[session.id]) counts.pinned += 1
           const status = sessionStatusOf(globalSync, permission, notification, session)
           if (status === "waiting") counts.waiting += 1
-          else if (status === "running" || status === "failed") counts.running += 1
+          else if (status === "running" || status === "failed") counts[status] += 1
         }
       }
       // 归档数与下方各项目的归档列表同口径：只数**当前项目目录**里的归档。
       // 曾经直接累加整个归档记录，把已删除工作区/别的项目残留的目录也算进去，
       // 表现为顶部分段有数字、项目下面却显示「没有匹配的任务」。
       for (const dir of dirs) {
-        counts.archived += (props.archived()[dir] ?? []).filter((session) => !!session.time?.archived).length
+        counts.archived += (props.archived()[dir] ?? []).filter((session) => !!session.time?.archived && props.labelMatches(session.id)).length
       }
     }
     return counts
@@ -215,7 +207,9 @@ export function ProjectTaskList(props: {
     selected: (id: string) => boolean
     setSelected: (sessions: Session[], selected: boolean) => void
   }
+  editLabel: (sessions: Session[]) => void
   confirmArchive: (session: Session) => void
+  restore: (session: Session) => void
   refreshArchived: () => void
   refreshTasks: () => void
   filter: () => TaskFilter
@@ -342,6 +336,7 @@ export function ProjectTaskList(props: {
             }}
             sessionID={session.id}
             directory={session.directory}
+            label={layout.taskList.label(session.id)}
             pinned={layout.pinned.session(session.id)}
             onTogglePin={() => layout.pinned.toggleSession(session.id)}
             expander={
@@ -402,6 +397,18 @@ export function ProjectTaskList(props: {
                 layout.pinned.session(session.id) ? "session.contextMenu.unpinTask" : "session.contextMenu.pinTask",
               )}
             </ContextMenu.Item>
+            <Show when={level === 1}>
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => props.editLabel([session])}>
+                <Icon name="sliders" size="small" />
+                {language.t("session.label.edit")}
+              </ContextMenu.Item>
+            </Show>
+            <Show when={props.filter() === "archived"}>
+              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => props.restore(session)}>
+                <Icon name="lu-undo" size="small" />
+                {language.t("session.archive.restore")}
+              </ContextMenu.Item>
+            </Show>
             <Show when={props.filter() !== "archived"}>
               <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => props.confirmArchive(session)}>
                 <Icon name="archive" size="small" />
@@ -606,6 +613,8 @@ export function TaskFilterBar(props: {
     { id: "all", labelKey: "sidebar.filter.all" },
     { id: "running", labelKey: "sidebar.filter.running" },
     { id: "waiting", labelKey: "sidebar.filter.waiting" },
+    { id: "failed", labelKey: "sidebar.filter.failed" },
+    { id: "pinned", labelKey: "sidebar.filter.pinned" },
     { id: "archived", labelKey: "sidebar.filter.archived" },
   ]
   const tabs = props.tabs ?? defaults
@@ -617,15 +626,40 @@ export function TaskFilterBar(props: {
   return (
     <div
       role="tablist"
+      aria-label={language.t("sidebar.view.tasks")}
+      data-component={variant === "text" ? "sidebar-task-filters" : undefined}
+      onKeyDown={(event) => {
+        if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        const index = buttons.findIndex((button) => button === event.target)
+        if (index < 0) return
+        const step = variant === "text" ? 2 : 1
+        const next = {
+          Home: 0,
+          End: buttons.length - 1,
+          ArrowLeft: (index + buttons.length - 1) % buttons.length,
+          ArrowRight: (index + 1) % buttons.length,
+          ArrowUp: (index + buttons.length - step) % buttons.length,
+          ArrowDown: (index + step) % buttons.length,
+        }[event.key]
+        if (next === undefined) return
+        event.preventDefault()
+        event.stopPropagation()
+        buttons[next].focus()
+        if (next !== index) buttons[next].click()
+      }}
       classList={{
-        "flex items-center px-3 gap-3 pb-1 text-ui-sm": variant === "text",
         "flex items-center px-3 gap-4 border-b border-border text-ui-caption": variant === "underline",
       }}
     >
       <For each={tabs}>
         {(tab) => (
           <button
+            type="button"
             role="tab"
+            data-filter={tab.id}
+            title={language.t(tab.labelKey)}
+            tabIndex={props.filter === tab.id ? 0 : -1}
             aria-selected={props.filter === tab.id}
             classList={{
               "transition-colors": true,
@@ -638,12 +672,12 @@ export function TaskFilterBar(props: {
             }}
             onClick={() => props.onChange(tab.id)}
           >
-            {language.t(tab.labelKey)}
+            <span class="truncate">{language.t(tab.labelKey)}</span>
             {/* 数量：0 不显示，免得一排 "全部 0 运行中 0" 变成噪音。 */}
             <Show when={countOf(tab.id) > 0}>
               <span
                 classList={{
-                  "ml-1 tabular-nums": true,
+                  "ml-1 tabular-nums shrink-0": true,
                   "text-foreground": variant === "text" && props.filter === tab.id,
                   "text-foreground-subtlest": !(variant === "text" && props.filter === tab.id),
                 }}
@@ -663,6 +697,11 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
   const [archived, setArchived] = createSignal<Record<string, Session[]>>({})
   const globalSync = useGlobalSync()
   const requests = new Map<string, Promise<void>>()
+  const failedPages = new Map<string, number | undefined>()
+  const [pending, setPending] = createSignal(0)
+  const [failures, setFailures] = createSignal<Record<string, boolean>>({})
+  const [cursors, setCursors] = createSignal<Record<string, number | undefined>>({})
+  const directoriesForProjects = () => [...new Set(projects().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]))]
   let version = 0
   let disposed = false
   onCleanup(() => {
@@ -670,21 +709,38 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
     version++
   })
 
-  const load = (priority: "foreground" | "background" = "foreground") => {
+  const load = (priority: "foreground" | "background" | "more" = "foreground") => {
     const current = ++version
-    const directories = [...new Set(projects().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]))]
+    const directories = directoriesForProjects()
+    const retry = priority === "more" && directories.some((dir) => failedPages.has(dir))
     const run = (directory: string) => {
       const pending = requests.get(directory)
       if (pending) return pending
+      if (retry && !failedPages.has(directory)) return
+      const cursor = retry ? failedPages.get(directory) : priority === "more" ? cursors()[directory] : undefined
+      if (priority === "more" && !cursor && !failures()[directory]) return
+      setPending((count) => count + 1)
       const request = globalSDK.client.experimental.session
-        .list({ directory, archived: true, roots: true, limit: 500 })
+        .list({ directory, archived: true, roots: true, limit: 500, cursor }, { throwOnError: true })
         .then((result) => {
-          if (!disposed) {
-            setArchived((value) => ({ ...value, [directory]: result.data ?? [] }))
-          }
+          if (disposed) return
+          const next = Number(result.response.headers.get("x-next-cursor"))
+          setCursors((prev) => ({ ...prev, [directory]: next > 0 && (!cursor || next < cursor) ? next : undefined }))
+          failedPages.delete(directory)
+          setFailures((prev) => ({ ...prev, [directory]: false }))
+          setArchived((value) => {
+            const rows = cursor ? [...(value[directory] ?? []), ...result.data] : result.data
+            return { ...value, [directory]: [...new Map(rows.map((row) => [row.id, row])).values()] }
+          })
         })
-        .catch(() => undefined)
-        .finally(() => requests.delete(directory))
+        .catch(() => {
+          failedPages.set(directory, cursor)
+          if (!disposed) setFailures((prev) => ({ ...prev, [directory]: true }))
+        })
+        .finally(() => {
+          requests.delete(directory)
+          setPending((count) => count - 1)
+        })
       requests.set(directory, request)
       return request
     }
@@ -702,5 +758,11 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
     }
   }
 
-  return { archived, load }
+  return {
+    archived,
+    load,
+    loadingArchives: () => pending() > 0,
+    moreArchives: () => directoriesForProjects().some((dir) => !!cursors()[dir]),
+    archiveError: () => directoriesForProjects().some((dir) => failures()[dir]),
+  }
 }

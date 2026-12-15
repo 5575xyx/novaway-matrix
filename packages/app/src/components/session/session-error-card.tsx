@@ -1,4 +1,6 @@
-import { createSignal, Show } from "solid-js"
+import { createUniqueId, onCleanup, Show } from "solid-js"
+import { createStore } from "solid-js/store"
+import { writeClipboard } from "@novaway/ui/util/clipboard"
 import { Icon } from "@novaway/ui/icon"
 import { useLanguage } from "@/context/language"
 import type { ErrorKind } from "@/pages/session/session-error"
@@ -20,7 +22,16 @@ import type { ErrorKind } from "@/pages/session/session-error"
  */
 export function SessionErrorCard(props: { kind: ErrorKind; detail: string }) {
   const language = useLanguage()
-  const [open, setOpen] = createSignal(false)
+  const id = createUniqueId()
+  const [state, setState] = createStore({ open: false, result: undefined as boolean | undefined })
+  let timer: number | undefined
+  onCleanup(() => window.clearTimeout(timer))
+  const copy = async () => {
+    const result = await writeClipboard(props.detail)
+    window.clearTimeout(timer)
+    setState("result", result)
+    timer = window.setTimeout(() => setState("result", undefined), 2000)
+  }
 
   // 每种归类给一句"是什么 + 怎么办"。翻译缺失时回落到英文默认值
   // （其他语言的字典里没有这些新键，直接显示 key 会很难看）。
@@ -45,45 +56,32 @@ export function SessionErrorCard(props: { kind: ErrorKind; detail: string }) {
     return !out || out === key ? fallback : out
   }
 
-  const details = () => (
-    <Show when={props.detail.trim()}>
-      <Show when={open()}>
-        <pre class="mt-1.5 max-h-40 overflow-auto rounded-md border border-border bg-background/60 p-2 text-ui-xs leading-5 text-foreground-subtle whitespace-pre-wrap break-all select-text">
-          {props.detail}
-        </pre>
-      </Show>
-    </Show>
-  )
-
-  const detailsToggle = () => (
-    <Show when={props.detail.trim()}>
-      <button
-        type="button"
-        class="flex w-fit items-center gap-1 text-ui-xs text-foreground-subtle transition-colors hover:text-foreground"
-        aria-expanded={open()}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <Icon name={open() ? "chevron-down" : "chevron-right"} size="small" class="shrink-0" />
-        {language.t("session.error.details") === "session.error.details"
-          ? "Details"
-          : language.t("session.error.details")}
-      </button>
-    </Show>
-  )
-
   return (
-    <div data-component="session-error" class="flex flex-col gap-1.5">
-      <div class="flex items-start gap-2">
-        <Icon name="circle-ban-sign" size="small" class="mt-0.5 shrink-0 text-icon-critical-base" />
-        <div class="flex min-w-0 flex-col gap-0.5">
-          <span class="text-ui-base font-medium text-foreground">{text("title")}</span>
-          <span class="text-ui-caption text-foreground-subtle">{text("hint")}</span>
-        </div>
+    <div data-component="session-error">
+      <span data-slot="error-symbol" aria-hidden="true">
+        <Icon name="circle-ban-sign" size="small" />
+      </span>
+      <div data-slot="error-heading">
+        <span class="text-ui-base font-medium">{text("title")}</span>
+        <Show when={props.detail.trim()}>
+          <button type="button" aria-controls={id} aria-expanded={state.open} onClick={() => setState("open", (v) => !v)}>
+            {language.t("session.error.details")}
+            <Icon name="chevron-down" size="small" />
+          </button>
+        </Show>
       </div>
-      <Show when={props.detail.trim()}>
-        <div class="flex flex-col gap-1 pl-6">
-          {detailsToggle()}
-          {details()}
+      <div data-slot="error-hint" class="text-ui-caption text-foreground-subtle">{text("hint")}</div>
+      <Show when={state.open && props.detail.trim()}>
+        <div data-slot="error-details" id={id}>
+          <button type="button" onClick={copy} data-copied={state.result}>
+            <Icon name={state.result ? "check" : "copy"} size="small" />
+            <span aria-live="polite">
+              {state.result === undefined
+                ? language.t("ui.message.copy")
+                : language.t(state.result ? "common.copied" : "toast.copyFailed.title")}
+            </span>
+          </button>
+          <pre class="max-h-40 overflow-auto text-ui-xs leading-5 whitespace-pre-wrap select-text">{props.detail}</pre>
         </div>
       </Show>
     </div>

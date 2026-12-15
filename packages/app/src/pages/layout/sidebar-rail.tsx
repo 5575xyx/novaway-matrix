@@ -93,7 +93,9 @@ export const SidebarRail: Component<{
         <span class="mb-1 h-px w-6 shrink-0 bg-border" />
       </Show>
       <Show when={props.leading}>{props.leading}</Show>
-      <For each={props.items}>{(item) => <SidebarRailButton item={item} />}</For>
+      <div class="flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto no-scrollbar">
+        <For each={props.items}>{(item) => <SidebarRailButton item={item} />}</For>
+      </div>
       <div class="min-h-2 flex-1" />
       <For each={props.footer ?? []}>{(item) => <SidebarRailButton item={item} />}</For>
       <Show when={props.footerEnd}>{props.footerEnd}</Show>

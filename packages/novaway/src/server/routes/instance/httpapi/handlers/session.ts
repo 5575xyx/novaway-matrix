@@ -8,6 +8,11 @@ import { AppFileSystem } from "@novaway/core/filesystem"
 import { Global } from "@novaway/core/global"
 import path from "node:path"
 import { randomUUID } from "node:crypto"
+import { retryTarget } from "@/background/retry"
+import { startMonitor, startSubscribe } from "@/background/watchers"
+import { Service as AgentMailbox } from "@/team/mailbox"
+import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
+import { HttpClient } from "effect/unstable/http"
 import { BackgroundJob } from "@/background/job"
 import { TempFiles } from "@/session/temp-files"
 import { Bus } from "@/bus"
@@ -78,6 +83,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const agentSvc = yield* Agent.Service
     const permissionSvc = yield* Permission.Service
     const statusSvc = yield* SessionStatus.Service
+    const mailbox = yield* AgentMailbox
+    const spawner = yield* ChildProcessSpawner
+    const http = yield* HttpClient.HttpClient
     const backgroundSvc = yield* BackgroundJob.Service
     const todoSvc = yield* Todo.Service
     const summary = yield* SessionSummary.Service
@@ -347,7 +355,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         })
       }
       if (ctx.payload.time?.archived !== undefined) {
-        yield* session.setArchived({ sessionID: ctx.params.sessionID, time: ctx.payload.time.archived })
+        yield* session.setArchived({ sessionID: ctx.params.sessionID, time: ctx.payload.time.archived ?? undefined })
       }
       return yield* requireSession(ctx.params.sessionID)
     })
@@ -490,6 +498,47 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       // restart otherwise makes finished subagents vanish from the list.
       const jobs = yield* backgroundSvc.list({ includePersisted: true })
       return jobs.filter((job) => ownsBackgroundJob(job, ctx.params.sessionID))
+    })
+
+    const retrying = new Set<string>()
+    const backgroundRetry = Effect.fn("SessionHttpApi.backgroundRetry")(function* (ctx: {
+      params: { sessionID: SessionID; jobID: string }
+      payload: { startedAt: number }
+    }) {
+      const { sessionID, jobID } = ctx.params
+      const current = yield* requireProjectSession(sessionID)
+      const instance = yield* InstanceState.context
+      const job = yield* backgroundSvc.get(jobID)
+      if (!job || !ownsBackgroundJob(job, sessionID)) return yield* notFound("Background job not found")
+      const target = retryTarget(job, sessionID, ctx.payload.startedAt)
+      if (!target || retrying.has(jobID) || current.directory !== instance.directory || current.time.archived)
+        return yield* new HttpApiError.BadRequest({})
+      retrying.add(jobID)
+      try {
+        const agent = yield* agentSvc.get(current.agent ?? (yield* agentSvc.defaultAgent()))
+        if (!agent) return yield* new HttpApiError.BadRequest({})
+        yield* permissionSvc.ask({
+          sessionID,
+          permission: target.kind === "monitor" ? "monitor" : "webfetch",
+          patterns: [target.value],
+          always: [target.value],
+          metadata: { jobID },
+          mode: yield* session.permissionModeOf(sessionID),
+          ruleset: Permission.merge(agent.permission, current.permission ?? []),
+        }).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+        const latest = yield* backgroundSvc.get(jobID)
+        if (!latest || !retryTarget(latest, sessionID, ctx.payload.startedAt)) return yield* new HttpApiError.BadRequest({})
+        const deps = { background: backgroundSvc, mailbox, status: statusSvc }
+        const common = { id: jobID, sessionID, label: job.title || target.value, timeout: target.timeout }
+        if (target.kind === "monitor") {
+          return yield* startMonitor({ ...common, command: target.value, pattern: target.pattern, cwd: current.directory },
+            { ...deps, spawner })
+        }
+        return yield* startSubscribe({ ...common, url: target.value, match: target.pattern, every: target.every },
+          { ...deps, http })
+      } finally {
+        retrying.delete(jobID)
+      }
     })
 
     const backgroundCancel = Effect.fn("SessionHttpApi.backgroundCancel")(function* (ctx: {
@@ -863,6 +912,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("documentReviewReply", documentReviewReply)
       .handle("tempFilesClean", tempFilesClean)
       .handle("background", background)
+      .handle("backgroundRetry", backgroundRetry)
       .handle("backgroundCancel", backgroundCancel)
       .handle("init", init)
       .handle("exportSession", exportSession)

@@ -2,10 +2,27 @@ import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { parseSummary, summarize, tail } from "@/verify/summary"
+import { parseSummary, passedExecution, summarize, tail } from "@/verify/summary"
 import { run } from "@/verify/runner"
 
 describe("verify.summary", () => {
+  test("an already cancelled verification cannot start a child", async () => {
+    const result = await run({ command: "echo unexpected", cwd: process.cwd(), signal: AbortSignal.abort() })
+    expect(result).toMatchObject({ exitCode: null, ok: false, summary: "cancelled", output: "" })
+  })
+  test("never coerces an interrupted, cancelled or missing exit into a pass", () => {
+    for (const meta of [{}, { exit: null }, { exit: "0" }, { exit: 0, cancelled: true }, { exit: 0, background: true }, { exit: 0, passed: 0 }, { exit: 0, ok: false }]) {
+      expect(passedExecution(meta, "ok")).toBe(false)
+    }
+    expect(passedExecution({ exit: 0 }, "Tests: 1 failed, 2 passed")).toBe(false)
+    expect(passedExecution({ exit: 0 }, "Tests: 2 passed")).toBe(true)
+  })
+  test.each(["0 pass\n2 skip\n0 fail", "1 pass\n1 fail", "Tests: 4 skipped, 4 total", "Tests  2 skipped (2)", "Ran 0 tests", "===== 5 skipped in 0.2s ====="])("rejects false success with exit zero: %s", (output) => {
+    expect(summarize({ output, exitCode: 0 }).ok).toBe(false)
+  })
+  test("allows partial skips with executed passing cases", () => {
+    expect(summarize({ output: "3 pass\n1 skip\n0 fail", exitCode: 0 })).toMatchObject({ ok: true, passed: 3, skipped: 1 })
+  })
   test("parses jest counts", () => {
     const parsed = parseSummary("Tests:       1 failed, 12 passed, 13 total")
     expect(parsed.failed).toBe(1)

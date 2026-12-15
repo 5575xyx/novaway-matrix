@@ -13,37 +13,35 @@ const OS_NAME = (() => {
 
 const [webviewZoom, setWebviewZoom] = createSignal(1)
 let requestedZoom = 1
+let pending = 0
+function syncZoom(factor: number) {
+  setWebviewZoom(factor)
+  if (!pending) requestedZoom = factor
+}
+window.api.onWindowZoom?.(syncZoom)
+void window.api.getZoomFactor().then(syncZoom).catch(() => undefined)
 
-const MAX_ZOOM_LEVEL = 10
-const MIN_ZOOM_LEVEL = 0.2
-
-const clamp = (value: number) => Math.min(Math.max(value, MIN_ZOOM_LEVEL), MAX_ZOOM_LEVEL)
-
-const applyZoom = (next: number) => {
-  requestedZoom = next
-  void window.api
-    .setZoomFactor(next)
-    .then(() => {
-      if (requestedZoom !== next) return
-      setWebviewZoom(next)
-    })
-    .catch(() => {
-      if (requestedZoom !== next) return
-      requestedZoom = webviewZoom()
-    })
+function applyZoom(value: number) {
+  requestedZoom = Math.max(0.2, Math.min(10, Math.round(value * 100) / 100))
+  pending++
+  void window.api.setZoomFactor(requestedZoom).catch(() => undefined).finally(() => {
+    pending--
+    if (!pending) requestedZoom = webviewZoom()
+  })
 }
 
 window.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.altKey || event.isComposing) return
   if (!(OS_NAME === "macos" ? event.metaKey : event.ctrlKey)) return
 
   if (event.key === "-") {
     event.preventDefault()
-    applyZoom(clamp(requestedZoom - 0.2))
+    applyZoom(requestedZoom - 0.2)
     return
   }
   if (event.key === "=" || event.key === "+") {
     event.preventDefault()
-    applyZoom(clamp(requestedZoom + 0.2))
+    applyZoom(requestedZoom + 0.2)
     return
   }
   if (event.key === "0") {

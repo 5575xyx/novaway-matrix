@@ -6,6 +6,8 @@ import { batch, createMemo, createRoot, getOwner, onCleanup, onMount } from "sol
 import { createStore, type SetStoreFunction } from "solid-js/store"
 import type { FileSelection } from "@/context/file"
 import { useSDK } from "@/context/sdk"
+import { decode64 } from "@/utils/base64"
+import { pathKey } from "@/utils/path-key"
 import { Persist, persisted } from "@/utils/persist"
 
 interface PartBase {
@@ -295,7 +297,9 @@ export const { use: usePrompt, provider: PromptProvider } = createSimpleContext(
 
     const owner = getOwner()
     const load = (dir: string, id: string | undefined) => {
-      const key = `${dir}:${id ?? WORKSPACE_KEY}`
+      // Retain unsent text and goal settings across equivalent workspace route slugs.
+      const directory = dir === "global-chat" ? dir : pathKey(decode64(dir) ?? dir)
+      const key = `${directory}:${id ?? WORKSPACE_KEY}`
       const existing = cache.get(key)
       if (existing) {
         cache.delete(key)

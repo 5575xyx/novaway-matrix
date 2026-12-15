@@ -1,4 +1,5 @@
 import { Show, createEffect, onCleanup, type JSX } from "solid-js"
+import { pluginFrameIdentity, pluginFrameIsCurrent, sendPluginViewInit } from "./plugin-view-bridge"
 
 export type PluginViewRender = { type: "builtin"; component: string } | { type: "iframe"; url: string }
 
@@ -46,39 +47,51 @@ export function PluginViewHost(props: {
   fallback?: JSX.Element
 }) {
   let frame: HTMLIFrameElement | undefined
+  let loadedFrame: string | undefined
   const url = () => (props.render?.type === "iframe" ? safeWebUrl(props.render.url) : undefined)
+  const identity = () => pluginFrameIdentity(props.pluginID, url())
 
-  const send = () => {
-    if (!frame?.contentWindow || !url()) return
-    frame.contentWindow.postMessage(
-      {
-        type: "novaway.plugin.init",
-        pluginID: props.pluginID,
-        viewID: props.viewID,
-        data: cloneBridgeData(props.data),
-      },
-      "*",
-    )
+  const send = (expected: string) => {
+    sendPluginViewInit(frame?.contentWindow ?? undefined, loadedFrame, expected, identity(), {
+      type: "novaway.plugin.init",
+      pluginID: props.pluginID,
+      viewID: props.viewID,
+      data: cloneBridgeData(props.data),
+    })
   }
 
   const receive = (event: MessageEvent) => {
-    if (event.source !== frame?.contentWindow || !event.data || typeof event.data !== "object") return
-    const message = event.data as Partial<PluginViewMessage>
+    const current = identity()
+    if (
+      !pluginFrameIsCurrent(loadedFrame, loadedFrame, current) ||
+      event.source !== frame?.contentWindow ||
+      !event.data ||
+      typeof event.data !== "object"
+    )
+      return
+    const message = event.data
     if (message.type !== "novaway.plugin.action" || message.pluginID !== props.pluginID) return
-    if (typeof message.command !== "string" || message.command.length === 0) return
-    props.onAction?.(message as PluginViewMessage)
+    if (typeof message.command !== "string" || message.command.length === 0 || message.command.length > 256) return
+    props.onAction?.({
+      type: "novaway.plugin.action",
+      pluginID: props.pluginID,
+      command: message.command,
+      payload: message.payload,
+    })
   }
 
   createEffect(() => {
     props.data
-    send()
+    const current = identity()
+    if (current) send(current)
   })
   window.addEventListener("message", receive)
   onCleanup(() => window.removeEventListener("message", receive))
 
   return (
     <Show
-      when={props.render?.type === "iframe" && url()}
+      keyed
+      when={identity()}
       fallback={
         props.render?.type === "builtin" ? (
           <div data-component="plugin-view-builtin" data-component-id={props.render.component} class="size-full">
@@ -89,15 +102,19 @@ export function PluginViewHost(props: {
         )
       }
     >
-      {(src) => (
+      {(frameKey) => (
         <iframe
           ref={frame}
-          src={src()}
+          src={url()}
           title={props.viewID ?? `${props.pluginID} plugin view`}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           class="size-full border-0 bg-background"
-          onLoad={send}
+          onLoad={() => {
+            if (identity() !== frameKey) return
+            loadedFrame = frameKey
+            send(frameKey)
+          }}
         />
       )}
     </Show>

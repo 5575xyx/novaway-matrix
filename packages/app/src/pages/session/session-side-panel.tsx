@@ -675,7 +675,7 @@ export function SessionSidePanel(props: {
   // 关闭时宽度归 0（而不是卸载面板）：「常驻 + 过渡宽度」，
   // 这样展开/收起才有真正的动画，而且宽度是布局量，不会像 transform 那样在动画期间
   // 移动元素边界、破坏「面板之间恒为 4px」的几何契约。
-  const open = () => layout.sidePane.opened()
+  const open = () => layout.sidePane.opened() && !layout.chatFocus()
 
   let paneBody: HTMLDivElement | undefined
   const strips = new Map<SidePaneGroup, HTMLDivElement>()
@@ -1580,7 +1580,7 @@ function SidePaneEmptyState(props: {
       <ContextMenu.Trigger as="div" class="contents">
         <div
           data-component="side-pane-empty"
-          class="side-pane-launcher flex-1 min-h-0 overflow-y-auto flex items-center justify-center bg-[radial-gradient(circle_at_50%_38%,color-mix(in_srgb,var(--surface-interactive-weak)_70%,transparent),transparent_58%)]"
+          class="side-pane-launcher flex-1 min-h-0 overflow-y-auto flex items-center justify-center"
           classList={{ "px-5 py-10": !compact(), "px-2 py-3": compact() }}
         >
           <div
@@ -1588,9 +1588,16 @@ function SidePaneEmptyState(props: {
             classList={{ "gap-2": compact() }}
           >
             <Show when={!compact()}>
-              <div class="flex flex-col gap-2 text-center">
-                <h2 class="text-ui-xl font-semibold text-foreground">{language.t("sidePane.empty.title")}</h2>
-                <p class="text-ui-base leading-5 text-foreground-subtle">{language.t("sidePane.empty.description")}</p>
+              <div data-slot="launcher-heading" class="flex flex-col gap-1 px-3">
+                <svg aria-hidden="true" viewBox="0 0 48 34" width="48" height="34" fill="none" stroke="currentColor" stroke-linecap="round">
+                  <rect x="1" y="1" width="46" height="32" rx="5" opacity=".5" />
+                  <path d="M1 9h46M27 9v24M6 5h2m3 0h2" opacity=".5" />
+                  <path d="M7 15h13m-13 5h10m-10 5h7" opacity=".35" />
+                  <rect x="27" y="9" width="20" height="24" rx="3" fill="currentColor" fill-opacity=".09" />
+                  <path d="M33 21h8m-4-4v8" stroke-width="1.5" />
+                </svg>
+                <h2 class="text-ui-lg font-semibold text-foreground">{language.t("sidePane.empty.title")}</h2>
+                <p class="text-13-regular leading-5 text-foreground-subtle">{language.t("sidePane.empty.description")}</p>
               </div>
             </Show>
             <div class="side-pane-launcher-list flex w-full flex-col gap-2">
@@ -1598,6 +1605,7 @@ function SidePaneEmptyState(props: {
                 <button
                   type="button"
                   data-component="side-pane-launcher-workspace-tree"
+                  data-launcher="tree"
                   class="side-pane-launcher-button group flex h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-surface/70 px-3 text-ui-base font-medium text-foreground shadow-sm transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:shadow-md"
                   onClick={props.onToggleTree}
                 >
@@ -1610,6 +1618,7 @@ function SidePaneEmptyState(props: {
               <button
                 type="button"
                 data-component="side-pane-launcher-external-files"
+                data-launcher="file"
                 class="side-pane-launcher-button group flex h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-surface/70 px-3 text-ui-base font-medium text-foreground shadow-sm transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:shadow-md"
                 onClick={props.onOpenFiles}
               >
@@ -1631,6 +1640,7 @@ function SidePaneEmptyState(props: {
                   <button
                     type="button"
                     class="side-pane-launcher-button group flex h-12 min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-surface/70 px-3 text-ui-base font-medium text-foreground shadow-sm transition-[background-color,border-color,box-shadow,transform] hover:-translate-y-px hover:border-interactive-hover/45 hover:bg-surface-interactive-weak hover:shadow-md"
+                    data-launcher={item.id}
                     onClick={() => layout.sidePane.add(item.id)}
                   >
                     <Icon name={item.icon} size="small" class="shrink-0 text-foreground-subtlest" />
@@ -1645,6 +1655,7 @@ function SidePaneEmptyState(props: {
               <button
                 type="button"
                 data-component="side-pane-launcher-side-chat"
+                data-launcher="chat"
                 class="side-pane-launcher-button flex h-12 min-w-0 items-center gap-3 rounded-xl border border-dashed border-border px-3 text-ui-base font-medium text-foreground transition-colors hover:border-border-hover hover:bg-hover"
                 onClick={() => void sideChat.open()}
               >

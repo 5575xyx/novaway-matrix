@@ -475,7 +475,7 @@ export function OrganizationManagement(props: {
   }
 
   return (
-    <Dialog size="x-large" title={t("expertCenter.directory.manageExperts")}>
+    <Dialog class="wb-dialog" size="x-large" title={t("expertCenter.directory.manageExperts")}>
       <dialog
         ref={departmentDialog}
         data-nested-dialog

@@ -318,7 +318,7 @@ function DialogEmployees(props: { directory: string; agents: Agent[]; onChanged:
   const factsHint = (entry: TeamEmployeeRecordView) => entry.caveats.join("，")
 
   return (
-    <Dialog title={t("team.employees.title")}>
+    <Dialog class="wb-dialog" title={t("team.employees.title")}>
       <div class="flex max-h-[70vh] min-w-0 max-w-full flex-col gap-4 overflow-x-hidden overflow-y-auto p-5">
         <div class="text-12-regular leading-relaxed text-foreground-subtle">{t("team.employees.hint")}</div>
         <Show when={error()}>
@@ -726,6 +726,7 @@ function DialogProfiles(props: {
 
   return (
     <Dialog
+      class="wb-dialog"
       title={t(
         props.createOnly
           ? "expertCenter.directory.createTeam"

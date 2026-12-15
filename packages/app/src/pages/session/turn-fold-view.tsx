@@ -1,4 +1,4 @@
-import { Show, type JSX } from "solid-js"
+import { createUniqueId, Show, type JSX } from "solid-js"
 import { Icon } from "@novaway/ui/icon"
 
 /**
@@ -9,11 +9,14 @@ import { Icon } from "@novaway/ui/icon"
 export function TurnFoldView(props: {
   label: string
   open: boolean
+  duration?: string
+  failure?: string
   working?: boolean
   bare?: boolean
   onToggle?: () => void
   children: JSX.Element
 }): JSX.Element {
+  const detailID = createUniqueId()
   const rows = () => props.children
 
   return (
@@ -30,7 +33,9 @@ export function TurnFoldView(props: {
           type="button"
           data-component="turn-fold-trigger"
           class="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-hover"
+          title={[props.label, props.failure, props.duration].filter(Boolean).join(" · ")}
           aria-expanded={props.open}
+          aria-controls={detailID}
           data-working={props.working ? "true" : undefined}
           onClick={() => props.onToggle?.()}
         >
@@ -42,6 +47,14 @@ export function TurnFoldView(props: {
             />
           </span>
           <span class="min-w-0 truncate text-13-regular text-foreground-subtle">{props.label}</span>
+          <Show when={props.failure}>
+            <span data-slot="fold-failure">{props.failure}</span>
+          </Show>
+          <Show when={props.duration}>
+            <span data-slot="fold-duration" class="shrink-0 tabular-nums text-ui-xs text-foreground-subtle">
+              {props.duration}
+            </span>
+          </Show>
           <span
             class="grid size-4 shrink-0 place-items-center text-foreground-subtlest transition-transform duration-200"
             classList={{ "rotate-180": props.open }}
@@ -50,9 +63,11 @@ export function TurnFoldView(props: {
           </span>
         </button>
         <div
+          id={detailID}
           data-component="turn-fold-detail"
-          class="grid transition-[grid-template-rows] duration-300 ease-out"
+          class="grid transition-[grid-template-rows] duration-200 ease-out"
           style={{ "grid-template-rows": props.open ? "1fr" : "0fr" }}
+          inert={!props.open}
           aria-hidden={!props.open}
         >
           <div class="overflow-hidden">{rows()}</div>

@@ -107,7 +107,7 @@ export function WorkflowStatus() {
   const refresh = async (id: string) => {
     const version = ++requestVersion
     const next = await readWorkflowState(sdk, id)
-    if (version !== requestVersion) return
+    if (version !== requestVersion || params.id !== id || editing() || saving()) return
     applyState(next)
   }
 
@@ -119,7 +119,9 @@ export function WorkflowStatus() {
     setError(undefined)
     const result = await updateWorkflowState(sdk, id, current, draft)
     setSaving(false)
+    if (id !== params.id) return
     if (result.state) {
+      setError(result.error)
       setEditing(false)
       setConflict(undefined)
       applyState(result.state)
@@ -140,6 +142,7 @@ export function WorkflowStatus() {
     setSaving(true)
     const latest = await readWorkflowState(sdk, id)
     setSaving(false)
+    if (id !== params.id) return
     if (latest) {
       setConflict(undefined)
       applyState(latest)
@@ -157,7 +160,9 @@ export function WorkflowStatus() {
     const local = item.local as WorkflowState
     const result = await updateWorkflowState(sdk, id, remote, patchFrom(remote, local))
     setSaving(false)
+    if (id !== params.id) return
     if (result.state) {
+      setError(result.error)
       setConflict(undefined)
       setEditing(false)
       applyState(result.state)
@@ -191,6 +196,7 @@ export function WorkflowStatus() {
     <Show when={state.value}>
       {(item) => {
         const route = () => getRouteInfo(item().route)
+        const highRisk = () => ["l3", "l4"].includes(item().route ?? "")
         return (
           <div class="hidden lg:flex items-center gap-1.5" data-component="workflow-status">
             <Popover
@@ -260,7 +266,7 @@ export function WorkflowStatus() {
                   </p>
                 </div>
 
-                <Show when={!editing()}>
+                <Show when={!editing() && item().phase !== "completed"}>
                   <div class="border-t border-border px-3 py-2">
                     <button
                       type="button"
@@ -298,12 +304,12 @@ export function WorkflowStatus() {
                           value={draft.route ?? ""}
                           onChange={(event) => setDraft("route", event.currentTarget.value)}
                         >
-                          <option value="l0">L0 · 机械修改</option>
-                          <option value="l1">L1 · 普通 Bug/小功能</option>
-                          <option value="l2">L2 · 模块/接口/插件/集成</option>
-                          <option value="l3">L3 · 架构/迁移/部署</option>
+                          <option value="l0" disabled={highRisk()}>L0 · 机械修改</option>
+                          <option value="l1" disabled={highRisk()}>L1 · 普通 Bug/小功能</option>
+                          <option value="l2" disabled={highRisk()}>L2 · 模块/接口/插件/集成</option>
+                          <option value="l3" disabled={item().route === "l4"}>L3 · 架构/迁移/部署</option>
                           <option value="l4">L4 · 安全/合规/生产</option>
-                          <option value="non-coding">Non-coding · 文档/调研</option>
+                          <option value="non-coding" disabled={highRisk()}>Non-coding · 文档/调研</option>
                         </select>
                       </label>
                     </div>
@@ -370,7 +376,7 @@ function ForPhase() {
   return (
     <>
       {phaseOrder.map((phase) => (
-        <option value={phase}>{phaseLabel(phase)}</option>
+        <option value={phase} disabled={phase === "completed"}>{phaseLabel(phase)}</option>
       ))}
     </>
   )

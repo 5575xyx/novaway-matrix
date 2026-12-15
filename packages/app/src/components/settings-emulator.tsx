@@ -303,10 +303,11 @@ export const SettingsAndroidEmulator = () => {
 
   return (
     <SettingsPage
+      icon="smartphone" sections={{device:language.t("settings.jump.device"),install:language.t("settings.jump.install"),agent:language.t("settings.jump.agent")}}
       title={language.t("settings.emulator.title" as never)}
       description={language.t("settings.emulator.description" as never)}
     >
-      <SettingsGroup>
+      <SettingsGroup anchor="device">
         <SettingsRow
           label={language.t("settings.emulator.enabled" as never)}
           description={language.t("settings.emulator.enabledDescription" as never)}
@@ -447,7 +448,7 @@ export const SettingsAndroidEmulator = () => {
         </Show>
       </SettingsGroup>
 
-      <SettingsGroup>
+      <SettingsGroup anchor="install">
         <SettingsRow
           label={language.t("settings.emulator.installTitle" as never)}
           description={language.t("settings.emulator.installDescription" as never)}
@@ -687,7 +688,7 @@ export const SettingsAndroidEmulator = () => {
           }
         />
       </SettingsGroup>
-      <SettingsGroup>
+      <SettingsGroup anchor="agent">
         <SettingsRow
           label={language.t("settings.emulator.agentControl" as never)}
           description={language.t("settings.emulator.agentControlDescription" as never)}

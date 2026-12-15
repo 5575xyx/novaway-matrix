@@ -423,3 +423,10 @@
     padding: 6px 10px;
   }
 }
+
+/* The desktop conversation opts into a dedicated code toolbar. */
+[data-slot="markdown-view-button"],
+[data-slot="markdown-fold-button"],
+[data-slot="markdown-wrap-button"] {
+  display: none;
+}

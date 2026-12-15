@@ -8,7 +8,7 @@ run-name: "publish desktop ${{ inputs.version }}"
 # 建议用同一个版本号,两个工作流谁先跑都行(Release 已存在就复用)。
 #
 # Windows 正式包配置 Azure Trusted Signing 后会使用可信签名；未配置时暂用自签名兜底并告警。
-# macOS prod 仍要求配置签名与公证；beta 可在没有证书时打包。
+# macOS 签名/公证凭据可选；未配置时仍生成未签名包并告警。
 on:
   workflow_dispatch:
     inputs:
@@ -80,6 +80,7 @@ jobs:
       # 所以在这里把「有没有配签名证书」折算成 env 标志，下面用 env.* 判断。
       HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
       HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_PATH != '' }}
+      HAS_APPLE_NOTARIZATION: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_API_KEY_PATH != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' }}
       # Secrets 不能直接用于 step.if；只有 Azure 登录、签名配置与发布者名称齐全时才启用正式签名。
       HAS_AZURE_WINDOWS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME != '' && secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE != '' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT != '' && vars.NOVAWAY_WINDOWS_PUBLISHER != '' }}
       # Desktop 只打包网关地址，凭据由用户在运行时提供。
@@ -120,6 +121,16 @@ jobs:
         if: runner.os == 'macOS' && env.HAS_APPLE_API_KEY == 'true'
         run: echo "${{ secrets.APPLE_API_KEY_PATH }}" > "$RUNNER_TEMP/apple-api-key.p8"
 
+      - name: Warn about unsigned or unnotarized macOS package
+        if: runner.os == 'macOS' && (env.HAS_APPLE_CERTIFICATE != 'true' || env.HAS_APPLE_NOTARIZATION != 'true')
+        run: |
+          if [[ "$HAS_APPLE_CERTIFICATE" != "true" ]]; then
+            echo "::warning::Apple signing certificate is not configured; macOS package will be unsigned. Gatekeeper may block or warn users."
+          fi
+          if [[ "$HAS_APPLE_NOTARIZATION" != "true" ]]; then
+            echo "::warning::Complete Apple notarization credentials are not configured; macOS package will not be notarized."
+          fi
+
       - name: Install rpm tooling (linux only)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rpm
@@ -156,9 +167,9 @@ jobs:
           # 没配证书时禁止 electron-builder 自动搜寻本机签名身份;配了则按 config 内部逻辑签名
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ env.HAS_APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_API_KEY: ${{ runner.temp }}/apple-api-key.p8
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ env.HAS_APPLE_NOTARIZATION == 'true' && format('{0}/apple-api-key.p8', runner.temp) || '' }}
+          APPLE_API_KEY_ID: ${{ env.HAS_APPLE_NOTARIZATION == 'true' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_ISSUER: ${{ env.HAS_APPLE_NOTARIZATION == 'true' && secrets.APPLE_API_ISSUER || '' }}
 
       # 打包后自检:Windows 平台必须确认 NSIS 安装包 + 中间产物 win-unpacked/
       # 都有 NovaWay.exe 及关键 DLL,缺一即 fail —— 否则 Release 一旦上传出

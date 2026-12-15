@@ -2,6 +2,34 @@ import { describe, expect, test } from "bun:test"
 import { parseRemoteProviderModels, resolveOpenAICompatibleEndpoint } from "@novaway/core/openai-compatible"
 
 describe("OpenAI-compatible endpoint", () => {
+  test("normalizes full native API paths while preserving proxy prefixes", () => {
+    for (const path of ["responses", "messages", "models/model-a:streamGenerateContent"]) {
+      expect(resolveOpenAICompatibleEndpoint("https://example.org/proxy/v1/" + path + "/")).toEqual({
+        baseURL: "https://example.org/proxy/v1",
+        modelsURL: "https://example.org/proxy/v1/models",
+      })
+    }
+  })
+
+  test("accepts supported gateway hints and native model catalogs", () => {
+    expect(
+      parseRemoteProviderModels({
+        data: [
+          { id: "a", supported_endpoints: ["/v1/responses", "/v1/chat/completions"] },
+          { id: "b", api_type: "anthropic-messages", display_name: "B" },
+          { id: "c", protocol: "untrusted-npm" },
+        ],
+      }),
+    ).toEqual([
+      { id: "a", name: "a", protocol: "responses" },
+      { id: "b", name: "B", protocol: "anthropic" },
+      { id: "c", name: "c" },
+    ])
+    expect(parseRemoteProviderModels({ models: [{ name: "models/g", displayName: "G" }] })).toEqual([
+      { id: "g", name: "G", protocol: "gemini" },
+    ])
+  })
+
   test("keeps a standard base URL", () => {
     expect(resolveOpenAICompatibleEndpoint("https://api.example.com/v1/")).toEqual({
       baseURL: "https://api.example.com/v1",

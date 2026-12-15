@@ -1,7 +1,7 @@
 import type { ArenaContenderView, ArenaRunDetailView, ArenaRunView } from "@novaway/sdk/v2"
 import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
-import { createEffect, createSignal, For, Show, type Component } from "solid-js"
+import { createEffect, createSignal, For, onCleanup, Show, type Component } from "solid-js"
 import { TextField } from "@novaway/ui/text-field"
 import { PageHeader } from "@/components/page-header"
 import { useGlobalSDK } from "@/context/global-sdk"
@@ -42,10 +42,12 @@ const totals = (result: ArenaContenderView) => {
 export const ArenaPage: Component<{
   directory: string
   onBack: () => void
+  onSettings: () => void
   onOpenSession: (sessionID: string) => void
 }> = (props) => {
   const sdk = useGlobalSDK()
   const language = useLanguage()
+  const [focused, setFocused] = createSignal<string>()
   const [runs, setRuns] = createSignal<ArenaRunView[]>([])
   const [detail, setDetail] = createSignal<ArenaRunDetailView | undefined>()
   const [selected, setSelected] = createSignal<string | undefined>()
@@ -54,66 +56,83 @@ export const ArenaPage: Component<{
   const [task, setTask] = createSignal("")
   const [running, setRunning] = createSignal(false)
 
+  // A slower previous selection must never replace the visible comparison.
+  let request = 0
   const open = async (runID: string) => {
+    const token = ++request
+    setFocused(undefined)
     setSelected(runID)
+    setDetail(undefined)
+    setError(undefined)
     setLoading(true)
     try {
       const result = await sdk.client.arena.detail({ runID, directory: props.directory })
+      if (token !== request) return
+      if (!result.data) throw new Error(language.t("arena.error"))
       setDetail(result.data)
-      setError(undefined)
     } catch (cause) {
-      setDetail(undefined)
-      setError(errorMessage(cause))
+      if (token === request) setError(errorMessage(cause))
     } finally {
-      setLoading(false)
+      if (token === request) setLoading(false)
     }
   }
 
   const run = async () => {
     const value = task().trim()
-    if (!value || running()) return
+    if (!value || running() || loading()) return
+    const token = ++request
+    const directory = props.directory
     setRunning(true)
     setError(undefined)
     try {
-      const result = await sdk.client.arena.run({ directory: props.directory, arenaRunInput: { task: value } })
-      setTask("")
-      const refreshed = await sdk.client.arena.list({ directory: props.directory })
-      setRuns(refreshed.data ?? [])
+      const result = await sdk.client.arena.run({ directory, arenaRunInput: { task: value } })
+      if (token !== request) return
       if (!result.data) throw new Error(language.t("arena.error"))
+      if (task().trim() === value) setTask("")
       setDetail(result.data)
+      setFocused(undefined)
       setSelected(result.data.run.id)
+      const refreshed = await sdk.client.arena.list({ directory })
+      if (token === request) setRuns(refreshed.data ?? [])
     } catch (cause) {
-      setError(errorMessage(cause))
+      if (token === request) setError(errorMessage(cause))
     } finally {
-      setRunning(false)
+      if (token === request) setRunning(false)
     }
   }
 
   createEffect(() => {
     const directory = props.directory
-    void (async () => {
-      setLoading(true)
-      try {
-        const result = await sdk.client.arena.list({ directory })
+    const token = ++request
+    onCleanup(() => {
+      request++
+    })
+    setLoading(true)
+    setRunning(false)
+    setError(undefined)
+    setSelected(undefined)
+    setDetail(undefined)
+    setRuns([])
+    void sdk.client.arena
+      .list({ directory })
+      .then((result) => {
+        if (token !== request) return
         const next = result.data ?? []
         setRuns(next)
-        setError(undefined)
-        const first = next[0]?.id
-        if (first) await open(first)
-        else {
-          setSelected(undefined)
-          setDetail(undefined)
-        }
-      } catch (cause) {
-        setError(errorMessage(cause))
-      } finally {
+        if (next[0]) return open(next[0].id)
         setLoading(false)
-      }
-    })()
+      })
+      .catch((cause) => {
+        if (token !== request) return
+        setError(errorMessage(cause))
+        setLoading(false)
+      })
   })
 
+  const empty = () => !loading() && !running() && !error() && !runs().length
+
   return (
-    <div class="flex h-full min-h-0 flex-col bg-background">
+    <div data-workbench="arena" class="flex h-full min-h-0 flex-col bg-background">
       <PageHeader
         onBack={props.onBack}
         title={language.t("arena.title")}
@@ -121,7 +140,7 @@ export const ArenaPage: Component<{
         icon="lu-flip-horizontal-2"
         accent="var(--icon-interactive-base)"
       />
-      <div class="flex min-h-0 flex-1">
+      <div data-wb="arena-layout" class="flex min-h-0 flex-1">
         <aside class="flex w-64 shrink-0 flex-col gap-2 overflow-y-auto border-r border-border p-2">
           <form
             class="flex flex-col gap-2 border-b border-border p-2 pb-3"
@@ -136,7 +155,12 @@ export const ArenaPage: Component<{
               placeholder={language.t("arena.taskPlaceholder")}
               aria-label={language.t("arena.taskPlaceholder")}
             />
-            <Button type="submit" size="small" disabled={!task().trim() || running()}>
+            <Button
+              variant="primary"
+              icon="lu-flip-horizontal-2"
+              type="submit"
+              disabled={!task().trim() || running() || loading()}
+            >
               <Show when={running()} fallback={language.t("arena.run")}>
                 {language.t("arena.running")}
               </Show>
@@ -145,16 +169,15 @@ export const ArenaPage: Component<{
               {(message) => <p class="text-11-regular text-text-critical-base">{message()}</p>}
             </Show>
           </form>
-          <Show
-            when={runs().length > 0}
-            fallback={<p class="p-2 text-12-regular text-foreground-subtle">{language.t("arena.empty")}</p>}
-          >
+          <Show when={runs().length > 0}>
             <For each={runs()}>
               {(run) => (
                 <button
                   type="button"
                   class="mb-1 flex w-full flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-surface-raised-base-hover"
                   classList={{ "bg-surface-raised-base-active": selected() === run.id }}
+                  aria-current={selected() === run.id ? "true" : undefined}
+                  disabled={running()}
                   onClick={() => void open(run.id)}
                 >
                   <span class="line-clamp-2 text-12-medium text-foreground">{run.task}</span>
@@ -173,8 +196,41 @@ export const ArenaPage: Component<{
           <Show
             when={detail()}
             fallback={
-              <div class="flex flex-1 items-center justify-center p-6 text-13-regular text-foreground-subtle">
-                {language.t(loading() ? "arena.loading" : error() ? "arena.error" : "arena.selectRun")}
+              <div role="status" data-wb="arena-empty">
+                <Show when={empty()}>
+                  <svg aria-hidden="true" viewBox="0 0 204 88" fill="none" stroke="currentColor" stroke-linecap="round">
+                    <path d="M102 2v84" stroke-dasharray="2 5" opacity=".48" />
+                    <For each={[0, 110]}>
+                      {(offset) => (
+                        <g transform={"translate(" + offset + " 0)"}>
+                          <rect x="2" y="10" width="90" height="68" rx="8" fill="var(--background)" stroke-opacity=".32" />
+                          <path d="M3 27h88" opacity=".22" />
+                          <path d="M13 19h11" stroke-width="3" />
+                          <path d="M14 39h52m-52 9h34m-34 18h44" opacity=".42" stroke-width="2" />
+                          <path d={offset ? "M14 57h38" : "M14 57h62"} stroke-width="3" />
+                        </g>
+                      )}
+                    </For>
+                  </svg>
+                </Show>
+                <p>
+                  {language.t(
+                    loading()
+                      ? "arena.loading"
+                      : running()
+                        ? "arena.running"
+                        : error()
+                          ? "arena.error"
+                          : runs().length
+                            ? "arena.selectRun"
+                            : "arena.empty",
+                  )}
+                </p>
+                <Show when={empty()}>
+                  <Button variant="secondary" icon="settings-gear" onClick={props.onSettings}>
+                    {language.t("command.settings.open")}
+                  </Button>
+                </Show>
               </div>
             }
           >
@@ -184,7 +240,7 @@ export const ArenaPage: Component<{
                   <div class="flex items-center gap-2">
                     <span class="text-14-medium text-foreground">{current().run.task}</span>
                   </div>
-                  <div class="flex items-center gap-3 text-12-regular text-foreground-subtle">
+                  <div class="flex flex-wrap items-center gap-3 text-12-regular text-foreground-subtle">
                     <span>{current().run.id}</span>
                     <span>·</span>
                     <span>{language.t("arena.contenders", { count: current().run.contenders })}</span>
@@ -200,16 +256,21 @@ export const ArenaPage: Component<{
                     {(note) => <span class="text-11-regular text-foreground-subtlest">{note()}</span>}
                   </Show>
                 </div>
-                <div class="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
+                <div data-wb="arena-results" data-count={focused() ? 1 : current().results.length}>
                   <For each={current().results}>
                     {(result) => {
                       const stats = totals(result)
                       return (
-                        <section class="flex min-w-[300px] flex-1 basis-0 flex-col overflow-hidden rounded-lg border border-border bg-surface-raised-base">
+                        <section hidden={!!focused() && focused() !== result.id} class="rounded-lg border border-border bg-surface-raised-base">
                           <header class="flex shrink-0 flex-col gap-1 border-b border-border px-3 py-2">
                             <div class="flex items-center justify-between gap-2">
-                              <span class="truncate text-13-medium text-foreground">{result.id}</span>
+                              <span title={result.id} class="min-w-0 flex-1 truncate text-13-medium text-foreground">{result.id}</span>
                               <span class={`text-11-medium ${statusTone(result.status)}`}>{result.status}</span>
+                              <Show when={current().results.length > 1}>
+                                <Button size="small" variant="ghost" onClick={() => setFocused(focused() ? undefined : result.id)}>
+                                  {language.t(focused() ? "arena.compareAll" : "arena.focus")}
+                                </Button>
+                              </Show>
                             </div>
                             <div class="flex flex-wrap items-center gap-2 text-11-regular text-foreground-subtle">
                               <Show when={result.verdict}>
@@ -249,7 +310,7 @@ export const ArenaPage: Component<{
                                   <span class="text-11-medium text-foreground-subtle">
                                     {language.t("arena.output")}
                                   </span>
-                                  <pre class="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-surface-base p-2 text-11-regular text-foreground">
+                                  <pre class="whitespace-pre-wrap break-words rounded-md bg-surface-base p-2 text-13-regular leading-relaxed text-foreground">
                                     {text()}
                                   </pre>
                                 </div>

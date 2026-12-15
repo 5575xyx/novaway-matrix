@@ -452,13 +452,13 @@ const JsonEntryDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-dialog-form-1" disabled={save.isPending} icon="check">
+          <Button variant="primary" type="submit" form="settings-dialog-form-1" disabled={save.isPending} icon="check">
             {language.t("settings.management.action.save")}
           </Button>
         </>
@@ -529,7 +529,7 @@ const SkillSelectDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),640px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),640px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <span class="mr-auto text-12-regular text-foreground-subtle">已选择 {selected().length} 个技能</span>
@@ -538,6 +538,7 @@ const SkillSelectDialog: Component<{
           </Button>
           <Button
             type="button"
+            variant="primary"
             icon="check"
             disabled={select.isPending || selected().length === 0}
             onClick={() => select.mutate(selected())}
@@ -625,13 +626,13 @@ const PluginEntryDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-dialog-form-2" disabled={save.isPending} icon="check">
+          <Button variant="primary" type="submit" form="settings-dialog-form-2" disabled={save.isPending} icon="check">
             {language.t("settings.management.action.save")}
           </Button>
         </>
@@ -749,13 +750,14 @@ const SourceImportDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),720px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),720px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" disabled={save.isPending} onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
           <Button
+            variant="primary"
             type="submit"
             form="settings-import-form"
             disabled={save.isPending || !!success()}
@@ -847,14 +849,16 @@ const ConfirmActionDialog: Component<{
 
   return (
     <Dialog
+      class="wb-dialog"
+      variant="danger"
       title={props.title}
       fit
       footer={
         <>
-          <Button variant="secondary" disabled={confirm.isPending} onClick={() => dialog.close()}>
+          <Button autofocus variant="secondary" disabled={confirm.isPending} onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button variant="primary" disabled={confirm.isPending} onClick={() => confirm.mutate()}>
+          <Button variant="destructive" disabled={confirm.isPending} onClick={() => confirm.mutate()}>
             {props.confirmLabel}
           </Button>
         </>
@@ -884,7 +888,7 @@ const SkillDetailDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <Button variant="secondary" onClick={() => dialog.close()}>
           {language.t("common.close")}
@@ -934,7 +938,7 @@ const RuleDetailDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <Button variant="secondary" onClick={() => dialog.close()}>
           {language.t("common.close")}
@@ -990,7 +994,7 @@ const AgentDetailDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <Button variant="secondary" onClick={() => dialog.close()}>
           {language.t("common.close")}
@@ -1103,13 +1107,13 @@ const AgentConfigDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-dialog-form-3" disabled={save.isPending} icon="check">
+          <Button variant="primary" type="submit" form="settings-dialog-form-3" disabled={save.isPending} icon="check">
             {language.t("settings.management.action.save")}
           </Button>
         </>
@@ -1269,13 +1273,13 @@ const AgentFileDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-dialog-form-4" disabled={save.isPending} icon="check">
+          <Button variant="primary" type="submit" form="settings-dialog-form-4" disabled={save.isPending} icon="check">
             {language.t("settings.management.action.save")}
           </Button>
         </>
@@ -1390,13 +1394,13 @@ const SkillFileDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-dialog-form-5" disabled={save.isPending} icon="check">
+          <Button variant="primary" type="submit" form="settings-dialog-form-5" disabled={save.isPending} icon="check">
             {language.t("settings.management.action.save")}
           </Button>
         </>
@@ -1492,13 +1496,13 @@ const RuleFileDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-dialog-form-6" disabled={save.isPending} icon="check">
+          <Button variant="primary" type="submit" form="settings-dialog-form-6" disabled={save.isPending} icon="check">
             {language.t("settings.management.action.save")}
           </Button>
         </>
@@ -1573,7 +1577,7 @@ const ProjectInstructionDetailDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <Button variant="secondary" onClick={() => dialog.close()}>
           {language.t("common.close")}
@@ -1631,13 +1635,13 @@ const ProjectInstructionDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-dialog-form-7" disabled={save.isPending} icon="check">
+          <Button variant="primary" type="submit" form="settings-dialog-form-7" disabled={save.isPending} icon="check">
             {language.t("settings.management.action.save")}
           </Button>
         </>
@@ -1732,13 +1736,14 @@ const ProjectInstructionGenerateDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),980px)]"
+      class="wb-dialog w-[min(calc(100vw-40px),980px)]"
       footer={
         <>
           <Button type="button" variant="secondary" disabled={generate.isPending} onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
           <Button
+            variant="primary"
             type="submit"
             form="settings-project-instruction-form"
             disabled={generate.isPending}
@@ -1889,13 +1894,13 @@ const McpEntryDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <>
           <Button type="button" variant="secondary" onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="settings-dialog-form-8" disabled={save.isPending} icon="check">
+          <Button variant="primary" type="submit" form="settings-dialog-form-8" disabled={save.isPending} icon="check">
             {language.t("settings.management.action.save")}
           </Button>
         </>
@@ -1974,7 +1979,7 @@ const McpDetailDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
+      class="wb-dialog w-[min(calc(100vw-40px),800px)] max-h-[calc(100vh-80px)] overflow-hidden"
       footer={
         <Button variant="secondary" onClick={() => dialog.close()}>
           {language.t("common.close")}
@@ -2175,7 +2180,7 @@ const AgentGenerateDialog: Component<{
     <Dialog
       title={props.title}
       transition
-      class="w-[min(calc(100vw-40px),880px)]"
+      class="wb-dialog w-[min(calc(100vw-40px),880px)]"
       footer={
         <>
           <Button
@@ -2189,7 +2194,7 @@ const AgentGenerateDialog: Component<{
           <Show
             when={draft()}
             fallback={
-              <Button type="submit" form="settings-agent-generate-form" disabled={generate.isPending}>
+              <Button variant="primary" type="submit" form="settings-agent-generate-form" disabled={generate.isPending}>
                 <Show when={generate.isPending} fallback={language.t("settings.agents.ai.generate")}>
                   <span class="size-4 rounded-full border-2 border-current border-t-transparent animate-spin" />
                   {language.t("settings.agents.ai.generating")}
@@ -2197,7 +2202,7 @@ const AgentGenerateDialog: Component<{
               </Button>
             }
           >
-            <Button type="submit" form="settings-agent-generate-form" disabled={create.isPending}>
+            <Button variant="primary" type="submit" form="settings-agent-generate-form" disabled={create.isPending}>
               {create.isPending ? language.t("common.saving") : language.t("settings.agents.ai.create")}
             </Button>
           </Show>
@@ -2858,11 +2863,11 @@ export const SettingsAgents: Component<{ directory?: string }> = (props) => {
   }
 
   return (
-    <SettingsPage title={language.t("settings.agents.title")} description={language.t("settings.agents.description")}>
+    <SettingsPage icon="server" title={language.t("settings.agents.title")} description={language.t("settings.agents.description")}>
       <div>
         <SectionTitle title={language.t("settings.agents.section.available")} />
         <Toolbar>
-          <Button variant="secondary" icon="plus-small" onClick={addAgent}>
+          <Button variant="primary" icon="plus-small" onClick={addAgent}>
             {language.t("settings.agents.action.add")}
           </Button>
           <Button variant="secondary" icon="brain" onClick={openGenerateAgent}>
@@ -3179,11 +3184,11 @@ export const SettingsSkills: Component = () => {
   }
 
   return (
-    <SettingsPage title={language.t("settings.skills.title")} description={language.t("settings.skills.description")}>
+    <SettingsPage icon="archive" title={language.t("settings.skills.title")} description={language.t("settings.skills.description")}>
       <div>
         <SectionTitle title={language.t("settings.skills.section.available")} />
         <Toolbar>
-          <Button variant="secondary" icon="plus-small" onClick={addSkill}>
+          <Button variant="primary" icon="plus-small" onClick={addSkill}>
             {language.t("settings.skills.action.add")}
           </Button>
           <Button variant="secondary" icon="copy" onClick={importSkill}>
@@ -3812,7 +3817,7 @@ export const SettingsRules: Component<{ directory?: string }> = (props) => {
   )
 
   return (
-    <SettingsPage title={language.t("settings.rules.title")} description={language.t("settings.rules.description")}>
+    <SettingsPage icon="shield" title={language.t("settings.rules.title")} description={language.t("settings.rules.description")}>
       <ProjectInstructionSection />
       <RuleSection scope="global" title={language.t("settings.rules.section.global")} />
       <RuleSection scope="project" title={language.t("settings.rules.section.project")} />
@@ -3902,11 +3907,11 @@ export const SettingsMcp: Component = () => {
   }))
 
   return (
-    <SettingsPage title={language.t("settings.mcp.title")} description={language.t("settings.mcp.description")}>
+    <SettingsPage icon="mcp" title={language.t("settings.mcp.title")} description={language.t("settings.mcp.description")}>
       <div>
         <SectionTitle title={language.t("settings.mcp.section.servers")} />
         <Toolbar>
-          <Button variant="secondary" icon="plus-small" onClick={addMcp}>
+          <Button variant="primary" icon="plus-small" onClick={addMcp}>
             {language.t("settings.mcp.action.add")}
           </Button>
           {/* 有失败/待授权的服务器时，给一个让 AI 直接排查并修复的入口。 */}
@@ -4290,11 +4295,11 @@ export const SettingsPlugins: Component<{ directory?: string }> = (props) => {
   const deletePlugin = (index: number) => updatePlugins(configured().filter((_, i) => i !== index))
 
   return (
-    <SettingsPage title={language.t("settings.plugins.title")} description={language.t("settings.plugins.description")}>
+    <SettingsPage icon="dot-grid" title={language.t("settings.plugins.title")} description={language.t("settings.plugins.description")}>
       <div>
         <SectionTitle title={language.t("settings.plugins.section.installed")} />
         <Toolbar>
-          <Button variant="secondary" icon="plus-small" onClick={addPlugin}>
+          <Button variant="primary" icon="plus-small" onClick={addPlugin}>
             {language.t("settings.plugins.action.add")}
           </Button>
         </Toolbar>

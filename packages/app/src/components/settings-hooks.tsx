@@ -63,10 +63,15 @@ export const SettingsHooks: Component<{ directory?: string }> = (props) => {
   const t = (key: string, vars?: Record<string, unknown>) => language.t(key as never, vars as never)
 
   return (
-    <SettingsPage title={t("settings.hooks.tab")} description={t("settings.hooks.tabHint")}>
+    <SettingsPage icon="lu-zap" title={t("settings.hooks.tab")} description={t("settings.hooks.tabHint")}>
       <div class="flex flex-col gap-3">
         <SettingsGroup>
-          <div class="flex items-center justify-end border-b border-border px-4 py-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <Tag>{t("settings.hooks.count", { count: registrations() })}</Tag>
+              <Tag>{t("settings.hooks.supported", { count: HOOK_EVENTS.length })}</Tag>
+              <Tag>{t("settings.hooks.active", { count: active().length })}</Tag>
+            </div>
             <Button variant="ghost" size="small" disabled={busy()} onClick={load}>
               <Icon name="refresh" size="small" />
               {t("settings.hooks.refresh")}
@@ -75,11 +80,7 @@ export const SettingsHooks: Component<{ directory?: string }> = (props) => {
           <Show when={error()}>
             <div class="border-b border-border px-4 py-1.5 text-ui-xs text-critical-base">{error()}</div>
           </Show>
-          <div class="flex flex-wrap items-center gap-1.5 px-4 py-2">
-            <Tag>{t("settings.hooks.count", { count: registrations() })}</Tag>
-            <Tag>{t("settings.hooks.supported", { count: HOOK_EVENTS.length })}</Tag>
-            <Tag>{t("settings.hooks.active", { count: active().length })}</Tag>
-          </div>
+
           <Show when={items().length === 0}>
             <div class="px-4 py-4">
               <div class="text-ui-base text-foreground">{t("settings.hooks.empty")}</div>

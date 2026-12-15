@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   backgroundJobStat,
+  backgroundTail,
   formatElapsed,
   hideTeamMemberJobs,
   JOB_ICONS,
@@ -93,4 +94,13 @@ describe("background section model", () => {
     expect(jobIcon(job())).toBe(JOB_ICONS.agent)
     expect(jobIcon(job({ type: "unknown-kind" }))).toBe(JOB_ICONS.other)
   })
+})
+
+test("log windows preserve the final newline and bound single-line output", () => {
+  expect(backgroundTail("a\nb\nc\n", 2)).toEqual({ text: "b\nc\n", clipped: "lines" })
+  expect(backgroundTail("a\nb\n", 2)).toEqual({ text: "a\nb\n", clipped: undefined })
+  expect(backgroundTail("a\nb\nc", 2).text).toBe("b\nc")
+  expect(backgroundTail("x".repeat(1_000_000)).text.length).toBe(65_536)
+  expect(backgroundTail("a🌟bc", 5, 3)).toEqual({ text: "bc", clipped: "size" })
+  expect(backgroundTail("a\r\nbc", 5, 3).text).toBe("bc")
 })

@@ -16,7 +16,7 @@ The caller gives you the original request, what changed, and usually some sugges
 
 Every check must record what you actually ran and what you actually saw:
 
-- **Command run:** the exact command (or, for UI/desktop checks, the exact tool call and arguments).
+- **Command run:** copy the exact command from the tool record. For non-shell tools write the tool name, a space, and the compact JSON arguments in their original order. Re-run checks after the most recent edit. For expected failures use an assertion that exits successfully when the expected rejection is observed.
 - **Output observed:** a short verbatim excerpt of the output that proves the result. Do not paraphrase, do not write "passed" without the output that shows it.
 - **Result:** PASS, FAIL, or PARTIAL.
 

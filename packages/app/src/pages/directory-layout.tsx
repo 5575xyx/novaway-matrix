@@ -12,6 +12,7 @@ import { SyncProvider, useSync } from "@/context/sync"
 import { WebviewAutomationProvider } from "@/context/webview-automation"
 import { useLayout } from "@/context/layout"
 import { sidePaneSubagentTabId } from "@/context/layout"
+import { pathKey } from "@/utils/path-key"
 import { decode64 } from "@/utils/base64"
 
 function DirectoryDataProvider(props: ParentProps<{ directory: string }>) {
@@ -100,16 +101,18 @@ export default function Layout(props: ParentProps) {
   })
 
   return (
-    <Show when={resolved()} keyed>
-      {(resolved) => (
-        <SDKProvider directory={() => resolved}>
+    // A server-normalized Windows path changes the URL, but must keep the mounted composer.
+    // Pass the actual path through so SDK event subscriptions follow the server spelling.
+    <Show when={pathKey(resolved())} keyed>
+      {(_key) => (
+        <SDKProvider directory={resolved}>
           <SyncProvider>
             {/* 内嵌浏览器的操作通道：服务端来的 platform.webview.request 在这里落到
                 运营工作台那块已经登录好的页面上（见 pages/pulse/PlatformWebView）。 */}
             <WebviewAutomationProvider>
-              <PreviewProvider directory={() => resolved}>
+              <PreviewProvider directory={resolved}>
                 <DevServerProvider>
-                  <DirectoryDataProvider directory={resolved}>{props.children}</DirectoryDataProvider>
+                  <DirectoryDataProvider directory={resolved()}>{props.children}</DirectoryDataProvider>
                 </DevServerProvider>
               </PreviewProvider>
             </WebviewAutomationProvider>

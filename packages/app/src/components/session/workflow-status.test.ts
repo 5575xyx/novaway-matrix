@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mergeWorkflowState, patchFrom, type WorkflowState } from "./workflow-status"
+import { mergeWorkflowState, patchFrom, readWorkflowState, type WorkflowState } from "./workflow-status-state"
 
 const state = (input: Partial<WorkflowState> = {}): WorkflowState => ({
   route: "l1",
@@ -11,6 +11,19 @@ const state = (input: Partial<WorkflowState> = {}): WorkflowState => ({
 })
 
 describe("workflow state conflict merge", () => {
+  test("does not carry an earlier turn's completion into a new task", () => {
+    const base = state({ turnID: "earlier" })
+    const local = { ...base, phase: "completed", verificationStatus: "passed", deliveryStatus: "completed" }
+    const remote = state({ turnID: "new", revision: 3 })
+    expect(mergeWorkflowState(base, local, remote)).toEqual(remote)
+  })
+  test("legacy completed stage cannot hide blocked delivery", async () => {
+    const sdk = {
+      url: "http://localhost",
+      request: async () => Response.json(state({ phase: "completed", deliveryStatus: "blocked" })),
+    } as unknown as Parameters<typeof readWorkflowState>[0]
+    expect((await readWorkflowState(sdk, "session"))?.phase).toBe("blocked")
+  })
   test("preserves a local field when the remote side did not change it", () => {
     const base = state()
     const local = state({ phase: "design" })

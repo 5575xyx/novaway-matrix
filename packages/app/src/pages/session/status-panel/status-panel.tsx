@@ -1,6 +1,6 @@
-import { For, Show, createEffect, createMemo, type JSX } from "solid-js"
+import { For, Show, createEffect, createMemo, createUniqueId, onCleanup, type JSX } from "solid-js"
 import { Icon } from "@novaway/ui/icon"
-import { IconButton } from "@novaway/ui/icon-button"
+import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useSDK } from "@/context/sdk"
@@ -60,18 +60,54 @@ export function SessionStatusPanel(props: { sections: StatusPanelSection[] }): J
   )
 }
 
-// 展开/收起形态由父级 conv-frame 的 @container 裁决，纯 CSS 决定，形态切换不依赖任何 JS 尺寸监听。
-// 容器 < 768px 一律显示信息胶囊：只读摘要，不承载展开动作——窄态下点击无法越过 CSS 强制 mini，
-// 所以窄态可见的那个元素不带任何「可展开」声明。展开按钮只存在于宽容器，此时 data-collapsed 点击确实生效。
-// 阈值取 768 而不是 1279：容器宽度 = 主区宽度 = 视口 − 侧栏（约 284px），
-// 用 1279 的话普通 1440/1920 屏只要展开侧栏就掉进胶囊态，展开按钮也被一起藏掉，看起来像「展不开」。
 function SessionStatusPanelView(props: { sections: StatusPanelSection[] }): JSX.Element {
   const language = useLanguage()
   const layout = useLayout()
   const sdk = useSDK()
   const directory = createMemo(() => sdk.directory)
 
-  const collapsed = layout.statusPanel.collapsed(directory())
+  const collapsed = () => layout.statusPanel.collapsed(directory())()
+  const panelID = createUniqueId()
+  const [state, setState] = createStore({ preview: false })
+  const visible = () => state.preview || !collapsed()
+  let trigger!: HTMLButtonElement
+  let root!: HTMLElement
+  let timer: number | undefined
+  const cancelPreview = () => {
+    window.clearTimeout(timer)
+    setState("preview", false)
+  }
+  const close = () => {
+    cancelPreview()
+    if (!collapsed()) layout.statusPanel.setCollapsed(directory(), true)
+  }
+  const toggle = () => {
+    cancelPreview()
+    layout.statusPanel.toggleCollapsed(directory())
+  }
+  const label = () => language.t(collapsed() ? "statusPanel.expand" : "statusPanel.collapse")
+  onCleanup(() => window.clearTimeout(timer))
+  createEffect(() => {
+    if (!visible()) return
+    const dismiss = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || root.contains(event.target)) return
+      // Menus and dialogs opened by Git controls live in portals.
+      if (event.target.closest('[data-component="conv-frame"]')) close()
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      if (event.target instanceof Element && !root.contains(event.target) && !state.preview) return
+      event.preventDefault()
+      if (root.contains(document.activeElement)) trigger.focus({ preventScroll: true })
+      close()
+    }
+    document.addEventListener("pointerdown", dismiss, true)
+    document.addEventListener("keydown", escape)
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", dismiss, true)
+      document.removeEventListener("keydown", escape)
+    })
+  })
   const summaries = createMemo(() => props.sections.filter((section) => section.summary !== undefined))
 
   // 区块「从无到有」时按需自动展开一次(todo/hooks/plan-approval/agents)。
@@ -89,37 +125,44 @@ function SessionStatusPanelView(props: { sections: StatusPanelSection[] }): JSX.
   })
 
   return (
-    // w-64 显式定宽：收起胶囊与展开卡都锚定在同一个紧凑盒子的右缘，
-    // 避免运行状态覆盖右侧用户消息；内容超出时由内部滚动和省略处理。
     <aside
+      ref={root}
       data-component="status-panel"
-      class="group absolute top-3 right-3 z-10 w-64 max-w-[calc(100%-1.5rem)]"
-      data-collapsed={collapsed() ? "true" : "false"}
+      data-visible={visible()}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== "mouse" || !collapsed()) return
+        timer = window.setTimeout(() => setState("preview", true), 220)
+      }}
+      onPointerLeave={() => {
+        window.clearTimeout(timer)
+        if (trigger === document.activeElement || !root.contains(document.activeElement)) cancelPreview()
+      }}
+      onFocusOut={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) cancelPreview()
+      }}
     >
-      <div
-        data-component="status-panel-expanded"
-        class="absolute top-0 right-0 flex w-64 min-h-0 max-h-[min(76dvh,42rem)] max-w-[calc(100vw-1.5rem)] flex-col origin-top-right transition-[opacity,transform,visibility] duration-200 ease-out motion-reduce:transition-none group-data-[collapsed=true]:invisible group-data-[collapsed=true]:pointer-events-none group-data-[collapsed=true]:opacity-0 group-data-[collapsed=true]:-translate-y-1 group-data-[collapsed=true]:scale-[0.98] @max-[768px]:invisible @max-[768px]:pointer-events-none @max-[768px]:opacity-0 @max-[768px]:scale-[0.98] @max-[768px]:group-hover:visible @max-[768px]:group-hover:pointer-events-auto @max-[768px]:group-hover:opacity-100 @max-[768px]:group-hover:scale-100"
+      <button
+        type="button"
+        ref={trigger}
+        data-component="status-panel-expand"
+        aria-expanded={visible()}
+        aria-controls={panelID}
+        aria-label={label()}
+        title={label()}
+        onClick={toggle}
       >
-        {/* 无标题胶囊:面板直接是卡片列表;收起入口是一个右上角的小图标钮,
-            悬浮在卡片列表之上,不占一行高度。 */}
-        <div class="pointer-events-none absolute top-0.5 right-0 z-10">
-          <IconButton
-            icon="collapse"
-            variant="ghost"
-            size="small"
-            class="pointer-events-auto h-6 w-6"
-            title={language.t("statusPanel.collapse")}
-            aria-label={language.t("statusPanel.collapse")}
-            onClick={() => layout.statusPanel.toggleCollapsed(directory())}
-          />
-        </div>
-        {/*
-          这里**不**用 `no-scrollbar`：区块多于两个时面板会超高超限（max-h 64dvh / 32rem），
-          展开的区块被裁掉、又没有滚动条提示，看起来就是"挤在一起显示不全"。
-          留一条细滚动条，用户一眼知道还能往下翻。
-          间距:卡与卡 gap-1.5,不再套外层 padding。
-        */}
-        <div class="status-panel-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 pr-1 pt-3">
+        <span data-component="status-panel-mini">
+          <Icon name={props.sections.length === 1 && props.sections[0]?.id === "git" ? "branch" : "status"} size="small" />
+          <Show when={summaries().length > 0}>
+            <CapsuleBody sections={summaries()} />
+          </Show>
+        </span>
+        <Show when={summaries().length > 0}>
+          <Icon name="chevron-down" size="small" />
+        </Show>
+      </button>
+      <div id={panelID} data-component="status-panel-expanded" inert={!visible()} aria-hidden={!visible()}>
+        <div class="status-panel-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5">
           {/*
             按 id 而不是按对象做 key：sections 数组每次重建都是新对象，直接 <For each={props.sections}>
             会把所有区块的 DOM 整体重挂 —— 后台任务每 2 秒的心跳、git 每 5 秒的轮询都会让
@@ -134,7 +177,7 @@ function SessionStatusPanelView(props: { sections: StatusPanelSection[] }): JSX.
               // 卡片体被裁掉，看起来"挤在一起、显示不全"。让外层滚动条承担溢出。
               // 无边框半透明卡:圆角悬浮,不带 border。
               return (
-                <div class="shrink-0 overflow-hidden rounded-xl bg-background/85 shadow-md backdrop-blur-sm">
+                <div class="shrink-0 overflow-hidden rounded-xl bg-background/85">
                   <StatusSection
                     id={id}
                     title={section()?.title ?? ""}
@@ -151,38 +194,6 @@ function SessionStatusPanelView(props: { sections: StatusPanelSection[] }): JSX.
           </For>
         </div>
       </div>
-
-      {/* 窄容器强制 mini 时显示。悬停浮现:指上胶囊时 mini 淡出、完整面板从右上浮出
-          (见 status-panel-expanded 的 @max-[768px]:group-hover 覆盖);纯 CSS,无 JS 状态。
-          胶囊按需出现(!summaryMetric → return null):没有一条可显示的
-          摘要时连壳都不渲染,只留一个图标空壳挂在右上角只会被当成 bug。 */}
-      <Show when={summaries().length > 0}>
-        <div
-          data-component="status-panel-mini"
-          class="absolute top-0 right-0 hidden h-7 max-w-[min(13rem,100%)] items-center gap-1 overflow-hidden rounded-lg border border-border bg-panel px-2 shadow-sm transition-opacity duration-200 ease-out motion-reduce:transition-none @max-[768px]:flex @max-[768px]:group-hover:pointer-events-none @max-[768px]:group-hover:opacity-0"
-          title={language.t("statusPanel.summary")}
-        >
-          <CapsuleBody sections={summaries()} />
-        </div>
-      </Show>
-
-      {/* 外层只做「非窄容器」闸门；按钮自己只处理 data-collapsed，两轴各管一条互斥规则。
-          收起时淡入(与展开卡的淡出同一节奏),内容超宽截断,不越出面板盒子。
-          同样按需出现:没有摘要内容就不渲染(与上面的 mini 同一条闸门)。 */}
-      <Show when={summaries().length > 0}>
-        <div class="absolute top-0 right-0 transition-opacity duration-200 ease-out motion-reduce:transition-none @max-[768px]:invisible @max-[768px]:pointer-events-none @max-[768px]:opacity-0">
-          <button
-            type="button"
-            data-component="status-panel-expand"
-            class="hidden h-7 max-w-[min(13rem,100%)] items-center gap-1 overflow-hidden rounded-lg border border-border bg-panel px-2 shadow-sm transition-opacity duration-200 group-data-[collapsed=true]:flex"
-            title={language.t("statusPanel.expand")}
-            aria-label={language.t("statusPanel.expand")}
-            onClick={() => layout.statusPanel.toggleCollapsed(directory())}
-          >
-            <CapsuleBody sections={summaries()} />
-          </button>
-        </div>
-      </Show>
     </aside>
   )
 }
@@ -197,7 +208,6 @@ const CapsuleBody = (props: { sections: StatusPanelSection[] }): JSX.Element => 
   )
   return (
     <>
-      <Icon name="status" size="small" class="text-foreground-subtle shrink-0" />
       <Show
         when={tickerText()}
         fallback={

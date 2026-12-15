@@ -45,24 +45,21 @@ export const ExpertTeamCard: Component<{
             </Show>
           </div>
           <span class="mt-0.5 block truncate text-[11px] text-foreground-subtle">
-            {language.t("expertCenter.team.memberCount" as never, { count: props.team.memberCount } as never)}
+            {props.team.memberCount === 1
+              ? language.t("expertCenter.team.singleMember")
+              : language.t("expertCenter.team.memberCount" as never, { count: props.team.memberCount } as never)}
           </span>
         </div>
         <Show when={props.team.autoEligible}>
           <Tag>{language.t("expertCenter.team.auto" as never)}</Tag>
         </Show>
       </div>
-      <div class="mt-3 line-clamp-2 min-h-8 text-ui-xs leading-4 text-foreground-subtle">
+      <div class="mt-3 line-clamp-2 min-h-10 text-13-regular leading-5 text-foreground-subtle">
         {props.team.description || language.t("expertCenter.team.fallback" as never)}
       </div>
       <div class="mt-3 flex min-h-6 flex-wrap items-center gap-1.5">
         <For each={props.team.capabilities.slice(0, 3)}>{(capability) => <Tag>{capability}</Tag>}</For>
       </div>
-      <Show when={props.onStart}>
-        <div class="mt-2 text-[11px] leading-4 text-foreground-subtle">
-          {language.t("expertCenter.team.startHint" as never)}
-        </div>
-      </Show>
       <div class="mt-3 flex items-center justify-between gap-2 border-t border-border/70 pt-2.5">
         <div class="flex min-w-0 items-center">
           <For each={props.team.memberPreview.slice(0, 3)}>
@@ -108,12 +105,11 @@ export const ExpertTeamCard: Component<{
   )
 
   const classes =
-    "group w-full overflow-hidden rounded-2xl border border-border/80 border-t-2 bg-background/90 p-3 text-left shadow-sm backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-border-focus hover:shadow-md"
+    "group w-full overflow-hidden rounded-xl border bg-background text-left"
   return (
     <div
       class={classes}
       classList={{ "border-border-focus bg-surface shadow-lg": props.selected }}
-      style={{ "border-top-color": theme().accent }}
       data-executor-kind="team"
       role={props.onClick ? "button" : undefined}
       tabIndex={props.onClick ? 0 : undefined}

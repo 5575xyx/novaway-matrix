@@ -440,6 +440,7 @@ export const SettingsMemory: Component<{ embedded?: boolean; directory?: string 
   const confirmRemoveEntry = (item: { id: string; summary?: string; content: string }) => {
     dialog.show(() => (
       <Dialog
+        class="wb-dialog"
         title={language.t("common.delete")}
         description={item.summary || item.content}
         fit

@@ -3,36 +3,24 @@ import { preloadVoiceModel } from "./voice-model-runtime"
 export type VoiceModel = {
   id: string
   label: string
-  description: string
-  size: string
-  quality: string
-  languages: string
+  summary: "tiny" | "small" | "turbo"
 }
 
 export const VOICE_MODELS: readonly VoiceModel[] = [
   {
     id: "Xenova/whisper-tiny",
     label: "Whisper Tiny",
-    description: "下载最小，适合首次测试和低配置电脑。",
-    size: "约 46 MB",
-    quality: "一般",
-    languages: "多语言",
+    summary: "tiny",
   },
   {
     id: "Xenova/whisper-small",
     label: "Whisper Small",
-    description: "识别质量更好，下载和运行占用更多资源。",
-    size: "约 466 MB",
-    quality: "良好",
-    languages: "多语言",
+    summary: "small",
   },
   {
     id: "onnx-community/whisper-large-v3-turbo",
     label: "Whisper Large v3 Turbo",
-    description: "识别质量更高，适合配置较好的电脑；首次下载较大。",
-    size: "约 900 MB",
-    quality: "很好",
-    languages: "多语言",
+    summary: "turbo",
   },
 ] as const
 

@@ -1,4 +1,4 @@
-import { For, Show, type Component } from "solid-js"
+import { createMemo, For, Show, type Component } from "solid-js"
 import { Switch } from "@novaway/ui/switch"
 import { Tag } from "@novaway/ui/tag"
 import { useGlobalSync } from "@/context/global-sync"
@@ -17,7 +17,10 @@ export { BUILTIN_EXTENSIONS, type BuiltinExtension }
  * `memory.enabled` / `experimental.computer_control` / `tools.<id>`），
  * 关掉只是隐藏，不删任何文件。
  */
-export const BuiltinExtensions: Component = () => {
+export const BuiltinExtensions: Component<{ matches: (text: string) => boolean }> = (props) => {
+  const visible = createMemo(() =>
+    BUILTIN_EXTENSIONS.filter((item) => props.matches(`${item.name} ${item.id} ${item.description}`)),
+  )
   const language = useLanguage()
   const globalSync = useGlobalSync()
 
@@ -34,23 +37,29 @@ export const BuiltinExtensions: Component = () => {
     <section>
       <div class="flex items-center gap-2 px-1 pb-4">
         <div class="min-w-0 flex-1">
-          <div class="text-13-medium text-foreground">{language.t("settings.extensions.builtin")}</div>
+          <h2>
+            {language.t("settings.extensions.builtin")}
+            <span>{visible().length}</span>
+          </h2>
           <div class="mt-0.5 text-12-regular text-foreground-subtle">
             {language.t("settings.extensions.builtinHint")}
           </div>
         </div>
       </div>
-      <div class="divide-y divide-border/60 rounded-2xl border border-border px-5">
-        <For each={BUILTIN_EXTENSIONS}>
+      <div data-wb="installed-list" class="divide-y divide-border/60 rounded-2xl border border-border px-5">
+        <For each={visible()} fallback={<p role="status">{language.t("settings.market.noMatch")}</p>}>
           {(item) => (
             <div
               data-component="builtin-extension-row"
+              data-enabled={enabled(item)}
               class="flex min-w-0 items-center gap-4 py-5 transition-colors hover:bg-hover/30"
             >
               <AppIcon seed={item.id} glyph={item.icon} class="mt-0.5" />
               <div class="min-w-0 flex-1">
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <span class="truncate text-ui-base font-medium text-foreground">{item.name}</span>
+                  <span title={item.name} class="truncate text-ui-base font-medium text-foreground">
+                    {item.name}
+                  </span>
                   <Show when={item.available === false}>
                     <Tag>{language.t("settings.extensions.unavailable")}</Tag>
                   </Show>

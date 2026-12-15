@@ -1,3 +1,4 @@
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { Match, onMount, Show, Switch } from "solid-js"
 import { useTheme } from "../context/theme"
 import { useDialog } from "../ui/dialog"
@@ -70,10 +71,11 @@ export function DialogWorkbench(props: { directory: string; sessionID?: string }
   )
 }
 
-function WorkbenchPanel(props: { directory: string; sessionID?: string; view: WorkbenchView }) {
+export function WorkbenchPanel(props: { directory: string; sessionID?: string; view: WorkbenchView }) {
   const dialog = useDialog()
   const tuiConfig = useTuiConfig()
   const { theme } = useTheme()
+  let scroll: ScrollBoxRenderable | undefined
   const onBack = () => dialog.replace(() => <DialogWorkbench {...props} />)
   onMount(() => dialog.setSize("xlarge"))
 
@@ -104,7 +106,7 @@ function WorkbenchPanel(props: { directory: string; sessionID?: string; view: Wo
           ← 返回工具箱
         </text>
       </box>
-      <scrollbox flexGrow={1} minHeight={0}>
+      <scrollbox ref={scroll} flexGrow={1} minHeight={0}>
         <Show when={props.view === "data"}>
           <DbPanel directory={props.directory} />
         </Show>
@@ -121,7 +123,11 @@ function WorkbenchPanel(props: { directory: string; sessionID?: string; view: Wo
                 <CheckpointPanel sessionID={props.sessionID!} />
               </Match>
               <Match when={props.view === "goal"}>
-                <GoalPanel sessionID={props.sessionID!} />
+                <GoalPanel
+                  reveal={(id) => scroll?.scrollChildIntoView(id)}
+                  sessionID={props.sessionID!}
+                  reopen={() => dialog.replace(() => <WorkbenchPanel {...props} />)}
+                />
               </Match>
               <Match when={props.view === "workflow"}>
                 <WorkflowPanel sessionID={props.sessionID!} />

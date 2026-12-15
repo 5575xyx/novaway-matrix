@@ -41,52 +41,52 @@ type Template = {
   trigger: TriggerInput
 }
 
-const TEMPLATES: Template[] = [
+const templates = (language: ReturnType<typeof useLanguage>): Template[] => [
   {
     id: "morning",
-    title: "晨间动态",
-    description:
-      "汇总上一个工作日以来的提交、模块变化、CI 状态和待跟进事项，生成不超过 6 条的摘要。只读分析，不改代码。",
-    prompt:
-      "汇总自上一个工作日以来的 git 提交、变更模块、测试/CI 状态与待跟进事项。只做只读分析，不要修改任何文件。输出不超过 6 条的精简摘要。",
+    title: language.t("automation.template.morning.title"),
+    description: language.t("automation.template.morning.description"),
+    prompt: language.t("automation.template.morning.prompt"),
     trigger: { type: "daily", time: "09:00" },
   },
   {
     id: "risk",
-    title: "风险扫描",
-    description: "检查最近 24 小时的代码变更，识别运行错误、数据丢失、权限绕过、资源泄漏与兼容性风险，附代码片段。",
-    prompt:
-      "检查最近 24 小时的代码变更，识别运行错误、数据丢失、权限绕过、资源泄漏与跨端兼容性等高置信风险。逐条给出证据、影响范围与建议。只读，不要修改文件。",
+    title: language.t("automation.template.risk.title"),
+    description: language.t("automation.template.risk.description"),
+    prompt: language.t("automation.template.risk.prompt"),
     trigger: { type: "daily", time: "10:00" },
   },
   {
     id: "release",
-    title: "发布简报",
-    description: "整理本周合并的 PR 和 commit，按功能、修复、体验与工程改进分类，生成对外的精简发布说明。",
-    prompt:
-      "整理本周合并的 PR 与 commit，按功能、修复、体验、工程改进分类，生成一份面向用户的精简发布说明。只读分析，不要修改文件。",
+    title: language.t("automation.template.release.title"),
+    description: language.t("automation.template.release.description"),
+    prompt: language.t("automation.template.release.prompt"),
     trigger: { type: "weekly", dayOfWeek: 5, time: "16:00" },
   },
   {
     id: "docs",
-    title: "文档同步检查",
-    description: "对照最近 7 天的代码、配置、接口与文档变更，找出已改变公开行为但文档尚未同步的高置信差异。",
-    prompt:
-      "对照最近 7 天的代码、配置、接口与文档变更，找出「公开行为已改变但文档未同步」的高置信差异，附文件路径与建议修改点。只读分析，不要修改文件。",
+    title: language.t("automation.template.docs.title"),
+    description: language.t("automation.template.docs.description"),
+    prompt: language.t("automation.template.docs.prompt"),
     trigger: { type: "weekly", dayOfWeek: 3, time: "15:00" },
   },
 ]
+
+const weekdays = (locale: string) => {
+  const format = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" })
+  return Array.from({ length: 7 }, (_, index) => format.format(Date.UTC(2024, 0, index + 1)))
+}
 
 const describeTrigger = (trigger: Schedule["trigger"], language: ReturnType<typeof useLanguage>) => {
   if (trigger.type === "daily") {
     return language.t("automation.trigger.daily" as never, { time: String(trigger.time) } as never)
   }
   if (trigger.type === "weekly") {
-    const days = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+    const days = weekdays(language.intl())
     return language.t(
       "automation.trigger.weekly" as never,
       {
-        day: days[(Number(trigger.dayOfWeek) || 1) - 1] ?? "周一",
+        day: days[(Number(trigger.dayOfWeek) || 1) - 1] ?? days[0],
         time: String(trigger.time),
       } as never,
     )
@@ -254,10 +254,11 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
   const activeList = () => (tab() === "automation" ? schedules : workflows)
 
   return (
-    <div class="flex h-full flex-col">
+    <div data-workbench="automation" class="flex h-full flex-col">
       <Show when={deleting()} keyed>
         {(pending) => (
           <ConfirmDialog
+            workbench
             open
             variant="danger"
             title={language.t("common.delete")}
@@ -289,33 +290,32 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
         <div class="flex-1" />
       </div>
 
-      <div class="flex-1 min-h-0 overflow-y-auto px-6 pb-14 sm:px-10">
+      <div data-wb="automation-scroll" class="flex-1 min-h-0 overflow-y-auto px-6 pb-14 sm:px-10">
         <div class="mx-auto flex w-full max-w-[1000px] flex-col gap-8 pt-4">
-          {/* 大标题 + 分段（「自动化 / 工作流」）。 */}
-          <div class="flex flex-col gap-1">
-            <div class="flex items-baseline gap-3">
+          <header data-wb="automation-header">
+            <div class="flex items-center gap-3">
+              <span data-wb="heading-icon">
+                <Icon name="autopilot" />
+              </span>
+              <div>
+                <h1 class="text-20-semibold text-foreground">
+                  {language.t(tab() === "automation" ? "automation.title" : "automation.tab.workflow")}
+                </h1>
+                <p class="text-13-regular text-foreground-subtle">
+                  {language.t(tab() === "automation" ? "automation.subtitle" : "automation.workflow.emptyHint")}
+                </p>
+              </div>
+            </div>
+            <div data-wb="segments">
               <For each={["automation", "workflow"] as const}>
                 {(value) => (
-                  <button
-                    type="button"
-                    class="text-32-semibold transition-colors"
-                    classList={{
-                      "text-foreground": tab() === value,
-                      "text-foreground-subtlest hover:text-foreground-subtle": tab() !== value,
-                    }}
-                    onClick={() => setTab(value)}
-                  >
-                    {language.t(
-                      value === "automation"
-                        ? ("automation.tab.automation" as never)
-                        : ("automation.tab.workflow" as never),
-                    )}
+                  <button type="button" aria-pressed={tab() === value} onClick={() => setTab(value)}>
+                    {language.t(value === "automation" ? "automation.tab.automation" : "automation.tab.workflow")}
                   </button>
                 )}
               </For>
             </div>
-            <p class="text-13-regular text-foreground-subtle">{language.t("automation.subtitle" as never)}</p>
-          </div>
+          </header>
           <Show when={activeList().isError || runs.isError}>
             <div role="alert" class="flex items-center gap-2 text-foreground-critical">
               {language.t("common.requestFailed")}
@@ -331,30 +331,24 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
             <Show
               when={(schedules.data ?? []).length > 0}
               fallback={
-                <div class="flex flex-col items-center justify-center gap-4 rounded-2xl border border-border px-6 py-24 text-center">
+                <div data-wb="schedule-empty">
+                  <span>
+                    <Icon name="autopilot" />
+                  </span>
                   <span class="text-14-regular text-foreground-subtle">
                     {language.t("automation.empty.title" as never)}
                   </span>
-                  <button
-                    type="button"
-                    class="flex h-9 items-center gap-2 rounded-lg bg-surface-interactive-base px-3.5 text-13-medium text-text-on-interactive-base transition-colors hover:bg-surface-interactive-hover"
-                    onClick={() => openCreate()}
-                  >
-                    {language.t("automation.create" as never)}
-                  </button>
+                  <Button variant="primary" icon="plus-small" onClick={() => openCreate()}>
+                    {language.t("automation.create")}
+                  </Button>
                 </div>
               }
             >
               <div class="flex flex-col gap-2">
                 <div class="flex items-center justify-end">
-                  <button
-                    type="button"
-                    class="flex h-9 items-center gap-2 rounded-lg bg-surface-interactive-base px-3.5 text-13-medium text-text-on-interactive-base transition-colors hover:bg-surface-interactive-hover"
-                    onClick={() => openCreate()}
-                  >
-                    <Icon name="plus-small" size="small" />
-                    {language.t("automation.create" as never)}
-                  </button>
+                  <Button variant="primary" icon="plus-small" onClick={() => openCreate()}>
+                    {language.t("automation.create")}
+                  </Button>
                 </div>
                 <For each={schedules.data ?? []}>
                   {(item) => (
@@ -407,23 +401,28 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
 
             <div class="flex flex-col gap-2">
               <h3 class="text-14-medium text-foreground">{language.t("automation.templates" as never)}</h3>
-              <div class="grid grid-cols-1 gap-2 md:grid-cols-2">
-                <For each={TEMPLATES}>
+              <div data-wb="templates">
+                <For each={templates(language)}>
                   {(template) => (
                     <button
                       type="button"
                       class="flex flex-col items-start gap-2 rounded-xl border border-border bg-surface/30 px-4 py-3.5 text-left transition-colors hover:border-border-hover hover:bg-surface/60"
+                      data-template={template.id}
                       onClick={() => openCreate(template)}
                     >
                       <div class="flex items-center gap-2">
-                        <span
-                          class="grid size-6 place-items-center rounded-md"
-                          style={{
-                            color: "var(--icon-interactive-base)",
-                            background: "var(--surface-interactive-weak)",
-                          }}
-                        >
-                          <Icon name="autopilot" size="small" />
+                        <span data-wb="template-icon">
+                          <Icon
+                            name={
+                              template.id === "risk"
+                                ? "shield"
+                                : template.id === "release"
+                                  ? "archive"
+                                  : template.id === "docs"
+                                    ? "book"
+                                    : "autopilot"
+                            }
+                          />
                         </span>
                         <span class="text-14-medium text-foreground">{template.title}</span>
                       </div>
@@ -445,12 +444,12 @@ export const AutomationPage: Component<{ onBack: () => void }> = (props) => {
             <Show
               when={(workflows.data ?? []).length > 0}
               fallback={
-                <div class="flex flex-col items-center justify-center gap-2 rounded-2xl border border-border px-6 py-24 text-center">
+                <div data-wb="schedule-empty">
+                  <span>
+                    <Icon name="archive" />
+                  </span>
                   <span class="text-14-regular text-foreground-subtle">
                     {language.t("automation.workflow.empty" as never)}
-                  </span>
-                  <span class="text-12-regular text-foreground-subtlest">
-                    {language.t("automation.workflow.emptyHint" as never)}
                   </span>
                 </div>
               }
@@ -579,6 +578,7 @@ const AutomationDialog: Component<{
 
   return (
     <Dialog
+      class="wb-dialog"
       title={language.t("automation.create" as never)}
       transition
       footer={
@@ -586,7 +586,7 @@ const AutomationDialog: Component<{
           <Button type="button" variant="ghost" disabled={saving()} onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button type="submit" form="automation-create-form" icon="check" disabled={saving()}>
+          <Button variant="primary" type="submit" form="automation-create-form" icon="check" disabled={saving()}>
             {language.t("automation.save" as never)}
           </Button>
         </>
@@ -624,6 +624,7 @@ const AutomationDialog: Component<{
                     "border-border bg-selected text-foreground": kind() === value,
                     "border-transparent bg-transparent text-foreground-subtle hover:bg-hover": kind() !== value,
                   }}
+                  aria-pressed={kind() === value}
                   onClick={() => setKind(value)}
                 >
                   {language.t(`automation.trigger.${value}.short` as never)}
@@ -646,7 +647,7 @@ const AutomationDialog: Component<{
                 onChange={(event) => setDayOfWeek(Number(event.currentTarget.value))}
                 class="h-8 rounded-md border border-border bg-background px-2 text-13-regular text-foreground outline-none"
               >
-                <For each={["周一", "周二", "周三", "周四", "周五", "周六", "周日"]}>
+                <For each={weekdays(language.intl())}>
                   {(label, index) => <option value={String(index() + 1)}>{label}</option>}
                 </For>
               </select>

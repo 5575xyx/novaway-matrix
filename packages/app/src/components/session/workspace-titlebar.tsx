@@ -1,5 +1,6 @@
 import { type ParentProps, Show } from "solid-js"
 import { IconButton } from "@novaway/ui/icon-button"
+import { TooltipKeybind } from "@novaway/ui/tooltip"
 import { WindowControls } from "@/components/window-controls"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
@@ -19,6 +20,8 @@ export function WorkspaceTitlebar(props: ParentProps<{
   const layout = useLayout()
   const platform = usePlatform()
   const settings = useSettings()
+  const sidebarHidden = () => layout.chatFocus() || !layout.sidebar.expanded()
+  const focusLabel = () => language.t(layout.chatFocus() ? "session.focus.exit" : "session.focus.enter")
   const sidePaneLabel = () => language.t(props.sidePaneOpen ? "sidePane.collapse" : "workspace.header.sidePane")
 
   return (
@@ -30,19 +33,23 @@ export function WorkspaceTitlebar(props: ParentProps<{
       <div
         class="flex min-w-0 items-center gap-1 pl-2"
         classList={{
-          "pl-[30px]": platform.platform === "desktop" && platform.os === "macos" && !layout.sidebar.expanded(),
+          "pl-[30px]": platform.platform === "desktop" && platform.os === "macos" && sidebarHidden(),
           "shrink-0": props.companionOffset !== undefined,
         }}
         style={{ width: props.companionOffset === undefined ? undefined : `${props.companionOffset}px` }}
       >
-        <Show when={!layout.sidebar.expanded()}>
+        <Show when={sidebarHidden()}>
           <IconButton
             icon="chevron-right"
             variant="ghost"
             class="hidden xl:flex shrink-0"
             title={language.t("sidebar.workspaceSidebar.expand")}
             aria-label={language.t("sidebar.workspaceSidebar.expand")}
-            onClick={() => layout.sidebar.setExpanded(true)}
+            data-action="show-session-sidebar"
+            onClick={() => {
+              layout.setChatFocus(false)
+              layout.sidebar.setExpanded(true)
+            }}
           />
         </Show>
         <IconButton
@@ -59,20 +66,7 @@ export function WorkspaceTitlebar(props: ParentProps<{
         </div>
       </div>
       <div ref={props.companionTabsRef} class="min-w-0 empty:hidden" data-window-interactive />
-      <div class="min-w-0 flex-1" />
-      <Show when={props.sidePaneAvailable && props.sidePaneOpen}>
-        <IconButton
-          icon="layout-right-partial"
-          variant="ghost"
-          class="mr-2 shrink-0"
-          title={sidePaneLabel()}
-          aria-label={sidePaneLabel()}
-          aria-controls="side-pane"
-          aria-expanded={props.sidePaneOpen}
-          data-action="toggle-right-panel"
-          onClick={() => layout.sidePane.close()}
-        />
-      </Show>
+      <div data-slot="titlebar-landscape" class="min-w-0 flex-1" aria-hidden="true" />
       <div
         data-component="workspace-titlebar-right"
         class="relative flex min-w-max shrink-0 items-center gap-1 self-stretch pr-2 transition-[flex-basis] motion-reduce:transition-none"
@@ -85,6 +79,19 @@ export function WorkspaceTitlebar(props: ParentProps<{
       >
         <div ref={props.sidePaneTabsRef} class="w-0 min-w-0 flex-1 empty:hidden" data-window-interactive />
         <div class="ml-auto flex shrink-0 items-center gap-1">
+          <Show when={props.sidePaneAvailable}>
+            <TooltipKeybind title={focusLabel()} keybind={command.keybind("chat.focus")} placement="bottom">
+              <IconButton
+                icon={layout.chatFocus() ? "lu-minimize" : "lu-maximize"}
+                variant="ghost"
+                class="shrink-0 aria-pressed:bg-surface-base-hover"
+                aria-label={focusLabel()}
+                aria-pressed={layout.chatFocus()}
+                data-action="toggle-chat-focus"
+                onClick={layout.toggleChatFocus}
+              />
+            </TooltipKeybind>
+          </Show>
           <Show when={settings.general.showSearch()}>
             <IconButton
               icon="magnifying-glass"

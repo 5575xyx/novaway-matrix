@@ -4,6 +4,7 @@ import {
   evaluateVerificationGate,
   isNonTrivial,
   parseVerificationReport,
+  verifyRecordedChecks,
   skipRequested,
   type EditRecord,
 } from "../../src/session/verify-gate"
@@ -29,6 +30,20 @@ const REPORT = (verdict: string) =>
   ].join("\n")
 
 describe("parseVerificationReport", () => {
+  for (const result of ["PARTIAL", "FAIL", "", "PASS\n- **Result:** FAIL\n- **Result:** PASS"]) {
+    test("rejects inconsistent checks and probes: " + result, () => {
+      const lines = REPORT("PASS").split("\n")
+      for (const [i, line] of lines.entries()) {
+        if (!line.startsWith("- **Result:")) continue
+        const changed = lines.with(i, result ? "- **Result:** " + result : "")
+        expect(parseVerificationReport(changed.join("\n")).verdict).toBe("UNVERIFIED")
+      }
+    })
+  }
+
+  test("rejects conflicting final verdicts", () => {
+    expect(parseVerificationReport(REPORT("FAIL") + "\nVERDICT: PASS").verdict).toBe("UNVERIFIED")
+  })
   test("accepts a fully evidenced PASS with a probe", () => {
     const report = parseVerificationReport(REPORT("PASS"))
     expect(report.verdict).toBe("PASS")
@@ -124,6 +139,31 @@ type MsgPart = Parameters<typeof collectEdits>[0][number]["parts"][number]
 
 const msg = (parts: MsgPart[], role = "assistant") => ({ info: { role }, parts })
 
+describe("verification evidence", () => {
+  const recorded = parseVerificationReport(REPORT("PASS")).checks.map((item) => ({
+    type: "tool",
+    tool: "bash",
+    state: {
+      input: { command: item.commandRun },
+      status: "completed",
+      output: item.outputObserved,
+      time: { start: 11, end: 12 },
+      metadata: { exit: 0 },
+    },
+  }))
+  test("requires execution after edits and verbatim output", () => {
+    expect(verifyRecordedChecks(REPORT("PASS"), [msg(recorded)], 10).verdict).toBe("PASS")
+    expect(verifyRecordedChecks(REPORT("PASS"), [], 10).verdict).toBe("UNVERIFIED")
+    expect(verifyRecordedChecks(REPORT("PASS"), [msg(recorded)], 12).verdict).toBe("UNVERIFIED")
+    expect(verifyRecordedChecks(REPORT("PASS").replace("3 pass", "99 pass"), [msg(recorded)], 10).verdict).toBe("UNVERIFIED")
+  })
+  test("a later failure invalidates the earlier successful command", () => {
+    const first = recorded[0]!
+    const failed = { ...first, state: { ...first.state, metadata: { exit: 1 }, time: { start: 14, end: 15 } } }
+    expect(verifyRecordedChecks(REPORT("PASS"), [msg([...recorded, failed])], 10).verdict).toBe("UNVERIFIED")
+  })
+})
+
 const editPart = (tool: string, path: string, at: number, status = "completed") => ({
   type: "tool",
   tool,
@@ -131,6 +171,33 @@ const editPart = (tool: string, path: string, at: number, status = "completed") 
 })
 
 describe("collectEdits", () => {
+  test("one multi-file patch triggers the same gate as individual writes", () => {
+    const paths = ["a.ts", "b.ts", "c.ts"]
+    const files = paths.map((filePath) => ({ filePath }))
+    const part = {
+      type: "tool",
+      tool: "apply_patch",
+      state: { status: "completed", input: { patchText: "..." }, metadata: { files }, time: { end: 10 } },
+    }
+    const edits = collectEdits([msg([part])])
+    expect(edits.map((edit) => edit.path)).toEqual(paths)
+    expect(isNonTrivial(edits)).toBe(true)
+  })
+
+  test("captures move endpoints and snapshot-only residual writes without duplicate tool edits", () => {
+    const files = [{ filePath: "/repo/old", movePath: "/repo/new" }, { filePath: "/repo/new" }]
+    const part = {
+      type: "tool",
+      tool: "apply_patch",
+      state: { status: "completed", metadata: { files }, time: { end: 10 } },
+    }
+    const snapshot = { type: "patch", files: ["/repo/old", "/repo/new", "/repo-copy/extra"] }
+    const message = { info: { role: "assistant", time: { created: 5, completed: 13 } }, parts: [part, snapshot] }
+    const edits = collectEdits([message], { cwd: "/repo", since: 4 })
+    expect(edits.map((edit) => edit.path)).toEqual(["old", "new", "/repo-copy/extra"])
+    expect(edits.at(-1)?.at).toBe(13)
+    expect(collectEdits([message], { since: 14 })).toEqual([])
+  })
   test("only completed file-modifying calls", () => {
     const edits = collectEdits([
       msg([editPart("write", "/repo/a.ts", 10), editPart("read", "/repo/b.ts", 11)]),
@@ -169,6 +236,15 @@ describe("evaluateVerificationGate", () => {
   ]
   test("skips small turns", () => {
     expect(evaluateVerificationGate({ edits: edits.slice(0, 2), verifications: [] }).action).toBe("skip")
+  })
+  test("a single high-risk edit still requires verification", () => {
+    expect(evaluateVerificationGate({ edits: edits.slice(0, 1), highRisk: true, verifications: [] }).action).toBe("require")
+  })
+  test("a tied failure or a running check prevents accepting an older pass", () => {
+    const pass = { verdict: "PASS", completedAt: 31 } as const
+    const fail = { verdict: "FAIL", completedAt: 31 } as const
+    expect(evaluateVerificationGate({ edits, verifications: [fail, pass] })).toMatchObject({ action: "require", reason: "failed" })
+    expect(evaluateVerificationGate({ edits, verifications: [pass, { ...fail, running: true }] })).toMatchObject({ action: "require", reason: "running" })
   })
   test("requires verification for non-trivial turns", () => {
     const decision = evaluateVerificationGate({ edits, verifications: [] })

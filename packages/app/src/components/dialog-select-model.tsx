@@ -1,5 +1,5 @@
 import { Popover as Kobalte } from "@kobalte/core/popover"
-import { Component, ComponentProps, createMemo, JSX, Show, ValidComponent } from "solid-js"
+import { Component, ComponentProps, createMemo, createSignal, JSX, Show, ValidComponent } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLocal } from "@/context/local"
 import { useModels } from "@/context/models"
@@ -13,7 +13,7 @@ import { Icon } from "@novaway/ui/icon"
 import { Dialog } from "@novaway/ui/dialog"
 import { List } from "@novaway/ui/list"
 import { Tooltip } from "@novaway/ui/tooltip"
-import { ModelTooltip } from "./model-tooltip"
+import { ModelSummary, ModelTooltip } from "./model-tooltip"
 import { useLanguage } from "@/context/language"
 import { isAutoModel } from "@/utils/model"
 
@@ -44,34 +44,66 @@ export const ModelList: Component<{
       ? model.visible({ modelID: item.id, providerID: item.provider.id })
       : modelsCtx.visible({ modelID: item.id, providerID: item.provider.id })
 
+  const [capability, setCapability] = createSignal("all")
+  const pinned = (item: ModelItem) => modelsCtx.favorites().has(modelKeyOf(item))
+  const supports = (item: ModelItem) => {
+    switch (capability()) {
+      case "favorites": return pinned(item)
+      case "reasoning": return !!item.capabilities?.reasoning
+      case "image": return !!item.capabilities?.input?.image
+      case "pdf": return !!item.capabilities?.input?.pdf
+      default: return true
+    }
+  }
   const models = createMemo(() => {
     // Auto Mode ON 时，返回空列表（隐藏模型列表）
     if (modelsCtx.autoMode()) return []
 
     // Auto 关闭后，仅排除内置的 auto 条目，内置实时模型仍可选择。
     return all()
-      .filter((m) => isVisible(m))
+      .filter((m) => isVisible(m) && supports(m))
       .filter((m) => !isAutoModel(m.provider.id, m.id))
       .filter((m) => (props.provider ? m.provider.id === props.provider : true))
       .filter((m) => (props.filter ? props.filter(m) : true))
   })
 
-  const current = createMemo(() =>
-    props.currentKey ? models().find((m) => modelKeyOf(m) === props.currentKey) : model?.current(),
-  )
+  const recent = createMemo(() => new Map(
+    modelsCtx.recent.list().map((item, index) => [item.providerID + ":" + item.modelID, index]),
+  ))
+  const rank = (item: ModelItem) => pinned(item) ? -1 : recent().get(modelKeyOf(item)) ?? Number.MAX_SAFE_INTEGER
+  const current = createMemo(() => {
+    const selected = model?.current()
+    const key = props.currentKey ?? (selected && modelKeyOf(selected))
+    return models().find((item) => modelKeyOf(item) === key)
+  })
 
   return (
     <List
-      class={`flex-1 min-h-0 [&_[data-slot=list-scroll]]:flex-1 [&_[data-slot=list-scroll]]:min-h-0 ${props.class ?? ""}`}
-      search={{ placeholder: language.t("dialog.model.search.placeholder"), autofocus: true, action: props.action }}
+      class={`model-options flex-1 min-h-0 [&_[data-slot=list-scroll]]:flex-1 [&_[data-slot=list-scroll]]:min-h-0 ${props.class ?? ""}`}
+      search={{ placeholder: language.t("dialog.model.search.placeholder"), autofocus: true, action: (
+        <>
+          <select data-action="model-capability" class="max-w-[36%] shrink-0 truncate rounded-md bg-background px-1 py-1 text-12-regular"
+            aria-label={language.t("model.summary.filter")} value={capability()}
+            onChange={(event) => setCapability(event.currentTarget.value)}>
+            <option value="all">{language.t("sidebar.filter.all")}</option>
+            <option value="favorites">{language.t("model.summary.favorites")}</option>
+            <option value="reasoning">{language.t("model.summary.reasoning")}</option>
+            <option value="image">{language.t("model.input.image")}</option>
+            <option value="pdf">PDF</option>
+          </select>
+          {props.action}
+        </>
+      ) }}
       emptyMessage={language.t("dialog.model.empty")}
       key={(x) => `${x.provider.id}:${x.id}`}
       items={models}
       current={current()}
-      filterKeys={["provider.name", "name", "id"]}
-      sortBy={(a, b) => a.name.localeCompare(b.name)}
-      groupBy={(x) => x.provider.name}
+      filterKeys={["provider.id", "provider.name", "name", "id"]}
+      sortBy={(a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)}
+      groupBy={(x) => pinned(x) ? language.t("model.summary.favorites") : recent().has(modelKeyOf(x)) ? language.t("model.summary.recent") : x.provider.name}
       sortGroupsBy={(a, b) => {
+        const priority = rank(a.items[0]) - rank(b.items[0])
+        if (priority) return priority
         const aProvider = a.items[0].provider.id
         const bProvider = b.items[0].provider.id
         if (popularProviders.includes(aProvider) && !popularProviders.includes(bProvider)) return -1
@@ -79,14 +111,23 @@ export const ModelList: Component<{
         return popularProviders.indexOf(aProvider) - popularProviders.indexOf(bProvider)
       }}
       itemWrapper={(item, node) => (
+        <div class="flex w-full min-w-0 items-center gap-1">
         <Tooltip
-          class="w-full"
+          class="min-w-0 flex-1"
           placement="right-start"
           gutter={12}
           value={<ModelTooltip model={item} latest={item.latest} />}
         >
           {node}
         </Tooltip>
+        <button type="button" data-action="favorite-model"
+          class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-hover aria-pressed:bg-surface-interactive-weak aria-pressed:text-interactive-base"
+          aria-label={language.t("model.summary.favorite") + " " + item.name}
+          title={language.t("model.summary.favorite")} aria-pressed={pinned(item)}
+          onClick={() => modelsCtx.toggleFavorite({ providerID: item.provider.id, modelID: item.id })}>
+          <Icon name="pin" size="small" />
+        </button>
+        </div>
       )}
       onSelect={(x) => {
         if (props.onChoose) {
@@ -101,20 +142,30 @@ export const ModelList: Component<{
       }}
     >
       {(i) => (
-        <div class="w-full flex items-center gap-x-2 text-13-regular">
+        <div class="min-w-0 flex-1 flex items-center gap-x-2 text-13-regular">
           <ProviderIcon
             id={modelIconId(i.provider.id, i.provider.name, i.id, i.name)}
             colorId={modelIconId(i.provider.id, i.provider.name, i.id, i.name)}
             brand
             class="size-4 shrink-0 text-foreground-subtle"
           />
-          <span class="truncate">{i.name}</span>
+          <ModelSummary model={i} />
           <Show when={i.latest}>
             <Tag>{language.t("model.tag.latest")}</Tag>
           </Show>
         </div>
       )}
     </List>
+  )
+}
+
+function AutoModelHint() {
+  const language = useLanguage()
+  return (
+    <div class="model-auto-hint">
+      <Icon name="autopilot" size="large" />
+      <p>{language.t("dialog.model.autoHint")}</p>
+    </div>
   )
 }
 
@@ -169,7 +220,8 @@ export function ModelSelectorPopover(props: {
       </Kobalte.Trigger>
       <Kobalte.Portal>
         <Kobalte.Content
-          class={`w-72 flex flex-col p-2 rounded-md border border-border bg-popover shadow-md z-50 outline-none overflow-hidden transition-all duration-200 h-80`}
+          class="model-picker model-popover flex flex-col border border-border bg-popover z-50 outline-none overflow-hidden"
+          data-auto={modelsCtx.autoMode()}
           onEscapeKeyDown={(event) => {
             close("escape")
             event.preventDefault()
@@ -190,22 +242,19 @@ export function ModelSelectorPopover(props: {
           <Kobalte.Title class="sr-only">{language.t("dialog.model.select.title")}</Kobalte.Title>
           <Show when={!modelsCtx.autoMode()}>
             <ModelList provider={props.provider} model={props.model} onSelect={() => close("select")} class="p-1" />
-            <div class="px-1 pb-1">
+            <div class="model-picker-footer">
               <Button
                 variant="ghost"
                 class="w-full justify-start gap-1.5 text-13-regular h-7"
                 icon="plus-small"
                 onClick={handleConnectProvider}
               >
-                添加模型
+                {language.t("dialog.model.add")}
               </Button>
             </div>
           </Show>
           <Show when={modelsCtx.autoMode()}>
-            <div class="flex flex-col items-center justify-center py-2 px-2 text-center">
-              <Icon name="autopilot" class="size-4 mb-1 opacity-60" />
-              <p class="text-11-regular text-foreground-subtle leading-snug">Auto 使用内置模型，由网关按任务选择</p>
-            </div>
+            <AutoModelHint />
           </Show>
         </Kobalte.Content>
       </Kobalte.Portal>
@@ -225,7 +274,7 @@ export const DialogSelectModel: Component<{ provider?: string; model?: ModelStat
   }
 
   return (
-    <Dialog title={language.t("dialog.model.select.title")}>
+    <Dialog class="wb-dialog model-picker" title={language.t("dialog.model.select.title")}>
       <Show when={!modelsCtx.autoMode()}>
         <ModelList provider={props.provider} model={props.model} onSelect={() => dialog.close()} />
         <Button
@@ -234,14 +283,11 @@ export const DialogSelectModel: Component<{ provider?: string; model?: ModelStat
           icon="plus-small"
           onClick={provider}
         >
-          添加模型
+          {language.t("dialog.model.add")}
         </Button>
       </Show>
       <Show when={modelsCtx.autoMode()}>
-        <div class="flex flex-col items-center justify-center py-6 px-4 text-center">
-          <Icon name="autopilot" class="size-6 mb-3 opacity-60" />
-          <p class="text-13-regular text-foreground-subtle leading-snug">Auto 使用内置模型，由网关按任务选择</p>
-        </div>
+        <AutoModelHint />
       </Show>
     </Dialog>
   )

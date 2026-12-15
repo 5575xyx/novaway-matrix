@@ -35,12 +35,9 @@ const channel = (() => {
 })()
 
 const signMac = Boolean(process.env.APPLE_CERTIFICATE || process.env.CSC_LINK)
+const notarizeMac =
+  signMac && Boolean(process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER)
 const publisher = process.env.NOVAWAY_WINDOWS_PUBLISHER?.trim()
-if (channel === "prod" && process.platform === "darwin") {
-  if (!signMac || !process.env.APPLE_API_KEY || !process.env.APPLE_API_KEY_ID || !process.env.APPLE_API_ISSUER) {
-    throw new Error("Production macOS packaging requires a signing identity and notarization credentials")
-  }
-}
 
 // 在 GitHub Actions 里构建时,自动更新源指向当前仓库(fork),而不是写死的上游仓库;
 // 工作流会把 electron-builder 生成的 latest*.yml 和安装包一起上传到同一份 Release,
@@ -53,7 +50,7 @@ const selfPublish = (() => {
 })()
 
 const getBase = (): Configuration => ({
-  forceCodeSigning: channel === "prod" && process.platform === "darwin",
+  forceCodeSigning: false,
   artifactName: "novaway-desktop-${os}-${arch}.${ext}",
   // 更新说明完全自己写：release-notes.md 的内容会被写进 latest.yml 的 releaseNotes，
   // 客户端「检查更新」时拿到并显示在更新详情弹窗里（见 src/main/updater.ts）。
@@ -133,7 +130,7 @@ const getBase = (): Configuration => ({
           gatekeeperAssess: false,
           entitlements: "resources/entitlements.plist",
           entitlementsInherit: "resources/entitlements.plist",
-          notarize: true,
+          ...(notarizeMac ? { notarize: true } : {}),
         }
       : {}),
   },

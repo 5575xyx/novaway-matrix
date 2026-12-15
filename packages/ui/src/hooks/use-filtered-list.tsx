@@ -13,6 +13,7 @@ export interface FilteredListProps<T> {
   sortBy?: (a: T, b: T) => number
   sortGroupsBy?: (a: { category: string; items: T[] }, b: { category: string; items: T[] }) => number
   onSelect?: (value: T | undefined, index: number) => void
+  preserveSelection?: boolean
   noInitialSelection?: boolean
 }
 
@@ -104,8 +105,12 @@ export function useFilteredList<T>(props: FilteredListProps<T>) {
     }
   }
 
+  let lastFilter: string | undefined
   createEffect(
     on(grouped, () => {
+      const sameQuery = lastFilter === store.filter
+      lastFilter = store.filter
+      if (props.preserveSelection && sameQuery && flat().some((item) => props.key(item) === list.active())) return
       reset()
     }),
   )

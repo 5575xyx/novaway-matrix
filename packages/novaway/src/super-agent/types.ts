@@ -316,7 +316,7 @@ export const TERMINAL_RUN_STATUSES: readonly SuperAgentRunStatus[] = ["cancelled
 
 const transitions: Record<SuperAgentRunStatus, readonly SuperAgentRunStatus[]> = {
   draft: ["planning", "cancelled"],
-  planning: ["ready", "failed", "cancelled"],
+  planning: ["ready", "paused", "failed", "cancelled"],
   ready: ["running", "cancelled"],
   running: [
     "waiting_approval",
@@ -331,7 +331,7 @@ const transitions: Record<SuperAgentRunStatus, readonly SuperAgentRunStatus[]> =
   waiting_approval: ["running", "paused", "cancelled", "failed"],
   waiting_input: ["running", "paused", "cancelled", "failed"],
   waiting_external: ["running", "paused", "needs_review", "failed"],
-  paused: ["running", "cancelled", "failed"],
+  paused: ["planning", "running", "cancelled", "failed"],
   needs_review: ["running", "paused", "verifying", "failed", "cancelled"],
   verifying: ["completed", "failed", "needs_review"],
   cancelling: ["cancelled", "failed"],

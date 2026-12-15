@@ -10,6 +10,7 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import {
   backgroundJobStat,
+  backgroundTail,
   formatElapsed,
   hideTeamMemberJobs,
   isResumed,
@@ -52,6 +53,7 @@ export function useBackgroundSection(
   const layout = useLayout()
   const [store, setStore] = createStore({
     error: "",
+    stopping: {} as Partial<Record<string, boolean>>,
   })
 
   // 初始引导：切换会话时拉一次全量，事件后续增量更新由 global-sync 的 event-reducer 负责。
@@ -96,10 +98,15 @@ export function useBackgroundSection(
 
   const stop = (job: BackgroundJob) => {
     const id = sessionID()
-    if (!id) return
+    if (!id || store.stopping[job.id]) return
+    setStore("stopping", job.id, true)
+    setStore("error", "")
     void sdk.client.session.background2
-      .cancel({ directory: sdk.directory, sessionID: id, jobID: job.id })
-      .catch((err: unknown) => setStore("error", messageOf(err)))
+      .cancel({ directory: sdk.directory, sessionID: id, jobID: job.id }, { throwOnError: true })
+      .catch((err: unknown) => {
+        if (sessionID() === id) setStore("error", messageOf(err))
+      })
+      .finally(() => setStore("stopping", job.id, undefined))
   }
 
   const open = (job: BackgroundJob) => {
@@ -153,7 +160,10 @@ export function useBackgroundSection(
         <div class="flex flex-col gap-0.5 pb-1">
           <For each={visible()}>
             {(job) => (
-              <div class="flex min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-hover">
+              <div
+                data-slot="background-task-row"
+                class="flex min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-hover"
+              >
                 <Icon name={jobIcon(job)} size="small" class="mt-0.5 shrink-0 text-foreground" />
                 <button
                   type="button"
@@ -177,7 +187,9 @@ export function useBackgroundSection(
                     </span>
                   </div>
                   <Show when={job.status === "running" && job.output}>
-                    <div class="mt-0.5 truncate font-mono text-ui-xs text-foreground-subtle">{job.output}</div>
+                    <div class="mt-0.5 truncate font-mono text-ui-xs text-foreground-subtle">
+                      {backgroundTail(job.output ?? "", 1, 240).text}
+                    </div>
                   </Show>
                   <Show when={job.status === "error" && job.error}>
                     <div class="mt-0.5 truncate text-ui-xs text-critical-base" title={job.error}>
@@ -187,7 +199,8 @@ export function useBackgroundSection(
                 </button>
                 <Show when={job.status === "running"}>
                   <IconButton
-                    icon="stop"
+                    icon={store.stopping[job.id] ? "refresh" : "stop"}
+                    disabled={store.stopping[job.id]}
                     variant="ghost"
                     size="small"
                     class="mt-0.5 h-5 w-5 shrink-0"
@@ -200,7 +213,7 @@ export function useBackgroundSection(
             )}
           </For>
           <Show when={store.error}>
-            <div class="px-2 text-ui-xs text-critical-base">{store.error}</div>
+            <div role="alert" class="break-words px-2 text-ui-xs text-critical-base">{store.error}</div>
           </Show>
         </div>
       ),

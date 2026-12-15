@@ -85,8 +85,19 @@ export function Popover<T extends ValidComponent = "div">(props: PopoverProps<T>
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return
+      const trigger = state.triggerRef
+      const content = state.contentRef
+      const restore = content?.contains(document.activeElement) || document.activeElement === document.body
       close("escape")
+      if (restore && trigger) {
+        requestAnimationFrame(() => {
+          if (opened() || !trigger.isConnected) return
+          if (document.activeElement === document.body || content?.contains(document.activeElement)) {
+            trigger.focus({ preventScroll: true })
+          }
+        })
+      }
       event.preventDefault()
       event.stopPropagation()
     }
@@ -122,6 +133,15 @@ export function Popover<T extends ValidComponent = "div">(props: PopoverProps<T>
       onOpenAutoFocus={local.onOpenAutoFocus}
       onCloseAutoFocus={(event: Event) => {
         if (state.dismiss === "outside") event.preventDefault()
+        if (state.dismiss === "escape") {
+          event.preventDefault()
+          const trigger = state.triggerRef
+          queueMicrotask(() => {
+            if (!opened() && trigger?.isConnected && document.activeElement === document.body) {
+              trigger.focus({ preventScroll: true })
+            }
+          })
+        }
         setState("dismiss", null)
       }}
     >

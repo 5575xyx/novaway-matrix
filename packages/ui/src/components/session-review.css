@@ -1,3 +1,43 @@
+[data-component="change-filter"] {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 0;
+  gap: 8px;
+  margin-block: 4px 8px;
+  padding: 0 10px;
+  height: 34px;
+  color: var(--foreground-subtle);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  &:focus-within {
+    border-color: var(--icon-interactive-base);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--icon-interactive-base) 14%, transparent);
+  }
+  input { flex: 1; min-width: 0; height: 100%; background: transparent; color: var(--foreground); outline: none; }
+  [role="status"] { font-size: 12px; font-variant-numeric: tabular-nums; }
+  button {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    &:hover { color: var(--foreground); background: var(--hover); }
+  }
+  select {
+    min-width: 0;
+    max-width: 29%;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    color: var(--foreground);
+    background: var(--background);
+    cursor: pointer;
+  }
+}
+
 [data-component="session-review"] {
   /* 容器查询的锚点：审查面板宽度由 Side Pane 决定，跟视口宽度没关系。 */
   container-type: inline-size;
@@ -76,7 +116,7 @@
     --sticky-accordion-top: 0px;
   }
 
-  [data-slot="session-review-accordion-item"][data-selected]
+  [data-file][data-slot="accordion-item"][data-selected]
     [data-slot="accordion-header"]
     [data-slot="accordion-trigger"] {
     background-color: var(--selected);
@@ -249,8 +289,22 @@
   }
 }
 
-/* 极窄（<380px）时「展开全部 / 收起全部」只留图标，把空间让给"对照方式"那一组。 */
-@container (max-width: 380px) {
+[data-slot="session-review-actions"] [data-slot="session-review-toggle-all"] {
+  min-width: 120px;
+  max-width: 180px;
+  justify-content: center;
+}
+
+@container (max-width: 440px) {
+  [data-slot="session-review-actions"] [data-slot="session-review-toggle-all"] {
+    min-width: 28px;
+    width: 28px;
+  }
+
+  [data-slot="session-review-header"] [data-slot="session-review-actions"] {
+    column-gap: 6px;
+  }
+
   [data-slot="session-review-actions"] [data-slot="session-review-expand-all-label"] {
     display: none;
   }

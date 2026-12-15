@@ -37,7 +37,7 @@ export const DialogSelectProvider: Component = () => {
   }
 
   return (
-    <Dialog title={language.t("command.provider.connect")} transition>
+    <Dialog class="wb-dialog model-picker" title={language.t("command.provider.connect")} transition>
       <List
         search={{ placeholder: language.t("dialog.provider.search.placeholder"), autofocus: true }}
         emptyMessage={language.t("dialog.provider.empty")}

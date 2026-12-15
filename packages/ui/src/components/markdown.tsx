@@ -43,6 +43,7 @@ const config = {
 }
 
 const iconPaths = {
+  wrap: '<path d="M3 5h14M3 10h11a3 3 0 0 1 0 6h-4m2-2-2 2 2 2M3 15h3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>',
   copy: '<path d="M6.2513 6.24935V2.91602H17.0846V13.7493H13.7513M13.7513 6.24935V17.0827H2.91797V6.24935H13.7513Z" stroke="currentColor" stroke-linecap="round"/>',
   check: '<path d="M5 11.9657L8.37838 14.7529L15 5.83398" stroke="currentColor" stroke-linecap="square"/>',
   download:
@@ -68,6 +69,11 @@ function fallback(markdown: string) {
 }
 
 type CopyLabels = {
+  wrap: string
+  collapseCode: string
+  viewCode: string
+  expandCode: string
+  failed: string
   copy: string
   copied: string
   copyImage: string
@@ -289,6 +295,7 @@ function createCopyButton(labels: CopyLabels) {
 }
 
 function setCopyState(button: HTMLButtonElement, labels: CopyLabels, copied: boolean) {
+  button.removeAttribute("data-copy-failed")
   if (copied) {
     button.setAttribute("data-copied", "true")
     button.setAttribute("aria-label", labels.copied)
@@ -307,9 +314,30 @@ function ensureCodeWrapper(block: HTMLPreElement, labels: CopyLabels) {
   if (!wrapped) {
     const wrapper = document.createElement("div")
     wrapper.setAttribute("data-component", "markdown-code")
+    wrapper.dataset.language = block.dataset.language || "text"
     parent.replaceChild(wrapper, block)
     wrapper.appendChild(block)
-    wrapper.appendChild(createCopyButton(labels))
+    const wrap = document.createElement("button")
+    wrap.type = "button"
+    wrap.setAttribute("data-slot", "markdown-wrap-button")
+    wrap.setAttribute("aria-label", labels.wrap)
+    wrap.setAttribute("aria-pressed", "false")
+    wrap.title = labels.wrap
+    wrap.appendChild(createIcon(iconPaths.wrap, "wrap-icon"))
+    const fold = document.createElement("button")
+    fold.type = "button"
+    fold.setAttribute("data-slot", "markdown-fold-button")
+    fold.setAttribute("aria-expanded", "true")
+    fold.setAttribute("aria-label", labels.collapseCode)
+    fold.title = labels.collapseCode
+    fold.appendChild(createIcon('<path d="M5 12l5-5 5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>', "fold-icon"))
+    const view = document.createElement("button")
+    view.type = "button"
+    view.dataset.slot = "markdown-view-button"
+    view.title = labels.viewCode
+    view.setAttribute("aria-label", view.title)
+    view.appendChild(createIcon('<path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5" stroke="currentColor" stroke-width="1.5" fill="none"/>', "view-icon"))
+    wrapper.append(view, fold, wrap, createCopyButton(labels))
     return
   }
 
@@ -403,19 +431,50 @@ function setupCodeCopy(root: HTMLDivElement, getLabels: () => CopyLabels) {
     const target = event.target
     if (!(target instanceof Element)) return
 
+    const section = target.closest<HTMLButtonElement>('[data-slot="reply-outline"] > button')
+    if (section) {
+      const heading = root.querySelectorAll<HTMLElement>("h1,h2,h3,h4")[Number(section.dataset.outlineIndex)]
+      if (heading) {
+        heading.tabIndex = -1
+        heading.focus({ preventScroll: true })
+        heading.scrollIntoView({ block: "center", inline: "nearest" })
+      }
+      return
+    }
+    const fold = target.closest('[data-slot="markdown-fold-button"]')
+    if (fold instanceof HTMLButtonElement) {
+      const expanded = fold.getAttribute("aria-expanded") !== "true"
+      const labels = getLabels()
+      fold.setAttribute("aria-expanded", String(expanded))
+      fold.title = expanded ? labels.collapseCode : labels.expandCode
+      fold.setAttribute("aria-label", fold.title)
+      return
+    }
+    const wrap = target.closest('[data-slot="markdown-wrap-button"]')
+    if (wrap instanceof HTMLButtonElement) {
+      wrap.setAttribute("aria-pressed", String(wrap.getAttribute("aria-pressed") !== "true"))
+      return
+    }
     const button = target.closest('[data-slot="markdown-copy-button"]')
     if (!(button instanceof HTMLButtonElement)) return
     const code = button.closest('[data-component="markdown-code"]')?.querySelector("code")
     const content = code?.textContent ?? ""
     if (!content) return
-    const clipboard = navigator?.clipboard
-    if (!clipboard) return
-    await clipboard.writeText(content)
+    const copied = await navigator.clipboard?.writeText(content).then(() => true, () => false)
+    if (!root.contains(button)) return
     const labels = getLabels()
-    setCopyState(button, labels, true)
+    setCopyState(button, labels, !!copied)
+    if (!copied) {
+      button.setAttribute("data-copy-failed", "true")
+      button.setAttribute("aria-label", labels.failed)
+      button.setAttribute("data-tooltip", labels.failed)
+    }
     const existing = timeouts.get(button)
     if (existing) clearTimeout(existing)
-    const timeout = setTimeout(() => setCopyState(button, labels, false), 2000)
+    const timeout = setTimeout(() => {
+      timeouts.delete(button)
+      setCopyState(button, labels, false)
+    }, 2000)
     timeouts.set(button, timeout)
   }
 
@@ -713,6 +772,11 @@ export function Markdown(
     }
 
     const labels = {
+      wrap: i18n.t("ui.message.wrapLines"),
+      collapseCode: i18n.t("ui.message.collapseCode"),
+      viewCode: i18n.t("ui.message.viewCode"),
+      expandCode: i18n.t("ui.message.expandCode"),
+      failed: i18n.t("ui.message.copyFailed"),
       copy: i18n.t("ui.message.copy"),
       copied: i18n.t("ui.message.copied"),
       copyImage: i18n.t("ui.message.copyImage"),
@@ -722,6 +786,20 @@ export function Markdown(
     const onFileOpen = local.onFileOpen
     const morphOptions = {
       onBeforeElUpdated: (fromEl: Element, toEl: Element) => {
+        if (fromEl.matches('[data-slot="markdown-fold-button"][aria-expanded="false"]') &&
+            toEl.matches('[data-slot="markdown-fold-button"]')) {
+          toEl.setAttribute("aria-expanded", "false")
+          toEl.setAttribute("title", labels.expandCode)
+          toEl.setAttribute("aria-label", labels.expandCode)
+        }
+        if (
+          fromEl instanceof HTMLButtonElement &&
+          fromEl.getAttribute("data-slot") === "markdown-wrap-button" &&
+          toEl.getAttribute("data-slot") === "markdown-wrap-button" &&
+          fromEl.getAttribute("aria-pressed") === "true"
+        ) {
+          toEl.setAttribute("aria-pressed", "true")
+        }
         if (
           fromEl instanceof HTMLButtonElement &&
           toEl instanceof HTMLButtonElement &&
@@ -765,6 +843,28 @@ export function Markdown(
     temp.innerHTML = content
     const tailIsLast = !!standaloneTail && standaloneTail.isEqualNode(temp.lastElementChild)
     decorate(temp, labels, openImagePreview, onFileOpen)
+    if (!local.streaming && container.closest('[data-component="text-part"]')) {
+      const headings = Array.from(temp.querySelectorAll("h1,h2,h3,h4"))
+      if (headings.length >= 3) {
+        const outline = document.createElement("details")
+        outline.dataset.slot = "reply-outline"
+        outline.open = !!container.querySelector(':scope > details[data-slot="reply-outline"][open]')
+        const summary = document.createElement("summary")
+        summary.textContent = i18n.t("ui.message.outline") + " · " + headings.length
+        outline.append(summary)
+        const base = Math.min(...headings.map((heading) => Number(heading.tagName[1])))
+        headings.forEach((heading, index) => {
+          const button = document.createElement("button")
+          button.type = "button"
+          button.dataset.outlineIndex = String(index)
+          button.style.paddingInlineStart = 10 + (Number(heading.tagName[1]) - base) * 12 + "px"
+          button.textContent = heading.textContent?.trim() || String(index + 1)
+          button.title = button.textContent
+          outline.append(button)
+        })
+        temp.prepend(outline)
+      }
+    }
     morphdom(container, temp, { ...morphOptions, childrenOnly: true })
     const element = container.lastElementChild
     previousCodeTail =
@@ -778,6 +878,11 @@ export function Markdown(
 
     if (!copyCleanup)
       copyCleanup = setupCodeCopy(container, () => ({
+        wrap: i18n.t("ui.message.wrapLines"),
+        collapseCode: i18n.t("ui.message.collapseCode"),
+        viewCode: i18n.t("ui.message.viewCode"),
+        expandCode: i18n.t("ui.message.expandCode"),
+        failed: i18n.t("ui.message.copyFailed"),
         copy: i18n.t("ui.message.copy"),
         copied: i18n.t("ui.message.copied"),
         copyImage: i18n.t("ui.message.copyImage"),

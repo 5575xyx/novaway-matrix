@@ -1,3 +1,4 @@
+import { createWorkbenchRail } from "@/components/workbench-rail"
 import { encodeKnowledgeFiles, knowledgeImports } from "./knowledge-import"
 import { useServer } from "@/context/server"
 import { knowledgeRead } from "./knowledge-read"
@@ -105,6 +106,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   const directory = createMemo(() => decode64(params.dir) ?? "")
 
   const [collections, setCollections] = createSignal<KnowledgeCollection[]>([])
+  const rail = createWorkbenchRail(() => language.t("knowledge.read.collections"))
   const [selected, setSelected] = createSignal<string>()
   const [documents, setDocuments] = createSignal<KnowledgeDocumentMeta[]>([])
   const [docTotal, setDocTotal] = createSignal(0)
@@ -315,9 +317,20 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       <Dialog
         title={language.t("knowledge.collection.create.title")}
         transition
-        class="w-[min(calc(100vw-40px),520px)]"
+        class="wb-dialog w-[min(calc(100vw-40px),520px)]"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => dialog.close()}>
+              {language.t("common.cancel")}
+            </Button>
+            <Button variant="primary" form="collection-create" type="submit" disabled={!form.name.trim() || busy()}>
+              {language.t("knowledge.collection.create.action")}
+            </Button>
+          </>
+        }
       >
         <form
+          id="collection-create"
           class="flex flex-col gap-4 px-2.5 pb-3"
           onSubmit={(event) => {
             event.preventDefault()
@@ -336,6 +349,8 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               })
               .then(async (result) => {
                 dialog.close()
+                setCollectionFilter("")
+                rail.dismiss()
                 await loadCollections(result.data?.id)
                 showToast({
                   variant: "success",
@@ -423,6 +438,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                         "bg-background text-foreground shadow-sm": form.scope === value,
                         "text-foreground-subtle hover:text-foreground": form.scope !== value,
                       }}
+                      aria-pressed={form.scope === value}
                       onClick={() => setForm("scope", value)}
                     >
                       {language.t(value === "global" ? "knowledge.scope.global" : "knowledge.scope.project")}
@@ -438,13 +454,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               </Switch>
             </div>
           </div>
-          <div class="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => dialog.close()}>
-              {language.t("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={!form.name.trim() || busy()}>
-              {language.t("knowledge.collection.create.action")}
-            </Button>
+          <div data-wb="library-tools">
             <input
               ref={(el) => (packageInput = el)}
               type="file"
@@ -457,20 +467,22 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               }}
             />
             <Button
+              type="button"
               variant="ghost"
               size="small"
               icon="cloud-upload"
-              class="mt-1 w-full justify-start"
+              class="justify-start"
               disabled={busy()}
               onClick={() => packageInput?.click()}
             >
               {language.t("knowledge.package.import")}
             </Button>
             <Button
+              type="button"
               variant="ghost"
               size="small"
               icon="download"
-              class="mt-1 w-full justify-start"
+              class="justify-start"
               disabled={busy()}
               onClick={exportLibraryBackup}
             >
@@ -488,10 +500,11 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               }}
             />
             <Button
+              type="button"
               variant="ghost"
               size="small"
               icon="cloud-upload"
-              class="mt-1 w-full justify-start"
+              class="justify-start"
               disabled={busy()}
               onClick={() => libraryInput?.click()}
             >
@@ -505,7 +518,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
 
   const confirm = (input: { title: string; description: string; onConfirm: () => Promise<void> }) => {
     dialog.show(() => (
-      <Dialog title={input.title} transition class="w-[min(calc(100vw-40px),480px)]">
+      <Dialog variant="danger" title={input.title} transition class="wb-dialog w-[min(calc(100vw-40px),480px)]">
         <div class="flex flex-col gap-4 px-2.5 pb-3">
           <p class="text-13-regular leading-5 text-foreground-subtle">{input.description}</p>
           <div class="flex justify-end gap-2">
@@ -513,8 +526,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               {language.t("common.cancel")}
             </Button>
             <Button
-              variant="secondary"
-              class="text-critical-base"
+              variant="destructive"
               disabled={busy()}
               onClick={() => {
                 if (busy() || importScope.signal.aborted) return
@@ -553,8 +565,23 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       readOnly: collection.readOnly ?? false,
     })
     dialog.show(() => (
-      <Dialog title={language.t("knowledge.collection.edit.title")} transition class="w-[min(calc(100vw-40px),520px)]">
+      <Dialog
+        title={language.t("knowledge.collection.edit.title")}
+        transition
+        class="wb-dialog w-[min(calc(100vw-40px),520px)]"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => dialog.close()}>
+              {language.t("common.cancel")}
+            </Button>
+            <Button variant="primary" form="collection-edit" type="submit" disabled={!form.name.trim() || busy()}>
+              {language.t("common.save")}
+            </Button>
+          </>
+        }
+      >
         <form
+          id="collection-edit"
           class="flex flex-col gap-4 px-2.5 pb-3"
           onSubmit={(event) => {
             event.preventDefault()
@@ -604,6 +631,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                         "bg-background text-foreground shadow-sm": form.scope === value,
                         "text-foreground-subtle hover:text-foreground": form.scope !== value,
                       }}
+                      aria-pressed={form.scope === value}
                       onClick={() => setForm("scope", value)}
                     >
                       {language.t(value === "global" ? "knowledge.scope.global" : "knowledge.scope.project")}
@@ -619,15 +647,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               </Switch>
             </div>
           </div>
-          <div class="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => dialog.close()}>
-              {language.t("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={!form.name.trim() || busy()}>
-              {language.t("common.save")}
-            </Button>
-          </div>
-        </form>
+          </form>
       </Dialog>
     ))
   }
@@ -1072,7 +1092,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
     if (!collection || collection.readOnly || ids.length === 0) return
     const targets = collections().filter((item) => item.id !== collection.id && !item.readOnly)
     dialog.show(() => (
-      <Dialog title={language.t("knowledge.bulk.move.title")} transition class="w-[min(calc(100vw-40px),480px)]">
+      <Dialog title={language.t("knowledge.bulk.move.title")} transition class="wb-dialog w-[min(calc(100vw-40px),480px)]">
         <div class="flex flex-col gap-3 px-2.5 pb-3">
           <p class="text-12-regular text-foreground-subtle">
             {language.t("knowledge.bulk.move.description", { count: ids.length })}
@@ -1148,7 +1168,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         const report = result.data
         if (!report) return
         dialog.show(() => (
-          <Dialog title={language.t("knowledge.integrity.title")} transition class="w-[min(calc(100vw-40px),560px)]">
+          <Dialog title={language.t("knowledge.integrity.title")} transition class="wb-dialog w-[min(calc(100vw-40px),560px)]">
             <div class="flex flex-col gap-3 px-2.5 pb-3">
               <div class="flex flex-wrap gap-x-4 gap-y-1 text-12-regular text-foreground-subtle">
                 <span>{language.t("knowledge.integrity.collections", { count: report.collections })}</span>
@@ -1374,8 +1394,23 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
     }
 
     dialog.show(() => (
-      <Dialog title={language.t("knowledge.document.add.title")} transition class="w-[min(calc(100vw-40px),720px)]">
+      <Dialog
+        title={language.t("knowledge.document.add.title")}
+        transition
+        class="wb-dialog w-[min(calc(100vw-40px),720px)]"
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => dialog.close()}>
+              {language.t("common.cancel")}
+            </Button>
+            <Button variant="primary" form="document-create" type="submit" disabled={!form.content.trim() || busy()}>
+              {language.t("knowledge.document.add.action")}
+            </Button>
+          </>
+        }
+      >
         <form
+          id="document-create"
           class="flex max-h-[calc(100vh-160px)] flex-col gap-4 overflow-y-auto px-2.5 pb-3"
           onSubmit={(event) => {
             event.preventDefault()
@@ -1450,15 +1485,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               {language.t("knowledge.document.field.source")}: {form.source}
             </div>
           </Show>
-          <div class="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => dialog.close()}>
-              {language.t("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={!form.content.trim() || busy()}>
-              {language.t("knowledge.document.add.action")}
-            </Button>
-          </div>
-        </form>
+          </form>
       </Dialog>
     ))
   }
@@ -1486,7 +1513,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
           <Dialog
             title={document.title}
             transition
-            class="w-[min(calc(100vw-40px),820px)] max-h-[calc(100vh-80px)] overflow-hidden"
+            class="wb-dialog w-[min(calc(100vw-40px),820px)] max-h-[calc(100vh-80px)] overflow-hidden"
           >
             <div class="flex max-h-[calc(100vh-160px)] flex-col gap-3 overflow-y-auto px-2.5 pb-3">
               <div class="flex flex-wrap items-center gap-3 text-12-regular text-foreground-subtle">
@@ -1652,9 +1679,20 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
           <Dialog
             title={language.t("knowledge.document.edit.title")}
             transition
-            class="w-[min(calc(100vw-40px),720px)]"
+            class="wb-dialog w-[min(calc(100vw-40px),720px)]"
+            footer={
+              <>
+                <Button type="button" variant="secondary" onClick={() => dialog.close()}>
+                  {language.t("common.cancel")}
+                </Button>
+                <Button variant="primary" form="document-edit" type="submit" disabled={!form.content.trim() || busy()}>
+                  {language.t("common.save")}
+                </Button>
+              </>
+            }
           >
             <form
+              id="document-edit"
               class="flex max-h-[calc(100vh-160px)] flex-col gap-4 overflow-y-auto px-2.5 pb-3"
               onSubmit={(event) => {
                 event.preventDefault()
@@ -1702,15 +1740,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                 value={form.source}
                 onChange={(value) => setForm("source", value)}
               />
-              <div class="flex justify-end gap-2">
-                <Button type="button" variant="secondary" onClick={() => dialog.close()}>
-                  {language.t("common.cancel")}
-                </Button>
-                <Button type="submit" disabled={!form.content.trim() || busy()}>
-                  {language.t("common.save")}
-                </Button>
-              </div>
-            </form>
+              </form>
           </Dialog>
         ))
       })
@@ -1746,7 +1776,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       <Dialog
         title={document.title}
         transition
-        class="w-[min(calc(100vw-40px),860px)] max-h-[calc(100vh-80px)] overflow-hidden"
+        class="wb-dialog w-[min(calc(100vw-40px),860px)] max-h-[calc(100vh-80px)] overflow-hidden"
       >
         <div class="flex min-h-0 flex-col gap-3 px-2.5 pb-3">
           <div class="flex items-center gap-2">
@@ -1871,7 +1901,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         <Dialog
           title={language.t("knowledge.trash.title", { name: collection.name })}
           transition
-          class="w-[min(calc(100vw-40px),560px)]"
+          class="wb-dialog w-[min(calc(100vw-40px),560px)]"
         >
           <div class="flex flex-col gap-3 px-2.5 pb-3">
             <span class="text-12-regular text-foreground-subtle">{language.t("knowledge.trash.hint")}</span>
@@ -1956,25 +1986,27 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
 
   const collectionName = (id: string) => collections().find((item) => item.id === id)?.name ?? id
 
+  const [collectionFilter, setCollectionFilter] = createSignal("")
+  const visibleCollections = createMemo(() => {
+    const term = collectionFilter().trim().toLocaleLowerCase()
+    return term ? collections().filter((item) => item.name.toLocaleLowerCase().includes(term)) : collections()
+  })
+  let searchInput: HTMLInputElement | undefined
+
   return (
-    <div class="flex h-full min-h-0 flex-col overflow-hidden">
+    <div ref={rail.observe} onKeyDown={rail.onKeyDown} data-workbench="knowledge" class="flex h-full min-h-0 flex-col overflow-hidden">
       {/* 内容页顶行：筛选器和操作集中在内容区域内，窗口控制按钮由外层主页面 Header 统一承载。 */}
-      <div class="flex h-14 shrink-0 items-center gap-3 border-b border-border pl-3">
+      <div data-wb="topbar" class="flex h-14 shrink-0 items-center gap-3 border-b border-border pl-3">
         <IconButton icon="arrow-left" variant="ghost" aria-label={language.t("common.goBack")} onClick={props.onBack} />
-        <span
-          class="grid size-8 shrink-0 place-items-center rounded-lg"
-          style={{
-            color: "var(--icon-interactive-base)",
-            background: "var(--surface-interactive-weak)",
-          }}
-        >
+        <span data-wb="page-icon">
           <Icon name="review" size="normal" />
         </span>
         <div class="flex min-w-0 flex-col">
-          <span class="truncate text-15-medium text-foreground">{language.t("knowledge.title")}</span>
+          <h1 class="truncate">{language.t("knowledge.title")}</h1>
           <span class="truncate text-11-regular text-foreground-subtle">{language.t("knowledge.subtitle")}</span>
         </div>
         <div class="flex-1" />
+        <rail.Toggle />
         <Show when={ocr()}>
           {(status) => (
             <button
@@ -1993,7 +2025,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
             </button>
           )}
         </Show>
-        <div class="flex items-center gap-1 rounded-lg bg-surface p-0.5">
+        <div data-wb="segments" class="flex items-center gap-1 rounded-lg bg-surface p-0.5">
           <button
             type="button"
             class="rounded-md px-2.5 py-1 text-12-medium transition-colors"
@@ -2001,6 +2033,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               "bg-background text-foreground shadow-sm": tab() === "docs",
               "text-foreground-subtle hover:text-foreground": tab() !== "docs",
             }}
+            aria-pressed={tab() === "docs"}
             onClick={() => setTab("docs")}
           >
             {language.t("knowledge.tab.docs")}
@@ -2012,6 +2045,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               "bg-background text-foreground shadow-sm": tab() === "graph",
               "text-foreground-subtle hover:text-foreground": tab() !== "graph",
             }}
+            aria-pressed={tab() === "graph"}
             onClick={() => setTab("graph")}
           >
             {language.t("knowledge.tab.graph")}
@@ -2023,14 +2057,23 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               "bg-background text-foreground shadow-sm": tab() === "eval",
               "text-foreground-subtle hover:text-foreground": tab() !== "eval",
             }}
+            aria-pressed={tab() === "eval"}
             onClick={() => setTab("eval")}
           >
             {language.t("knowledge.tab.eval")}
           </button>
         </div>
-        <div class="flex h-8 w-64 min-w-0 items-center gap-2 rounded-lg bg-surface px-2.5">
+        <div class="wb-search">
           <Icon name="magnifying-glass" size="small" class="shrink-0 text-foreground-subtlest" />
           <input
+            ref={searchInput}
+            aria-label={language.t("knowledge.search.placeholder")}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.isComposing && query()) {
+                event.stopPropagation()
+                setQuery("")
+              }
+            }}
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             placeholder={language.t("knowledge.search.placeholder")}
@@ -2040,7 +2083,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
             <button
               type="button"
               class="shrink-0 text-foreground-subtlest hover:text-foreground"
-              onClick={() => setQuery("")}
+              onClick={() => { setQuery(""); searchInput?.focus() }}
               aria-label={language.t("knowledge.search.clear")}
             >
               <Icon name="close-small" size="small" />
@@ -2064,7 +2107,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       </For>
       <Show when={overview()}>
         {(value) => (
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-1.5 text-11-regular text-foreground-subtle">
+          <div data-wb="overview" class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-1.5 text-11-regular text-foreground-subtle">
             <span>{language.t("knowledge.overview.collections", { count: num(value().collections) })}</span>
             <span>{language.t("knowledge.overview.documents", { count: num(value().documents) })}</span>
             <span>{language.t("knowledge.overview.chunks", { count: num(value().chunks) })}</span>
@@ -2113,7 +2156,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       </Show>
 
       <div class="flex min-h-0 flex-1">
-        <aside class="flex w-64 shrink-0 flex-col border-r border-border">
+        <aside id={rail.id} data-wb="rail" hidden={!rail.expanded()} class="flex w-64 shrink-0 flex-col border-r border-border">
           <div class="p-2 pb-0">
             <Button
               variant="primary"
@@ -2125,6 +2168,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               {language.t("knowledge.collection.create.action")}
             </Button>
           </div>
+          <Show when={collections().length >= 6 || collectionFilter()}>
+            <div class="wb-search mx-3 mt-3">
+              <Icon name="magnifying-glass" size="small" />
+              <input type="search" aria-label={language.t("knowledge.collections.filter")} placeholder={language.t("knowledge.collections.filter")} value={collectionFilter()} onInput={(event) => setCollectionFilter(event.currentTarget.value)} />
+            </div>
+          </Show>
           <div class="flex-1 overflow-y-auto p-2">
             <Show
               when={!loading() && (collections().length > 0 || !reads.collections.pending())}
@@ -2140,10 +2189,11 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                   </div>
                 }
               >
-                <For each={collections()}>
+                <For each={visibleCollections()} fallback={<Show when={collectionFilter()}><p role="status" class="p-3 text-12-regular text-foreground-subtle">{language.t("knowledge.collections.noMatch")}</p></Show>}>
                   {(collection) => (
                     <div
-                      class="group flex items-center gap-2 rounded-md px-2 py-2 transition-colors"
+                      data-wb="collection" data-current={selected() === collection.id}
+                      class="group flex flex-wrap items-center justify-end gap-2 rounded-md px-2 py-2 transition-colors"
                       classList={{
                         "bg-selected": selected() === collection.id,
                         "hover:bg-hover": selected() !== collection.id,
@@ -2151,8 +2201,13 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                     >
                       <button
                         type="button"
-                        class="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        onClick={() => setSelected(collection.id)}
+                        class="flex min-w-0 basis-full items-center gap-2 text-left"
+                        title={collection.name}
+                        aria-current={selected() === collection.id ? "true" : undefined}
+                        onClick={() => {
+                          setSelected(collection.id)
+                          rail.dismiss()
+                        }}
                       >
                         <span
                           class="grid size-6 shrink-0 place-items-center rounded-md"
@@ -2165,22 +2220,22 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                         </span>
                         <span class="min-w-0 flex-1 flex-col">
                           <span class="block truncate text-13-regular text-foreground">{collection.name}</span>
-                          <span class="flex items-center gap-1 text-11-regular text-foreground-subtlest">
+                          <span class="flex flex-wrap items-center gap-1 text-11-regular text-foreground-subtlest">
                             <span class="tabular-nums">
                               {num(collection.documentCount)} {language.t("knowledge.documentsShort")}
                             </span>
                             <Show when={mounted().includes(collection.id)}>
-                              <span class="rounded bg-surface-success-weak px-1 text-[10px] text-success-base">
+                              <span class="rounded bg-surface-success-weak px-1.5 text-12-medium text-success-base">
                                 {language.t("knowledge.mounted")}
                               </span>
                             </Show>
                             <Show when={collection.scope === "project"}>
-                              <span class="rounded bg-surface-info-weak px-1 text-[10px] text-info-base">
+                              <span class="rounded bg-surface-info-weak px-1.5 text-12-medium text-info-base">
                                 {language.t("knowledge.scope.project")}
                               </span>
                             </Show>
                             <Show when={collection.readOnly}>
-                              <span class="rounded bg-surface px-1 text-[10px] text-foreground-subtle">
+                              <span class="rounded bg-surface px-1.5 text-12-medium text-foreground-subtle">
                                 {language.t("knowledge.readOnly")}
                               </span>
                             </Show>
@@ -2231,6 +2286,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         </aside>
 
         <main
+          hidden={rail.exclusive()}
           class="min-w-0 flex-1 overflow-y-auto transition-colors data-[dragging=true]:bg-surface-interactive-weak"
           onDragOver={(event) => {
             if (!current()) return
@@ -2289,7 +2345,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                 when={current()}
                 fallback={
                   loading() || reads.collections.pending() || reads.collections.failed() ? null : (
-                    <div class="flex h-full flex-col items-center justify-center gap-5 px-6 text-center">
+                    <div data-wb="empty" class="flex h-full flex-col items-center justify-center gap-5 px-6 text-center">
                       <div class="grid size-20 place-items-center rounded-2xl border border-border bg-surface text-foreground-subtle shadow-sm">
                         <Icon name="review" size="large" />
                       </div>
@@ -2308,7 +2364,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               >
                 {(collection) => (
                   <div class="flex flex-col gap-4 p-4">
-                    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface/40 p-3">
+                    <div data-wb="summary" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface/40 p-3">
                       <div class="flex min-w-0 items-center gap-3">
                         <span
                           class="grid size-10 shrink-0 place-items-center rounded-xl"
@@ -2344,7 +2400,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                           </Show>
                         </div>
                       </div>
-                      <div class="flex items-center gap-2">
+                      <div class="flex min-w-0 flex-wrap items-center gap-2">
                         <Button
                           size="small"
                           variant="secondary"
@@ -2553,8 +2609,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                           ) : reads.documents.failed() ? null : filterKey() ? (
                             <span>{language.t("knowledge.search.empty")}</span>
                           ) : (
-                            <div class="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border px-6 py-16 text-center">
-                              <Icon name="review" size="normal" class="text-foreground-subtlest" />
+                            <div data-wb="empty-documents" class="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center">
                               <span class="text-13-regular text-foreground-subtle">
                                 {language.t("knowledge.document.empty")}
                               </span>
@@ -2706,6 +2761,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                         type="button"
                         class="flex flex-col gap-1 rounded-xl border border-border bg-surface/40 p-3 text-left transition-colors hover:bg-surface"
                         onClick={() => {
+                          setCollectionFilter("")
                           setSelected(hit.collectionID)
                           void globalSDK.client.knowledge
                             .document({

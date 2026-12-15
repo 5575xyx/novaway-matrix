@@ -20,6 +20,7 @@
     "test:httpapi": "bun run script/httpapi-exercise.ts --mode coverage --fail-on-missing --fail-on-skip && bun run script/httpapi-exercise.ts --mode auth --fail-on-missing --fail-on-skip && bun run script/httpapi-effect-shards.ts",
     "eval:memory": "bun test test/memory/eval.test.ts --timeout 30000",
     "eval:task": "bun test test/memory/task-eval.test.ts --timeout 30000",
+    "eval:delivery": "bun run script/delivery-eval.ts",
     "eval:memory-relations": "bun test test/memory/relation-persistence.test.ts test/memory/relations.test.ts --timeout 30000",
     "eval:evolution": "bun test test/evolution/eval.test.ts --timeout 30000",
     "build": "bun run script/build.ts",

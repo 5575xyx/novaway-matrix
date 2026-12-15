@@ -843,7 +843,7 @@ it.instance(
 )
 
 it.instance(
-  "goal execution runs another turn when the judge says the goal is incomplete",
+  "goal execution accepts verified completion on the last allowed continuation",
   () =>
     Effect.gen(function* () {
       const { llm } = yield* useServerConfig(providerCfg)
@@ -854,10 +854,12 @@ it.instance(
         title: "Goal iteration",
         permission: [{ permission: "*", pattern: "*", action: "allow" }],
       })
+      yield* goal.create({ sessionId: chat.id, title: "Unrelated pending objective" })
       const created = yield* goal.create({
         sessionId: chat.id,
         title: "Complete the task",
         status: "in_progress",
+        description: "Verify archived exports",
         successCriteria: ["The task is verified"],
       })
 
@@ -911,13 +913,19 @@ it.instance(
       const result = yield* prompt.prompt({
         sessionID: chat.id,
         agent: "build",
-        goalExecution: { goalId: created.id, maxIterations: 2 },
+        goalExecution: { goalId: created.id, maxIterations: 1 },
         parts: [{ type: "text", text: "Complete the task" }],
       })
 
+      const hits = yield* llm.hits
+      expect(hits.filter((hit) => hit.body.response_format !== undefined)).toHaveLength(2)
+      for (const hit of hits) {
+        expect(JSON.stringify(hit.body)).toContain("Verify archived exports")
+        expect(JSON.stringify(hit.body)).not.toContain("Unrelated pending objective")
+      }
       expect(result.info.role).toBe("assistant")
       const messages = yield* sessions.messages({ sessionID: chat.id })
-      expect(messages.filter((message) => message.info.role === "user")).toHaveLength(2)
+      expect(messages.filter((message) => message.info.role === "user")).toHaveLength(1)
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("completed")
     }),
   { git: true },
@@ -957,7 +965,7 @@ it.instance(
                   goalMet: false,
                   reasoning: "The evidence does not verify the success criterion.",
                   nextAction: "Perform a verifiable check.",
-                  completedGoalIds: [],
+                  completedGoalIds: [created.id],
                 }),
               },
               finish_reason: "stop",
@@ -977,12 +985,13 @@ it.instance(
         parts: [{ type: "text", text: "Complete the task" }],
       })
 
-      expect(yield* llm.calls).toBe(5)
-      expect(yield* llm.pending).toBe(4)
+      expect(yield* llm.calls).toBe(6)
+      expect(yield* llm.pending).toBe(3)
       expect(
         (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
-      ).toHaveLength(3)
+      ).toHaveLength(1)
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.stop?.reason).toBe("iteration_limit")
       yield* goal.update({ goalId: created.id, sessionId: chat.id, status: "in_progress" })
       expect(yield* goal.claimRun({ goalId: created.id, sessionId: chat.id, owner: "next-run" })).toBe(true)
     }),
@@ -1010,7 +1019,7 @@ it.instance(
         successCriteria: ["The loop remains bounded and every continuation is accounted"],
       })
       const rounds = 12
-      for (let round = 0; round < rounds; round++) {
+      for (let round = 0; round <= rounds; round++) {
         yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
           id: `chatcmpl-goal-soak-judge-${round}`,
           object: "chat.completion",
@@ -1047,18 +1056,17 @@ it.instance(
         parts: [{ type: "text", text: "Complete the twelve-round verification soak." }],
       })
 
-      expect(yield* llm.calls).toBe(rounds * 2 + 1)
+      expect(yield* llm.calls).toBe(rounds * 2 + 2)
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
       expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable).get()?.owner)).toBeNull()
 
       const userMessages = (yield* sessions.messages({ sessionID: chat.id })).filter(
         (message) => message.info.role === "user",
       )
-      expect(userMessages).toHaveLength(rounds + 1)
+      expect(userMessages).toHaveLength(1)
+      const turns = (yield* llm.hits).filter((hit) => hit.body.response_format === undefined)
       for (let round = 0; round < rounds; round++) {
-        expect(
-          userMessages[round + 1]?.parts.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
-        ).toContain(`Perform verification round ${round + 1}.`)
+        expect(JSON.stringify(turns[round + 1]?.body)).toContain(`Perform verification round ${round + 1}.`)
       }
       const budget = Database.use((db) => db.select().from(GoalBudgetTable).all()).find(
         (row) => row.goal_id === created.id,
@@ -1068,6 +1076,69 @@ it.instance(
     }),
   { git: true },
   90_000,
+)
+
+it.instance(
+  "goal blocks only after three consecutive identical obstacles and starts fresh after resume",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Blocked goal" })
+      const created = yield* goal.create({ sessionId: chat.id, title: "Check export", status: "in_progress" })
+      const key = { sessionId: chat.id, goalId: created.id }
+      const goalExecution = { goalId: created.id, maxIterations: 8, maxTokens: 100000 }
+      for (const [index, blocker] of [
+        "waiting",
+        "waiting",
+        undefined,
+        "offline",
+        "offline",
+        "offline",
+        "offline",
+        undefined,
+      ].entries()) {
+        const done = index === 7
+        yield* llm.textMatch((hit) => hit.body.response_format === undefined, done ? "Verified" : "Checked export")
+        yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+          id: "chatcmpl-blocked",
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: "test-model",
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: JSON.stringify({
+                  goalMet: done,
+                  reasoning: "Checked",
+                  nextAction: "Check again",
+                  blocker,
+                  completedGoalIds: done ? [created.id] : [],
+                }),
+              },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+        })
+      }
+      yield* prompt.prompt({ sessionID: chat.id, goalExecution, parts: [{ type: "text", text: "Check export" }] })
+      expect(yield* llm.calls).toBe(12)
+      expect(yield* goal.get(key)).toMatchObject({ status: "blocked", stop: { reason: "blocked", detail: "offline" } })
+      expect((yield* goal.get(key))?.usage).toMatchObject({ turns: 5, maxTokens: 100000 })
+      yield* prompt.prompt({ sessionID: chat.id, goalExecution, goalResumeOnly: true, parts: [] })
+      expect((yield* goal.get(key))?.status).toBe("completed")
+      expect((yield* goal.get(key))?.stop).toBeUndefined()
+      expect(
+        (yield* sessions.messages({ sessionID: chat.id })).filter((item) => item.info.role === "user"),
+      ).toHaveLength(1)
+    }),
+  { git: true },
+  60000,
 )
 
 it.instance(
@@ -1147,6 +1218,7 @@ it.instance(
       expect(
         (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
       ).toHaveLength(1)
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.stop?.reason).toBe("error")
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
     }),
   { git: true },
@@ -1225,7 +1297,7 @@ it.instance(
     Effect.gen(function* () {
       const { llm } = yield* useServerConfig((url) => ({
         ...providerCfg(url),
-        goal: { enabled: true, max_iterations: 5, max_tokens: 10 },
+        goal: { enabled: true, max_iterations: 5, max_tokens: 10000 },
       }))
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
@@ -1271,7 +1343,7 @@ it.instance(
       yield* prompt.prompt({
         sessionID: chat.id,
         agent: "build",
-        goalExecution: { goalId: created.id, maxIterations: 5 },
+        goalExecution: { goalId: created.id, maxIterations: 5, maxTokens: 10 },
         parts: [{ type: "text", text: "Complete the task" }],
       })
 
@@ -1280,12 +1352,22 @@ it.instance(
       expect(
         (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
       ).toHaveLength(1)
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.stop?.reason).toBe("max_tokens")
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
       const budget = Database.use((db) => db.select().from(GoalBudgetTable).all()).find(
         (row) => row.goal_id === created.id,
       )
+      expect(budget?.max_tokens).toBe(10)
       expect(budget?.turns).toBe(0)
       expect(budget?.tokens ?? 0).toBeGreaterThanOrEqual(40)
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        goalResumeOnly: true,
+        goalExecution: { goalId: created.id, maxIterations: 5 },
+        parts: [],
+      })
+      expect(yield* llm.calls).toBe(2)
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.stop?.reason).toBe("max_tokens")
     }),
   { git: true },
   30_000,
@@ -1670,27 +1752,29 @@ it.instance(
       yield* seed(chat.id)
       yield* goal.update({ goalId: created.id, sessionId: chat.id, status: "paused" })
       yield* llm.textMatch((hit) => hit.body.response_format === undefined, "Continue from the previous work")
-      yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
-        id: "chatcmpl-recovery-judge",
-        object: "chat.completion",
-        created: Math.floor(Date.now() / 1000),
-        model: "test-model",
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: "assistant",
-              content: JSON.stringify({
-                goalMet: false,
-                reasoning: "The existing evidence does not prove completion.",
-                nextAction: "Continue with a verifiable check.",
-                completedGoalIds: [],
-              }),
+      for (let attempt = 0; attempt < 2; attempt++) {
+        yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+          id: "chatcmpl-recovery-judge",
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: "test-model",
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: JSON.stringify({
+                  goalMet: false,
+                  reasoning: "The existing evidence does not prove completion.",
+                  nextAction: "Continue with a verifiable check.",
+                  completedGoalIds: [],
+                }),
+              },
+              finish_reason: "stop",
             },
-            finish_reason: "stop",
-          },
-        ],
-      })
+          ],
+        })
+      }
       yield* llm.textMatch((hit) => hit.body.response_format === undefined, "A follow-up verification attempt")
 
       yield* prompt.prompt({
@@ -1700,14 +1784,12 @@ it.instance(
         parts: [],
       })
 
-      expect(yield* llm.calls).toBe(3)
+      expect(yield* llm.calls).toBe(4)
       const userMessages = (yield* sessions.messages({ sessionID: chat.id })).filter(
         (message) => message.info.role === "user",
       )
-      expect(userMessages).toHaveLength(2)
-      expect(userMessages[1].parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")).toBe(
-        "Continue with a verifiable check.",
-      )
+      expect(userMessages).toHaveLength(1)
+      expect(JSON.stringify((yield* llm.hits)[2]?.body)).toContain("Continue with a verifiable check.")
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
       const budget = Database.use((db) => db.select().from(GoalBudgetTable).all()).find(
         (row) => row.goal_id === created.id,
@@ -1800,15 +1882,17 @@ it.instance(
         agent: "verification",
         title: "Verify the manifest",
       })
+      const check = "bun -e \"JSON.parse(require('fs').readFileSync('package.json','utf8')); console.log('valid JSON')\""
+      const probe = "bun -e \"require('assert').throws(() => JSON.parse('{')); console.log('invalid JSON rejected')\""
       const report = [
         "### Check: package.json parses",
-        "Command run: bun -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\"",
-        "Output observed: exit 0",
+        "Command run: " + check,
+        "Output observed: valid JSON",
         "Result: PASS",
         "",
         "### Adversarial probe: broken input is rejected",
-        "Command run: bun -e \"JSON.parse('{')\"",
-        "Output observed: SyntaxError thrown",
+        "Command run: " + probe,
+        "Output observed: invalid JSON rejected",
         "Result: PASS",
         "",
         "VERDICT: PASS",
@@ -1830,6 +1914,27 @@ it.instance(
         cost: 0,
         tokens: { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
       })
+      for (const [command, output] of [
+        [check, "valid JSON"],
+        [probe, "invalid JSON rejected"],
+      ] as const) {
+        yield* sessions.updatePart({
+          id: PartID.ascending(),
+          messageID,
+          sessionID: verifier.id,
+          type: "tool",
+          tool: "bash",
+          callID: PartID.ascending(),
+          state: {
+            status: "completed",
+            input: { command },
+            output,
+            title: "Verification",
+            metadata: { exit: 0 },
+            time: { start: now + 50_000, end: now + 51_000 },
+          },
+        })
+      }
       yield* sessions.updatePart({
         id: PartID.ascending(),
         messageID,
@@ -2989,6 +3094,74 @@ it.instance(
     }),
   { git: true },
   15_000,
+)
+
+it.instance(
+  "interrupting a goal during judging cancels the judge and releases the lease for immediate resume",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goals = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Interrupt judge" })
+      const created = yield* goals.create({ sessionId: chat.id, title: "Check", status: "in_progress" })
+      const key = { sessionId: chat.id, goalId: created.id }
+      yield* llm.text("Initial evidence")
+      yield* llm.hang
+      const fiber = yield* prompt
+        .prompt({
+          sessionID: chat.id,
+          parts: [{ type: "text", text: "Check the result" }],
+          goalExecution: { goalId: created.id, maxIterations: 2 },
+        })
+        .pipe(Effect.forkChild)
+      yield* llm.wait(2)
+      yield* prompt.cancel(chat.id)
+      yield* awaitWithTimeout(Fiber.join(fiber), "Judge did not stop after cancellation")
+      expect(yield* goals.get(key)).toMatchObject({
+        status: "paused",
+        stop: { reason: "interrupted" },
+        runLeaseUntil: null,
+      })
+      expect(yield* llm.calls).toBe(2)
+      expect(yield* goals.claimRun({ ...key, owner: "resume", allowPaused: true })).toBe(true)
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
+  "interrupting a goal pauses only its owner and freezes the active clock",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goals = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Interrupted goal" })
+      const other = yield* goals.create({ sessionId: chat.id, title: "Unrelated", status: "in_progress" })
+      const created = yield* goals.create({ sessionId: chat.id, title: "Current", status: "in_progress" })
+      const key = { sessionId: chat.id, goalId: created.id }
+      yield* llm.hang
+      const fiber = yield* prompt.prompt({
+        sessionID: chat.id,
+        parts: [{ type: "text", text: "Check export" }],
+        goalExecution: { goalId: created.id, maxIterations: 2 },
+      }).pipe(Effect.forkChild)
+      yield* llm.wait(1)
+      yield* prompt.cancel(chat.id)
+      const paused = yield* goals.get(key)
+      expect(paused).toMatchObject({ status: "paused", stop: { reason: "interrupted" } })
+      expect(paused?.usage?.activeMs).toBeNumber()
+      yield* Fiber.join(fiber)
+      const released = yield* goals.get(key)
+      expect(released?.runLeaseUntil).toBeNull()
+      expect(released?.usage?.activeMs).toBe(paused?.usage?.activeMs)
+      expect((yield* goals.get({ sessionId: chat.id, goalId: other.id }))?.status).toBe("in_progress")
+    }),
+  { git: true },
+  30_000,
 )
 
 it.instance(

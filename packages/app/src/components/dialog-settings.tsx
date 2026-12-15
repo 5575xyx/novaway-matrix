@@ -1,4 +1,16 @@
-import { Component, Show, Suspense, createEffect, createMemo, createSignal, untrack } from "solid-js"
+import {
+  Component,
+  For,
+  Show,
+  Suspense,
+  onCleanup,
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  untrack,
+} from "solid-js"
+import { createStore } from "solid-js/store"
 import { Button } from "@novaway/ui/button"
 import { Tabs } from "@novaway/ui/tabs"
 import { Icon } from "@novaway/ui/icon"
@@ -6,6 +18,7 @@ import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
 import { useGlobalSync } from "@/context/global-sync"
 import { decode64 } from "@/utils/base64"
+import { settingsFields } from "./settings-fields"
 import { SettingsGeneral } from "./settings-general"
 import { SettingsMemoryEvolution } from "./settings-memory-evolution"
 import { SettingsProviders } from "./settings-providers"
@@ -22,7 +35,7 @@ import { SettingsHooks } from "./settings-hooks"
 import { SettingsUsage } from "./settings-usage"
 import { SettingsData } from "./settings-data"
 import { SettingsAndroidEmulator } from "./settings-emulator"
-import { isSettingsTab, settingsTabs, type SettingsTab } from "./settings-tab"
+import { isSettingsTab, type SettingsTab } from "./settings-tab"
 
 // 设置页挂在**应用级** Suspense 之下。某个标签页里只要有一个资源还在加载，
 // 整个应用就会被换成启动 Splash（用户看到的"切个菜单整页闪一下"）。
@@ -51,10 +64,12 @@ type ExtensionManagementTab = (typeof extensionManagementTabs)[number]
 const isExtensionManagementTab = (value: SettingsTab | undefined): value is ExtensionManagementTab =>
   value !== undefined && extensionManagementTabs.includes(value as ExtensionManagementTab)
 
-const SettingsExtensions: Component<{ directory?: string; initialTab: ExtensionManagementTab }> = (props) => {
+const SettingsExtensions: Component<{
+  directory?: string
+  tab: ExtensionManagementTab
+  onChange: (tab: ExtensionManagementTab) => void
+}> = (props) => {
   const language = useLanguage()
-  const [tab, setTab] = createSignal<ExtensionManagementTab>(props.initialTab)
-  createEffect(() => setTab(props.initialTab))
   const labels: Record<ExtensionManagementTab, string> = {
     agents: language.t("settings.agents.title"),
     mcp: language.t("settings.mcp.title"),
@@ -62,35 +77,34 @@ const SettingsExtensions: Component<{ directory?: string; initialTab: ExtensionM
   }
 
   return (
-    <div class="flex min-h-full flex-col">
-      <div
-        class="sticky top-0 z-10 flex shrink-0 gap-1 border-b border-border bg-background px-6 py-4 sm:px-10"
-        role="tablist"
-      >
-        {extensionManagementTabs.map((value) => (
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab() === value}
-            class="rounded-lg px-4 py-2 text-13-medium transition-colors"
-            classList={{
-              "bg-surface text-foreground": tab() === value,
-              "text-foreground-subtle hover:bg-hover hover:text-foreground": tab() !== value,
-            }}
-            onClick={() => setTab(value)}
-          >
-            {labels[value]}
-          </button>
-        ))}
+    <div class="flex h-full min-h-0 flex-col">
+      <div class="sticky top-0 z-10 flex shrink-0 gap-1 border-b border-border bg-background px-6 py-4 sm:px-10">
+        <div role="tablist" data-wb="segments" class="max-w-full overflow-x-auto">
+          {extensionManagementTabs.map((value) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={props.tab === value}
+              class="rounded-lg px-4 py-2 text-13-medium transition-colors"
+              classList={{
+                "bg-surface text-foreground": props.tab === value,
+                "text-foreground-subtle hover:bg-hover hover:text-foreground": props.tab !== value,
+              }}
+              onClick={() => props.onChange(value)}
+            >
+              {labels[value]}
+            </button>
+          ))}
+        </div>
       </div>
       <div class="min-h-0 flex-1">
-        <Show when={tab() === "agents"}>
+        <Show when={props.tab === "agents"}>
           <SettingsAgents directory={props.directory} />
         </Show>
-        <Show when={tab() === "mcp"}>
+        <Show when={props.tab === "mcp"}>
           <SettingsMcp />
         </Show>
-        <Show when={tab() === "skills"}>
+        <Show when={props.tab === "skills"}>
           <SettingsSkills />
         </Show>
       </div>
@@ -117,7 +131,7 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
    * 这里在导航栏给一个明确的进行中/已完成指示，配合控件本身的按压动效，
    * 让每次写入都有可见的回执。
    */
-  const [saveState, setSaveState] = createSignal<"idle" | "saving" | "saved">("idle")
+  const [saveState, setSaveState] = createSignal<"idle" | "saving" | "saved" | "failed">("idle")
   let wasSaving = false
   let savedTimer: number | undefined
   createEffect(() => {
@@ -126,6 +140,11 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
       wasSaving = true
       setSaveState("saving")
       if (savedTimer !== undefined) window.clearTimeout(savedTimer)
+      return
+    }
+    if (globalSync.configSaveFailed()) {
+      wasSaving = false
+      setSaveState("failed")
       return
     }
     if (!wasSaving) return
@@ -146,6 +165,126 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
 
   // 切换标签是**即时**的：每个面板自己有数据加载态，再叠一层全屏「加载中」
   // 只会让切换看起来卡顿。
+  const listId = createUniqueId()
+  const [search, setSearch] = createStore({ text: "", index: 0 })
+  // Keep visited panels alive for drafts.
+  const [visited, setVisited] = createStore<Record<string, boolean>>({ [tab()]: true })
+  const [revision, setRevision] = createSignal(0)
+  createEffect(() => setVisited(tab(), true))
+  const mountPanel = (id: string) => visited[id]
+  const setFilter = (text: string) => {
+    setSearch({ text, index: 0 })
+  }
+  const filter = () => search.text
+  let searchInput: HTMLInputElement | undefined
+  const entries = {
+    general: { id: "general", icon: "sliders", title: () => language.t("settings.tab.general") },
+    emulator: { id: "emulator", icon: "smartphone", title: () => language.t("settings.emulator.title" as never) },
+    notifications: {
+      id: "notifications",
+      icon: "speech-bubble",
+      title: () => language.t("settings.tabs.notifications"),
+    },
+    providers: { id: "providers", icon: "providers", title: () => language.t("settings.providers.title") },
+    browser: { id: "browser", icon: "globe", title: () => language.t("settings.browser.title") },
+    computer: { id: "computer", icon: "window-cursor", title: () => language.t("settings.computer.title" as never) },
+    voice: { id: "voice", icon: "microphone", title: () => language.t("settings.voice.title" as never) },
+    keybinds: { id: "keybinds", icon: "keyboard", title: () => language.t("settings.shortcuts.title") },
+    memory: { id: "memory", icon: "review", title: () => language.t("settings.memory.nav" as never) },
+    extensions: { id: "extensions", icon: "server", title: () => language.t("settings.extensions.title") },
+    commands: { id: "commands", icon: "console", title: () => language.t("settings.commands.title") },
+    hooks: { id: "hooks", icon: "lu-zap", title: () => language.t("settings.hooks.tab") },
+    rules: { id: "rules", icon: "shield", title: () => language.t("settings.rules.title") },
+    automation: { id: "automation", icon: "lu-zap", title: () => language.t("settings.automation.title") },
+    arena: { id: "arena", icon: "dot-grid", title: () => language.t("settings.arena.settingsTitle") },
+    usage: { id: "usage", icon: "chart", title: () => language.t("settings.usage.title") },
+    data: { id: "data", icon: "database", title: () => language.t("settings.tab.data" as never) },
+    agents: { id: "agents", icon: "server", title: () => language.t("settings.agents.title") },
+    mcp: { id: "mcp", icon: "mcp", title: () => language.t("settings.mcp.title") },
+    skills: { id: "skills", icon: "archive", title: () => language.t("settings.skills.title") },
+  } as const
+  const groups = () => [
+    {
+      title: language.t("settings.group.basics"),
+      items: [
+        entries.general,
+        entries.emulator,
+        entries.notifications,
+        entries.providers,
+        entries.browser,
+        entries.computer,
+        entries.voice,
+        entries.keybinds,
+      ],
+    },
+    {
+      title: language.t("settings.group.agent"),
+      items: [entries.memory, entries.extensions, entries.commands, entries.hooks, entries.rules],
+    },
+    { title: language.t("settings.group.automation"), items: [entries.automation, entries.arena] },
+    { title: language.t("settings.group.usage"), items: [entries.usage] },
+    { title: language.t("settings.group.data" as never), items: [entries.data] },
+  ]
+  let root!: HTMLDivElement
+  let highlighted: HTMLElement | undefined
+  let timer: number | undefined
+  onCleanup(() => window.clearTimeout(timer))
+  const searching = createMemo(() => !!filter().trim())
+  createEffect(() => {
+    if (!searching()) return
+    const observer = new MutationObserver((changes) => {
+      if (changes.some((change) => change.type === "attributes" ||
+        [...change.addedNodes, ...change.removedNodes].some((node) =>
+          node instanceof Element && (node.matches("[data-setting-label]") || node.querySelector("[data-setting-label]")))))
+        setRevision((n) => n + 1)
+    })
+    observer.observe(root, { childList: true, subtree: true, attributeFilter: ["data-setting-label", "data-setting-keywords"] })
+    onCleanup(() => observer.disconnect())
+  })
+  const catalog = createMemo(() => {
+    if (!searching()) return []
+    revision()
+    const fields: { category: typeof entries[keyof typeof entries]; label: string; keywords: string; row?: HTMLElement }[] = Object.entries(settingsFields).flatMap(([id, labels]) => {
+      const category = entries[id as keyof typeof settingsFields]
+      if (visited[id]) return []
+      return labels.map((key) => ({
+        category,
+        label: key.startsWith("settings.") ? language.t(key as never) : key,
+        keywords: "",
+        row: undefined,
+      }))
+    })
+    for (const row of root.querySelectorAll<HTMLElement>("[data-setting-label]")) {
+      const id = row.closest("[data-category]")?.getAttribute("data-category")
+      const category = Object.values(entries).find((item) => item.id === id)
+      const label = row.dataset.settingLabel
+      if (!category || !label) continue
+      const keywords = row.dataset.settingKeywords ?? row.querySelector<HTMLElement>("[data-setting-keywords]")?.dataset.settingKeywords ?? ""
+      fields.push({ category, label, keywords, row })
+    }
+    return fields
+  })
+  const matches = createMemo(() => {
+    const query = filter().trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+    if (!query.length) return []
+    const categories = Object.values(entries).filter((item) =>
+      query.every((term) => (item.title() + " " + item.id).toLocaleLowerCase().includes(term)),
+    )
+    const fields = catalog().flatMap(({ category, label, keywords, row }, index) => {
+      const field = [label, keywords].join(" ").toLocaleLowerCase()
+      const group = (category.title() + " " + category.id).toLocaleLowerCase()
+      if (!query.some((term) => field.includes(term))) return []
+      if (!query.every((term) => field.includes(term) || group.includes(term))) return []
+      return [{ ...category, key: "row-" + index, title: () => label, category: category.title(), row }]
+    })
+    return [...categories.map((item) => ({ ...item, key: item.id, category: "", row: undefined })), ...fields]
+  })
+  const active = () => matches()[search.index] ?? matches()[0]
+  createEffect(() => {
+    const id = active()?.key
+    if (id) document.getElementById(`${listId}-${id}`)?.scrollIntoView({ block: "nearest" })
+  })
+  onCleanup(() => window.clearTimeout(savedTimer))
   const changeTab = (value: string) => {
     if (!isSettingsTab(value)) return
     if (isExtensionManagementTab(value)) {
@@ -157,8 +296,36 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
     setTab(value)
   }
 
+  const openMatch = (item: ReturnType<typeof matches>[number]) => {
+    changeTab(item.id)
+    window.clearTimeout(timer)
+    highlighted?.removeAttribute("data-search-hit")
+    highlighted = undefined
+    const label = item.title()
+    if (item.category) queueMicrotask(() => {
+      if (tab() !== item.id) return
+      const row = item.row ?? Array.from(root.querySelectorAll<HTMLElement>(
+        '[data-category="' + item.id + '"] [data-setting-label]',
+      )).find((node) => node.dataset.settingLabel === label)
+      if (!row) return
+      highlighted = row
+      row.setAttribute("data-search-hit", "")
+      requestAnimationFrame(() => {
+        if (row.isConnected && highlighted === row) row.scrollIntoView({ block: "center" })
+      })
+      timer = window.setTimeout(() => row.removeAttribute("data-search-hit"), 2400)
+    })
+    setFilter("")
+    searchInput?.focus({ preventScroll: true })
+    queueMicrotask(() =>
+      searchInput
+        ?.closest("aside")
+        ?.querySelector('[role="tab"][aria-selected="true"]')
+        ?.scrollIntoView({ block: "nearest" }),
+    )
+  }
   return (
-    <div class="relative size-full min-h-0 min-w-0 bg-background">
+    <div ref={root} data-workbench="settings" class="relative size-full min-h-0 min-w-0 bg-background">
       <Tabs
         orientation="vertical"
         variant="settings"
@@ -182,6 +349,8 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
               {/* 写入回执和返回按钮共用一行，空闲时不占额外高度。 */}
               <div
                 class="flex min-w-0 items-center gap-1.5 text-11-regular transition-opacity duration-200"
+                data-slot="config-save-status"
+                data-state={saveState()}
                 classList={{ "opacity-0": saveState() === "idle" }}
                 aria-live="polite"
               >
@@ -189,6 +358,7 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
                   class="size-1.5 rounded-full"
                   classList={{
                     "animate-pulse bg-surface-interactive-base": saveState() === "saving",
+                    "bg-surface-critical-base": saveState() === "failed",
                     "bg-surface-success-base": saveState() === "saved",
                   }}
                 />
@@ -197,191 +367,227 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
                     ? language.t("settings.save.saving")
                     : saveState() === "saved"
                       ? language.t("settings.save.saved")
-                      : ""}
+                      : saveState() === "failed" ? language.t("settings.save.failed") : ""}
                 </span>
+                <Show when={saveState() === "failed"}>
+                  <button type="button" class="shrink-0 rounded px-1 text-interactive-base hover:bg-hover"
+                    onClick={() => void globalSync.retryConfig()}>{language.t("run.action.retry")}</button>
+                </Show>
               </div>
             </div>
-            <div class="h-px w-full bg-border" />
+            <div class="wb-search">
+              <Icon name="magnifying-glass" size="small" />
+              <input
+                ref={searchInput}
+                type="search"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={!!filter().trim()}
+                aria-controls={filter().trim() ? listId : undefined}
+                aria-activedescendant={active() ? `${listId}-${active()!.key}` : undefined}
+                value={filter()}
+                placeholder={language.t("settings.nav.search")}
+                aria-label={language.t("settings.nav.search")}
+                onInput={(event) => setFilter(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.isComposing) return
+                  if (event.key === "Escape" && filter()) {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    return setFilter("")
+                  }
+                  const item = active()
+                  if (!item || !["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (event.key === "Enter") return openMatch(item)
+                  const count = matches().length
+                  setSearch("index", (matches().indexOf(item) + (event.key === "ArrowDown" ? 1 : -1) + count) % count)
+                }}
+              />
+            </div>
+            <select
+              class="wb-category"
+              aria-label={language.t("sidebar.settings")}
+              value={tab()}
+              onChange={(event) => {
+                changeTab(event.currentTarget.value)
+                setFilter("")
+              }}
+            >
+              <For each={groups()}>
+                {(group) => (
+                  <optgroup label={group.title}>
+                    <For each={group.items}>{(item) => <option value={item.id}>{item.title()}</option>}</For>
+                  </optgroup>
+                )}
+              </For>
+            </select>
           </div>
-          <Tabs.List>
-            {/*
-                导航按三组组织（基础设置 / Agent 能力 / 数据与统计）：
-                之前是十几个触发器的平铺列表，找不到"这属于哪一类"。
-                分组标签用 Tabs.SectionTitle（settings 变体下是 12px 的弱化小标题）。
-              */}
+          <Show when={filter().trim()}>
+            <div id={listId} role="listbox" aria-label={language.t("settings.nav.search")} class="wb-matches">
+              <For each={matches()} fallback={<p role="status">{language.t("settings.nav.empty")}</p>}>
+                {(item) => (
+                  <button
+                    type="button"
+                    role="option"
+                    title={item.title()}
+                    tabIndex={-1}
+                    id={`${listId}-${item.key}`}
+                    aria-selected={item === active()}
+                    onClick={() => openMatch(item)}
+                  >
+                    <span data-wb="nav-icon" data-setting-icon={item.icon} aria-hidden="true">
+                      <Icon name={item.icon} size="small" />
+                    </span>
+                    <span class="flex min-w-0 flex-col">
+                      <span class="truncate">{item.title()}</span>
+                      <Show when={item.category}><span class="truncate text-12-regular text-foreground-subtle">{item.category}</span></Show>
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+          <Tabs.List classList={{ "wb-filtered": !!filter().trim() }}>
             <div class="flex flex-col gap-4 w-full">
-              <div class="flex flex-col gap-1.5 w-full">
-                <Tabs.SectionTitle>{language.t("settings.group.basics")}</Tabs.SectionTitle>
-                <Tabs.Trigger value="general">
-                  <Icon name="sliders" />
-                  {language.t("settings.tab.general")}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="emulator">
-                  <Icon name="smartphone" />
-                  {language.t("settings.emulator.title" as never)}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="notifications">
-                  <Icon name="speech-bubble" />
-                  {language.t("settings.tabs.notifications")}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="providers">
-                  <Icon name="providers" />
-                  {language.t("settings.providers.title")}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="browser">
-                  <Icon name="globe" />
-                  {language.t("settings.browser.title")}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="computer">
-                  <Icon name="window-cursor" />
-                  {language.t("settings.computer.title" as never)}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="voice">
-                  <Icon name="microphone" />
-                  {language.t("settings.voice.title" as never)}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="keybinds">
-                  <Icon name="keyboard" />
-                  {language.t("settings.shortcuts.title")}
-                </Tabs.Trigger>
-              </div>
-
-              <div class="flex flex-col gap-1.5 w-full">
-                <Tabs.SectionTitle>{language.t("settings.group.agent")}</Tabs.SectionTitle>
-                <Tabs.Trigger value="memory">
-                  <Icon name="review" />
-                  {language.t("settings.memory.nav" as never)}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="extensions">
-                  <Icon name="server" />
-                  {language.t("settings.extensions.title")}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="commands">
-                  <Icon name="console" />
-                  {language.t("settings.commands.title")}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="hooks">
-                  <Icon name="lu-zap" />
-                  {language.t("settings.hooks.tab")}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="rules">
-                  <Icon name="shield" />
-                  {language.t("settings.rules.title")}
-                </Tabs.Trigger>
-              </div>
-
-              <div class="flex flex-col gap-1.5 w-full">
-                <Tabs.SectionTitle>{language.t("settings.group.automation")}</Tabs.SectionTitle>
-                <Tabs.Trigger value="automation">
-                  <Icon name="lu-zap" />
-                  {language.t("settings.automation.title")}
-                </Tabs.Trigger>
-                <Tabs.Trigger value="arena">
-                  <Icon name="dot-grid" />
-                  {language.t("settings.arena.settingsTitle")}
-                </Tabs.Trigger>
-              </div>
-
-              <div class="flex flex-col gap-1.5 w-full">
-                <Tabs.SectionTitle>{language.t("settings.group.usage")}</Tabs.SectionTitle>
-                <Tabs.Trigger value="usage">
-                  <Icon name="chart" />
-                  {language.t("settings.usage.title")}
-                </Tabs.Trigger>
-              </div>
-              <div class="flex flex-col gap-1.5 w-full">
-                <Tabs.SectionTitle>{language.t("settings.group.data" as never)}</Tabs.SectionTitle>
-                <Tabs.Trigger value="data">
-                  <Icon name="database" />
-                  {language.t("settings.tab.data" as never)}
-                </Tabs.Trigger>
-              </div>
+              <For each={groups()}>
+                {(group) => (
+                  <div class="flex flex-col gap-1.5 w-full">
+                    <Tabs.SectionTitle>{group.title}</Tabs.SectionTitle>
+                    <For each={group.items}>
+                      {(item) => (
+                        <Tabs.Trigger value={item.id} title={item.title()}>
+                          <span data-wb="nav-icon" data-setting-icon={item.icon} aria-hidden="true">
+                            <Icon name={item.icon} size="small" />
+                          </span>
+                          <span class="min-w-0 truncate">{item.title()}</span>
+                        </Tabs.Trigger>
+                      )}
+                    </For>
+                  </div>
+                )}
+              </For>
             </div>
           </Tabs.List>
         </aside>
-        <Tabs.Content forceMount value="general" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsGeneral />
-          </Suspense>
+        <Tabs.Content forceMount data-category="general" value="general" class="no-scrollbar">
+          <Show when={mountPanel("general")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsGeneral />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="emulator" class="no-scrollbar">
-          <SettingsAndroidEmulator />
+        <Tabs.Content forceMount data-category="emulator" value="emulator" class="no-scrollbar">
+          <Show when={mountPanel("emulator")}>
+            <SettingsAndroidEmulator />
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="notifications" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsNotifications />
-          </Suspense>
+        <Tabs.Content forceMount data-category="notifications" value="notifications" class="no-scrollbar">
+          <Show when={mountPanel("notifications")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsNotifications />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="providers" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsProviders />
-          </Suspense>
+        <Tabs.Content forceMount data-category="providers" value="providers" class="no-scrollbar">
+          <Show when={mountPanel("providers")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsProviders />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="browser" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsBrowser />
-          </Suspense>
+        <Tabs.Content forceMount data-category="browser" value="browser" class="no-scrollbar">
+          <Show when={mountPanel("browser")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsBrowser />
+            </Suspense>
+          </Show>
         </Tabs.Content>
         {/* 之前只有 Trigger 没有 Content：点「电脑控制」时整块面板是空白。 */}
-        <Tabs.Content forceMount value="computer" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsComputer />
-          </Suspense>
+        <Tabs.Content forceMount data-category="computer" value="computer" class="no-scrollbar">
+          <Show when={mountPanel("computer")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsComputer />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="voice" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsVoice />
-          </Suspense>
+        <Tabs.Content forceMount data-category="voice" value="voice" class="no-scrollbar">
+          <Show when={mountPanel("voice")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsVoice />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="keybinds" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsKeybinds />
-          </Suspense>
+        <Tabs.Content forceMount data-category="keybinds" value="keybinds" class="no-scrollbar">
+          <Show when={mountPanel("keybinds")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsKeybinds />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="extensions" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsExtensions directory={directory()} initialTab={extensionTab()} />
-          </Suspense>
+        <Tabs.Content forceMount data-category="extensions" value="extensions" class="no-scrollbar">
+          <Show when={mountPanel("extensions")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsExtensions directory={directory()} tab={extensionTab()} onChange={setExtensionTab} />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="memory" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsMemoryEvolution directory={directory()} />
-          </Suspense>
+        <Tabs.Content forceMount data-category="memory" value="memory" class="no-scrollbar">
+          <Show when={mountPanel("memory")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsMemoryEvolution directory={directory()} />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="commands" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsCommands directory={directory()} />
-          </Suspense>
+        <Tabs.Content forceMount data-category="commands" value="commands" class="no-scrollbar">
+          <Show when={mountPanel("commands")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsCommands directory={directory()} />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="hooks" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsHooks directory={directory()} />
-          </Suspense>
+        <Tabs.Content forceMount data-category="hooks" value="hooks" class="no-scrollbar">
+          <Show when={mountPanel("hooks")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsHooks directory={directory()} />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="rules" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsRules directory={directory()} />
-          </Suspense>
+        <Tabs.Content forceMount data-category="rules" value="rules" class="no-scrollbar">
+          <Show when={mountPanel("rules")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsRules directory={directory()} />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="automation" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsAutomation />
-          </Suspense>
+        <Tabs.Content forceMount data-category="automation" value="automation" class="no-scrollbar">
+          <Show when={mountPanel("automation")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsAutomation />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="arena" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsArena />
-          </Suspense>
+        <Tabs.Content forceMount data-category="arena" value="arena" class="no-scrollbar">
+          <Show when={mountPanel("arena")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsArena />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="usage" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsUsage directory={directory()} />
-          </Suspense>
+        <Tabs.Content forceMount data-category="usage" value="usage" class="no-scrollbar">
+          <Show when={mountPanel("usage")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsUsage directory={directory()} />
+            </Suspense>
+          </Show>
         </Tabs.Content>
-        <Tabs.Content forceMount value="data" class="no-scrollbar">
-          <Suspense fallback={<SettingsPanelFallback />}>
-            <SettingsData />
-          </Suspense>
+        <Tabs.Content forceMount data-category="data" value="data" class="no-scrollbar">
+          <Show when={mountPanel("data")}>
+            <Suspense fallback={<SettingsPanelFallback />}>
+              <SettingsData />
+            </Suspense>
+          </Show>
         </Tabs.Content>
       </Tabs>
     </div>

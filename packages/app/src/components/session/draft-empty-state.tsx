@@ -1,7 +1,7 @@
 /**
- * 草稿态空位：巨大的品牌水印 + 一句居中的问候。
+ * 草稿态空位：品牌标志 + 一句居中的问候。
  *
- * - 水印只做氛围，`aria-hidden` + `pointer-events-none`，不参与布局，也不吃点击；
+ * - 标志仅做装饰，`aria-hidden` + `pointer-events-none`，不参与布局，也不吃点击；
  * - 字号不是写死的：先按 30px 量一次自然宽度，再和容器可用宽度比较，
  *   只在两者真的相撞时往下缩（20px 兜底），避免大窗口里文字两侧留白却仍被强行缩小；
  * - 办公模式和编码模式的问候语只差一句话，由 `layout.mode` 决定。
@@ -102,17 +102,17 @@ export function DraftEmptyState(props: { class?: string }) {
     >
       <div
         aria-hidden="true"
-        class="pointer-events-none absolute left-1/2 top-1/2 -mt-10 aspect-[5/4] w-[min(72vw,25rem)] -translate-x-1/2 -translate-y-1/2"
+        class="pointer-events-none absolute left-1/2 -top-[54px] h-8 w-10 -translate-x-1/2"
       >
         <Show
           when={platform.platform === "desktop" && appIcon()}
           fallback={
             <Mark
-              class={`h-full w-full opacity-[0.055] [mask-image:linear-gradient(to_bottom,black_0%,transparent_70%,transparent_100%)] [mask-repeat:no-repeat] [mask-size:100%_100%] [-webkit-mask-image:linear-gradient(to_bottom,black_0%,transparent_70%,transparent_100%)] [-webkit-mask-repeat:no-repeat] [-webkit-mask-size:100%_100%]`}
+              class="h-full w-full"
             />
           }
         >
-          {(src) => <img src={src()} alt="" class="h-full w-full object-contain opacity-[0.055]" draggable={false} />}
+          {(src) => <img src={src()} alt="" class="h-full w-full object-contain" draggable={false} />}
         </Show>
       </div>
       <p

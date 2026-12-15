@@ -10,6 +10,7 @@ export function SessionFollowupDock(props: {
   items: { id: string; text: string }[]
   sending?: string
   onSend: (id: string) => void
+  onMove: (id: string, delta: number) => void
   onEdit: (id: string) => void
   onDelete: (id: string) => void
 }) {
@@ -39,9 +40,11 @@ export function SessionFollowupDock(props: {
       <div
         class="pl-3 pr-2 py-2 flex items-center gap-2"
         role="button"
+        aria-expanded={!store.collapsed}
         tabIndex={0}
         onClick={toggle}
         onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return
           if (event.key !== "Enter" && event.key !== " ") return
           event.preventDefault()
           toggle()
@@ -55,7 +58,7 @@ export function SessionFollowupDock(props: {
           <span class="min-w-0 flex-1 truncate text-13-regular text-foreground cursor-default">{preview()}</span>
         </Show>
         <Show when={!store.collapsed}>
-          <span class="shrink-0 text-11-regular text-foreground-subtle cursor-default">将按顺序自动发送</span>
+          <span class="shrink-0 text-11-regular text-foreground-subtle cursor-default">{language.t("session.followupDock.order")}</span>
         </Show>
         <div class="ml-auto shrink-0">
           <IconButton
@@ -88,7 +91,8 @@ export function SessionFollowupDock(props: {
           <For each={props.items}>
             {(item, index) => (
               <div
-                class="group flex items-center gap-2 rounded-md border px-2 py-1.5 transition-colors"
+                data-slot="queued-message"
+                class="group flex flex-wrap items-center gap-1 rounded-md border px-2 py-1.5 transition-colors"
                 classList={{
                   "border-border bg-surface hover:bg-hover": item.id !== props.sending,
                   "border-interactive-selected bg-surface": item.id === props.sending,
@@ -103,9 +107,21 @@ export function SessionFollowupDock(props: {
                 >
                   {index() + 1}
                 </span>
-                <span class="min-w-0 flex-1 truncate text-13-regular text-foreground">{item.text}</span>
+                <span title={item.text} class="min-w-16 flex-1 truncate text-13-regular text-foreground">{item.text}</span>
                 <Show when={item.id === props.sending}>
-                  <span class="shrink-0 text-11-regular text-interactive-base">发送中…</span>
+                  <span class="shrink-0 text-11-regular text-interactive-base">{language.t("session.followupDock.sending")}</span>
+                </Show>
+                <Show when={total() > 1}>
+                  <For each={[-1, 1]}>
+                    {(delta) => (
+                      <IconButton icon="arrow-up" size="small" variant="ghost"
+                        classList={{ "rotate-180": delta === 1 }}
+                        aria-label={language.t(delta === -1 ? "session.followupDock.up" : "session.followupDock.down")}
+                        title={language.t(delta === -1 ? "session.followupDock.up" : "session.followupDock.down")}
+                        disabled={!!props.sending || index() + delta < 0 || index() + delta >= total()}
+                        onClick={() => props.onMove(item.id, delta)} />
+                    )}
+                  </For>
                 </Show>
                 <Button
                   size="small"
@@ -114,7 +130,7 @@ export function SessionFollowupDock(props: {
                   disabled={!!props.sending}
                   onClick={() => props.onSend(item.id)}
                 >
-                  插队
+                  {language.t("session.followupDock.sendNow")}
                 </Button>
                 <IconButton
                   icon="edit-small-2"
@@ -132,8 +148,8 @@ export function SessionFollowupDock(props: {
                   variant="ghost"
                   class="shrink-0 text-foreground-subtle hover:text-foreground"
                   disabled={!!props.sending}
-                  aria-label="删除排队任务"
-                  title="删除排队任务"
+                  aria-label={language.t("session.followupDock.remove")}
+                  title={language.t("session.followupDock.remove")}
                   onClick={() => props.onDelete(item.id)}
                 />
               </div>

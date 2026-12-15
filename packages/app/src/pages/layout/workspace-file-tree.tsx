@@ -768,8 +768,6 @@ export function WorkspaceFileTree(props: {
             disabled={isDeleted()}
             class="relative flex h-7 w-full items-center gap-1.5 rounded-md border border-transparent py-1 pr-2 text-left text-ui-caption text-foreground outline-none transition-colors hover:bg-hover focus-visible:border-border-hover"
             classList={{
-              // 选中是描边而不是整行填充，扫一眼目录时不会一片色块。
-              "border-border-hover": selectedPath() === p.entry.path,
               "cursor-not-allowed opacity-50": isDeleted(),
             }}
             ref={(element) => setRowElement(element)}
@@ -1136,7 +1134,7 @@ export function WorkspaceFileTree(props: {
   }
 
   return (
-    <div class="flex size-full min-h-0 flex-col">
+    <div data-wb="workspace-files" class="flex size-full min-h-0 flex-col">
       <div class="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
         <ContextMenu>
           <ContextMenu.Trigger

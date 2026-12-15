@@ -7,6 +7,111 @@ import { join, resolve } from "node:path"
 
 const require = createRequire(import.meta.url)
 
+test("Electron keeps zoom synchronized across windows and navigation", async ({}, info) => {
+  test.skip(info.config.metadata.paneElectron !== true)
+  const { execFileSync } = await import("node:child_process")
+  const { writeFile } = await import("node:fs/promises")
+  const profile = await mkdtemp(join(tmpdir(), "novaway-zoom-"))
+  try {
+    const main = join(profile, "main.cjs")
+    execFileSync("bun", ["build", "../desktop/src/main/window-zoom.ts", "--target=node", "--format=cjs",
+      "--outfile", join(profile, "zoom.cjs")])
+    await writeFile(main, `
+      const { app, BrowserWindow } = require("electron")
+      app.setPath("userData", __dirname)
+      app.whenReady().then(async () => {
+        const zoom = require("./zoom.cjs").createWindowZoom(() => 1.25, n => app.saved = n, () => {})
+        app.zoom = zoom
+        for (let i = 0; i < 2; i++) {
+          const win = new BrowserWindow({ show: false })
+          zoom.attach(win)
+          await win.loadURL("data:text/html,<title>Zoom</title>")
+        }
+      })
+    `)
+    const app = await _electron.launch({ executablePath: require("../../desktop/node_modules/electron"), args: [main] })
+    try {
+      const factors = () => app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().map((win) => Math.round(win.webContents.getZoomFactor() * 100)))
+      await expect.poll(factors).toEqual([125, 125])
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.emit("zoom-changed", {}, "in"))
+      await expect.poll(factors).toEqual([145, 145])
+      expect(await app.evaluate(({ app }) => Reflect.get(app, "saved"))).toBe(1.45)
+      await (await app.firstWindow()).reload()
+      await expect.poll(factors).toEqual([145, 145])
+      await app.evaluate(({ app }) => Reflect.get(app, "zoom").set(1))
+      await expect.poll(factors).toEqual([100, 100])
+    } finally {
+      await app.close()
+    }
+  } finally {
+    await rm(profile, { recursive: true, force: true })
+  }
+})
+
+for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
+  test("desktop zoom shortcuts keep the titlebar and draft reachable at " + scale + "x", async ({}, info) => {
+    test.skip(info.config.metadata.paneElectron !== true || process.platform !== "win32")
+    const { execFileSync } = await import("node:child_process")
+    const profile = await mkdtemp(join(tmpdir(), "novaway-controls-"))
+    const bundle = join(profile, "window-zoom.cjs")
+    try {
+      execFileSync("bun", ["build", "../desktop/src/main/window-zoom.ts", "--target=node", "--format=cjs", "--outfile", bundle])
+      const app = await _electron.launch({
+        executablePath: require("../../desktop/node_modules/electron"),
+        args: ["--force-device-scale-factor=" + scale, resolve("e2e/fixtures/pane-electron/main.cjs")],
+        env: { ...process.env, PANE_ELECTRON_PROFILE: profile, PANE_ZOOM_HANDLER: bundle,
+          PANE_ELECTRON_RENDERER: resolve(process.env.PLAYWRIGHT_DESKTOP_RENDERER ?? "../desktop/.artifacts/pane-electron-renderer") },
+      })
+      try {
+        const page = await app.firstWindow()
+        const title = page.locator('[data-component="workspace-titlebar"]').first()
+        await expect.poll(async () => {
+          if (await title.isVisible()) return true
+          await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("deep-link",
+            ["NovaWay://new-session?directory=%2Fpane-electron-workspace"]))
+          return false
+        }, { timeout: 15000 }).toBe(true)
+        await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale, 2)
+        const factor = () => app.evaluate(({ BrowserWindow }) => Math.round(BrowserWindow.getAllWindows()[0].webContents.getZoomFactor() * 100))
+        await page.locator('[data-component="prompt-input"]').first().fill("Zoom draft")
+        const win = await app.browserWindow(page)
+        for (const width of [1280, 960, 720, 1366]) {
+          // Windows includes a DPI-dependent inset in frameless window sizing.
+          await win.evaluate((window, w) => window.setContentSize(w, 720), width)
+          await expect.poll(async () => {
+            const actual = await page.evaluate(() => innerWidth)
+            const delta = width - actual
+            if (Math.abs(delta) > 1) {
+              await win.evaluate((window, adjustment) => {
+                const bounds = window.getBounds()
+                window.setBounds({ ...bounds, width: bounds.width + adjustment })
+              }, delta)
+            }
+            return Math.abs(delta)
+          }).toBeLessThanOrEqual(1)
+          await expect(page.locator('[data-component="window-controls"]:visible').first()).toBeInViewport({ ratio: 1 })
+          await expect(page.locator('[data-action="prompt-submit"]').first()).toBeInViewport()
+          await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+        }
+        await page.screenshot({ path: info.outputPath("native-" + scale + ".png"), animations: "disabled" })
+        for (const [key, expected] of [["=", 120], ["=", 140], ["-", 120], ["0", 100]] as const) {
+          await page.keyboard.press("Control+" + key)
+          await expect.poll(factor).toBe(expected)
+          await expect(title.locator('[data-action="toggle-right-panel"]')).toBeInViewport()
+          await expect(page.locator('[data-component="window-controls"]:visible').first()).toBeInViewport({ ratio: 1 })
+          await expect(page.locator('[data-action="prompt-submit"]').first()).toBeInViewport()
+          await expect(page.locator('[data-component="prompt-input"]').first()).toHaveText("Zoom draft")
+        }
+      } finally {
+        await app.close()
+      }
+    } finally {
+      await rm(profile, { recursive: true, force: true })
+    }
+  })
+}
+
 test("Electron isolates account cookies and arbitrates claims across windows", async ({}, info) => {
   test.skip(info.config.metadata.paneElectron !== true, "Run with playwright.pane-electron.config.ts")
   const { execFileSync } = await import("node:child_process")

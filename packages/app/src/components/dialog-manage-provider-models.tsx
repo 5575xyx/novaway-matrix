@@ -15,6 +15,8 @@ import { useGlobalSync } from "@/context/global-sync"
 import { useProviders } from "@/hooks/use-providers"
 import { useLanguage } from "@/context/language"
 import { modelTypeOptions, type ModelType } from "@/utils/model-type"
+import { protocols, type ModelProtocol, type ProtocolChoice } from "@novaway/core/model-protocol"
+import { ProtocolSelect } from "./protocol-select"
 import {
   fetchOpenAICompatibleModels,
   remoteModelType,
@@ -77,14 +79,16 @@ const ConfirmActionDialog: Component<{
 
   return (
     <Dialog
+      class="wb-dialog"
+      variant="danger"
       title={props.title}
       fit
       footer={
         <div class="flex w-full items-center justify-end gap-2">
-          <Button variant="ghost" size="large" disabled={confirm.isPending} onClick={() => dialog.close()}>
+          <Button autofocus variant="ghost" size="large" disabled={confirm.isPending} onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
-          <Button variant="primary" size="large" disabled={confirm.isPending} onClick={() => confirm.mutate()}>
+          <Button variant="destructive" size="large" disabled={confirm.isPending} onClick={() => confirm.mutate()}>
             {props.confirmLabel}
           </Button>
         </div>
@@ -137,6 +141,14 @@ export const DialogManageProviderModels: Component<{
   const [modelCaps, setModelCaps] = createStore<Record<string, { reasoning: boolean; attachment: boolean }>>({})
 
   const provider = createMemo(() => providers.all().find((p) => p.id === props.providerID))
+  const config = () => globalSync.data.config.provider?.[props.providerID]
+  const configurable = () =>
+    props.providerID === "builtin" || config()?.npm === protocols.chat.npm || !!config()?.apiProtocol
+  const [protocol, setProtocol] = createStore<{ value: ProtocolChoice; models: Record<string, ModelProtocol> }>({
+    value: config()?.apiProtocol ?? "auto",
+    models: { ...config()?.modelProtocols },
+  })
+  const edited = new Set<string>()
 
   const allModels = createMemo(() => {
     const p = provider()
@@ -268,6 +280,7 @@ export const DialogManageProviderModels: Component<{
       const models = await fetchOpenAICompatibleModels({
         providerID: props.providerID,
         baseURL: url,
+        protocol: configurable() && props.providerID !== "builtin" ? protocol.value : undefined,
         apiKey: key,
         discover: async (payload) =>
           (
@@ -302,6 +315,7 @@ export const DialogManageProviderModels: Component<{
     setRemoteModels((prev) => prev.filter((m) => m.id !== id))
     if (extraModels[id]) return
     setExtraModels(id, model)
+    edited.add(id)
     setToggles(id, true)
     setModelTypes(id, inferModelType(model))
   }
@@ -313,16 +327,23 @@ export const DialogManageProviderModels: Component<{
 
     const existing = { ...globalSync.data.config.provider?.[props.providerID] }
     const patch: Record<string, unknown> = { ...existing }
-    patch.whitelist = Object.values(toggles).every(Boolean) ? null : enabled
+    if (existing.whitelist || !Object.values(toggles).every(Boolean)) patch.whitelist = enabled
 
-    const existingModels: Record<string, unknown> = (existing as any)?.models ?? {}
-    const all = allModels()
+    if (configurable()) {
+      patch.apiProtocol = protocol.value
+      patch.modelProtocols = { ...protocol.models }
+      const hints = Object.values(extraModels).flatMap((model) => (model.protocol ? [[model.id, model.protocol]] : []))
+      if (hints.length) patch.discoveredProtocols = { ...existing.discoveredProtocols, ...Object.fromEntries(hints) }
+    }
+    const existingModels = existing.models ?? {}
+    // Never shadow gateway metadata when only changing protocol or visibility.
+    const all = allModels().filter((m) => edited.has(m.id))
     if (all.length > 0) {
       patch.models = {
         ...existingModels,
         ...Object.fromEntries(
           all.map((m) => {
-            const existingModel = existingModels[m.id] as Record<string, unknown> | undefined
+            const existingModel = existingModels[m.id]
             const limit = modelLimits[m.id]
             const caps = modelCaps[m.id]
             const context = limit?.context && limit.context > 0 ? limit.context : undefined
@@ -331,12 +352,12 @@ export const DialogManageProviderModels: Component<{
               m.id,
               {
                 ...existingModel,
-                id: m.id,
+                id: existingModel?.id ?? m.id,
                 name: m.name,
-                modalities: { input: [], output: [modelTypes[m.id] ?? "text"] },
-                // 只在用户真的填了值时才写进配置，否则会把内置目录里的上下文一起覆盖成 0。
+                modalities: { ...existingModel?.modalities, output: [modelTypes[m.id] ?? "text"] },
+                // 涉及令牌限制时，配置校验要求同时提供上下文和输出上限。
                 ...(context || output
-                  ? { limit: { ...(context ? { context } : {}), ...(output ? { output } : {}) } }
+                  ? { limit: { ...existingModel?.limit, context: context ?? 0, output: output ?? 0 } }
                   : {}),
                 ...(caps ? { reasoning: caps.reasoning, attachment: caps.attachment } : {}),
               },
@@ -363,6 +384,7 @@ export const DialogManageProviderModels: Component<{
 
   return (
     <Dialog
+      class="wb-dialog"
       title={language.t("dialog.model.manage")}
       description={language.t("dialog.model.manage.description")}
       footer={
@@ -385,6 +407,10 @@ export const DialogManageProviderModels: Component<{
       }
     >
       <div class="flex flex-col gap-3 px-5 pb-3">
+        <Show when={configurable()}>
+          <ProtocolSelect value={protocol.value} onChange={(value) => setProtocol("value", value)} />
+          <span class="text-12-regular text-foreground-subtle">{language.t("provider.protocol.hint")}</span>
+        </Show>
         {/* 多密钥：轮询用的同一套模型，所以密钥只在这里管理（查看/删除），
             不再给每个密钥复制一份模型开关 —— 那会让人以为开关是按密钥生效的。 */}
         <Show when={isMultiKey()}>
@@ -487,7 +513,11 @@ export const DialogManageProviderModels: Component<{
                         current={modelTypeOptions(language.t).find((t) => t.value === modelTypes[model.id])}
                         value={(t) => t.value}
                         label={(t) => t.label}
-                        onSelect={(t) => t && setModelTypes(model.id, t.value)}
+                        onSelect={(t) => {
+                          if (!t) return
+                          edited.add(model.id)
+                          setModelTypes(model.id, t.value)
+                        }}
                         placeholder={language.t("provider.custom.models.type.placeholder")}
                       />
                     </div>
@@ -511,6 +541,13 @@ export const DialogManageProviderModels: Component<{
 
                   <Show when={open()}>
                     <div class="mt-2 flex flex-col gap-2 rounded-md border border-border bg-background px-2.5 py-2">
+                      <Show when={configurable() && modelTypes[model.id] === "text"}>
+                        <ProtocolSelect
+                          model
+                          value={protocol.models[model.id]}
+                          onChange={(value) => setProtocol("models", model.id, value)}
+                        />
+                      </Show>
                       <div class="flex flex-wrap gap-2">
                         <div class="min-w-32 flex-1">
                           <TextField
@@ -518,7 +555,10 @@ export const DialogManageProviderModels: Component<{
                             label={language.t("dialog.model.manage.context")}
                             placeholder="128000"
                             value={limit().context ? String(limit().context) : ""}
-                            onChange={(v) => setModelLimits(model.id, "context", positive(v))}
+                            onChange={(v) => {
+                              edited.add(model.id)
+                              setModelLimits(model.id, "context", positive(v))
+                            }}
                           />
                         </div>
                         <div class="min-w-32 flex-1">
@@ -527,7 +567,10 @@ export const DialogManageProviderModels: Component<{
                             label={language.t("dialog.model.manage.output")}
                             placeholder="8192"
                             value={limit().output ? String(limit().output) : ""}
-                            onChange={(v) => setModelLimits(model.id, "output", positive(v))}
+                            onChange={(v) => {
+                              edited.add(model.id)
+                              setModelLimits(model.id, "output", positive(v))
+                            }}
                           />
                         </div>
                       </div>
@@ -537,14 +580,20 @@ export const DialogManageProviderModels: Component<{
                         <Switch
                           class="text-12-regular"
                           checked={caps().reasoning}
-                          onChange={(checked: boolean) => setModelCaps(model.id, "reasoning", checked)}
+                          onChange={(checked: boolean) => {
+                            edited.add(model.id)
+                            setModelCaps(model.id, "reasoning", checked)
+                          }}
                         >
                           {language.t("dialog.model.manage.reasoning")}
                         </Switch>
                         <Switch
                           class="text-12-regular"
                           checked={caps().attachment}
-                          onChange={(checked: boolean) => setModelCaps(model.id, "attachment", checked)}
+                          onChange={(checked: boolean) => {
+                            edited.add(model.id)
+                            setModelCaps(model.id, "attachment", checked)
+                          }}
                         >
                           {language.t("dialog.model.manage.attachment")}
                         </Switch>

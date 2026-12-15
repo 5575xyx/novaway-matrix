@@ -11,6 +11,7 @@ const serverHost = process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"
 const serverPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
 // This suite intercepts the SDK, events and PTY endpoints itself. It doesn't need a local API process.
 const interactionFixturesOnly = process.env.PLAYWRIGHT_INTERACTION_FIXTURES_ONLY === "1"
+const marketFixturesOnly = process.env.PLAYWRIGHT_MARKET_FIXTURES_ONLY === "1"
 const officeFixturesOnly = process.env.OFFICE_IN_PROCESS_API === "1" && !!process.env.OFFICE_PRODUCTION_DIST
 const productionPreview = process.env.PLAYWRIGHT_PRODUCTION === "1"
 const testHome = resolve(
@@ -33,7 +34,9 @@ export default defineConfig({
     ? ["**/office.spec.ts", "**/office-file-panel.spec.ts", "**/office-legacy-file-panel.spec.ts"]
     : interactionFixturesOnly
       ? "**/interaction-performance.spec.ts"
-      : undefined,
+      : marketFixturesOnly
+        ? "**/marketplace-lifecycle.spec.ts"
+        : undefined,
   outputDir: "./e2e/test-results",
   timeout: 60_000,
   expect: {
@@ -47,7 +50,7 @@ export default defineConfig({
   webServer: officeFixturesOnly
     ? []
     : [
-        ...(interactionFixturesOnly
+        ...(interactionFixturesOnly || marketFixturesOnly
           ? []
           : [
                 {
