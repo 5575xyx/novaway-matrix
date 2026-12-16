@@ -19,9 +19,10 @@ test("uses only the newest result per required criterion and includes missing ch
   )
   expect(review).toEqual({
     evidence: 3,
+    total: 3,
     pending: [
-      { text: "Report", reason: "missing report" },
-      { text: "Test", reason: undefined },
+      { id: "b", text: "Report", reason: "missing report", verifierID: undefined },
+      { id: "d", text: "Test", reason: undefined, verifierID: undefined },
     ],
   })
 })
@@ -32,7 +33,22 @@ test("handles older runs without criterion metadata and tied timestamps", () => 
       { acceptanceID: "a", createdAt: 1, outcome: "fail" },
       { acceptanceID: "a", createdAt: 1, outcome: "pass" },
     ]).pending,
-  ).toEqual([])
+  ).toMatchObject([{ id: "a" }])
+})
+
+test("only lists criteria with missing, replaced or expired evidence for review", () => {
+  const checks = ["a", "b", "c", "d"].map((acceptanceID) => ({
+    acceptanceID, createdAt: 5, outcome: "pass", evidenceIDs: [acceptanceID], verifierID: "builtin.test",
+  }))
+  const evidence = [
+    { id: "a", capturedAt: 4, acceptanceIDs: ["a"] },
+    { id: "b", capturedAt: 4, acceptanceIDs: ["b"], expiresAt: 6 },
+    { id: "c", capturedAt: 4, acceptanceIDs: ["c"] },
+    { id: "new", capturedAt: 6, acceptanceIDs: ["c"] },
+  ]
+  const review = goalReview(evidence, checks, undefined, 6)
+  expect(review.pending.map((item) => item.id)).toEqual(["b", "c", "d"])
+  expect(review.pending[0]?.verifierID).toBe("builtin.test")
 })
 
 const run = {

@@ -1,4 +1,5 @@
 import { Bus } from "@/bus"
+import { isOperationPermission } from "./operation"
 import { BusEvent } from "@/bus/bus-event"
 import { ConfigPermission } from "@/config/permission"
 import { Config } from "@/config/config"
@@ -318,7 +319,8 @@ export const layer = Layer.effect(
             ruleset: ruleset.filter((rule) => Wildcard.match(request.permission, rule.permission)),
           })
         }
-        if (rule.action === "allow" || evaluate(request.permission, pattern, approved).action === "allow") continue
+        if (rule.action === "allow") continue
+        if (!isOperationPermission(request.id) && evaluate(request.permission, pattern, approved).action === "allow") continue
         needsAsk = true
       }
 
@@ -501,7 +503,7 @@ export const layer = Layer.effect(
       }
 
       yield* Deferred.succeed(existing.deferred, undefined)
-      if (input.reply === "once") return
+      if (input.reply === "once" || isOperationPermission(existing.info.id)) return
 
       for (const pattern of existing.info.always) {
         approved.push({
@@ -513,6 +515,7 @@ export const layer = Layer.effect(
 
       for (const [id, item] of pending.entries()) {
         if (item.info.sessionID !== existing.info.sessionID) continue
+        if (isOperationPermission(id)) continue
         const ok = item.info.patterns.every(
           (pattern) => evaluate(item.info.permission, pattern, approved).action === "allow",
         )

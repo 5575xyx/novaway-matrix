@@ -513,6 +513,7 @@ workflow.instance(
       const sessions = yield* Session.Service
       const session = yield* sessions.create({ permissionMode: "bypassPermissions" })
       const original = yield* user(session.id, "先分析，不要修改文件")
+      yield* user(session.id, "不能写死，要适配其他协议")
       const compacted = yield* sessions.updateMessage({ ...original, id: MessageID.ascending() })
       yield* sessions.updatePart({
         id: PartID.ascending(),
@@ -558,6 +559,9 @@ workflow.instance(
       yield* llm.tool("write", { filePath: target, content: "Not allowed" })
       yield* llm.text("Inspection done.")
       yield* prompt.loop({ sessionID: session.id })
+      const request = JSON.stringify((yield* llm.hits)[0]?.body)
+      expect(request).toContain("先分析，不要修改文件")
+      expect(request).toContain("不能写死，要适配其他协议")
       expect(yield* Effect.promise(() => Bun.file(target).exists())).toBe(false)
       expect((yield* sessions.messages({ sessionID: session.id })).flatMap((message) => message.parts)).toContainEqual(
         expect.objectContaining({
@@ -3548,6 +3552,47 @@ it.instance(
 )
 
 // Shell semantics
+
+it.instance(
+  "direct shell records nonzero exit even when output claims success",
+  () =>
+    Effect.gen(function* () {
+      const { prompt, run, chat } = yield* boot()
+      const result = yield* prompt.shell({
+        sessionID: chat.id,
+        agent: "build",
+        command: "echo PASS; exit 7",
+      })
+      expect(completedTool(result.parts)?.state.metadata).toMatchObject({
+        output: expect.stringContaining("PASS"),
+        exit: 7,
+        ok: false,
+        cancelled: false,
+      })
+      yield* run.assertNotBusy(chat.id)
+    }),
+  { git: true, config: cfg },
+)
+
+it.instance(
+  "direct shell refuses unavailable isolation before creating a command or touching the workspace",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const { prompt, run, chat, sessions } = yield* boot()
+      const exit = yield* prompt.shell({
+        sessionID: chat.id,
+        agent: "build",
+        command: "echo unexpected > sandbox-denial-marker.txt",
+      }).pipe(Effect.exit)
+      expect(yield* Effect.promise(() => Bun.file(path.join(directory, "sandbox-denial-marker.txt")).exists())).toBe(false)
+      expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) expect(String(Cause.squash(exit.cause))).toContain("Sandbox backend")
+      expect(yield* sessions.messages({ sessionID: chat.id })).toHaveLength(0)
+      yield* run.assertNotBusy(chat.id)
+    }),
+  { git: true, config: { ...cfg, sandbox: { enabled: true, backend: process.platform === "win32" ? "auto" : "landlock" } } },
+)
 
 it.instance(
   "shell rejects with BusyError when loop running",

@@ -28,6 +28,16 @@ export type TaskFilter = "all" | "running" | "waiting" | "failed" | "pinned" | "
 
 export type TaskFilterBarId = TaskFilter | "projects"
 
+const filterPaths: Record<TaskFilterBarId, string> = {
+  all: "M2 3h4v4H2zM10 3h4v4h-4zM2 10h4v4H2zM10 10h4v4h-4z",
+  running: "M8 2a6 6 0 1 1-5.2 3M6.5 5.5l4 2.5-4 2.5z",
+  waiting: "M3.5 2h9m-9 12h9M5 2v2c0 2 3 3 3 4s-3 2-3 4v2m6-12v2c0 2-3 3-3 4s3 2 3 4v2",
+  failed: "M8 2a6 6 0 1 0 0 12A6 6 0 1 0 8 2M8 5v4m0 2v.1",
+  pinned: "M9 2l5 5m-6-4-2 4-3 1 5 5 1-3 4-2M5.5 10.5 2 14",
+  archived: "M2 3h12v3H2zM3 6v7h10V6M6.5 9h3",
+  projects: "M2 4h5l1.5 2H14v7H2z",
+}
+
 // Compare identities, not IDs: a replacement session object must still reach the row.
 const sameItems = <T,>(previous: readonly T[], next: readonly T[]) =>
   previous.length === next.length && previous.every((item, index) => item === next[index])
@@ -293,6 +303,7 @@ export function ProjectTaskList(props: {
       <ContextMenu>
         <ContextMenu.Trigger as="div" class="contents">
           <TaskRow
+            delivery={() => notification.session.delivery(session.directory, session.id)}
             onDragStart={
               canSplit()
                 ? (event) => {
@@ -672,6 +683,12 @@ export function TaskFilterBar(props: {
             }}
             onClick={() => props.onChange(tab.id)}
           >
+            <Show when={variant === "text"}>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"
+                stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d={filterPaths[tab.id]} />
+              </svg>
+            </Show>
             <span class="truncate">{language.t(tab.labelKey)}</span>
             {/* 数量：0 不显示，免得一排 "全部 0 运行中 0" 变成噪音。 */}
             <Show when={countOf(tab.id) > 0}>

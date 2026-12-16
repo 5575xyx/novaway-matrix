@@ -668,9 +668,7 @@ export namespace TurnFold {
   }
 
   /**
-   * 跑完的轮次:外面收成**一张**大容器("执行 N 步 · 用时 X"),但容器里面仍按旁白切段。
-   * 两层都要有,不是二选一:大容器管"这轮跑完了没",里面的段管"哪句正文对应哪段过程"。
-   * 只有一段(中间没插正文)时不再套第二层折叠头,直接平铺。
+   * 跑完的轮次统一收进一组摘要。正文、思考和工具按原始顺序作为组内行展示。
    * 提问/评审卡始终露在外面(用户随时要点),待办清单卡也留在外面当进度面板。
    * `allowIncomplete` 用于被中断的尝试：即使模型没有来得及输出收尾正文，
    * 过程仍然要聚合成 Orca 风格的摘要，不能因为中断就退回一条工具卡一条工具卡。
@@ -697,23 +695,7 @@ export namespace TurnFold {
     const inside = rows.slice(0, start).filter(isInside)
     if (inside.length === 0) return undefined
 
-    // 容器内部:纯文本旁白收尾上一段,过程行开新段。
-    const pieces = splitPieces(inside, (row) => !narration(row, options))
-    const segmented = pieces.length > 1 || pieces[0]?._tag === "Outside"
-    const body = segmented
-      ? pieces.map((piece) =>
-          piece._tag === "Outside"
-            ? piece.row
-            : new TimelineRow.TurnFold({
-                userMessageID,
-                rows: piece.rows,
-                anchorKey: TimelineRow.key(piece.rows[0]!),
-                durationMs: segmentDuration(piece.rows, options),
-                // 一行的段不挂折叠头:点开才能看见一步,比不折还累。
-                bare: piece.rows.length === 1 ? true : undefined,
-              }),
-        )
-      : inside
+    const body = rows.slice(0, start).filter(isInside)
 
     const time = options.turnTime(userMessageID)
     const turnMs =

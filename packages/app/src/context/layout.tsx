@@ -332,7 +332,7 @@ export const SIDE_PANE_TREE_MAX_WIDTH = 480
 export const DEFAULT_SIDE_PANE_TREE_WIDTH = 260
 
 // 网页预览（浏览器）、工作区文件与 Office 文件是并列的内置标签。
-export const SIDE_PANE_TABS = ["preview", "office", "browser", "terminal", "review"] as const
+export const SIDE_PANE_TABS = ["preview", "office", "browser", "terminal", "review", "super-agent"] as const
 
 /**
  * Side Pane 的动态标签：一个标签对应一个**会话**（`background` 例外——它对应
@@ -1407,7 +1407,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           const next = { ...(store.pinned?.projects ?? {}) }
           if (next[key] !== undefined) delete next[key]
           else next[key] = Date.now()
-          setStore("pinned", "projects", next)
+          setStore("pinned", "projects", reconcile(next))
         },
         setSessions(ids: string[], pinned: boolean) {
           const next = { ...(store.pinned?.sessions ?? {}) }

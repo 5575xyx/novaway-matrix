@@ -508,7 +508,7 @@ describe("TurnFold.fold", () => {
     expect(out.map((row) => row._tag)).toEqual(["TurnFold", "AssistantPart", "DiffSummary"])
   })
 
-  test("completed turn keeps the big container and re-splits its interior by narration", () => {
+  test("completed turn keeps narration and work in one ordered container", () => {
     const parts = [[textPart("narration")], [toolPart(1000, 2000)], [textPart("result")]]
     const rows = [assistantPartRow(parts[0]!), assistantPartRow(parts[1]!), assistantPartRow(parts[2]!, { last: true })]
 
@@ -517,22 +517,19 @@ describe("TurnFold.fold", () => {
       turnTime: () => ({ start: 1000, end: 6000 }),
     })
 
-    // 两层都在:外面一张大容器收整轮过程,里面那句中间旁白仍留在段外,和它下面那段一一对应。
+    // 一张容器保留全部过程和旁白，避免层层折叠。
     expect(out.map((row) => row._tag)).toEqual(["TurnFold", "AssistantPart"])
     const folded = out.at(0)! as TimelineRowByTag<"TurnFold">
-    expect(folded.rows.map((row) => row._tag)).toEqual(["AssistantPart", "TurnFold"])
+    expect(folded.rows.map((row) => row._tag)).toEqual(["AssistantPart", "AssistantPart"])
     expect(folded.durationMs).toBe(5000)
     expect(folded.bare).toBeUndefined()
     // 大容器头部数的是步数,不是子项数(切段后子项里还夹着正文)。
     expect(folded.stepCount).toBe(1)
 
-    const segment = folded.rows.at(1)! as TimelineRowByTag<"TurnFold">
-    expect(segment.rows.length).toBe(1)
-    // 一行的段不挂第二层折叠头,直接摆在引导线上。
-    expect(segment.bare).toBe(true)
+    expect(folded.rows.at(1)?._tag).toBe("AssistantPart")
   })
 
-  test("narration inside the container closes the segment above and opens the next", () => {
+  test("narration inside the container stays between its work rows", () => {
     const parts = [
       [toolPart(1000, 1400)],
       [toolPart(1500, 2000)],
@@ -548,16 +545,10 @@ describe("TurnFold.fold", () => {
     })
 
     const folded = out.at(0)! as TimelineRowByTag<"TurnFold">
-    // 段 / 正文 / 段:正文永远在段外,两段各自带自己的耗时。
-    expect(folded.rows.map((row) => row._tag)).toEqual(["TurnFold", "AssistantPart", "TurnFold"])
-    const segments = folded.rows.filter((row) => row._tag === "TurnFold") as TimelineRowByTag<"TurnFold">[]
-    expect(segments.map((segment) => segment.durationMs)).toEqual([1000, 500])
-    expect(segments.map((segment) => segment.active)).toEqual([undefined, undefined])
-    // 多行的段有自己的折叠头;只有一行的那段直接摆在引导线上。
-    expect(segments.map((segment) => segment.bare)).toEqual([undefined, true])
-    // 两段锚在自己的第一行,否则虚拟列表按 key 去重会静默丢一段。
-    expect(segments[0]!.anchorKey).not.toBe(segments[1]!.anchorKey)
-    // 大容器头部数的是步数:3 段过程行,夹在中间的正文不算一步。
+    expect(folded.rows.map((row) => row._tag)).toEqual([
+      "AssistantPart", "AssistantPart", "AssistantPart", "AssistantPart",
+    ])
+    // 步数只统计工具和过程行，夹在其中的正文不计为步骤。
     expect(folded.stepCount).toBe(3)
   })
 

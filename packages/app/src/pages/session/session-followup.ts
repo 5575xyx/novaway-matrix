@@ -20,6 +20,33 @@
 
 export type FollowupMode = "queue" | "steer"
 
+// Allocate the message ID at dispatch so reordering drafts preserves message chronology.
+export async function dispatchFollowup(input: {
+  sessionID: string
+  id: string
+  storage: Pick<Storage, "getItem" | "setItem">
+  locks?: Pick<LockManager, "request">
+  allocate: () => string
+  received: (id: string) => Promise<boolean>
+  send: (id: string) => Promise<boolean>
+}) {
+  const key = "novaway.followup.v1." + JSON.stringify([input.sessionID, input.id])
+  const dispatch = async () => {
+    const previous = input.storage.getItem(key)
+    if (previous === "accepted") return true
+    if (previous) {
+      if (!(await input.received(previous))) return false
+    } else {
+      const id = input.allocate()
+      input.storage.setItem(key, id)
+      if (!(await input.send(id))) return false
+    }
+    input.storage.setItem(key, "accepted")
+    return true
+  }
+  return input.locks ? input.locks.request(key, dispatch) : dispatch()
+}
+
 export function shouldQueueFollowup(input: { mode: FollowupMode; live: boolean }): boolean {
   // 空闲时两种模式没有区别（都要发出去），只有运行中才分叉。
   if (!input.live) return false

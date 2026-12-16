@@ -13,6 +13,8 @@ import {
   SuperAgentOutboxWorker,
 } from "../../src/super-agent"
 import type { Goal } from "../../src/super-agent"
+import { SuperAgentVerificationCoordinator } from "../../src/super-agent/verification-coordinator"
+import { VerifierRegistry } from "../../src/super-agent/verification"
 
 const goal: Goal = {
   text: "persist a super-agent run",
@@ -26,6 +28,35 @@ const run = <A>(effect: Effect.Effect<A, unknown, SuperAgentStore>) =>
   Effect.runPromise(effect.pipe(Effect.provide(SuperAgentStoreLayer)))
 
 describe("SuperAgentStore", () => {
+  test("a failed criterion verifier leaves a reviewable run without storing provider error content", async () => {
+    const registry = new VerifierRegistry()
+    registry.register({
+      id: "offline",
+      version: "1",
+      async verify() {
+        throw new Error("private connection details")
+      },
+    })
+    const result = await run(
+      SuperAgentStore.use((store) =>
+        Effect.gen(function* () {
+          const current = yield* store.create({ id: `sa_offline_${Date.now()}`, directory: "/tmp/super-agent", goal })
+          for (const status of ["planning", "ready", "running", "verifying", "needs_review"] as const)
+            yield* store.transition(current.id, status)
+          return yield* new SuperAgentVerificationCoordinator(store, registry).verifyAndFinish({
+            runID: current.id,
+            acceptanceID: "persisted",
+            verifierID: "offline",
+            summary: "retry",
+          })
+        }),
+      ),
+    )
+    expect(result.run.status).toBe("needs_review")
+    expect(result.completed).toBe(false)
+    expect(result.verifications[0]?.outcome).toBe("unverified")
+    expect(JSON.stringify(result)).not.toContain("private connection details")
+  })
   test("persists runs, ordered events, and verification records", async () => {
     const created = await run(
       SuperAgentStore.use((store) =>
@@ -199,6 +230,8 @@ describe("SuperAgentStore", () => {
     const first = await run(SuperAgentStore.use((store) => store.beginOperation(input)))
     const duplicate = await run(SuperAgentStore.use((store) => store.beginOperation(input)))
     expect(duplicate).toMatchObject({ id: first.id, status: "started" })
+    const reservationID = `${first.id}:budget`
+    await run(SuperAgentStore.use((store) => store.reserveBudget(created.id, reservationID, { toolCalls: 1 })))
 
     const heartbeat = await run(SuperAgentStore.use((store) => store.heartbeatOperation(first.id, 100)))
     expect(heartbeat?.status).toBe("started")
@@ -211,6 +244,8 @@ describe("SuperAgentStore", () => {
     expect(recovered[0]?.status).toBe("unknown")
     const stillUnknown = await run(SuperAgentStore.use((store) => store.beginOperation(input)))
     expect(stillUnknown.status).toBe("unknown")
+    const reservations = await run(SuperAgentStore.use((store) => store.reservations(created.id)))
+    expect(reservations.find((item) => item.id === reservationID)?.status).toBe("overrun")
   })
   test("gates a run for review after crash recovery finds an expired operation", async () => {
     const created = await run(
@@ -402,17 +437,32 @@ describe("SuperAgentStore", () => {
     )
     const strategies = new RepairStrategyRegistry()
     strategies.register(builtinRepairStrategy)
-    const result = await run(
-      SuperAgentStore.use((store) =>
-        new SuperAgentRepairCoordinator(store, strategies).create({
-          runID: created.id,
-          sourceTaskID: taskID,
-          failedVerificationIDs: [`${created.id}:verification:failed`],
-          strategyID: "builtin.repair",
-        }),
-      ),
-    )
+    const requestRepair = (sourceTaskID: string, failedVerificationIDs: string[]) =>
+      run(
+        SuperAgentStore.use((store) =>
+          new SuperAgentRepairCoordinator(store, strategies).create({
+            runID: created.id,
+            sourceTaskID,
+            failedVerificationIDs,
+            strategyID: "builtin.repair",
+          }),
+        ),
+      )
+    const failure = `${created.id}:verification:failed`
+    await expect(requestRepair("unknown", [failure])).rejects.toThrow("repair source task not found")
+    await expect(requestRepair(taskID, [failure, "missing"])).rejects.toThrow("invalid repair verification IDs")
+    await expect(requestRepair(taskID, [failure, failure])).rejects.toThrow("invalid repair verification IDs")
+    const result = await requestRepair(taskID, [failure])
+    const duplicate = await requestRepair(taskID, [failure])
     expect(result.task.kind).toBe("repair")
+    expect(duplicate.duplicate).toBe(true)
+    expect(duplicate.task.id).toBe(result.task.id)
+    expect(duplicate.run.graph.nodes).toHaveLength(2)
+    const reloaded = await run(SuperAgentStore.use((store) => store.get(created.id)))
+    expect(reloaded?.graph.nodes.filter((task) => task.kind === "repair")).toHaveLength(1)
+    await expect(requestRepair(taskID, [`${created.id}:verification:failed:other`])).rejects.toThrow(
+      "run is not awaiting repair",
+    )
     expect(result.run.graph.version).toBe(2)
     expect(result.run.graph.nodes).toHaveLength(2)
   })
@@ -440,7 +490,204 @@ describe("SuperAgentStore", () => {
     await run(SuperAgentStore.use((store) => store.settleBudget(reservation.id, { tokens: 4 })))
     expect((await run(SuperAgentStore.use((store) => store.get(created.id))))?.usage.tokens).toBe(4)
     const released = await run(SuperAgentStore.use((store) => store.releaseBudget(reservation.id)))
-    expect(released?.status).toBe("released")
+    expect(released?.status).toBe("settled")
+  })
+  test("commits tool success and its budget once in the same operation", async () => {
+    const created = await run(
+      SuperAgentStore.use((store) =>
+        store.create({ id: `sa_complete_${Date.now()}`, directory: "/tmp/super-agent", goal }),
+      ),
+    )
+    const operationID = `${created.id}:operation`
+    const reservationID = `${operationID}:budget`
+    for (const status of ["planning", "ready", "running"] as const)
+      await run(SuperAgentStore.use((store) => store.transition(created.id, status)))
+    await run(SuperAgentStore.use((store) => store.reserveBudget(created.id, reservationID, { toolCalls: 1 })))
+    await run(
+      SuperAgentStore.use((store) =>
+        store.beginOperation({
+          id: operationID,
+          runID: created.id,
+          instructionID: "instruction",
+          idempotencyKey: "same-result",
+          leaseMs: 1000,
+        }),
+      ),
+    )
+    const finish = () =>
+      SuperAgentStore.use((store) =>
+        store.completeOperation({
+          operationID,
+          reservationID,
+          result: { type: "tool_completed", output: "done" },
+          settled: { toolCalls: 1 },
+        }),
+      )
+    expect((await run(finish()))?.status).toBe("succeeded")
+    expect((await run(finish()))?.status).toBe("succeeded")
+    expect((await run(SuperAgentStore.use((store) => store.get(created.id))))?.usage.toolCalls).toBe(1)
+    expect(
+      (await run(SuperAgentStore.use((store) => store.reservations(created.id))).then((items) => items[0]))?.status,
+    ).toBe("settled")
+  })
+  test("rolls back budget usage and operation status when the final write fails", async () => {
+    const created = await run(SuperAgentStore.use((store) =>
+      store.create({ id: `sa_complete_rollback_${Date.now()}`, directory: "/tmp/super-agent", goal })))
+    const operationID = `${created.id}:operation`
+    const reservationID = `${operationID}:budget`
+    for (const status of ["planning", "ready", "running"] as const)
+      await run(SuperAgentStore.use((store) => store.transition(created.id, status)))
+    await run(SuperAgentStore.use((store) => store.reserveBudget(created.id, reservationID, { toolCalls: 1 })))
+    await run(SuperAgentStore.use((store) => store.beginOperation({
+      id: operationID, runID: created.id, instructionID: "instruction", idempotencyKey: "rollback", leaseMs: 1000,
+    })))
+    Database.use((db) => {
+      db.run("CREATE TEMP TRIGGER fail_operation_commit BEFORE UPDATE ON super_agent_operation BEGIN SELECT RAISE(ABORT, 'injected commit failure'); END")
+    })
+    try {
+      await expect(run(SuperAgentStore.use((store) => store.completeOperation({
+        operationID, reservationID, result: { type: "tool_completed" }, settled: { toolCalls: 1 },
+      })))).rejects.toThrow("injected commit failure")
+    } finally {
+      Database.use((db) => db.run("DROP TRIGGER IF EXISTS fail_operation_commit"))
+    }
+    const operation = await run(SuperAgentStore.use((store) => store.operations(created.id)))
+    const reservations = await run(SuperAgentStore.use((store) => store.reservations(created.id)))
+    const reloaded = await run(SuperAgentStore.use((store) => store.get(created.id)))
+    expect(operation[0]?.status).toBe("started")
+    expect(reservations[0]?.status).toBe("reserved")
+    expect(reloaded?.usage.toolCalls).toBe(0)
+  })
+  test("serializes concurrent budget reservations at the limit", async () => {
+    const created = await run(
+      SuperAgentStore.use((store) =>
+        store.create({
+          id: `sa_budget_race_${Date.now()}`,
+          directory: "/tmp/super-agent",
+          goal,
+          budget: { toolCalls: 1 },
+        }),
+      ),
+    )
+    const reserve = (id: string) =>
+      run(SuperAgentStore.use((store) => store.reserveBudget(created.id, id, { toolCalls: 1 })))
+    const results = await Promise.allSettled([reserve(`${created.id}:a`), reserve(`${created.id}:b`)])
+    expect(results.filter((item) => item.status === "fulfilled")).toHaveLength(1)
+    expect(results.filter((item) => item.status === "rejected")).toHaveLength(1)
+    expect(await run(SuperAgentStore.use((store) => store.reservations(created.id)))).toHaveLength(1)
+  })
+  test("does not commit a late tool result after the run was cancelled", async () => {
+    const created = await run(
+      SuperAgentStore.use((store) =>
+        store.create({ id: `sa_cancel_fence_${Date.now()}`, directory: "/tmp/super-agent", goal }),
+      ),
+    )
+    const operationID = `${created.id}:operation`
+    const reservationID = `${operationID}:budget`
+    await run(
+      SuperAgentStore.use((store) =>
+        Effect.gen(function* () {
+          yield* store.transition(created.id, "planning")
+          yield* store.transition(created.id, "ready")
+          yield* store.transition(created.id, "running")
+          yield* store.beginOperation({
+            id: operationID,
+            runID: created.id,
+            instructionID: "write-file",
+            idempotencyKey: "cancel-race",
+            leaseMs: 60_000,
+          })
+          yield* store.reserveBudget(created.id, reservationID, { toolCalls: 1 })
+          yield* store.transition(created.id, "cancelling")
+          yield* store.transition(created.id, "cancelled")
+        }),
+      ),
+    )
+
+    const committed = await run(
+      SuperAgentStore.use((store) =>
+        store.completeOperation({ operationID, reservationID, result: { type: "tool_completed" }, settled: { toolCalls: 1 } }),
+      ),
+    )
+    const current = await run(
+      SuperAgentStore.use((store) =>
+        Effect.gen(function* () {
+          const run = yield* store.get(created.id)
+          const operations = yield* store.operations(created.id)
+          const reservations = yield* store.reservations(created.id)
+          return { run, operation: operations[0], reservation: reservations[0] }
+        }),
+      ),
+    )
+    expect(committed).toBeUndefined()
+    expect(current.run?.status).toBe("cancelled")
+    expect(current.run?.usage.toolCalls).toBe(0)
+    expect(current.operation?.status).toBe("started")
+    expect(current.reservation?.status).toBe("reserved")
+  })
+  test("fences a late operation result after another worker takes the run lease", async () => {
+    const created = await run(
+      SuperAgentStore.use((store) =>
+        store.create({ id: `sa_owner_fence_${Date.now()}`, directory: "/tmp/super-agent", goal }),
+      ),
+    )
+    const operationID = `${created.id}:operation`
+    const reservationID = `${operationID}:budget`
+    await run(
+      SuperAgentStore.use((store) =>
+        Effect.gen(function* () {
+          yield* store.transition(created.id, "planning")
+          yield* store.transition(created.id, "ready")
+          yield* store.transition(created.id, "running")
+          yield* store.claimRunLease({ runID: created.id, owner: "worker-a", leaseMs: 1_000, now: 10_000 })
+          yield* store.beginOperation({
+            id: operationID,
+            runID: created.id,
+            instructionID: "write-file",
+            idempotencyKey: "owner-race",
+            leaseMs: 60_000,
+          })
+          yield* store.reserveBudget(created.id, reservationID, { toolCalls: 1 })
+          yield* store.claimRunLease({ runID: created.id, owner: "worker-b", leaseMs: 60_000, now: 11_001 })
+        }),
+      ),
+    )
+
+    const staleGraph = {
+      ...created.graph,
+      nodes: created.graph.nodes.map((task) => ({ ...task, title: "stale worker overwrite" })),
+    }
+    await expect(
+      run(SuperAgentStore.use((store) => store.updateGraph(created.id, staleGraph, created.graph.version, "worker-a"))),
+    ).rejects.toThrow("task graph version conflict")
+
+    const committed = await run(
+      SuperAgentStore.use((store) =>
+        store.completeOperation({
+          operationID,
+          reservationID,
+          result: { type: "tool_completed" },
+          settled: { toolCalls: 1 },
+          owner: "worker-a",
+        }),
+      ),
+    )
+    const current = await run(
+      SuperAgentStore.use((store) =>
+        Effect.gen(function* () {
+          const run = yield* store.get(created.id)
+          const operations = yield* store.operations(created.id)
+          const reservations = yield* store.reservations(created.id)
+          return { run, operation: operations[0], reservation: reservations[0] }
+        }),
+      ),
+    )
+    expect(committed).toBeUndefined()
+    expect(current.run?.status).toBe("running")
+    expect(current.run?.usage.toolCalls).toBe(0)
+    expect(current.operation?.status).toBe("started")
+    expect(current.reservation?.status).toBe("reserved")
+    expect(current.run?.graph.nodes.some((task) => task.title === "stale worker overwrite")).toBe(false)
   })
   test("uses the kernel state transition rules before persisting", async () => {
     const created = await run(

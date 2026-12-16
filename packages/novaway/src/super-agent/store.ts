@@ -142,6 +142,13 @@ export interface Interface {
     result?: unknown,
     reason?: string,
   ) => Effect.Effect<SuperAgentOperation | undefined>
+  readonly completeOperation: (input: {
+    operationID: string
+    reservationID: string
+    result: unknown
+    settled: Budget
+    owner?: string
+  }) => Effect.Effect<SuperAgentOperation | undefined>
   readonly heartbeatOperation: (id: string, leaseMs: number) => Effect.Effect<SuperAgentOperation | undefined>
   readonly operations: (runID: string) => Effect.Effect<SuperAgentOperation[]>
   readonly requeueOperation: (id: string, reason?: string) => Effect.Effect<SuperAgentOperation | undefined>
@@ -175,6 +182,7 @@ export interface Interface {
     id: string,
     graph: SuperAgentRun["graph"],
     expectedVersion: number,
+    owner?: string,
   ) => Effect.Effect<StoredSuperAgentRun | undefined>
   /** Rebuild the task-board projection from the durable graph. */
   readonly rebuildTaskProjection: (runID: string) => Effect.Effect<boolean>
@@ -395,9 +403,10 @@ function synchronizeLinkedGoal(db: TxOrDb, run: StoredSuperAgentRun, at: number,
               paused_at: null,
             }),
         progress,
-        stop: nextStatus === "paused" && plannerFailed
-          ? { reason: "error", detail: "Planning failed. Check the configured model and resume to retry." }
-          : null,
+        stop:
+          nextStatus === "paused" && plannerFailed
+            ? { reason: "error", detail: "Planning failed. Check the configured model and resume to retry." }
+            : null,
         updated_at: new Date(at),
       })
       .where(and(eq(GoalTable.id, row.id), inArray(GoalTable.status, allowedStatuses)))
@@ -519,7 +528,12 @@ export const defaultLayer = Layer.effect(
             },
             evidence,
           )
-          return { acceptanceID: verification.acceptanceID, outcome: validity.outcome, evidenceIDs, createdAt: verification.createdAt }
+          return {
+            acceptanceID: verification.acceptanceID,
+            outcome: validity.outcome,
+            evidenceIDs,
+            createdAt: verification.createdAt,
+          }
         })
       })
 
@@ -1137,6 +1151,65 @@ export const defaultLayer = Layer.effect(
         )
         return row ? fromOperationRow(row) : undefined
       }),
+      completeOperation: Effect.fn("SuperAgentStore.completeOperation")(function* (input) {
+        const timestamp = now()
+        const operation = yield* Effect.sync(() =>
+          Database.transaction((db) => {
+            const current = db
+              .select()
+              .from(SuperAgentOperationTable)
+              .where(eq(SuperAgentOperationTable.id, input.operationID))
+              .get()
+            const reservation = db
+              .select()
+              .from(SuperAgentBudgetReservationTable)
+              .where(eq(SuperAgentBudgetReservationTable.id, input.reservationID))
+              .get()
+            if (!current || !reservation) return undefined
+            const run = db.select().from(SuperAgentRunTable).where(eq(SuperAgentRunTable.id, current.run_id)).get()
+            if (
+              !run ||
+              run.id !== reservation.run_id ||
+              (input.owner !== undefined && (run.run_owner !== input.owner || (run.run_lease_until ?? 0) <= timestamp))
+            )
+              return undefined
+            if (current.status === "succeeded") return fromOperationRow(current)
+            if (run.status !== "running" || current.status !== "started" || reservation.status !== "reserved")
+              return undefined
+            const previous = run.usage_json as SuperAgentRun["usage"]
+            const usage = {
+              ...previous,
+              tokens: previous.tokens + (input.settled.tokens ?? 0),
+              usd: previous.usd + (input.settled.usd ?? 0),
+              wallTimeMs: previous.wallTimeMs + (input.settled.wallTimeMs ?? 0),
+              steps: previous.steps + (input.settled.steps ?? 0),
+              toolCalls: previous.toolCalls + (input.settled.toolCalls ?? 0),
+              childAgents: previous.childAgents + (input.settled.childAgents ?? 0),
+            }
+            db.update(SuperAgentBudgetReservationTable)
+              .set({ settled_json: input.settled, status: "settled", time_updated: timestamp })
+              .where(eq(SuperAgentBudgetReservationTable.id, input.reservationID))
+              .run()
+            db.update(SuperAgentRunTable)
+              .set({ usage_json: usage, time_updated: timestamp })
+              .where(eq(SuperAgentRunTable.id, run.id))
+              .run()
+            db.update(SuperAgentOperationTable)
+              .set({ status: "succeeded", result_json: input.result, reason: null, time_updated: timestamp })
+              .where(
+                and(eq(SuperAgentOperationTable.id, input.operationID), eq(SuperAgentOperationTable.status, "started")),
+              )
+              .run()
+            const saved = db
+              .select()
+              .from(SuperAgentOperationTable)
+              .where(eq(SuperAgentOperationTable.id, input.operationID))
+              .get()
+            return saved ? fromOperationRow(saved) : undefined
+          }),
+        )
+        return operation
+      }),
       heartbeatOperation: Effect.fn("SuperAgentStore.heartbeatOperation")(function* (operationID, leaseMs) {
         const updatedAt = now()
         yield* Effect.sync(() =>
@@ -1222,11 +1295,21 @@ export const defaultLayer = Layer.effect(
         if (rows.length > 0)
           yield* Effect.sync(() =>
             Database.transaction((db) => {
-              for (const row of rows)
+              for (const row of rows) {
                 db.update(SuperAgentOperationTable)
                   .set({ status: "unknown", reason: "operation lease expired", time_updated: at })
                   .where(eq(SuperAgentOperationTable.id, row.id))
                   .run()
+                db.update(SuperAgentBudgetReservationTable)
+                  .set({ status: "overrun", time_updated: at })
+                  .where(
+                    and(
+                      eq(SuperAgentBudgetReservationTable.id, `${row.id}:budget`),
+                      eq(SuperAgentBudgetReservationTable.status, "reserved"),
+                    ),
+                  )
+                  .run()
+              }
             }),
           )
         return rows.map((row) => ({
@@ -1237,23 +1320,22 @@ export const defaultLayer = Layer.effect(
         }))
       }),
       reserveBudget: Effect.fn("SuperAgentStore.reserveBudget")(function* (runID, reservationID, requested) {
-        const run = yield* get(runID)
-        if (!run) throw new Error(`run not found: ${runID}`)
-        const existing = yield* Effect.sync(() =>
-          Database.use(
-            (db) =>
-              db
-                .select()
-                .from(SuperAgentBudgetReservationTable)
-                .where(eq(SuperAgentBudgetReservationTable.id, reservationID))
-                .limit(1)
-                .all()[0],
-          ),
-        )
-        if (existing) return fromReservationRow(existing)
-        const active = yield* Effect.sync(() =>
-          Database.use((db) =>
-            db
+        const timestamp = now()
+        return yield* Effect.sync(() =>
+          Database.transaction((db) => {
+            const existing = db
+              .select()
+              .from(SuperAgentBudgetReservationTable)
+              .where(eq(SuperAgentBudgetReservationTable.id, reservationID))
+              .get()
+            if (existing) {
+              if (existing.run_id !== runID || JSON.stringify(existing.requested_json) !== JSON.stringify(requested))
+                throw new Error("budget reservation ID reused with different parameters")
+              return fromReservationRow(existing)
+            }
+            const run = db.select().from(SuperAgentRunTable).where(eq(SuperAgentRunTable.id, runID)).get()
+            if (!run) throw new Error(`run not found: ${runID}`)
+            const active = db
               .select()
               .from(SuperAgentBudgetReservationTable)
               .where(
@@ -1263,23 +1345,21 @@ export const defaultLayer = Layer.effect(
                 ),
               )
               .all()
-              .reduce((sum, row) => addBudget(sum, row.requested_json as Budget), {} as Budget),
-          ),
-        )
-        assertWithinBudget(run.budget, run.usage as Budget, addBudget(active, requested))
-        const timestamp = now()
-        const reservation: BudgetReservation = {
-          id: reservationID,
-          runID,
-          requested,
-          status: "reserved",
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        }
-        yield* Effect.sync(() =>
-          Database.use((db) =>
-            db
-              .insert(SuperAgentBudgetReservationTable)
+              .reduce((sum, row) => addBudget(sum, row.requested_json as Budget), {} as Budget)
+            assertWithinBudget(
+              run.budget_json as Budget,
+              run.usage_json as SuperAgentRun["usage"],
+              addBudget(active, requested),
+            )
+            const reservation: BudgetReservation = {
+              id: reservationID,
+              runID,
+              requested,
+              status: "reserved",
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            }
+            db.insert(SuperAgentBudgetReservationTable)
               .values({
                 id: reservation.id,
                 run_id: reservation.runID,
@@ -1288,10 +1368,10 @@ export const defaultLayer = Layer.effect(
                 time_created: timestamp,
                 time_updated: timestamp,
               })
-              .run(),
-          ),
+              .run()
+            return reservation
+          }),
         )
-        return reservation
       }),
       settleBudget: Effect.fn("SuperAgentStore.settleBudget")(function* (reservationID, settled) {
         const timestamp = now()
@@ -1354,7 +1434,12 @@ export const defaultLayer = Layer.effect(
             db
               .update(SuperAgentBudgetReservationTable)
               .set({ status: "released", time_updated: timestamp })
-              .where(eq(SuperAgentBudgetReservationTable.id, reservationID))
+              .where(
+                and(
+                  eq(SuperAgentBudgetReservationTable.id, reservationID),
+                  eq(SuperAgentBudgetReservationTable.status, "reserved"),
+                ),
+              )
               .run(),
           ),
         )
@@ -1682,7 +1767,7 @@ export const defaultLayer = Layer.effect(
         )
         return { run: next, event: persistedEvent }
       }),
-      updateGraph: Effect.fn("SuperAgentStore.updateGraph")(function* (runID, graph, expectedVersion) {
+      updateGraph: Effect.fn("SuperAgentStore.updateGraph")(function* (runID, graph, expectedVersion, owner) {
         const current = yield* get(runID)
         if (!current) return undefined
         const nextGraph = nextTaskGraph(current.graph, validateTaskGraph(graph), expectedVersion)
@@ -1695,7 +1780,15 @@ export const defaultLayer = Layer.effect(
           Database.transaction((db) => {
             db.update(SuperAgentRunTable)
               .set({ graph_json: nextGraph, graph_version: nextGraph.version, time_updated: updatedAt })
-              .where(and(eq(SuperAgentRunTable.id, runID), eq(SuperAgentRunTable.graph_version, expectedVersion)))
+              .where(
+                and(
+                  eq(SuperAgentRunTable.id, runID),
+                  eq(SuperAgentRunTable.graph_version, expectedVersion),
+                  ...(owner
+                    ? [eq(SuperAgentRunTable.run_owner, owner), gt(SuperAgentRunTable.run_lease_until, updatedAt)]
+                    : []),
+                ),
+              )
               .run()
             const persistedGraphVersion = db
               .select({ version: SuperAgentRunTable.graph_version })

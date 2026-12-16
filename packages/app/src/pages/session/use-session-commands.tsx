@@ -18,7 +18,6 @@ import { createSessionTabs } from "@/pages/session/helpers"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
 import { createDraftScope } from "@/pages/session/editor-memory"
 import { forgetTextHistory } from "@/pages/session/text-history"
-import { extractPromptFromParts } from "@/utils/prompt"
 import { UserMessage } from "@novaway/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 
@@ -308,27 +307,15 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     })
   }
 
-  const undo = async () => {
+  const undo = () => {
     const sessionID = params.id
     if (!sessionID) return
-
-    if (sync.data.session_working(params.id ?? "")) {
-      await sdk.client.session.abort({ sessionID }).catch(() => {})
-    }
 
     const revert = info()?.revert?.messageID
     const message = findLast(userMessages(), (x) => !revert || x.id < revert)
     if (!message) return
 
-    await sdk.client.session.revert({ sessionID, messageID: message.id })
-    const parts = sync.data.part[message.id]
-    if (parts) {
-      const restored = extractPromptFromParts(parts, { directory: sdk.directory })
-      prompt.set(restored)
-    }
-
-    const prev = findLast(userMessages(), (x) => x.id < message.id)
-    setActiveMessage(prev)
+    actions.revertToMessage(message.id)
   }
 
   const redo = async () => {
@@ -347,9 +334,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       return
     }
 
-    await sdk.client.session.revert({ sessionID, messageID: next.id })
-    const prev = findLast(userMessages(), (x) => x.id < next.id)
-    setActiveMessage(prev)
+    actions.revertToMessage(next.id)
   }
 
   const compact = async (instructions?: string) => {

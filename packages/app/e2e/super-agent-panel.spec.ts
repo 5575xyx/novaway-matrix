@@ -593,13 +593,6 @@ test("Chromium drives failed verification through repair and completion", async 
     }),
   })
   expect(repairEvidence.status).toBe(200)
-  const finished = await api(page, `/super-agent/runs/${run.id}/verify-finish`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ verifierID: "builtin.test", summary: "browser repair acceptance passed" }),
-  })
-  expect(finished.status).toBe(200)
-  expect(finished.body).toMatchObject({ completed: true, run: { status: "completed" } })
   const evidence = await api(page, `/super-agent/runs/${run.id}/evidence`)
   expect(evidence.status).toBe(200)
   expect(evidence.body).toEqual(
@@ -614,7 +607,6 @@ test("Chromium drives failed verification through repair and completion", async 
     expect.arrayContaining([
       expect.objectContaining({ id: `${run.id}:verification:failed`, outcome: "fail" }),
       expect.objectContaining({ verifierID: "builtin.artifact", outcome: "unverified" }),
-      expect.objectContaining({ verifierID: "builtin.test", outcome: "pass" }),
     ]),
   )
   const mutations = await api(page, `/super-agent/runs/${run.id}/task-mutations`)
@@ -624,16 +616,26 @@ test("Chromium drives failed verification through repair and completion", async 
   await page.getByText("Super-Agent", { exact: true }).last().click()
   await page.getByRole("button", { name: "Refresh" }).click()
   await page.locator(`[data-run-id="${run.id}"]`).click()
-  await expect(page.getByText("Status: Completed", { exact: true })).toBeVisible()
+  await expect(page.getByText("Status: Needs review", { exact: true })).toBeVisible()
   await expect(page.getByText("Evidence: 3", { exact: true })).toBeVisible()
-  await expect(page.getByText("Verifications: 3", { exact: true })).toBeVisible()
-  await expect(page.getByText("checks: fail", { exact: true })).toBeVisible()
-  await expect(page.getByText("checks: pass", { exact: true })).toBeVisible()
+  await expect(page.getByText("Verifications: 2", { exact: true })).toBeVisible()
+  await expect(page.getByText(/^checks: fail/)).toBeVisible()
   await expect(page.getByText(new RegExp(`#v\\d+ .* → succeeded`)).last()).toBeVisible()
 
-  await page.reload()
-  await page.getByText("Super-Agent", { exact: true }).last().click()
-  await page.locator(`[data-run-id="${run.id}"]`).click()
+  const reverifyResponse = page.waitForResponse(
+    (response) => response.url().includes(`/super-agent/runs/${run.id}/verify-finish`) && response.request().method() === "POST",
+  )
+  await page.getByRole("button", { name: "Recheck evidence", exact: true }).click()
+  expect((await reverifyResponse).status()).toBe(200)
+  await expect(page.getByText("Status: Completed", { exact: true })).toBeVisible()
+  await expect(page.getByText("Verifications: 3", { exact: true })).toBeVisible()
+  await expect(page.getByText(/^checks: pass/)).toBeVisible()
+  const rechecked = await api(page, `/super-agent/runs/${run.id}/verifications`)
+  expect(rechecked.status).toBe(200)
+  expect(rechecked.body).toEqual(
+    expect.arrayContaining([expect.objectContaining({ verifierID: "builtin.artifact", outcome: "pass" })]),
+  )
+
   await expect(page.getByText("Status: Completed", { exact: true })).toBeVisible()
   await expect(page.getByText("Evidence: 3", { exact: true })).toBeVisible()
   await expect(page.getByText("Verifications: 3", { exact: true })).toBeVisible()

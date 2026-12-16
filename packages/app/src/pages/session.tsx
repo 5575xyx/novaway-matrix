@@ -1,6 +1,5 @@
 import { PaneDropPreview } from "./session/pane-drop-preview"
 import { dockPaneTab, splitAxis, type SplitEdge } from "./session/pane-layout"
-import { Portal } from "solid-js/web"
 import { chatGroups, chatTabGroup, hasOpenChatTabs, measureChatPanes, openSplitChat } from "./session/chat-pane-layout"
 import { CHAT_SESSION_DRAG, chatDropCandidates } from "./session/chat-drop"
 import { pathKey } from "@/utils/path-key"
@@ -73,11 +72,12 @@ import {
 import { requestPreviewOpenMode } from "@/pages/session/editor-memory"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
 import { MessageTimeline } from "@/pages/session/message-timeline"
+import { revertPreview } from "@/pages/session/revert-preview"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { TurnNavigator } from "@/pages/session/turn-navigator"
 import { sessionAutoSubmitKey } from "@/pages/session/auto-submit"
-import { shouldQueueFollowup } from "@/pages/session/session-followup"
+import { dispatchFollowup, shouldQueueFollowup } from "@/pages/session/session-followup"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
 import {
@@ -413,7 +413,17 @@ export default function Page(props: { embedded?: boolean } = {}) {
   }
   const [chatArea, setChatArea] = createSignal<HTMLDivElement>()
   const [chatSize, setChatSize] = createSignal({ width: 0, height: 0 })
+  const [titlebar, setTitlebar] = createSignal<HTMLDivElement>()
+  const [tabOffset, setTabOffset] = createSignal(0)
   createResizeObserver(chatArea, (rect) => setChatSize({ width: rect.width, height: rect.height }))
+  createResizeObserver(titlebar, () => {
+    const bar = titlebar()
+    const area = chatArea()
+    if (!bar || !area) return
+    const barRect = bar.getBoundingClientRect()
+    const areaRect = area.getBoundingClientRect()
+    setTabOffset(areaRect.left - barRect.left)
+  })
   const geometry = createMemo(() => {
     const root = chatPanes()?.root
     if (props.embedded || !groups().length || root?.kind !== "split" || !chatSize().width) return
@@ -423,9 +433,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     const box = id ? geometry()?.groups[id] : undefined
     return box ? { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` } : undefined
   }
-  const topChatGroups = createMemo(() => groups().slice(1).filter((id) => geometry()?.groups[id]?.y === 0))
-  const [companionTabsTarget, setCompanionTabsTarget] = createSignal<HTMLDivElement>()
-  const [sidePaneTabsTarget, setSidePaneTabsTarget] = createSignal<HTMLDivElement>()
+  const topChatGroups = createMemo(() => groups().filter((id) => geometry()?.groups[id]?.y === 0))
   const [chatDrop, setChatDrop] = createSignal<{
     group: string
     direction: SplitEdge | "center"
@@ -2319,41 +2327,54 @@ export default function Page(props: { embedded?: boolean } = {}) {
       const item = (followup.items[input.sessionID] ?? []).find((entry) => entry.id === input.id)
       if (!item) return
 
-      if (input.manual) {
-        setFollowup("paused", input.sessionID, undefined)
-        // 「立即发送」= 打断当前这轮、马上处理新问题;不中止的话新消息要等
-        // 原任务跑到下一个安全边界才会被接续,用户看着就像"没发出去"。
-        if (busy(input.sessionID)) await halt(input.sessionID)
-      }
       setFollowup("failed", input.sessionID, undefined)
-
-      const ok = await sendFollowupDraft({
-        client: sdk.client,
-        sdk,
-        sync,
-        globalSync,
-        draft: item,
-        optimisticBusy: item.sessionDirectory === sdk.directory,
-      }).catch((err) => {
-        setFollowup("failed", input.sessionID, input.id)
-        fail(err)
-        return false
+      const ok = await dispatchFollowup({
+        sessionID: input.sessionID,
+        id: input.id,
+        storage: localStorage,
+        locks: navigator.locks,
+        allocate: () => Identifier.ascending("message"),
+        received: async (messageID) => {
+          const result = await sdk.client.session.message(
+            { sessionID: input.sessionID, messageID, directory: item.sessionDirectory },
+            { throwOnError: false, signal: AbortSignal.timeout(10_000) },
+          )
+          const info = result.data?.info
+          return info?.role === "user" && info.sessionID === input.sessionID && info.id === messageID
+        },
+        send: async (messageID) => {
+          if (input.manual && busy(input.sessionID)) await halt(input.sessionID)
+          return sendFollowupDraft({
+            client: sdk.client,
+            sdk,
+            sync,
+            globalSync,
+            draft: item,
+            messageID,
+            optimisticBusy: item.sessionDirectory === sdk.directory,
+          })
+        },
       })
-      if (!ok) return
+      if (!ok) {
+        setFollowup("failed", input.sessionID, input.id)
+        fail(new Error(language.t("session.followupDock.uncertain")))
+        return
+      }
 
+      if (input.manual) setFollowup("paused", input.sessionID, undefined)
       setFollowup("items", input.sessionID, (items) => (items ?? []).filter((entry) => entry.id !== input.id))
       if (input.manual) resumeScroll()
     },
   }))
 
-  const followupBusy = (sessionID: string) =>
-    followupMutation.isPending && followupMutation.variables?.sessionID === sessionID
+  const [sendingBySession, setSendingBySession] = createStore<Record<string, string | undefined>>({})
+  const followupBusy = (sessionID: string) => !!sendingBySession[sessionID]
 
   const sendingFollowup = createMemo(() => {
     const id = params.id
     if (!id) return
     if (!followupBusy(id)) return
-    return followupMutation.variables?.id
+    return sendingBySession[id]
   })
 
   /**
@@ -2414,7 +2435,13 @@ export default function Page(props: { embedded?: boolean } = {}) {
     if (!item) return Promise.resolve()
     if (followupBusy(sessionID)) return Promise.resolve()
 
+    setSendingBySession(sessionID, id)
     return followupMutation.mutateAsync({ sessionID, id, manual: opts?.manual })
+      .catch((error) => {
+        setFollowup("failed", sessionID, id)
+        fail(error)
+      })
+      .finally(() => setSendingBySession(sessionID, undefined))
   }
 
   const editFollowup = (id: string) => {
@@ -2443,17 +2470,12 @@ export default function Page(props: { embedded?: boolean } = {}) {
   const halt = (sessionID: string) =>
     busy(sessionID) ? sdk.client.session.abort({ sessionID }).catch(() => {}) : Promise.resolve()
 
-  // abort 刚返回时服务端 runner 可能还差一拍才完全释放,revert 会撞上 BusyError;
-  // 直接把乐观状态回滚的话,提问会"弹回"聊天区,看着就像回滚没生效。稍等重试几次再放弃。
-  const revertWithRetry = async (input: { sessionID: string; messageID: string }) => {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await sdk.client.session.revert(input)
-      } catch (err) {
-        if (attempt >= 2) throw err
-        await new Promise((resolve) => setTimeout(resolve, 150))
-      }
-    }
+  // A lost response does not establish that a destructive operation failed.
+  const applyRevert = async (input: { sessionID: string; messageID: string }) => {
+    if (params.id !== input.sessionID) throw new Error(language.t("dialog.revert.unavailable"))
+    const result = await sdk.client.session.revert(input)
+    if (!result.data) throw new Error(language.t("dialog.revert.unavailable"))
+    return result
   }
 
   const revertMutation = useMutation(() => ({
@@ -2466,7 +2488,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
         prompt.set(value)
       })
       await halt(input.sessionID)
-        .then(() => revertWithRetry(input))
+        .then(() => applyRevert(input))
         .then(async (result) => {
           // 服务端 revert 是 stage→commit:提交阶段会删掉回滚点及之后的消息并清空
           // session.revert。先在本地把这段消息一并裁掉 —— 不能只靠 `message.removed`
@@ -2513,7 +2535,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
       const task = !next
         ? halt(sessionID).then(() => sdk.client.session.unrevert({ sessionID }))
         : halt(sessionID).then(() =>
-            revertWithRetry({
+            applyRevert({
               sessionID,
               messageID: next.id,
             }),
@@ -2541,6 +2563,10 @@ export default function Page(props: { embedded?: boolean } = {}) {
 
   const revert = async (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
+    const directory = sdk.directory
+    const latest = userMessages().at(-1)?.id
+    const current = () =>
+      params.id === input.sessionID && sdk.directory === directory && latest === userMessages().at(-1)?.id
 
     let files: NonNullable<Awaited<ReturnType<typeof sdk.client.session.revertPreview>>["data"]> = []
     try {
@@ -2548,7 +2574,9 @@ export default function Page(props: { embedded?: boolean } = {}) {
         sessionID: input.sessionID,
         messageID: input.messageID,
       })
-      files = previewResult.data ?? []
+      if (!current()) return
+      if (!Array.isArray(previewResult.data)) throw new Error(language.t("dialog.revert.unavailable"))
+      files = previewResult.data
     } catch (err) {
       fail(err)
       return
@@ -2557,13 +2585,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     // preview 里的路径有两种写法：step 快照给相对目录的，patch 记录给绝对的。
     // 统一成相对当前目录并去重，确认框里才不会出现同一个文件的两种写法、
     // 也不会把一长串 `E:\...` 直接怼给用户。
-    const root = sdk.directory.replaceAll("\\", "/").replace(/\/+$/, "")
-    const affected = new Map<string, string>()
-    for (const item of files) {
-      const raw = (item.file ?? "").replaceAll("\\", "/")
-      const relative = raw.startsWith(root + "/") ? raw.slice(root.length + 1) : raw
-      if (relative) affected.set(relative, relative)
-    }
+    const { affected, conflicts, unknown, blocked } = revertPreview(directory, files)
 
     // 确认对话框：列出这次回滚会改动哪些文件。列表为空时说明白"只有对话记录会被撤销"，
     // 而不是让用户对着一个空框点确认。
@@ -2582,7 +2604,9 @@ export default function Page(props: { embedded?: boolean } = {}) {
             </Button>
             <Button
               variant="destructive"
+              disabled={blocked || !current() || reverting()}
               onClick={() => {
+                if (blocked || !current() || reverting()) return
                 dialog.close()
                 // 用户确认后才真正执行回滚
                 revertMutation.mutate({ ...input })
@@ -2594,7 +2618,13 @@ export default function Page(props: { embedded?: boolean } = {}) {
         }
       >
         <div class="flex flex-col gap-3 p-4">
-          <p class="text-13-regular text-foreground-subtle">{language.t("dialog.revert.description")}</p>
+          <Show when={blocked} fallback={
+            <p class="text-13-regular text-foreground-subtle">{language.t("dialog.revert.description")}</p>
+          }>
+            <p role="alert" class="text-13-regular text-critical-base">
+              {language.t(unknown ? "dialog.revert.unavailable" : "dialog.revert.conflicts")}
+            </p>
+          </Show>
           <div class="max-h-[300px] overflow-y-auto rounded-xl border border-border bg-surface p-1">
             <Show
               when={affected.size > 0}
@@ -2609,6 +2639,9 @@ export default function Page(props: { embedded?: boolean } = {}) {
                   {(path) => (
                     <li class="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-12-regular text-foreground">
                       <FileIcon node={{ path, type: "file" }} class="size-3.5 shrink-0" />
+                      <Show when={conflicts.has(path)}>
+                        <span class="shrink-0 text-critical-base">{language.t("dialog.revert.conflict")}</span>
+                      </Show>
                       <span class="min-w-0 truncate font-mono" title={path}>
                         {path}
                       </span>
@@ -2754,6 +2787,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
         params.id && !isChildSession()
           ? {
               queue: queueEnabled,
+              live: followupLive,
               items: followupDock(),
               sending: sendingFollowup(),
               edit: editingFollowup(),
@@ -2821,34 +2855,39 @@ export default function Page(props: { embedded?: boolean } = {}) {
         >
           <Show when={!props.embedded}>
             <WorkspaceTitlebar
-              companionOffset={geometry()?.groups[topChatGroups()[0]]?.x}
-              companionTabsRef={setCompanionTabsTarget}
+              ref={setTitlebar}
               sidePaneAvailable={isDesktop()}
               sidePaneOpen={sidePaneOpen()}
-              sidePaneTabsRef={setSidePaneTabsTarget}
             >
-              <Show when={groups()[0]}>{(group) => <ChatGroupStrip split={menuChatSplit} group={group()} />}</Show>
-            </WorkspaceTitlebar>
-          </Show>
-          <Show when={companionTabsTarget()}>
-            {(target) => (
-              <Portal mount={target()}>
-                <div class="flex min-w-0">
+              <Show when={!geometry() && groups()[0]}>{(group) => <ChatGroupStrip split={menuChatSplit} group={group()} />}</Show>
+              <Show when={geometry()}>
+                <div class="pointer-events-none absolute inset-0 z-[2]">
                   <For each={topChatGroups()}>
-                    {(group, index) => (
-                      <div
-                        class="min-w-0"
-                        classList={{ "shrink-0": index() < topChatGroups().length - 1 }}
-                        style={{ width: `${geometry()?.groups[group]?.width ?? 0}px` }}
-                      >
-                        <ChatGroupStrip split={menuChatSplit} group={group} />
-                      </div>
-                    )}
+                    {(group) => {
+                      const bounds = () => geometry()?.groups[group]
+                      const start = () => {
+                        const x = bounds()?.x ?? 0
+                        const divider = geometry()?.dividers.find((d) =>
+                          d.direction === "right" && d.y === 0 && Math.abs(d.x + d.width - x) < 0.01)
+                        return divider ? divider.x + divider.width / 2 - 0.5 + tabOffset() : 0
+                      }
+                      return (
+                        <div
+                          class="pointer-events-auto absolute inset-y-0 flex min-w-0 items-center overflow-hidden border-border pl-1"
+                          classList={{ "border-l": start() > 0 }}
+                          style={{
+                            left: `${start()}px`,
+                            right: `max(0px, calc(100% - ${tabOffset() + (bounds()?.x ?? 0) + (bounds()?.width ?? 0)}px))`,
+                          }}
+                        >
+                          <ChatGroupStrip split={menuChatSplit} group={group} />
+                        </div>
+                      )
+                    }}
                   </For>
                 </div>
-              </Portal>
-            )}
-
+              </Show>
+            </WorkspaceTitlebar>
           </Show>
           <div class="flex-1 min-h-0 flex flex-col md:flex-row gap-1">
             <Show when={!isDesktop() && !!params.id}>
@@ -2897,9 +2936,6 @@ export default function Page(props: { embedded?: boolean } = {}) {
                 on:focusin={{ capture: true, handleEvent: () => layout.chatCompanion.focusGroup(routeGroup()) }}
                 style={paneStyle(routeGroup())}
               >
-                <Show when={routeGroup() && geometry()?.groups[routeGroup()!]?.y && !props.embedded}>
-                  <ChatGroupStrip split={menuChatSplit} group={routeGroup()!} />
-                </Show>
                 <Show
                   when={routeViewVisible()}
                   fallback={
@@ -3022,6 +3058,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
                                     savedTurns={savedTurns()}
                                     onFindConversation={findConversation}
                                     onReturnToReading={reading() ? returnToReading : undefined}
+                                    onPreviewRevert={revertToTurn}
                                     onReviewTurn={(messageID, files) => {
                                       setStore({
                                         changes: "turn",
@@ -3216,7 +3253,6 @@ export default function Page(props: { embedded?: boolean } = {}) {
                     <div
                       role="separator"
                       data-component="chat-pane-divider"
-                      data-top-edge={vertical() && divider().y === 0 ? "true" : undefined}
                       tabIndex={0}
                       aria-label={language.t("sidePane.split.resize")}
                       aria-orientation={vertical() ? "vertical" : "horizontal"}
@@ -3263,7 +3299,6 @@ export default function Page(props: { embedded?: boolean } = {}) {
                   展开/收起时过渡宽度，只是条件从 opened() 换成 desktop。 */}
             <Show when={!props.embedded && isDesktop()}>
               <SessionSidePanel
-                tabsTarget={sidePaneTabsTarget}
                 workspaceAvailable={sdk.directory !== "global-chat"}
                 canReview={canReview}
                 diffs={reviewDiffs}

@@ -30,7 +30,7 @@ import * as Log from "@novaway/core/util/log"
 import { eq } from "drizzle-orm"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 
 void Log.init({ print: false })
 
@@ -252,12 +252,38 @@ describe("session HttpApi", () => {
       expect(resolvedPath.directory).toContain("global-chat")
       expect(resolvedPath.directory).not.toContain("packages")
       const sessionPath = (route: string) => pathFor(route, { sessionID: created.id })
+      const messageID = MessageID.ascending()
       const accepted = yield* request(sessionPath(SessionPaths.prompt), {
         headers: { ...headers, "content-type": "application/json" },
         method: "POST",
-        body: JSON.stringify({ noReply: true, parts: [{ type: "text", text: "hello" }] }),
+        body: JSON.stringify({ messageID, noReply: true, parts: [{ type: "text", text: "hello" }] }),
       })
       expect(accepted.status).toBe(200)
+      for (const text of ["hello", "changed"]) {
+        const replay = yield* request(sessionPath(SessionPaths.prompt), {
+          headers: { ...headers, "content-type": "application/json" },
+          method: "POST",
+          body: JSON.stringify({ messageID, noReply: true, parts: [{ type: "text", text }] }),
+        })
+        expect(replay.status).toBe(400)
+      }
+      const asyncID = MessageID.ascending()
+      const dispatch = (text: string) =>
+        request(sessionPath(SessionPaths.promptAsync), {
+          headers: { ...headers, "content-type": "application/json" },
+          method: "POST",
+          body: JSON.stringify({ messageID: asyncID, noReply: true, parts: [{ type: "text", text }] }),
+        })
+      expect((yield* dispatch("queued")).status).toBe(204)
+      const read = () => request(pathFor(SessionPaths.message, { sessionID: created.id, messageID: asyncID }), { headers })
+      yield* pollWithTimeout(
+        read().pipe(Effect.map((response) => response.status === 200 ? true : undefined)),
+        "Queued message was not persisted",
+      )
+      expect((yield* dispatch("queued")).status).toBe(204)
+      expect((yield* dispatch("changed")).status).toBe(400)
+      const saved = yield* json<MessageV2.WithParts>(yield* read())
+      expect(saved.parts.filter((part) => part.type === "text")).toMatchObject([{ text: "queued" }])
       // The alias route must resolve subsequent session operations to its private
       // project instance; accepting the first prompt proves the session is not
       // being sent back through the restricted global-scope runtime.
@@ -330,6 +356,30 @@ describe("session HttpApi", () => {
         })
       }),
     { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "returns a sanitized sandbox denial before shell execution and keeps reads available",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-novaway-directory": test.directory, "content-type": "application/json" }
+        const session = yield* createSession({ title: "sandbox denial" })
+        const params = { sessionID: session.id }
+        const response = yield* request(pathFor(SessionPaths.shell, params), {
+          headers,
+          method: "POST",
+          body: JSON.stringify({ agent: "build", command: "echo secret > denied.txt" }),
+        })
+        expect(response.status).toBe(400)
+        expect(yield* responseJson(response)).toEqual({
+          name: "BadRequest",
+          data: { kind: "sandbox_unavailable", message: "Sandbox backend is unavailable or misconfigured" },
+        })
+        expect(yield* Effect.promise(() => Bun.file(path.join(test.directory, "denied.txt")).exists())).toBe(false)
+        expect(yield* requestJson(pathFor(SessionPaths.messages, params), { headers })).toEqual([])
+      }),
+    { git: true, config: { sandbox: { enabled: true, backend: "landlock" } } },
   )
 
   it.instance(
@@ -688,6 +738,53 @@ describe("session HttpApi", () => {
         )
 
         expect(response.status).toBe(400)
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "previews unverifiable rollback paths and refuses direct confirmation without losing messages",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const service = yield* Session.Service
+        const session = yield* createSession({ title: "rollback conflict" })
+        const sessionID = session.id
+        const user = yield* createTextMessage(sessionID, "edit")
+        const assistant = yield* service.updateMessage({
+          id: MessageID.ascending(),
+          parentID: user.info.id,
+          role: "assistant",
+          sessionID,
+          agent: "build",
+          mode: "build",
+          path: { cwd: directory, root: directory },
+          cost: 0,
+          tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          modelID: ModelID.make("test"),
+          providerID: ProviderID.make("test"),
+          time: { created: Date.now() },
+        })
+        const file = path.join(directory, "manual.txt")
+        yield* Effect.promise(() => Bun.write(file, "keep me"))
+        yield* service.updatePart({
+          id: PartID.ascending(),
+          messageID: assistant.id,
+          sessionID,
+          type: "patch",
+          hash: "legacy",
+          files: [file],
+        })
+        const init = {
+          method: "POST",
+          headers: { "x-novaway-directory": directory, "content-type": "application/json" },
+          body: JSON.stringify({ messageID: user.info.id }),
+        }
+        const preview = yield* requestJson(pathFor(SessionPaths.revertPreview, { sessionID }), init)
+        expect(preview).toMatchObject([{ file: file.replaceAll("\\", "/"), conflict: true }])
+        expect((yield* request(pathFor(SessionPaths.revert, { sessionID }), init)).status).toBe(400)
+        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe("keep me")
+        expect(yield* service.messages({ sessionID })).toHaveLength(2)
       }),
     { git: true, config: { formatter: false, lsp: false } },
   )

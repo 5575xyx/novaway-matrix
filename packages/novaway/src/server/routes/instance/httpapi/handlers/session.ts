@@ -1,4 +1,5 @@
 import { Agent } from "@/agent/agent"
+import { claimPrompt } from "@/session/prompt-receipt"
 import { Provider } from "@/provider/provider"
 import { generateObject, generateText, type ModelMessage } from "ai"
 import { InstanceStore } from "@/project/instance-store"
@@ -38,6 +39,7 @@ import { SessionTurn } from "@/session/turn"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { NamedError } from "@novaway/core/util/error"
 import { Cause, Effect, Option, Schema, Scope } from "effect"
+import { InvalidSandboxPathError, UnsupportedBackendError } from "@/sandbox/sandbox"
 import * as Stream from "effect/Stream"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError, HttpApiSchema } from "effect/unstable/httpapi"
@@ -723,6 +725,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       ) {
         return yield* new HttpApiError.BadRequest({})
       }
+      if (claimPrompt(ctx.params.sessionID, "prompt", ctx.payload) !== "new")
+        return yield* new HttpApiError.BadRequest({})
       const message = yield* promptSvc
         .prompt({
           ...ctx.payload,
@@ -750,6 +754,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       ) {
         return yield* new HttpApiError.BadRequest({})
       }
+      const claim = claimPrompt(ctx.params.sessionID, "async", ctx.payload)
+      if (claim === "received") return HttpApiSchema.NoContent.make()
+      if (claim !== "new") return yield* new HttpApiError.BadRequest({})
       yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
@@ -798,6 +805,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof CommandPayload.Type
     }) {
       yield* requireProjectSession(ctx.params.sessionID)
+      if (claimPrompt(ctx.params.sessionID, "command", ctx.payload) !== "new")
+        return yield* new HttpApiError.BadRequest({})
       return yield* promptSvc
         .command({ ...ctx.payload, sessionID: ctx.params.sessionID })
         .pipe(
@@ -815,7 +824,17 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof ShellPayload.Type
     }) {
       yield* requireProjectSession(ctx.params.sessionID)
-      return yield* SessionError.mapBusy(promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }))
+      return yield* SessionError.mapBusy(promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID })).pipe(
+        Effect.catchCause((cause) => {
+          const error = Cause.squash(cause)
+          if (!(error instanceof UnsupportedBackendError || error instanceof InvalidSandboxPathError))
+            return Effect.failCause(cause)
+          return Effect.succeed(HttpServerResponse.jsonUnsafe(
+            { name: "BadRequest", data: { kind: "sandbox_unavailable", message: "Sandbox backend is unavailable or misconfigured" } },
+            { status: 400 },
+          ))
+        }),
+      )
     })
 
     const revert = Effect.fn("SessionHttpApi.revert")(function* (ctx: {
@@ -823,7 +842,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       payload: typeof RevertPayload.Type
     }) {
       yield* requireProjectSession(ctx.params.sessionID)
-      return yield* SessionError.mapBusy(revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload }))
+      return yield* revertSvc.revert({ sessionID: ctx.params.sessionID, ...ctx.payload })
+        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
     })
 
     const revertPreview = Effect.fn("SessionHttpApi.revertPreview")(function* (ctx: {
@@ -836,7 +856,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
 
     const unrevert = Effect.fn("SessionHttpApi.unrevert")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* requireProjectSession(ctx.params.sessionID)
-      return yield* SessionError.mapBusy(revertSvc.unrevert({ sessionID: ctx.params.sessionID }))
+      return yield* revertSvc.unrevert({ sessionID: ctx.params.sessionID })
+        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
     })
 
     const permissionRespond = Effect.fn("SessionHttpApi.permissionRespond")(function* (ctx: {

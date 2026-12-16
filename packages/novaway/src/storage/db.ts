@@ -136,18 +136,18 @@ function openJournal(dbPath: string, attempt = 0): Client {
     return db
   } catch (error) {
     db.$client.close()
-    // Windows can race another process closing the last WAL handle. Never
-    // replay migrations or application writes on an I/O failure.
+    // Concurrent Windows processes can transiently contend while enabling WAL.
+    // Retry only database initialization, before migrations or application writes.
     const cause = error instanceof Error ? error.cause : undefined
     if (
       process.platform !== "win32" ||
-      attempt >= 4 ||
+      attempt >= 8 ||
       !(cause instanceof Error) ||
       !("code" in cause) ||
-      cause.code !== "SQLITE_IOERR_TRUNCATE"
+      !["SQLITE_IOERR_TRUNCATE", "SQLITE_BUSY", "SQLITE_LOCKED"].includes(String(cause.code))
     )
       throw error
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * 2 ** attempt)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(500, 25 * 2 ** attempt))
     return openJournal(dbPath, attempt + 1)
   }
 }

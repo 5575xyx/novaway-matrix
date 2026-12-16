@@ -43,6 +43,8 @@ import * as Stream from "effect/Stream"
 import { Command } from "../command"
 import { pathToFileURL, fileURLToPath } from "url"
 import { Config } from "@/config/config"
+import { ConfigSandbox } from "@/config/sandbox"
+import { Sandbox } from "@/sandbox/sandbox"
 import { Git } from "@/git"
 import { ConfigMemory } from "@/config/memory"
 import { ConfigEvolution } from "@/config/evolution"
@@ -116,7 +118,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
 import * as WorkflowPolicy from "@/workflow/policy"
-import { continuesTaskScope, requestsReadOnly, taskAccessDenial } from "@/workflow/guard"
+import { continuesTaskScope, isInquiry, refinesTaskScope, requestsReadOnly, taskAccessDenial } from "@/workflow/guard"
 import { BackgroundJob } from "@/background/job"
 import { ToolBudget } from "./tool-budget"
 import { contextBudget, pendingTokens } from "./overflow"
@@ -2504,9 +2506,15 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const markReady = ready ? ready.open.pipe(Effect.asVoid) : Effect.void
-          const { msg, part, cwd } = yield* Effect.gen(function* () {
+          const { msg, part, invocation } = yield* Effect.gen(function* () {
             const ctx = yield* InstanceState.context
             const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+            const cfg = yield* config.get()
+            const sh = Shell.preferred(cfg.shell)
+            const invocation = Sandbox.wrap(
+              { command: sh, args: Shell.args(sh, input.command, ctx.directory), cwd: ctx.directory },
+              ConfigSandbox.resolve(cfg.sandbox),
+            )
             if (session.revert) {
               yield* revert.cleanup(session)
             }
@@ -2576,14 +2584,13 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                 command: input.command,
               })
             }
-            return { msg, part, cwd: ctx.directory }
+            return { msg, part, invocation }
           }).pipe(Effect.ensuring(markReady))
 
-          const cfg = yield* config.get()
-          const sh = Shell.preferred(cfg.shell)
-          const args = Shell.args(sh, input.command, cwd)
+          const cwd = invocation.cwd
           let output = ""
           let aborted = false
+          let exitCode: number | undefined
 
           const finish = Effect.uninterruptible(
             Effect.gen(function* () {
@@ -2603,13 +2610,24 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                 msg.time.completed = completed
                 yield* sessions.updateMessage(msg)
               }
+              if (part.state.status === "running" && exitCode === undefined && !aborted) {
+                part.state = {
+                  status: "error",
+                  time: { ...part.state.time, end: completed },
+                  input: part.state.input,
+                  error: "Shell did not return an exit code",
+                  metadata: { output, ok: false },
+                }
+                yield* sessions.updatePart(part)
+                return
+              }
               if (part.state.status === "running") {
                 part.state = {
                   status: "completed",
                   time: { ...part.state.time, end: completed },
                   input: part.state.input,
                   title: "",
-                  metadata: { output, description: "" },
+                  metadata: { output, description: "", exit: exitCode, cancelled: aborted, ok: !aborted && exitCode === 0 },
                   output,
                 }
                 yield* sessions.updatePart(part)
@@ -2624,7 +2642,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                 { cwd, sessionID: input.sessionID, callID: part.callID },
                 { env: {} },
               )
-              const cmd = ChildProcess.make(sh, args, {
+              const cmd = ChildProcess.make(invocation.command, invocation.args, {
                 cwd,
                 extendEnv: true,
                 env: { ...shellEnv.env, TERM: "dumb" },
@@ -2641,7 +2659,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                   }
                 }),
               )
-              yield* handle.exitCode
+              exitCode = yield* handle.exitCode
             }).pipe(Effect.scoped, Effect.orDie),
           ).pipe(Effect.exit)
 
@@ -4286,14 +4304,18 @@ ${text}
         const workflowText = taskUser ? userText(taskUser) : ""
         // A bare “continue” preserves scope without reusing the old workflow/todo turn ID.
         // Look in persisted history so a summary cannot erase or supply this authorization.
-        const priorScope =
-          taskUser && continuesTaskScope(workflowText)
-            ? Iterator.from(MessageV2.stream(sessionID))
-                .filter((message) => message.info.id < taskUser.info.id && SessionTurn.isUserTurn(message))
-                .map(userText)
-                .find((text) => !continuesTaskScope(text))
-            : undefined
-        const readOnlyTurn = requestsReadOnly(priorScope ?? workflowText)
+        const scopeMessages = taskUser ? [taskUser] : []
+        if (taskUser && refinesTaskScope(workflowText)) {
+          for (const message of MessageV2.stream(sessionID)) {
+            if (message.info.id >= taskUser.info.id || !SessionTurn.isUserTurn(message)) continue
+            const text = userText(message)
+            if (continuesTaskScope(text)) continue
+            scopeMessages.unshift(message)
+            if (!refinesTaskScope(text)) break
+          }
+        }
+        const scopeText = scopeMessages.map(userText).join("\n")
+        const readOnlyTurn = requestsReadOnly(scopeText)
         const directExecutionRequested = WorkflowPolicy.canStartDirectImplementation({
           phase: priorPolicy?.phase,
           newUserTurn: taskUser?.info.id === lastUser.id && priorPolicy?.turnID !== workflowTurnID,
@@ -4310,7 +4332,7 @@ ${text}
           sessionID,
           turnID: workflowTurnID,
           approvedExecution,
-          text: priorScope ?? workflowText,
+          text: scopeText,
         })
         const workflowState = beginWorkflow
           ? yield* approvedExecution
@@ -4630,7 +4652,7 @@ ${text}
           // 只认最后一次编辑之后完成的验收；旧的 PASS 不能给新改动背书。
           if (session.scope !== "global" && (yield* config.get()).experimental?.verification_agent !== false) {
             const verifierAgent = yield* agents.get("verification")
-            const owner = taskUser
+            const owner = scopeMessages[0]
             if (verifierAgent && owner?.info.role === "user") {
               const since = owner.info.time.created
               const children = yield* sessions.children(sessionID)
@@ -4645,7 +4667,8 @@ ${text}
               ]
               if (edits.length > 0) {
                 const verifications = []
-                for (const child of children.filter((item) => item.agent === "verification" && item.time.created >= since)) {
+                const revisedAt = scopeMessages.findLast((item) => !continuesTaskScope(userText(item)))?.info.time.created ?? since
+                for (const child of children.filter((item) => item.agent === "verification" && item.time.created >= revisedAt)) {
                   const history = yield* MessageV2.filterCompactedEffect(child.id).pipe(
                     Effect.catchCause(() => Effect.succeed([] as MessageV2.WithParts[])),
                   )
@@ -4684,11 +4707,9 @@ ${text}
                     })
                   }
                 }
-                const userText = owner.parts
-                  .flatMap((part) => (part.type === "text" && part.synthetic !== true ? [part.text] : []))
-                  .join("\n")
+                const gateText = workflowText
                 const highRisk = workflowState?.route === "l3" || workflowState?.route === "l4"
-                const decision = evaluateVerificationGate({ edits, verifications, userText, highRisk })
+                const decision = evaluateVerificationGate({ edits, verifications, userText: gateText, highRisk })
                 if (workflowPolicy) {
                   const verificationStatus =
                     decision.action === "satisfied"
@@ -4702,7 +4723,17 @@ ${text}
                           : decision.reason === "unverified"
                             ? "unverified"
                             : "pending"
-                  yield* workflowPolicy.setVerification({ sessionID, turnID: workflowTurnID, status: verificationStatus })
+                  yield* workflowPolicy.setVerification({
+                    sessionID,
+                    turnID: workflowTurnID,
+                    status: verificationStatus,
+                    fileCount: new Set(edits.map((edit) => edit.path)).size,
+                    reason: decision.action === "require"
+                      ? decision.reason
+                      : decision.action === "skip"
+                        ? verificationStatus === "not_required" ? "not_required" : "skipped"
+                        : decision.verdict === "PASS" ? "passed" : "partial",
+                  })
                 }
                 if (decision.action === "require" && verificationBlocks < MAX_VERIFICATION_BLOCKS) {
                   verificationBlocks++
@@ -4742,7 +4773,7 @@ ${text}
                     }).toObject(),
                   })
                 }
-              } else if (workflowPolicy && (readOnlyTurn || workflowState?.route === "non-coding" || lastUser.agent === "plan")) {
+              } else if (workflowPolicy && (readOnlyTurn || isInquiry(scopeText) || workflowState?.route === "non-coding" || lastUser.agent === "plan")) {
                 yield* workflowPolicy.setVerification({ sessionID, turnID: workflowTurnID, status: "not_required" })
               }
             }
@@ -5078,6 +5109,12 @@ ${text}
             )
             return parts.length === message.parts.length ? message : { ...message, parts }
           })
+          // Restore compacted instructions at user priority, never as system instructions.
+          const missing = scopeMessages.filter((source) => !modelHistory.some((item) => item.info.id === source.info.id))
+          modelHistory.unshift(...missing.map((source) => ({
+            ...source,
+            parts: source.parts.filter((part) => part.type === "text" && !part.synthetic && !part.ignored),
+          })).filter((source) => source.parts.length > 0))
           const [skills, env, instructionParts, modelMsgs, teamContext] = yield* Effect.all([
             verifying
               ? Effect.succeed("")

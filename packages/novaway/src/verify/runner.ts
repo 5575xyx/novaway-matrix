@@ -6,6 +6,7 @@
  */
 import { spawn } from "node:child_process"
 import { Shell, killTree } from "@/shell/shell"
+import { spawnWindowsVerification } from "@/shell/windows-job"
 import { Sandbox } from "@/sandbox/sandbox"
 import { summarize, tail, type VerifyOutcome } from "./summary"
 
@@ -28,7 +29,13 @@ export async function run(input: {
 }): Promise<RunResult> {
   const started = Date.now()
   if (input.signal?.aborted) {
-    return { ...summarize({ output: "", exitCode: null }), command: input.command, output: "", durationMs: 0, summary: "cancelled" }
+    return {
+      ...summarize({ output: "", exitCode: null }),
+      command: input.command,
+      output: "",
+      durationMs: 0,
+      summary: "cancelled",
+    }
   }
   const shell = Shell.acceptable(undefined)
   const timeoutMs = input.timeoutMs ?? 10 * 60 * 1000
@@ -52,13 +59,15 @@ export async function run(input: {
           stdio: ["ignore", "pipe", "pipe"],
           detached: process.platform !== "win32",
         })
-      : spawn(input.command, {
-          cwd: input.cwd,
-          shell,
-          env: input.env ?? process.env,
-          stdio: ["ignore", "pipe", "pipe"],
-          detached: process.platform !== "win32",
-        })
+      : process.platform === "win32"
+        ? spawnWindowsVerification(input.command, input.cwd, shell, input.env)
+        : spawn(input.command, {
+            cwd: input.cwd,
+            shell,
+            env: input.env ?? process.env,
+            stdio: ["ignore", "pipe", "pipe"],
+            detached: true,
+          })
 
     let output = ""
     let timedOut = false
@@ -69,12 +78,18 @@ export async function run(input: {
     child.stdout?.on("data", append)
     child.stderr?.on("data", append)
 
+    const abort = () => {
+      if (process.platform === "win32" && !sandboxed) {
+        child.kill()
+        return
+      }
+      void killTree(child, { exited: () => child.exitCode !== null })
+    }
     const timer = setTimeout(() => {
       timedOut = true
-      void killTree(child, { exited: () => child.exitCode !== null })
+      abort()
     }, timeoutMs)
 
-    const abort = () => void killTree(child, { exited: () => child.exitCode !== null })
     input.signal?.addEventListener("abort", abort, { once: true })
 
     const finish = (code: number | null, extra = "") => {
@@ -82,7 +97,13 @@ export async function run(input: {
       input.signal?.removeEventListener("abort", abort)
       const cancelled = input.signal?.aborted === true
       const outcome = summarize({ output: output + extra, exitCode: cancelled ? null : code, timedOut })
-      resolve({ ...outcome, ...(cancelled ? { summary: "cancelled" } : {}), command: input.command, output: tail(output + extra), durationMs: Date.now() - started })
+      resolve({
+        ...outcome,
+        ...(cancelled ? { summary: "cancelled" } : {}),
+        command: input.command,
+        output: tail(output + extra),
+        durationMs: Date.now() - started,
+      })
     }
 
     child.on("error", (error) => finish(null, "\n" + error.message))

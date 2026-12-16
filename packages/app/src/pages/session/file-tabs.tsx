@@ -523,7 +523,7 @@ function PluginFilePreviewerHost(props: {
   )
 }
 
-export function FileTabContent(props: { tab: string }) {
+export function FileTabContent(props: { tab: string; onBrowse?: (path: string) => void }) {
   const file = useFile()
   const comments = useComments()
   const sideChat = useSideChat()
@@ -4540,6 +4540,7 @@ export function FileTabContent(props: { tab: string }) {
             <Show when={path()}>
               {(current) => (
                 <FilePreviewHeader
+                  onBrowse={props.onBrowse}
                   path={current()}
                   saveStatus={saveStatus()}
                   editing={editing()}

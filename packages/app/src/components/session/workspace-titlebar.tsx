@@ -9,11 +9,9 @@ import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 
 export function WorkspaceTitlebar(props: ParentProps<{
-  companionOffset?: number
-  companionTabsRef: (element: HTMLDivElement) => void
   sidePaneAvailable: boolean
   sidePaneOpen: boolean
-  sidePaneTabsRef: (element: HTMLDivElement) => void
+  ref?: (element: HTMLDivElement) => void
 }>) {
   const command = useCommand()
   const language = useLanguage()
@@ -28,15 +26,14 @@ export function WorkspaceTitlebar(props: ParentProps<{
     <div
       data-component="workspace-titlebar"
       data-window-drag
-      class="flex h-9 shrink-0 items-center select-none"
+      class="relative flex h-8 shrink-0 items-center select-none"
     >
       <div
+        data-slot="titlebar-controls-left"
         class="flex min-w-0 items-center gap-1 pl-2"
         classList={{
           "pl-[30px]": platform.platform === "desktop" && platform.os === "macos" && sidebarHidden(),
-          "shrink-0": props.companionOffset !== undefined,
         }}
-        style={{ width: props.companionOffset === undefined ? undefined : `${props.companionOffset}px` }}
       >
         <Show when={sidebarHidden()}>
           <IconButton
@@ -61,23 +58,15 @@ export function WorkspaceTitlebar(props: ParentProps<{
           aria-expanded={layout.mobileSidebar.opened()}
           onClick={layout.mobileSidebar.toggle}
         />
-        <div class="min-w-0" data-window-interactive>
-          {props.children}
-        </div>
       </div>
-      <div ref={props.companionTabsRef} class="min-w-0 empty:hidden" data-window-interactive />
-      <div data-slot="titlebar-landscape" class="min-w-0 flex-1" aria-hidden="true" />
+      <div data-slot="titlebar-landscape" class="pointer-events-none absolute inset-0" aria-hidden="true" />
+      <div ref={props.ref} data-slot="titlebar-chat-tabs" class="relative z-[1] flex h-full min-w-0 flex-1 items-center overflow-hidden" data-window-interactive>
+        {props.children}
+      </div>
       <div
         data-component="workspace-titlebar-right"
-        class="relative flex min-w-max shrink-0 items-center gap-1 self-stretch pr-2 transition-[flex-basis] motion-reduce:transition-none"
-        data-side-pane-open={props.sidePaneOpen ? "true" : undefined}
-        style={{
-          "flex-basis": "var(--workspace-side-pane-width)",
-          "transition-duration": "var(--transition-panel-ms, 320ms)",
-          "transition-timing-function": "var(--transition-panel-ease, cubic-bezier(0.22, 1, 0.36, 1))",
-        }}
+        class="relative z-[3] flex shrink-0 items-center gap-1 self-stretch pr-2"
       >
-        <div ref={props.sidePaneTabsRef} class="w-0 min-w-0 flex-1 empty:hidden" data-window-interactive />
         <div class="ml-auto flex shrink-0 items-center gap-1">
           <Show when={props.sidePaneAvailable}>
             <TooltipKeybind title={focusLabel()} keybind={command.keybind("chat.focus")} placement="bottom">

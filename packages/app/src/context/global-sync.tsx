@@ -403,7 +403,9 @@ function createGlobalSync(sessionCacheIdentity?: string) {
           return
         }
 
-        setStore("sessionList", "loading")
+        // A background refresh should not make an already visible sidebar look like it
+        // restarted. Keep the current rows and ready state until the refreshed list lands.
+        if (!store.sessionListAvailable && store.session.length === 0) setStore("sessionList", "loading")
         const limit = Math.max(visibleLimit + SESSION_RECENT_LIMIT, SESSION_RECENT_LIMIT)
         try {
           const result = await queryClient.fetchQuery({

@@ -40,6 +40,7 @@ export function SessionComposerRegion(props: {
   followup?: {
     /** 会话正在跑且可接收输入（用于排队/引导逻辑）。 */
     queue: () => boolean
+    live?: () => boolean
     items: { id: string; text: string }[]
     sending?: string
     edit?: { id: string; prompt: FollowupDraft["prompt"]; context: FollowupDraft["context"] }
@@ -70,6 +71,14 @@ export function SessionComposerRegion(props: {
   const sessionLayout = useSessionLayout()
   const view = layout.view(route.sessionKey)
   const [changedFilesOpen, setChangedFilesOpen] = createSignal(false)
+  const [queueOverride, setQueueOverride] = createSignal<boolean>()
+  const live = createMemo(() => props.followup?.live?.() ?? false)
+  const queueNext = () => queueOverride() ?? props.followup?.queue() ?? false
+  createEffect(() => {
+    route.sessionKey()
+    live()
+    setQueueOverride(undefined)
+  })
 
   const changedFiles = createMemo(() => {
     const id = route.params.id
@@ -330,6 +339,21 @@ export function SessionComposerRegion(props: {
                 when={child()}
                 fallback={
                   <Show when={!props.state.blocked()}>
+                    <Show when={live()}>
+                      <div class="flex flex-wrap items-center gap-2 px-3 py-1 text-12-regular" role="group"
+                        aria-label={language.t("settings.general.row.followup.title")}>
+                        <For each={[false, true]}>
+                          {(queued) => (
+                            <button type="button" aria-pressed={queueNext() === queued}
+                              class="rounded-md px-2 py-1 text-foreground-subtle aria-pressed:bg-surface-raised-base aria-pressed:text-foreground-strong"
+                              onClick={() => setQueueOverride(queued)}>
+                              {queueNext() === queued ? "✓ " : ""}
+                              {language.t(queued ? "session.followupDock.next" : "session.followupDock.adjust")}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
                     <PromptInput
                       ref={props.inputRef}
                       autoSubmitKey={props.autoSubmitKey}
@@ -338,10 +362,16 @@ export function SessionComposerRegion(props: {
                       onNewSessionWorktreeSelect={props.onNewSessionWorktreeSelect}
                       edit={props.followup?.edit}
                       onEditLoaded={props.followup?.onEditLoaded}
-                      shouldQueue={props.followup?.queue}
-                      onQueue={props.followup?.onQueue}
+                      shouldQueue={() => live() && queueNext()}
+                      onQueue={(draft) => {
+                        props.followup?.onQueue(draft)
+                        setQueueOverride(undefined)
+                      }}
                       onAbort={props.followup?.onAbort}
-                      onSubmit={props.onSubmit}
+                      onSubmit={() => {
+                        setQueueOverride(undefined)
+                        props.onSubmit()
+                      }}
                     />
                   </Show>
                 }

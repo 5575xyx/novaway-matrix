@@ -95,6 +95,7 @@ import {
   shouldRetryGoalResume,
 } from "./prompt-input/goal-resume"
 import { goalReview, goalStepLabel, goalSteps, type GoalRunDetail } from "./prompt-input/goal-review"
+import { goalDiagnostics } from "./prompt-input/goal-diagnostics"
 import { PromptPopover, type AtOption, type SlashCommand } from "./prompt-input/slash-popover"
 import { PromptContextItems } from "./prompt-input/context-items"
 import { PromptImageAttachments } from "./prompt-input/image-attachments"
@@ -667,6 +668,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       runStatus?: string
       steps?: ReturnType<typeof goalSteps>
       review?: ReturnType<typeof goalReview>
+      supportsCriterionReview?: boolean
     }
     longTaskRun?: { id: string; status: string }
     longTaskCreating: boolean
@@ -1084,9 +1086,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             ])
               .then(async ([evidenceResponse, verificationResponse]) => {
                 if (!evidenceResponse.ok || !verificationResponse.ok) return undefined
-                const evidence = (await evidenceResponse.json()) as unknown[]
+                const evidence = await evidenceResponse.json()
                 const results = await verificationResponse.json()
-                return goalReview(evidence.length, results, runDetail?.goal?.acceptanceCriteria)
+                if (!Array.isArray(evidence) || !Array.isArray(results)) return
+                return goalReview(evidence, results, runDetail?.goal?.acceptanceCriteria)
               })
               .catch(() => undefined)
           : undefined
@@ -1121,6 +1124,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         superAgentRunId: runID,
         runStatus,
         steps: goalSteps(runDetail),
+        supportsCriterionReview: runDetail?.supportsCriterionReview === true,
         review,
       }
       const goalSnapshot = JSON.stringify(nextGoalState)
@@ -1152,6 +1156,75 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const goalControlsDisabled = createMemo(
     () => !store.goalState || goalSyncFailed() || store.goalCancelling || store.goalResuming,
   )
+  const [exportingGoal, setExportingGoal] = createSignal(false)
+  const exportGoal = async () => {
+    const id = store.goalState?.superAgentRunId
+    if (!id || exportingGoal()) return
+    const key = goalPollingKey()
+    const directory = sdk.directory
+    const url = sdk.url + "/super-agent/runs/" + encodeURIComponent(id)
+    const signal = AbortSignal.timeout(30_000)
+    setExportingGoal(true)
+    const report = await goalDiagnostics(id, platform, async (suffix) => {
+      const response = await sdk.request(url + suffix, { headers: { "x-novaway-directory": directory }, signal })
+      if (!response.ok) throw new Error("Diagnostic request failed")
+      return response.json()
+    }).catch(() => undefined).finally(() => setExportingGoal(false))
+    if (key !== goalPollingKey() || id !== store.goalState?.superAgentRunId) return
+    if (!report) return showToast({ title: language.t("prompt.goal.exportFailed"), variant: "error" })
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }))
+    link.download = "novaway-goal-" + report.runHash + ".json"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 30_000)
+  }
+  const reviewGoal = async (item?: { id: string; verifierID?: string }) => {
+    const runID = store.goalState?.superAgentRunId
+    if (!runID || goalControlsDisabled() || store.goalState?.runStatus !== "needs_review") return
+    if (item && (!store.goalState.supportsCriterionReview || !store.goalState.review?.pending.some((entry) => entry.id === item.id))) return
+    const key = goalPollingKey()
+    setStore("goalResuming", true)
+    const result = await sdk
+      .request(sdk.url + "/super-agent/runs/" + encodeURIComponent(runID) + "/verify-finish", {
+        method: "POST",
+        signal: AbortSignal.timeout(60_000),
+        headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
+        body: JSON.stringify({ verifierID: item?.verifierID ?? "builtin.artifact", acceptanceID: item?.id, summary: "用户从目标面板请求重新验证" }),
+      })
+      .then(async (response) => {
+        if (!response.ok) return
+        const data = (await response.json()) as {
+          run?: GoalRunDetail
+          completed?: boolean
+          verifications?: { acceptanceID: string; outcome: string }[]
+        }
+        if (data.run?.id !== runID) return
+        if (data.completed === true && data.run.status === "completed") return "completed"
+        if (data.completed === false && data.run.status === "needs_review") {
+          if (item && data.verifications?.some((entry) => entry.acceptanceID === item.id && entry.outcome === "pass"))
+            return "criterionPassed"
+          return "pending"
+        }
+      })
+      .catch(() => undefined)
+    if (key !== goalPollingKey() || runID !== store.goalState?.superAgentRunId) return
+    setStore("goalResuming", false)
+    refreshGoal((value) => value + 1)
+    if (result) {
+      showToast({
+        title: language.t(
+          result === "completed" ? "prompt.goal.reviewPassed" :
+            result === "criterionPassed" ? "prompt.goal.criterionPassed" : "prompt.goal.reviewPending",
+        ),
+      })
+    } else {
+      showToast({
+        title: language.t("prompt.goal.reviewFailed" as never),
+        description: language.t("prompt.goal.reviewFailedDescription" as never),
+        variant: "error",
+      })
+    }
+  }
   const goalCancelDisabled = createMemo(() => {
     if (goalControlsDisabled()) return true
     if (store.goalState?.executionMode !== "durable") return false
@@ -3046,8 +3119,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   </Show>
                   <Show when={store.goalState?.review?.pending.length}>
                     <div class="max-h-24 overflow-y-auto text-11-regular break-words" data-component="goal-review-pending">
+                      <Show when={store.goalState?.review}>
+                        {(review) => <div>{language.t("prompt.goal.requiredProgress", {
+                          done: review().total - review().pending.length,
+                          total: review().total,
+                        })}</div>}
+                      </Show>
                       <For each={store.goalState?.review?.pending}>
-                        {(item) => <div>{item.text} · {item.reason || language.t("prompt.goal.noResult" as never)}</div>}
+                        {(item) => (
+                          <div class="flex flex-wrap items-center gap-x-2 py-0.5">
+                            <span class="min-w-0 flex-1">{item.text} · {item.reason || language.t("prompt.goal.noResult" as never)}</span>
+                            <Show when={store.goalState?.supportsCriterionReview}>
+                              <button type="button" class="shrink-0 text-text-interactive-base hover:underline disabled:opacity-50"
+                                aria-label={language.t("prompt.goal.reviewCriterion") + " · " + item.text}
+                                disabled={goalControlsDisabled()} onClick={() => void reviewGoal(item)}>
+                                {language.t("prompt.goal.reviewCriterion")}
+                              </button>
+                            </Show>
+                          </div>
+                        )}
                       </For>
                     </div>
                   </Show>
@@ -3090,6 +3180,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     </details>
                   </Show>
                 </div>
+                <Show when={store.goalState?.superAgentRunId}>
+                  <Button type="button" variant="ghost" size="small" disabled={exportingGoal()} onClick={() => void exportGoal()}>
+                    {language.t("prompt.goal.exportDiagnostics")}
+                  </Button>
+                </Show>
                 <Show when={!durableNotice()}>
                   <Tooltip
                     placement="top"
@@ -3117,41 +3212,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       disabled={goalControlsDisabled()}
                       onClick={async () => {
                         if (store.goalState?.runStatus === "needs_review") {
-                          const runID = store.goalState.superAgentRunId
-                          if (!runID) return
-                          const key = goalPollingKey()
-                          setStore("goalResuming", true)
-                          const result = await sdk
-                            .request(sdk.url + "/super-agent/runs/" + encodeURIComponent(runID) + "/verify-finish", {
-                              method: "POST",
-                              signal: AbortSignal.timeout(60_000),
-                              headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-                              body: JSON.stringify({ verifierID: "builtin.artifact", summary: "用户从目标面板请求重新验证" }),
-                            })
-                            .then(async (response) => {
-                              if (!response.ok) return
-                              const data = (await response.json()) as { run?: GoalRunDetail; completed?: boolean }
-                              if (data.run?.id !== runID) return
-                              if (data.completed === true && data.run.status === "completed") return "completed"
-                              if (data.completed === false && data.run.status === "needs_review") return "pending"
-                            })
-                            .catch(() => undefined)
-                          if (key !== goalPollingKey()) return
-                          setStore("goalResuming", false)
-                          refreshGoal((value) => value + 1)
-                          if (result) {
-                            showToast({
-                              title: language.t(
-                                (result === "completed" ? "prompt.goal.reviewPassed" : "prompt.goal.reviewPending") as never,
-                              ),
-                            })
-                          } else {
-                            showToast({
-                              title: language.t("prompt.goal.reviewFailed" as never),
-                              description: language.t("prompt.goal.reviewFailedDescription" as never),
-                              variant: "error",
-                            })
-                          }
+                          await reviewGoal()
                           return
                         }
                         const runID = store.goalState?.superAgentRunId

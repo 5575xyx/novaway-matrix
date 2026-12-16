@@ -5,7 +5,10 @@ import { useParams } from "@solidjs/router"
 import { Icon, type IconProps } from "@novaway/ui/icon"
 import { Popover } from "@novaway/ui/popover"
 import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
+import { useLanguage } from "@/context/language"
 import {
+  deliveryKey,
   patchFrom,
   mergeWorkflowState,
   readWorkflowState,
@@ -71,6 +74,8 @@ function displayValue(value: string | undefined): string {
 }
 export function WorkflowStatus() {
   const sdk = useSDK()
+  const sync = useSync()
+  const language = useLanguage()
   const params = useSessionIdentity(useParams)
   const [state, setState] = createStore<{ value?: WorkflowState }>({})
   const [editing, setEditing] = createSignal(false)
@@ -81,6 +86,7 @@ export function WorkflowStatus() {
   const [popoverOpen, setPopoverOpen] = createSignal(false)
   let closeTimer: ReturnType<typeof setTimeout> | undefined
   let requestVersion = 0
+  let paneVersion = 0
 
   const openPopover = () => {
     if (closeTimer) clearTimeout(closeTimer)
@@ -115,9 +121,11 @@ export function WorkflowStatus() {
     const id = params.id
     const current = state.value
     if (!id || !current || saving()) return
+    const pane = paneVersion
     setSaving(true)
     setError(undefined)
     const result = await updateWorkflowState(sdk, id, current, draft)
+    if (pane !== paneVersion) return
     setSaving(false)
     if (id !== params.id) return
     if (result.state) {
@@ -139,8 +147,10 @@ export function WorkflowStatus() {
   const reloadConflict = async () => {
     const id = params.id
     if (!id) return
+    const pane = paneVersion
     setSaving(true)
     const latest = await readWorkflowState(sdk, id)
+    if (pane !== paneVersion) return
     setSaving(false)
     if (id !== params.id) return
     if (latest) {
@@ -154,11 +164,13 @@ export function WorkflowStatus() {
     const item = conflict()
     const id = params.id
     if (!item || !id || saving()) return
+    const pane = paneVersion
     setSaving(true)
     setError(undefined)
     const remote = item.remote as WorkflowState
     const local = item.local as WorkflowState
     const result = await updateWorkflowState(sdk, id, remote, patchFrom(remote, local))
+    if (pane !== paneVersion) return
     setSaving(false)
     if (id !== params.id) return
     if (result.state) {
@@ -175,6 +187,8 @@ export function WorkflowStatus() {
 
   createEffect(() => {
     const id = params.id
+    paneVersion += 1
+    setSaving(false)
     requestVersion += 1
     applyState(undefined)
     setConflict(undefined)
@@ -188,14 +202,26 @@ export function WorkflowStatus() {
     if (id && !editing() && !conflict()) void refresh(id)
   }, 5000)
   onCleanup(() => {
+    paneVersion += 1
     requestVersion += 1
     if (closeTimer) clearTimeout(closeTimer)
     clearInterval(timer)
   })
+  const currentTurn = () => {
+    const current = state.value
+    if (!current || !params.id) return
+    const latest = sync.data.message[params.id]?.findLast((message) => message.role === "user")
+    if (latest && current.turnID && latest.id !== current.turnID) return
+    return current
+  }
   return (
-    <Show when={state.value}>
+    <Show when={currentTurn()}>
       {(item) => {
         const route = () => getRouteInfo(item().route)
+        const result = () => {
+          const key = deliveryKey(item())
+          return key ? language.t(key) : phaseLabel(item().phase)
+        }
         const highRisk = () => ["l3", "l4"].includes(item().route ?? "")
         return (
           <div class="hidden lg:flex items-center gap-1.5" data-component="workflow-status">
@@ -212,7 +238,7 @@ export function WorkflowStatus() {
                 <button
                   type="button"
                   class="group flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-ui-xs text-foreground-subtle transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-interactive-base"
-                  aria-label={`当前 Workflow 层级：${route().label}，${route().description}`}
+                  aria-label={`${result()} · ${route().label}，${route().description}`}
                   aria-haspopup="dialog"
                   onPointerEnter={openPopover}
                   onPointerLeave={schedulePopoverClose}
@@ -220,7 +246,7 @@ export function WorkflowStatus() {
                 >
                   <Icon name={route().icon} size="small" class="shrink-0 text-interactive-base" />
                   <span class="font-medium text-foreground">{route().label}</span>
-                  <span class="hidden xl:inline max-w-[110px] truncate">{phaseLabel(item().phase)}</span>
+                  <span class="max-w-[110px] truncate">{result()}</span>
                   <Icon
                     name="chevron-down"
                     size="small"
@@ -244,7 +270,7 @@ export function WorkflowStatus() {
                 </div>
 
                 <div class="grid grid-cols-2 gap-x-3 gap-y-2 px-3 py-2.5 text-11-regular">
-                  <WorkflowDetail label="阶段" value={phaseLabel(item().phase)} />
+                  <WorkflowDetail label="阶段" value={result()} />
                   <WorkflowDetail
                     label="提问额度"
                     value={`${item().questionCalls ?? 0} / ${item().questionBudget ?? 0}`}
@@ -256,7 +282,7 @@ export function WorkflowStatus() {
                   />
                   <WorkflowDetail
                     label="交付"
-                    value={displayValue(item().deliveryStatus)}
+                    value={deliveryKey(item()) ? result() : displayValue(item().deliveryStatus)}
                     status={item().deliveryStatus}
                   />
                   <WorkflowDetail label="版本" value={`r${item().revision ?? 0}`} />

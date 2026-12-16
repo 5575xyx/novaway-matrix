@@ -28205,7 +28205,30 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/SnapshotFileDiff"
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      },
+                      "patch": {
+                        "type": "string"
+                      },
+                      "additions": {
+                        "type": "number"
+                      },
+                      "deletions": {
+                        "type": "number"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": ["added", "deleted", "modified"]
+                      },
+                      "conflict": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["additions", "deletions"],
+                    "additionalProperties": false
                   },
                   "description": "Preview of file changes"
                 }
@@ -38451,6 +38474,9 @@
                   },
                   "summary": {
                     "type": "string"
+                  },
+                  "acceptanceID": {
+                    "type": "string"
                   }
                 },
                 "required": ["verifierID", "summary"],
@@ -38458,7 +38484,13 @@
               }
             }
           }
-        }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createNovawayClient } from \"@novaway/sdk\n\nconst client = createNovawayClient()\nawait client.super-agent.verifyAndFinishSuperAgentRun({\n  ...\n})"
+          }
+        ]
       }
     },
     "/super-agent/runs/{runID}/transition": {

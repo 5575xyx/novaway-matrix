@@ -1,7 +1,11 @@
 import { createStore, reconcile } from "solid-js/store"
 import { batch, createEffect, createMemo } from "solid-js"
 import { createSimpleContext } from "@novaway/ui/context"
+import { useTheme } from "@novaway/ui/theme/context"
 import { persisted } from "@/utils/persist"
+
+export const COLOR_THEME_IDS = ["novaway", "osaka-jade", "gruvbox", "lucent-orng"] as const
+type BackgroundMode = "shared" | "none" | "personal"
 
 export interface NotificationSettings {
   agent: boolean
@@ -272,20 +276,48 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       }
     })
 
-    const [wallpaper, updateWallpaper, , wallpaperReady] = persisted(
+    const theme = useTheme()
+    const shared = persisted(
       "desktop-wallpaper.v1",
-      createStore({ image: "", strength: 10 }),
+      createStore({ image: "", strength: 16, blur: 2 }),
     )
+    // Keep image payloads separate so adjusting one theme never rewrites the others.
+    const backgrounds = new Map([...COLOR_THEME_IDS, "custom"].map((id) => [
+      id,
+      persisted("desktop-wallpaper.theme." + id, createStore({
+        mode: "shared" as BackgroundMode, image: "", strength: 16, blur: 2,
+      })),
+    ] as const))
+    const current = () => backgrounds.get(theme.customInteractive() ? "custom" : theme.themeId())
+    const wallpaperMode = () => current()?.[0].mode ?? "shared"
+    const wallpaper = () => wallpaperMode() === "shared" ? shared[0] : current()![0]
+    const wallpaperReady = () => shared[3]() && (current()?.[3]() ?? true)
+    const wallpaperTarget = () => {
+      const local = current()
+      if (local && wallpaperMode() === "personal") return (image: string) => local[1]("image", image)
+      return (image: string) => shared[1]("image", image)
+    }
+    function updateWallpaper(key: "strength" | "blur", value: number) {
+      const local = current()
+      if (local && wallpaperMode() === "personal") return local[1](key, value)
+      shared[1](key, value)
+    }
     createEffect(() => {
       if (typeof document === "undefined") return
       const root = document.documentElement
-      if (!wallpaper.image.startsWith("data:image/png;base64,")) {
+      if (!wallpaperReady() || wallpaperMode() === "none" || !/^data:image\/(png|webp);base64,/.test(wallpaper().image)) {
+        root.removeAttribute("data-wallpaper")
         root.style.removeProperty("--desktop-wallpaper")
-        root.style.removeProperty("--wallpaper-alpha")
         return
       }
-      root.style.setProperty("--desktop-wallpaper", `url("${wallpaper.image}")`)
-      root.style.setProperty("--wallpaper-alpha", String(Math.min(16, Math.max(4, wallpaper.strength)) / 100))
+      root.style.setProperty("--desktop-wallpaper", `url("${wallpaper().image}")`)
+      root.setAttribute("data-wallpaper", "")
+    })
+    createEffect(() => {
+      if (typeof document === "undefined") return
+      const style = document.documentElement.style
+      style.setProperty("--wallpaper-alpha", String(Math.min(32, Math.max(4, wallpaper().strength)) / 100))
+      style.setProperty("--wallpaper-blur", Math.min(16, Math.max(0, wallpaper().blur ?? 2)) + "px")
     })
 
     const density = () => store.appearance?.density ?? "standard"
@@ -302,6 +334,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       ready,
       wallpaper,
       wallpaperReady,
+      wallpaperMode,
+      wallpaperTarget,
+      hasWallpaperOptions: () => !!current(),
+      setWallpaperMode: (mode: BackgroundMode) => current()?.[1]("mode", mode),
       updateWallpaper,
       defaults: defaultSettings,
       get current() {

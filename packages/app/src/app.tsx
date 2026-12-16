@@ -33,6 +33,7 @@ import {
 import { Dynamic } from "solid-js/web"
 import { CommandProvider } from "@/context/command"
 import { CommentsProvider } from "@/context/comments"
+import { DevServerProvider } from "@/context/dev-server"
 import { LocalProvider } from "@/context/local"
 import { SDKProvider } from "@/context/sdk"
 import { SyncProvider, useSync } from "@/context/sync"
@@ -232,11 +233,13 @@ function GlobalChatRoute() {
     <SDKProvider directory={directory}>
       <SyncProvider>
         <PreviewProvider directory={directory}>
-          <LocalProvider>
-            <SessionProviders directory={directory}>
-              <GlobalChatSession />
-            </SessionProviders>
-          </LocalProvider>
+          <DevServerProvider>
+            <LocalProvider>
+              <SessionProviders directory={directory}>
+                <GlobalChatSession />
+              </SessionProviders>
+            </LocalProvider>
+          </DevServerProvider>
         </PreviewProvider>
       </SyncProvider>
     </SDKProvider>

@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect"
-import { and, eq, sql } from "drizzle-orm"
+import { and, desc, eq, sql } from "drizzle-orm"
 import { Database } from "@/storage/db"
 import { SessionWorkflowEventTable, SessionWorkflowPolicyTable } from "./policy.sql"
 import type { SessionID } from "@/session/schema"
@@ -17,6 +17,13 @@ export type Phase =
   | "completed"
   | "blocked"
 export type VerificationStatus = "not_required" | "pending" | "passed" | "failed" | "unverified"
+type VerificationUpdate = {
+  sessionID: SessionID
+  turnID: string
+  status: VerificationStatus
+  reason?: "missing" | "running" | "failed" | "unverified" | "partial" | "passed" | "skipped" | "not_required"
+  fileCount?: number
+}
 export type DeliveryStatus = "not_started" | "in_progress" | "completed" | "blocked"
 
 export type State = {
@@ -125,17 +132,20 @@ export function needsApprovedExecutionHandoff(phase: Phase) {
 }
 
 function fromRow(row: typeof SessionWorkflowPolicyTable.$inferSelect): State {
+  const completed = row.phase === "completed" || row.delivery_status === "completed"
+  const verified = row.verification_status === "passed" || row.verification_status === "not_required"
+  const conflict = completed && (!verified || row.phase !== "completed" || row.delivery_status !== "completed")
   return {
     sessionID: row.session_id as SessionID,
     turnID: row.turn_id,
     route: row.route as Route,
-    phase: row.phase as Phase,
+    phase: conflict ? "blocked" : row.phase as Phase,
     routeLocked: row.route_locked === 1,
     escalationReason: row.escalation_reason ?? undefined,
     questionCalls: row.question_calls,
     questionBudget: row.question_budget,
     verificationStatus: row.verification_status as VerificationStatus,
-    deliveryStatus: row.delivery_status as DeliveryStatus,
+    deliveryStatus: conflict ? "blocked" : row.delivery_status as DeliveryStatus,
     updatedAt: row.updated_at,
     revision: row.revision ?? 0,
   }
@@ -153,11 +163,7 @@ export interface Interface {
   readonly approveClarification: (input: { sessionID: SessionID; turnID: string }) => Effect.Effect<boolean>
   readonly recordSkill: (input: { sessionID: SessionID; name: string }) => Effect.Effect<State | undefined>
   readonly setPhase: (input: { sessionID: SessionID; phase: Phase }) => Effect.Effect<State | undefined>
-  readonly setVerification: (input: {
-    sessionID: SessionID
-    turnID: string
-    status: VerificationStatus
-  }) => Effect.Effect<State | undefined>
+  readonly setVerification: (input: VerificationUpdate) => Effect.Effect<State | undefined>
   readonly finishTurn: (input: { sessionID: SessionID; turnID: string }) => Effect.Effect<State | undefined>
   readonly events: (sessionID: SessionID, limit?: number) => Effect.Effect<readonly Record<string, unknown>[]>
   readonly recordEvidence: (input: {
@@ -424,7 +430,7 @@ export const layer = Layer.effect(
       if (!state || (input.turnID !== undefined && input.turnID !== state.turnID)) return undefined
       const next = input.mutate(state)
       const saved = yield* save(next)
-      if (!saved) return yield* read(input.sessionID)
+      if (!saved) return undefined
       yield* emit({ state: saved, type: input.type, payload: input.payload })
       return saved
     })
@@ -435,13 +441,13 @@ export const layer = Layer.effect(
         type: "phase.changed",
         payload: { phase: input.phase },
       })
-    const setVerification = (input: { sessionID: SessionID; turnID: string; status: VerificationStatus }) =>
+    const setVerification = (input: VerificationUpdate) =>
       update({
         sessionID: input.sessionID,
         turnID: input.turnID,
         mutate: (state) => ({ ...state, verificationStatus: input.status, updatedAt: new Date() }),
         type: "verification.changed",
-        payload: { status: input.status },
+        payload: { status: input.status, reason: input.reason, fileCount: input.fileCount },
       })
     const finishTurn = (input: { sessionID: SessionID; turnID: string }) =>
       Effect.sync(() =>
@@ -513,6 +519,9 @@ export const layer = Layer.effect(
         return yield* Effect.fail(new Error("workflow state conflict for " + input.sessionID))
       const next = { ...state, ...input.patch, updatedAt: new Date() }
       if (
+        !["intake", "grill-me", "design", "plan", "implementation", "review", "verification", "delivery", "completed", "blocked"].includes(next.phase) ||
+        !["l0", "l1", "l2", "l3", "l4", "non-coding"].includes(next.route) ||
+        (state.deliveryStatus === "blocked" && next.phase !== state.phase) ||
         next.verificationStatus !== state.verificationStatus ||
         next.deliveryStatus !== state.deliveryStatus ||
         (next.phase === "completed") !== (state.phase === "completed") ||
@@ -535,9 +544,10 @@ export const layer = Layer.effect(
             .select()
             .from(SessionWorkflowEventTable)
             .where(eq(SessionWorkflowEventTable.session_id, sessionID))
-            .orderBy(SessionWorkflowEventTable.created_at)
+            .orderBy(desc(SessionWorkflowEventTable.created_at), sql`rowid desc`)
             .limit(limit)
             .all()
+            .reverse()
             .map((item) => ({ ...item })),
         ),
       )

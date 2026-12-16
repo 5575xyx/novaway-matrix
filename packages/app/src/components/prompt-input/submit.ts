@@ -147,6 +147,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
       await input.client.session.command({
         sessionID: input.draft.sessionID,
+        messageID: input.messageID,
         command: cmd,
         arguments: tail.join(" "),
         agent: input.draft.agent,
@@ -406,6 +407,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     event.preventDefault()
 
     const source = prompt.draft()
+    const queueRequested = input.shouldQueue?.() && !!input.onQueue
     const rawPrompt = source.current()
     const context = source.context.items()
     const rawText = rawPrompt.map((part) => ("content" in part ? part.content : "")).join("")
@@ -436,6 +438,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const transformResult = input.transformPrompt?.(rawPrompt)
     const transformed = transformResult instanceof Promise ? await transformResult : (transformResult ?? rawPrompt)
+    if (targetSessionID && (targetSessionID !== currentSessionID() || projectDirectory !== sdk.directory)) return
     const currentPrompt = Array.isArray(transformed) ? transformed : transformed.prompt
     const syntheticText = Array.isArray(transformed) ? undefined : transformed.syntheticText
     const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
@@ -674,7 +677,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
     }
 
-    if (!isNewSession && mode === "normal" && input.shouldQueue?.()) {
+    if (!isNewSession && mode === "normal" && queueRequested) {
       input.onQueue?.(draft)
       clearInput(context)
       return
@@ -691,7 +694,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           command: text,
         })
         .catch((err) => {
-          recover(language.t("prompt.toast.shellSendFailed.title"), errorMessage(err), cleared)
+          const message = errorMessage(err)
+          const data = err && typeof err === "object" && "data" in err ? err.data : undefined
+          const isolation = data && typeof data === "object" && "kind" in data
+            ? data.kind === "sandbox_unavailable"
+            : /UnsupportedBackendError|Sandbox backend .+ (?:is not available|could not be resolved)|Sandbox allow_paths/.test(message)
+          recover(
+            language.t("prompt.toast.shellSendFailed.title"),
+            isolation ? language.t("prompt.toast.isolationUnavailable") : message,
+            cleared,
+          )
         })
       return
     }

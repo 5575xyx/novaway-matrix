@@ -83,6 +83,13 @@ export const SessionTable = sqliteTable(
   ],
 )
 
+export const PromptReceiptTable = sqliteTable("prompt_receipt", {
+  message_id: text().$type<MessageID>().primaryKey(),
+  session_id: text().$type<SessionID>().notNull().references(() => SessionTable.id, { onDelete: "cascade" }),
+  digest: text().notNull(),
+  time_created: integer().notNull(),
+}, (table) => [index("prompt_receipt_session_idx").on(table.session_id)])
+
 export const MessageTable = sqliteTable(
   "message",
   {

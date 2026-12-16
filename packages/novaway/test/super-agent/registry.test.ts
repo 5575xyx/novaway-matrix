@@ -116,6 +116,7 @@ describe("Super-Agent executor and supervisor boundaries", () => {
   })
   test("executes an external process Agent Runtime through the adapter boundary", async () => {
     const adapter = new ProcessAgentRuntimeAdapter({
+      sandbox: { enabled: false },
       command: process.execPath,
       args: ["-e", "process.stdin.on('data',()=>{}); process.stdin.on('end',()=>console.log('external-ok'))"],
       descriptor: {
@@ -137,6 +138,18 @@ describe("Super-Agent executor and supervisor boundaries", () => {
         },
       },
     })
+    const blocked = new ProcessAgentRuntimeAdapter({
+      descriptor: (await adapter.discover())[0]!,
+      command: process.execPath,
+      args: ["-e", "process.exit(0)"],
+      sandbox: { enabled: true, backend: "landlock" },
+    })
+    await expect(blocked.start({
+      runID: "run-blocked",
+      taskID: "task-blocked",
+      agentID: "process.test",
+      instruction: "hello",
+    })).rejects.toThrow("Sandbox backend")
     const handle = await adapter.start({
       runID: "run-process",
       taskID: "task-process",
@@ -153,6 +166,7 @@ describe("Super-Agent executor and supervisor boundaries", () => {
   })
   test("reports an external Agent Runtime process crash and disposes the owned child", async () => {
     const adapter = new ProcessAgentRuntimeAdapter({
+      sandbox: { enabled: false },
       command: process.execPath,
       args: ["-e", "process.exit(7)"],
       descriptor: {

@@ -1,3 +1,5 @@
+import { Sandbox } from "@/sandbox/sandbox"
+
 export type AgentDescriptor = {
   id: string
   pluginID: string
@@ -157,6 +159,7 @@ export class LocalAgentRuntimeAdapter implements AgentRuntimeAdapter {
 }
 
 export type ProcessAgentRuntimeInput = {
+  sandbox: Sandbox.Config
   descriptor: AgentDescriptor
   command: string
   args?: readonly string[]
@@ -190,8 +193,12 @@ export class ProcessAgentRuntimeAdapter implements AgentRuntimeAdapter {
 
   async start(input: { runID: string; taskID: string; agentID: string; instruction: string }) {
     const id = `${input.runID}:${input.taskID}:${Date.now()}:${++this.sequence}`
-    const child = Bun.spawn([this.input.command, ...(this.input.args ?? [])], {
-      cwd: this.input.cwd,
+    const invocation = Sandbox.wrap(
+      { command: this.input.command, args: [...(this.input.args ?? [])], cwd: this.input.cwd ?? process.cwd() },
+      this.input.sandbox,
+    )
+    const child = Bun.spawn([invocation.command, ...invocation.args], {
+      cwd: invocation.cwd,
       env: this.input.env,
       stdin: "pipe",
       stdout: "pipe",

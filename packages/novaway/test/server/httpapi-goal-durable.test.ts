@@ -215,7 +215,7 @@ async function waitForPermission() {
   while (Date.now() < deadline) {
     const response = await request("/permission")
     if (response.ok) {
-      const requests = (await response.json()) as Array<{ id: string }>
+      const requests = (await response.json()) as Array<{ id: string; permission: string; metadata: { filepath?: string } }>
       if (requests[0]) return requests[0]
     }
     await Bun.sleep(250)
@@ -817,6 +817,17 @@ describe("durable Goal end-to-end lifecycle", () => {
     })
     expect(replied.status).toBe(200)
 
+    expect(pending.permission).toBe("super-agent.external_side_effect")
+    const edit = await waitForPermission()
+    expect(edit.permission).toBe("edit")
+    expect(edit.id).not.toBe(pending.id)
+    expect(edit.metadata.filepath).toBe(filePath)
+    expect(await Bun.file(filePath).exists()).toBe(false)
+    expect((await request(`/permission/${encodeURIComponent(edit.id)}/reply`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ reply: "once" }),
+    })).status).toBe(200)
     await recordExplicitPassAndFinish(run.id, run.graph.rootTaskID, "approved-write")
     await waitForRunStatus(run.id, "completed")
     expect(await fs.readFile(filePath, "utf8")).toBe("approved durable task\n")
@@ -880,13 +891,25 @@ describe("durable Goal end-to-end lifecycle", () => {
 
     await waitForRunStatus(run.id, "waiting_approval")
     await waitForGoalStatus(session.id, goal.id, "paused")
+    const external = await waitForPermission()
+    expect(external.permission).toBe("super-agent.external_side_effect")
+    expect((await request(`/permission/${encodeURIComponent(external.id)}/reply`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ reply: "once" }),
+    })).status).toBe(200)
     const pendingBeforeRestart = await waitForPermission()
+    expect(pendingBeforeRestart.permission).toBe("edit")
+    expect(pendingBeforeRestart.id).not.toBe(external.id)
+    expect(pendingBeforeRestart.metadata.filepath).toBe(filePath)
+    expect(await Bun.file(filePath).exists()).toBe(false)
     await stopServer()
     startServer()
     await waitForServer()
 
     const pendingAfterRestart = await waitForPermission()
     expect(pendingAfterRestart.id).toBe(pendingBeforeRestart.id)
+    expect(await Bun.file(filePath).exists()).toBe(false)
     const replied = await request(`/permission/${encodeURIComponent(pendingAfterRestart.id)}/reply`, {
       method: "POST",
       headers,

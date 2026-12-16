@@ -67,7 +67,17 @@ function networkDenied(config: Config) {
   return config.network !== true
 }
 
+export class InvalidSandboxPathError extends Error {}
+
 function allowedPaths(input: Invocation, config: Config, platform: string) {
+  try {
+    return validatePaths(input, config, platform)
+  } catch (cause) {
+    throw new InvalidSandboxPathError(cause instanceof Error ? cause.message : "Invalid sandbox path", { cause })
+  }
+}
+
+function validatePaths(input: Invocation, config: Config, platform: string) {
   const pathApi = platform === "win32" ? path.win32 : path.posix
   const cwd = platform === process.platform ? path.resolve(input.cwd) : pathApi.resolve(input.cwd)
   const resolve = (value: string) => (platform === process.platform ? realpathSync(value) : pathApi.resolve(value))
@@ -187,7 +197,8 @@ export function wrap(
   if (backend === "docker" || backend === "podman") {
     if (platform !== "linux") throw new UnsupportedBackendError(backend, platform)
     const image = config.docker_image
-    if (!image) throw new UnsupportedBackendError(backend, platform)
+    // An image beginning with "-" would be parsed as another runtime option.
+    if (!image || image.startsWith("-") || /[\s\0]/u.test(image)) throw new UnsupportedBackendError(backend, platform)
     return {
       command: backend,
       args: [

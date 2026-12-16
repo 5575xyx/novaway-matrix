@@ -5,7 +5,11 @@
  * 不再显示「视图 / 编辑」这类与代码编辑无关的入口。高频动作直接摆在手上，
  * 低频动作按类型收进一个菜单。窄面板下优先保留文件名，工具放不下时整组换行。
  */
-import { For, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
+import { Popover } from "@novaway/ui/popover"
+import FileTree from "@/components/file-tree"
+import { useFile } from "@/context/file"
+import { useSDK } from "@/context/sdk"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { Icon, type IconProps } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
@@ -37,6 +41,7 @@ export type PreviewMenuGroup = {
 }
 
 export type FilePreviewHeaderProps = {
+  onBrowse?: (path: string) => void
   path: string
   saveStatus: FilePreviewSaveStatus
   editing: boolean
@@ -86,6 +91,51 @@ function iconOf(path: string) {
   if (/\.(tsx?|jsx?|mjs|cjs|jsonc?|css|scss|less|py|rs|go|java|c|cpp|h|hpp|sh|ya?ml|toml)$/.test(lower))
     return "code-lines"
   return "lu-file-text"
+}
+
+function FileBreadcrumbs(props: { path: string; browse: (path: string) => void }) {
+  const sdk = useSDK()
+  const file = useFile()
+  const [open, setOpen] = createSignal<number>()
+  const parts = createMemo(() => [getFilename(sdk.directory) || "/", ...props.path.split(/[\\/]/)])
+  return (
+    <div class="min-w-0 overflow-x-auto no-scrollbar" dir="rtl">
+    <div data-slot="file-breadcrumbs" dir="ltr">
+      <For each={parts()}>
+        {(name, index) => {
+          const parent = () => parts().slice(1, Math.max(1, index())).join("/")
+          const selected = () => parts().slice(1, index() + 1).join("/")
+          return (
+            <>
+              <Show when={index()}><span aria-hidden="true">/</span></Show>
+              <Popover
+                triggerAs="button"
+                triggerProps={{ type: "button", title: selected() || sdk.directory }}
+                trigger={name}
+                placement="bottom-start"
+                open={open() === index()}
+                onOpenChange={(next) => {
+                  setOpen(next ? index() : undefined)
+                  if (next && index() && index() < parts().length - 1) file.tree.expand(selected())
+                }}
+                style={{ width: "min(380px, 90vw)" }}
+              >
+                <Show when={open() === index()}>
+                  <div class="max-h-[min(45vh,320px)] overflow-auto p-1">
+                    <FileTree path={parent()} active={selected()} onFileClick={(node) => {
+                      setOpen(undefined)
+                      props.browse(node.path)
+                    }} />
+                  </div>
+                </Show>
+              </Popover>
+            </>
+          )
+        }}
+      </For>
+    </div>
+    </div>
+  )
 }
 
 export function FilePreviewHeader(props: FilePreviewHeaderProps) {
@@ -146,11 +196,16 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
           <Icon name={iconOf(props.path)} size="small" class="shrink-0 text-foreground-subtlest" />
         )}
         <div data-slot="preview-path" class="min-w-0" title={props.path}>
+          <Show when={!/^(?:[\\/]|[A-Za-z]:|\.\.[\\/])/.test(props.path) && props.onBrowse}
+            fallback={<>
           <div class="truncate text-ui-sm font-medium text-foreground">{filename()}</div>
           <Show when={/[\\/]/.test(props.path)}>
             <div data-slot="preview-directory" class="truncate" dir="rtl">
               <bdi dir="ltr">{getDirectory(props.path)}</bdi>
             </div>
+          </Show>
+            </>}>
+            {(browse) => <FileBreadcrumbs path={props.path} browse={browse()} />}
           </Show>
         </div>
         <Show when={props.mode === "code" && props.languageLabel}>

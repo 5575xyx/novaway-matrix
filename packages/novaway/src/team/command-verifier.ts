@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import { Shell, killTree as killProcessTree } from "@/shell/shell"
+import { spawnWindowsVerification } from "@/shell/windows-job"
 import { Sandbox } from "@/sandbox/sandbox"
 
 /**
@@ -134,14 +135,16 @@ export function execute(input: {
           windowsHide: true,
           detached: process.platform !== "win32",
         })
-      : spawn(input.spec.run, {
-          cwd: input.directory,
-          shell: true,
-          stdio: ["ignore", "pipe", "pipe"],
-          env: process.env,
-          windowsHide: true,
-          detached: process.platform !== "win32",
-        })
+      : process.platform === "win32"
+        ? spawnWindowsVerification(input.spec.run, input.directory, process.env.ComSpec ?? "cmd.exe")
+        : spawn(input.spec.run, {
+            cwd: input.directory,
+            shell: true,
+            stdio: ["ignore", "pipe", "pipe"],
+            env: process.env,
+            windowsHide: true,
+            detached: true,
+          })
     const count = (chunk: Buffer) => {
       const text = chunk.toString()
       for (const char of text) {
@@ -156,6 +159,10 @@ export function execute(input: {
     child.on("close", (code) => finish(code ?? undefined))
     timer = setTimeout(() => {
       timedOut = true
+      if (process.platform === "win32" && !sandboxed) {
+        child.kill()
+        return
+      }
       void killProcessTree(child, { exited: () => child.exitCode !== null }).then(() => finish(undefined))
     }, input.spec.timeoutMs)
   })

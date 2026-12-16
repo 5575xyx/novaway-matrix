@@ -15,6 +15,7 @@ export type TaskRowProps = {
   status: Accessor<TaskStatus>
   /** 会话完成后产生的未读通知；点击任务行后由调用方清除。 */
   unread?: Accessor<boolean>
+  delivery?: Accessor<string | undefined>
   branch?: Accessor<string | undefined>
   updated?: Accessor<number | undefined>
   additions?: Accessor<number>
@@ -121,7 +122,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
         // 用行内的 padding 而不是外层包 div：行本身的 hover 底色要跟着缩进后的宽度走，
         // 包一层会让 hover 区域退回到项目全宽。
         "padding-left": `${8 + (props.level ?? 0) * 16}px`,
-        ...(selected() ? { "--task-row-color": props.modeColor?.() ?? "var(--border-hover)" } : {}),
+        ...(selected() ? { "--task-row-color": props.modeColor?.() ?? "var(--nw-ink)" } : {}),
       }}
       onClick={(event) => {
         if (editing()) return
@@ -161,6 +162,12 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
       </Show>
       <span class="grid size-4 shrink-0 place-items-center">
         <Switch>
+          <Match when={props.status() === "idle" && props.delivery?.()}>
+            {(label) => (
+              <span data-task-status="delivery" role="img" title={label()} aria-label={label()}
+                class={props.unread?.() ? "size-2 rounded-full bg-icon-interactive-base" : "size-1.5 rounded-full bg-border-hover"} />
+            )}
+          </Match>
           <Match when={props.unread?.()}>
             <span
               data-task-status="unread"
@@ -183,7 +190,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
       </span>
       <Show
         when={editing()}
-        fallback={<button type="button" aria-current={selected() ? "page" : undefined} title={props.title()} class="text-start text-ui-caption text-foreground truncate flex-1 min-w-0">{props.title()}</button>}
+        fallback={<button type="button" data-slot="task-title" aria-current={selected() ? "page" : undefined} title={props.title()} class="text-start text-ui-caption text-foreground truncate flex-1 min-w-0">{props.title()}</button>}
       >
         <input
           ref={inputRef}

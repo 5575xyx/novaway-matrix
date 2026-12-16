@@ -681,7 +681,10 @@ export const SessionApi = HttpApi.make("session")
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,
           payload: RevertPreviewPayload,
-          success: described(Schema.Array(Snapshot.FileDiff), "Preview of file changes"),
+          success: described(Schema.Array(Schema.Struct({
+            ...Snapshot.FileDiff.fields,
+            conflict: Schema.optional(Schema.Boolean),
+          })), "Preview of file changes"),
           error: [HttpApiError.BadRequest, ApiNotFoundError],
         }).annotateMerge(
           OpenApi.annotations({

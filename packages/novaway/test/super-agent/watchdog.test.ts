@@ -68,9 +68,9 @@ describe("Super-Agent watchdog and host workers", () => {
     const result = await new SuperAgentWatchdog(store).tick(id, Date.now() + 100)
     expect(result.operations[0]?.status).toBe("unknown")
     expect(result.escalated[0]?.status).toBe("needs_review")
-    expect((await runStore(SuperAgentStore.use((current) => current.events(id)))).map((event) => event.type)).toContain(
-      "operation_lease_expired",
-    )
+    const events = (await runStore(SuperAgentStore.use((current) => current.events(id)))).map((event) => event.type)
+    expect(events).toContain("operation_lease_expired")
+    expect(events).toContain("operation_unknown")
   })
 
   test("host workers start, publish durable events, and release their timers", async () => {

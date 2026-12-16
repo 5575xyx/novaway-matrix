@@ -714,6 +714,7 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   expect(((await routedGoals.json()) as Array<{ id: string }>).map((goal) => goal.id)).toContain(goalID)
   const releaseReview = Promise.withResolvers<void>()
   let reviews = 0
+  const checkedItems: (string | undefined)[] = []
   let runStatus = "running"
   const runTransitions: string[] = []
   const goalTransitions: string[] = []
@@ -738,15 +739,20 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   })
   await page.route("**/super-agent/runs/goal-recovery-fixture**", async (route) => {
     const pathname = new URL(route.request().url()).pathname
-    if (pathname.endsWith("/evidence")) return route.fulfill({ json: [] })
+    if (pathname.endsWith("/events")) return route.fulfill({ json: [{
+      runID: "goal-recovery-fixture", sequence: 1, at: 2, type: "run_status_changed",
+      payload: { from: "running", to: "needs_review", error: "sk-private-fixture" },
+    }] })
+    if (pathname.endsWith("/evidence")) return route.fulfill({ json: [{ id: "build", acceptanceIDs: ["a"], capturedAt: 1, source: "C:\\Users\\sensitive-fixture" }] })
     if (pathname.endsWith("/verifications")) {
       return route.fulfill({ json: [
         { acceptanceID: "a", createdAt: 1, outcome: "fail", reason: "obsolete error" },
-        { acceptanceID: "a", createdAt: 2, outcome: "pass" },
+        { acceptanceID: "a", createdAt: 2, outcome: "pass", evidenceIDs: ["build"] },
         { acceptanceID: "b", createdAt: 3, outcome: "fail", reason: "missing report" },
       ] })
     }
     if (pathname.endsWith("/verify-finish")) {
+      checkedItems.push(route.request().postDataJSON().acceptanceID)
       reviews++
       await releaseReview.promise
       return route.fulfill({ json: { run: { id: "goal-recovery-fixture", status: "needs_review" }, completed: false } })
@@ -789,6 +795,11 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
         body: JSON.stringify({
           id: "goal-recovery-fixture",
           status: runStatus,
+          supportsCriterionReview: true,
+          goal: { acceptanceCriteria: [
+            { id: "a", text: "Build", required: true },
+            { id: "b", text: "Report", required: true },
+          ] },
           graph: {
             nodes: [
               { id: "one", title: "检查代码", status: "succeeded" },
@@ -890,13 +901,29 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   await expect(goalBanner).not.toContainText("obsolete error")
   await expect(goalBanner).toContainText(/未通过 1|Unverified 1/)
   const review = goalBanner.getByRole("button", { name: /复核目标|Review goal/ })
-  await review.click()
+  const single = goalBanner.getByRole("button", { name: /复核本项证据|Recheck evidence/ })
+  const downloading = page.waitForEvent("download")
+  await goalBanner.getByRole("button", { name: /导出脱敏诊断|Export redacted diagnostics/ }).click()
+  const download = await downloading
+  const diagnostic = await (await import("node:fs/promises")).readFile(await download.path(), "utf8")
+  expect(diagnostic).not.toMatch(/sk-private-fixture|sensitive-fixture|goal-recovery-fixture|missing report/)
+  expect(JSON.parse(diagnostic)).toMatchObject({
+    status: "needs_review", transitions: [{ from: "running", to: "needs_review" }],
+    runHash: expect.stringMatching(/^[a-f0-9]{24}$/),
+  })
+  await expect(single).toHaveCount(1)
+  await single.click()
+  await expect(single).toBeDisabled()
   await expect(review).toBeDisabled()
   await expect(cancelButton).toBeDisabled()
   releaseReview.resolve()
   await expect(page.getByText(/复核后仍有待处理|Tasks or checks still need attention/).first()).toBeVisible()
   await expect(review).toBeEnabled()
   expect(reviews).toBe(1)
+  expect(checkedItems).toEqual(["b"])
+  await review.click()
+  await expect.poll(() => checkedItems).toEqual(["b", undefined])
+  await expect(review).toBeEnabled()
   runStatus = "running"
   await expect(goalBanner.getByRole("button", { name: /暂停目标|Pause goal/ })).toBeVisible()
   expect(runTransitions).toEqual(["pause", "resume"])

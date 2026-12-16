@@ -37,6 +37,10 @@ import {
   type MessagePartProps,
   type UserActions,
 } from "@novaway/ui/message-part"
+import { HoverCard } from "@kobalte/core/hover-card"
+import { Dynamic } from "solid-js/web"
+import { useFileComponent } from "@novaway/ui/context/file"
+import { normalize as normalizeDiff } from "@novaway/ui/session-diff"
 import { DiffChanges } from "@novaway/ui/diff-changes"
 import { FileIcon } from "@novaway/ui/file-icon"
 import { FileReferenceText } from "@novaway/ui/file-reference-text"
@@ -83,6 +87,7 @@ import { messageAgentColor } from "@/utils/agent"
 import { sessionTitle } from "@/utils/session-title"
 import { relativeToWorkspace } from "@/utils/preview-sources"
 import { uniqueSummaryDiffs } from "@/pages/session/message-timeline.summary-diffs"
+import { DeliveryCard } from "@/components/session/delivery-card"
 import { approveTurn, isTurnApproved, undoTurnApproval } from "@/pages/session/message-timeline.turn-review"
 import { previewCandidatesForTurn } from "./message-timeline.artifacts"
 import { isBareFileName, matchUniqueFileName } from "./output-file-path"
@@ -465,9 +470,11 @@ export function TimelineDiffSummaryRow(props: {
   onReview?: (files: string[]) => void
 }): JSX.Element {
   const language = useLanguage()
-  const maxFiles = 10
+  const maxFiles = 3
+  const fileComponent = useFileComponent()
   const [state, setState] = createStore({
     showAll: false,
+    preview: "",
     // 会话级兜底卡默认只显示标题行,点击可展开文件清单;轮次卡保持常展开。
     collapsed: props.fallback,
   })
@@ -590,44 +597,61 @@ export function TimelineDiffSummaryRow(props: {
       </div>
       <Show when={!state.collapsed}>
         <div data-component="session-turn-diffs-content">
-          {/* 每一行是一个"入口"，不是折叠面板：点开去右侧面板看这个文件的改动
-              （和用户在编辑器/IDE 里的习惯一致）。之前是在聊天流里就地展开整段 diff，
-              一条长改动会把对话顶上去几百行，而且和右侧审查面板显示的是两套东西。 */}
           <For each={visible()}>
             {(diff) => (
-              <button
-                type="button"
-                data-slot="session-turn-diff-trigger"
-                data-file={diff.file}
-                class="w-full text-left transition-colors hover:bg-hover"
-                onClick={() => props.onOpen?.(diff.file)}
+              <HoverCard
+                placement="bottom"
+                gutter={2}
+                openDelay={240}
+                closeDelay={120}
+                open={state.preview === diff.file}
+                onOpenChange={(open) => {
+                  if (open && diff.patch?.includes("@@")) setState("preview", diff.file)
+                  if (!open && state.preview === diff.file) setState("preview", "")
+                }}
               >
-                <span data-slot="session-turn-diff-path">
-                  <Show when={diff.file.includes("/")}>
-                    <span data-slot="session-turn-diff-directory">{`‪${getDirectory(diff.file)}‬`}</span>
-                  </Show>
-                  <span data-slot="session-turn-diff-filename" data-file-reference="">
-                    <FileIcon node={{ path: diff.file, type: "file" }} />
-                    {getFilename(diff.file)}
+                <HoverCard.Trigger
+                  as="button"
+                  type="button"
+                  data-slot="session-turn-diff-trigger"
+                  data-file={diff.file}
+                  class="w-full text-left transition-colors hover:bg-hover"
+                  onClick={() => {
+                    setState("preview", "")
+                    props.onOpen?.(diff.file)
+                  }}
+                >
+                  <span data-slot="session-turn-diff-path">
+                    <Show when={diff.file.includes("/")}>
+                      <span data-slot="session-turn-diff-directory">{getDirectory(diff.file)}</span>
+                    </Show>
+                    <span data-slot="session-turn-diff-filename">{getFilename(diff.file)}</span>
                   </span>
-                </span>
-                <div data-slot="session-turn-diff-meta">
-                  <span data-slot="session-turn-diff-changes">
+                  <span data-slot="session-turn-diff-meta">
                     <DiffChanges changes={diff} />
                   </span>
-                  <span data-slot="session-turn-diff-chevron">
-                    {/* 这一行不再就地展开，箭头只表示"点开去别处看"：
-                        CSS 把 chevron-down 旋转 -90°，落成朝右。 */}
-                    <Icon name="chevron-down" size="small" />
-                  </span>
-                </div>
-              </button>
+                </HoverCard.Trigger>
+                <HoverCard.Portal>
+                  <HoverCard.Content data-component="turn-diff-preview">
+                    <header>
+                      <span dir="ltr" class="truncate">{diff.file}</span>
+                      <DiffChanges changes={diff} />
+                    </header>
+                    <div data-slot="turn-diff-scroll">
+                      <Dynamic component={fileComponent} mode="diff" fileDiff={normalizeDiff(diff).fileDiff}
+                        diffStyle="unified" class="select-text" />
+                    </div>
+                  </HoverCard.Content>
+                </HoverCard.Portal>
+              </HoverCard>
             )}
           </For>
-          <Show when={!showAll() && overflow() > 0}>
-            <div data-slot="session-turn-diffs-more" onClick={() => setState("showAll", true)}>
-              {language.t("ui.sessionTurn.diffs.more", { count: String(overflow()) })}
-            </div>
+          <Show when={overflow() > 0}>
+            <button type="button" data-slot="session-turn-diffs-more" aria-expanded={showAll()}
+              onClick={() => setState("showAll", !showAll())}>
+              {showAll() ? language.t("session.turnDiffs.less") : language.t("session.turnDiffs.more", { count: String(overflow()) })}
+              <Icon name="chevron-down" size="small" />
+            </button>
           </Show>
         </div>
       </Show>
@@ -930,6 +954,7 @@ export function MessageTimeline(props: {
   onFindConversation?: () => void
   onReturnToReading?: () => void
   onReviewTurn?: (messageID: string, files: string[]) => void
+  onPreviewRevert?: (messageID: string) => void
   scroll: { overflow: boolean; bottom: boolean; jump: boolean }
   onResumeScroll: () => void
   setScrollRef: (el: HTMLDivElement | undefined) => void
@@ -2571,6 +2596,17 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={actionsRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
+              <Show when={!working() && lastUserMessageID() === actionsRow().userMessageID && sessionID()}>
+                {(id) => (
+                  <DeliveryCard
+                    sessionID={id()}
+                    turnID={actionsRow().userMessageID}
+                    files={uniqueSummaryDiffs(props.userMessages.at(-1)?.summary?.diffs).map((diff) => diff.file)}
+                    review={props.onReviewTurn}
+                    previewRevert={props.onPreviewRevert}
+                  />
+                )}
+              </Show>
               <TimelineTurnActions row={actionsRow} />
             </div>
           </TimelineRowFrame>
@@ -2969,7 +3005,7 @@ export function MessageTimeline(props: {
       <div data-component="turn-fold-rows" data-tool-density="compact">
         <Index each={props.row().rows}>
           {(row) => (
-            <div data-slot="fold-step" class="min-w-0 w-full">
+            <div data-slot="fold-step" data-step-kind={row()._tag} class="min-w-0 w-full">
               <TimelineRowDispatch row={row} />
             </div>
           )}

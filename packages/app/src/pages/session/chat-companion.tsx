@@ -1,4 +1,3 @@
-import { openPaneContextMenu } from "./pane-context-menu"
 import { createSignal, For, Show, type JSX } from "solid-js"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { IconButton } from "@novaway/ui/icon-button"
@@ -16,7 +15,6 @@ import { PreviewInspectionProvider } from "@/context/preview-inspection"
 import type { SplitEdge } from "./pane-layout"
 import { CHAT_SESSION_DRAG } from "./chat-drop"
 import { chatGroups, chatTabGroup } from "./chat-pane-layout"
-import { ContextMenu } from "@novaway/ui/context-menu"
 import { displaySessionTitle } from "@/utils/session-title"
 import { pathKey } from "@/utils/path-key"
 
@@ -73,6 +71,7 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
   const [insertion, setInsertion] = createSignal<string>()
   const pane = layout.chatCompanion.layout
   const tabs = () => pane()?.groups[props.group]?.tabs ?? []
+  const active = () => pane()?.groups[props.group]?.active
   const title = (id: string, index: number) => {
     const name = sync.session.get(id)?.title
     const fallback = language.t("workspace.header.untitled")
@@ -114,7 +113,8 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
       data-chat-group={props.group}
       on:pointerdown={{ capture: true, handleEvent: () => layout.chatCompanion.focusGroup(props.group) }}
       on:focusin={{ capture: true, handleEvent: () => layout.chatCompanion.focusGroup(props.group) }}
-      class="flex h-9 min-w-0 shrink-0 items-center gap-0.5 px-1"
+      class="flex h-8 min-w-0 max-w-full shrink-0 items-center gap-0.5 px-1"
+      data-slot="chat-group-strip"
       onDragOver={(event) => allow(event)}
       onDragLeave={(event) => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
@@ -123,112 +123,35 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
       onDragEnd={() => setInsertion(undefined)}
       onDrop={(event) => drop(event)}
     >
-      <div class="flex min-w-0 overflow-x-auto no-scrollbar">
+      <div class="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
         <For each={tabs()}>
-          {(id, index) => (
-            <ContextMenu>
-              <ContextMenu.Trigger
-                onKeyDown={openPaneContextMenu}
-                as="div"
-                data-slot="chat-tab"
-                class="flex min-w-0 shrink-0 items-center gap-0.5 rounded-lg hover:bg-hover"
-                classList={{
-                  "shadow-[inset_2px_0_var(--border-interactive-base)]": insertion() === id,
-                }}
-                onDragOver={(event: DragEvent) => allow(event, id)}
-                draggable={true}
-                onDragStart={(event: DragEvent) => {
-                  if (!event.dataTransfer) return
-                  event.dataTransfer.setData(
-                    CHAT_SESSION_DRAG,
-                    new URLSearchParams({ id, directory: pathKey(sdk.directory) }).toString(),
-                  )
-                  event.dataTransfer.effectAllowed = "copyMove"
-                }}
-                onDrop={(event: DragEvent) => drop(event, id)}
-              >
-                <button
-                  type="button"
-                  class="max-w-40 truncate px-2 py-1 text-ui-xs"
-                  aria-current={pane()?.groups[props.group]?.active === id ? "page" : undefined}
-                  title={title(id, index())}
-                  onClick={() => layout.chatCompanion.update({ type: "select", group: props.group, tab: id })}
-                >
-                  {title(id, index())}
-                </button>
-                <IconButton
-                  icon="close-small"
-                  variant="ghost"
-                  size="small"
-                  aria-label={language.t("common.closeTab")}
-                  onClick={() => layout.chatCompanion.update({ type: "close", group: props.group, tab: id })}
-                />
-              </ContextMenu.Trigger>
-              <ContextMenu.Portal>
-                <ContextMenu.Content>
-                  <ContextMenu.Item
-                    disabled={tabs().indexOf(id) <= 0}
-                    onSelect={() => layout.chatCompanion.update({ type: "move", tab: id, from: props.group,
-                      to: props.group, index: tabs().indexOf(id) - 1 })}
-                  >
-                    {language.t("sidePane.tab.moveEarlier")}
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    disabled={tabs().indexOf(id) >= tabs().length - 1}
-                    onSelect={() => layout.chatCompanion.update({ type: "move", tab: id, from: props.group,
-                      to: props.group, index: tabs().indexOf(id) + 1 })}
-                  >
-                    {language.t("sidePane.tab.moveLater")}
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    disabled={!props.split(id, props.group, "left")}
-                    onSelect={() => props.split(id, props.group, "left")?.()}
-                  >
-                    {language.t("sidePane.tab.openLeft")}
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    disabled={!props.split(id, props.group, "above")}
-                    onSelect={() => props.split(id, props.group, "above")?.()}
-                  >
-                    {language.t("sidePane.tab.openAbove")}
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    disabled={!props.split(id, props.group, "right")}
-                    onSelect={() => props.split(id, props.group, "right")?.()}
-                  >
-                    {language.t("sidePane.tab.openRight")}
-                  </ContextMenu.Item>
-                  <ContextMenu.Item
-                    disabled={!props.split(id, props.group, "below")}
-                    onSelect={() => props.split(id, props.group, "below")?.()}
-                  >
-                    {language.t("sidePane.tab.openBelow")}
-                  </ContextMenu.Item>
-                  <For each={others()}>
-                    {(group, index) => (
-                      <ContextMenu.Item
-                        onSelect={() =>
-                          layout.chatCompanion.update({
-                            type: "move",
-                            tab: id,
-                            from: props.group,
-                            to: group,
-                            index: pane()?.groups[group]?.tabs.length ?? 0,
-                          })
-                        }
-                      >
-                        {language.t("sidePane.tab.moveGroup")}{others().length > 1 ? ` · ${pane()?.groups[group]?.active ? sync.session.get(pane()!.groups[group].active!)?.title ?? index() + 1 : index() + 1}` : ""}
-                      </ContextMenu.Item>
-                    )}
-                  </For>
-                </ContextMenu.Content>
-              </ContextMenu.Portal>
-            </ContextMenu>
+          {(tab, index) => (
+            <div
+              data-slot="chat-tab"
+              draggable={true}
+              onDragStart={(event) => {
+                if (!event.dataTransfer) return
+                event.dataTransfer.setData(
+                  CHAT_SESSION_DRAG,
+                  new URLSearchParams({ id: tab, directory: pathKey(sdk.directory) }).toString(),
+                )
+                event.dataTransfer.effectAllowed = "copyMove"
+              }}
+              data-active={active() === tab ? "true" : "false"}
+              class="flex h-7 min-w-0 max-w-44 shrink-0 items-center rounded-full border border-border bg-background/60 transition-colors"
+              onDragOver={(event) => allow(event, tab)}
+              onDrop={(event) => drop(event, tab)}
+            >
+              <button type="button" aria-current={active() === tab ? "page" : undefined} title={title(tab, index())} class="min-w-0 truncate px-2.5 text-ui-xs" onClick={() => layout.chatCompanion.update({ type: "select", group: props.group, tab })}>
+                {title(tab, index())}
+              </button>
+              <IconButton icon="close-small" variant="ghost" size="small" class="mr-0.5 size-5 shrink-0" aria-label={`${language.t("common.closeTab")}: ${title(tab, index())}`} title={language.t("common.closeTab")} onClick={() => layout.chatCompanion.update({ type: "close", group: props.group, tab })} />
+            </div>
           )}
         </For>
       </div>
       <Show when={insertion() === ""}>
-        <span aria-hidden="true" class="h-5 w-0.5 shrink-0 bg-interactive-hover" />
+        <span data-slot="chat-tab-drop-marker" aria-hidden="true" class="h-5 w-0.5 shrink-0 bg-interactive-hover" />
       </Show>
       <ChatCompanionPicker group={props.group} />
       <Show when={others().length > 0}>

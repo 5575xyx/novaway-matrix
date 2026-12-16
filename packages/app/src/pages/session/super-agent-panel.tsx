@@ -6,13 +6,21 @@ import { useSDK } from "@/context/sdk"
 
 type Approval = { id: string; taskID: string; reason: string; scope: string; status: string }
 type Evidence = { id: string; kind: string; source: string; measured?: string; acceptanceIDs?: string[] }
-type Verification = { id: string; acceptanceID: string; outcome: string; verifierID: string }
+type Verification = {
+  id: string
+  acceptanceID: string
+  outcome: string
+  verifierID: string
+  createdAt?: number
+  evidenceIDs?: string[]
+  reason?: string
+}
 type Mutation = { taskID?: string; version?: number; toStatus?: string; status?: string }
 type Run = {
   id: string
   status: string
   createdAt?: number
-  goal?: { text?: string }
+  goal?: { text?: string; acceptanceCriteria?: Array<{ id: string; text: string; required: boolean }> }
   graph?: { version?: number; rootTaskID?: string; nodes?: Array<{ id: string; title?: string; objective?: string }> }
 }
 
@@ -45,6 +53,7 @@ export function SuperAgentPanel() {
   const [goal, setGoal] = createSignal("")
   const [criteria, setCriteria] = createSignal("")
   const [loading, setLoading] = createSignal(false)
+  const [verifying, setVerifying] = createSignal<string[]>([])
   const [error, setError] = createSignal<string>()
 
   const request = (path: string, init?: RequestInit) =>
@@ -168,6 +177,30 @@ export function SuperAgentPanel() {
     }
     await refreshSelected()
   }
+  const reverify = async (acceptanceID: string) => {
+    const run = selected()
+    if (!run || run.status !== "needs_review" || verifying().includes(acceptanceID)) return
+    setVerifying((current) => [...current, acceptanceID])
+    setError(undefined)
+    try {
+      const response = await request(`/super-agent/runs/${encodeURIComponent(run.id)}/verify-finish`, {
+        method: "POST",
+        body: JSON.stringify({
+          verifierID: "builtin.artifact",
+          summary: "按项复核当前持久化证据",
+          acceptanceID,
+        }),
+      })
+      if (!response.ok) throw new Error(language.t("superAgent.error.http", { status: response.status }))
+      await refreshSelected()
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : language.t("common.requestFailed")
+      setError(message)
+      showToast({ title: language.t("common.requestFailed"), description: message })
+    } finally {
+      setVerifying((current) => current.filter((item) => item !== acceptanceID))
+    }
+  }
 
   return (
     <section data-component="super-agent-panel" class="flex h-full min-h-0 flex-col bg-background text-foreground">
@@ -245,14 +278,40 @@ export function SuperAgentPanel() {
                 </div>
               </Show>
               <details open class="rounded-lg border border-border px-3 py-2">
-                <summary class="cursor-pointer text-ui-xs font-medium">Verification details</summary>
+                <summary class="cursor-pointer text-ui-xs font-medium">{language.t("superAgent.verification")}</summary>
                 <div class="mt-2 flex flex-col gap-1 text-ui-xs text-foreground-subtle">
-                  <div>Evidence: {evidence().length}</div>
-                  <div>Verifications: {verifications().length}</div>
+                  <div>{language.t("superAgent.evidence", { count: evidence().length })}</div>
+                  <div>{language.t("superAgent.verifications", { count: verifications().length })}</div>
+                  <Show when={run().status === "needs_review"}>
+                    <div class="my-1 rounded bg-surface-base p-2">{language.t("superAgent.reverify.help")}</div>
+                    <For each={run().goal?.acceptanceCriteria?.filter((criterion) => criterion.required) ?? []}>
+                      {(criterion) => (
+                        <div class="flex items-center justify-between gap-2 rounded border border-border px-2 py-1">
+                          <div class="min-w-0">
+                            <div class="break-words text-foreground">{criterion.text}</div>
+                            <div class="text-foreground-subtle">
+                              {criterion.id}: {verifications().filter((item) => item.acceptanceID === criterion.id).at(-1)
+                                ?.outcome ?? language.t("superAgent.reverify.pending")}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            class="shrink-0 rounded border border-border px-2 py-1 text-foreground disabled:opacity-50"
+                            disabled={verifying().includes(criterion.id)}
+                            onClick={() => void reverify(criterion.id)}
+                          >
+                            {verifying().includes(criterion.id)
+                              ? language.t("superAgent.reverify.running")
+                              : language.t("superAgent.reverify.action")}
+                          </button>
+                        </div>
+                      )}
+                    </For>
+                  </Show>
                   <For each={verifications()}>
                     {(verification) => (
                       <div class="text-foreground">
-                        {verification.acceptanceID}: {verification.outcome}
+                        {verification.acceptanceID}: {verification.outcome}{verification.reason ? ` · ${verification.reason}` : ""}
                       </div>
                     )}
                   </For>

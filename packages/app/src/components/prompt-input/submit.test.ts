@@ -436,6 +436,37 @@ describe("prompt submit worktree selection", () => {
     expect(TeamSelection.pending(directory)).toBeUndefined()
   })
 
+  test("retains the chosen queue destination while preparing a followup", async () => {
+    params = { id: "session-current" }
+    const queued: string[] = []
+    let queue = true
+    const submit = createPromptSubmit({
+      info: () => ({ id: "session-current" }),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      permissionMode: () => "default",
+      mode: () => "normal",
+      working: () => true,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: () => 1,
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      shouldQueue: () => queue,
+      onQueue: (draft) => queued.push(draft.sessionID),
+      transformPrompt: async (value) => {
+        queue = false
+        return value
+      },
+    })
+    await submit.handleSubmit(new Event("submit"))
+    expect(queued).toEqual(["session-current"])
+    expect(prompted).toHaveLength(0)
+  })
+
   test("applies auto-accept to newly created sessions", async () => {
     const submit = createPromptSubmit({
       info: () => undefined,

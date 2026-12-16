@@ -81,7 +81,7 @@ export const ReadTool = Tool.define(
         mtime: mtimeOf(stat),
         size: Number(stat.size),
         partial,
-        ...range,
+        ...(ctx.extra?.standaloneRead ? {} : range),
       })
 
     const miss = Effect.fn("ReadTool.miss")(function* (filepath: string) {
@@ -311,7 +311,8 @@ export const ReadTool = Tool.define(
       // again rather than reported as unchanged.
       const offset = params.offset || 1
       const limit = params.limit ?? DEFAULT_READ_LIMIT
-      const previous = yield* readState.get(ctx.sessionID, filepath)
+      // Standalone tasks can share a session without sharing earlier tool results.
+      const previous = ctx.extra?.standaloneRead ? undefined : yield* readState.get(ctx.sessionID, filepath)
       if (
         previous &&
         previous.offset !== undefined &&

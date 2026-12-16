@@ -21,6 +21,7 @@
     "eval:memory": "bun test test/memory/eval.test.ts --timeout 30000",
     "eval:task": "bun test test/memory/task-eval.test.ts --timeout 30000",
     "eval:delivery": "bun run script/delivery-eval.ts",
+    "eval:delivery:trial": "bun run script/delivery-trial.ts",
     "eval:memory-relations": "bun test test/memory/relation-persistence.test.ts test/memory/relations.test.ts --timeout 30000",
     "eval:evolution": "bun test test/evolution/eval.test.ts --timeout 30000",
     "build": "bun run script/build.ts",

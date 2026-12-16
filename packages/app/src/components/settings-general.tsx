@@ -27,6 +27,7 @@ import {
   terminalDefault,
   terminalFontFamily,
   terminalInput,
+  COLOR_THEME_IDS,
   useSettings,
 } from "@/context/settings"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
@@ -135,25 +136,23 @@ const playDemoSound = (id: string | undefined) => {
 
 /** 是否显示「音效」设置。当前没有可用音效资源，默认关闭。 */
 const SHOW_SOUND_SETTINGS = false
-const COLOR_THEME_IDS = ["novaway", "osaka-jade", "gruvbox", "lucent-orng"] as const
 
-// Blur once at import time. Overscan keeps the blur away from transparent edges.
+
+// Preserve the composition. Fit and blur at display time as the window changes.
 async function wallpaperThumbnail(file: File) {
   if (file.size > 20 * 1024 * 1024 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
     throw new Error("Unsupported wallpaper")
-  const bitmap = await createImageBitmap(file, { resizeWidth: 192, resizeQuality: "medium" })
+  const bitmap = await createImageBitmap(file)
   try {
     const canvas = document.createElement("canvas")
-    canvas.width = 96
-    canvas.height = 60
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
     const ctx = canvas.getContext("2d")
     if (!ctx) throw new Error("Canvas unavailable")
-    const scale = Math.max(120 / bitmap.width, 84 / bitmap.height)
-    const w = 120 / scale
-    const h = 84 / scale
-    ctx.filter = "blur(4px)"
-    ctx.drawImage(bitmap, (bitmap.width - w) / 2, (bitmap.height - h) / 2, w, h, -12, -12, 120, 84)
-    return canvas.toDataURL()
+    ctx.imageSmoothingQuality = "high"
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL("image/webp", 0.82)
   } finally {
     bitmap.close()
   }
@@ -720,8 +719,28 @@ export const SettingsGeneral: Component = () => {
           </div>
         </div>
 
-        <SettingsRow title={language.t("settings.wallpaper.title")} description={language.t("settings.wallpaper.description")}>
+        <SettingsRow title={language.t("settings.wallpaper.title")} description={language.t(
+          settings.wallpaperMode() === "none" ? "settings.wallpaper.noneHint"
+            : settings.wallpaperMode() === "personal" ? "settings.wallpaper.personalHint" : "settings.wallpaper.description"
+        )}>
           <div data-action="wallpaper" class="flex flex-col items-end gap-2">
+            <Show when={settings.hasWallpaperOptions()}>
+              <div data-wb="segments" data-action="theme-background" role="group" aria-label={language.t("settings.wallpaper.title")}>
+                <For each={["none", "shared", "personal"] as const}>
+                  {(mode) => (
+                    <button type="button" data-background-mode={mode} aria-pressed={settings.wallpaperMode() === mode}
+                      disabled={!settings.wallpaperReady() || picture.busy}
+                      onClick={() => {
+                        setPicture("error", false)
+                        settings.setWallpaperMode(mode)
+                      }}>
+                      {language.t((`settings.wallpaper.${mode}` as const))}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <Show when={settings.wallpaperMode() !== "none"}>
             <input hidden type="file" ref={picker} accept="image/png,image/jpeg,image/webp"
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0]
@@ -729,36 +748,47 @@ export const SettingsGeneral: Component = () => {
                 if (!file) return
                 setPicture({ busy: true, error: false })
                 void wallpaperThumbnail(file)
-                  .then((image) => settings.updateWallpaper("image", image))
+                  .then(settings.wallpaperTarget())
                   .catch(() => setPicture("error", true))
                   .finally(() => setPicture("busy", false))
               }}
             />
             <div class="flex flex-wrap items-center justify-end gap-1">
-              <Show when={settings.wallpaper.image}>
-                <span aria-hidden="true" class="h-7 w-11 rounded-md border border-border bg-cover" style={{ "background-image": "var(--desktop-wallpaper)" }} />
+              <Show when={settings.wallpaper().image}>
+                <span aria-hidden="true" data-slot="wallpaper-preview" />
                 <Button size="small" variant="ghost" disabled={picture.busy} onClick={() => {
-                  settings.updateWallpaper("image", "")
+                  settings.wallpaperTarget()("")
                   setPicture("error", false)
                 }}>{language.t("settings.wallpaper.remove")}</Button>
               </Show>
               <Button size="small" variant="secondary" disabled={picture.busy || !settings.wallpaperReady()} onClick={() => picker.click()}>
-                {language.t(settings.wallpaper.image ? "settings.wallpaper.replace" : "settings.wallpaper.choose")}
+                {language.t(settings.wallpaper().image ? "settings.wallpaper.replace" : "settings.wallpaper.choose")}
               </Button>
             </div>
-            <Show when={settings.wallpaper.image}>
+            <Show when={settings.wallpaper().image}>
               <label class="flex items-center gap-2 text-12-regular text-foreground-subtle">
                 {language.t("settings.wallpaper.strength")}
-                <input type="range" min="4" max="16" class="w-20" style={{ "accent-color": "var(--nw-ink)" }}
-                  value={settings.wallpaper.strength}
+                <input type="range" min="4" max="32" class="w-20" style={{ "accent-color": "var(--nw-ink)" }}
+                  value={settings.wallpaper().strength}
                   onInput={(e) => settings.updateWallpaper("strength", e.currentTarget.valueAsNumber)} />
-                <span class="w-7 tabular-nums">{settings.wallpaper.strength}%</span>
+                <span class="w-9 tabular-nums">{settings.wallpaper().strength}%</span>
               </label>
+              <Show when={!settings.wallpaper().image.startsWith("data:image/png;")}
+                fallback={<span class="max-w-52 text-12-regular text-foreground-subtle">{language.t("settings.wallpaper.legacy")}</span>}>
+                <label class="flex items-center gap-2 text-12-regular text-foreground-subtle">
+                  {language.t("settings.wallpaper.blur")}
+                  <input type="range" min="0" max="16" class="w-20" style={{ "accent-color": "var(--nw-ink)" }}
+                    value={settings.wallpaper().blur ?? 2}
+                    onInput={(e) => settings.updateWallpaper("blur", e.currentTarget.valueAsNumber)} />
+                  <span class="w-9 tabular-nums">{settings.wallpaper().blur ?? 2}px</span>
+                </label>
+              </Show>
             </Show>
             <Show when={picture.error}><span role="alert" class="max-w-48 text-12-regular">{language.t("settings.wallpaper.error")}</span></Show>
+            </Show>
           </div>
         </SettingsRow>
-        <SettingsRow title={language.t("settings.density.title")}  description={language.t("settings.density.description")}>
+        <SettingsRow title={language.t("settings.density.title")} description={language.t("settings.density.description")}>
           <div data-wb="segments" data-action="settings-density">
             <For each={["compact", "standard", "comfortable"] as const}>
               {(value) => (

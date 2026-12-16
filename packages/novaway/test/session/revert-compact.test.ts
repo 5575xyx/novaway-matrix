@@ -501,6 +501,14 @@ describe("revert + compact workflow", () => {
 
           const preview = yield* revert.preview({ sessionID: sid, messageID: u.id })
           expect(preview.some((item) => item.file?.endsWith("created.txt"))).toBe(true)
+          expect(preview[0]?.conflict).toBe(false)
+          yield* write(file, "user edit")
+          const changed = yield* revert.preview({ sessionID: sid, messageID: u.id })
+          expect(changed[0]?.conflict).toBe(true)
+          expect(yield* Effect.flip(revert.revert({ sessionID: sid, messageID: u.id }))).toBeInstanceOf(Snapshot.Error)
+          expect(yield* read(file)).toBe("user edit")
+          expect((yield* session.get(sid)).revert).toBeUndefined()
+          yield* write(file, "created")
 
           yield* revert.revert({
             sessionID: sid,
@@ -576,6 +584,11 @@ describe("revert + compact workflow", () => {
           expect(yield* read(path.join(dir, "b.txt"))).toBe("b0")
           expect(yield* read(path.join(dir, "c.txt"))).toBe("c0")
 
+          yield* write(path.join(dir, "b.txt"), "user change after staging")
+          expect(yield* Effect.flip(revert.unrevert({ sessionID: sid }))).toBeInstanceOf(Snapshot.Error)
+          expect(yield* read(path.join(dir, "b.txt"))).toBe("user change after staging")
+          expect(yield* read(path.join(dir, "a.txt"))).toBe("a0")
+          yield* write(path.join(dir, "b.txt"), "b0")
           yield* revert.stage({ session: yield* session.get(sid), messageID: second })
           expect((yield* session.get(sid)).revert?.messageID).toBe(second)
           expect(yield* read(path.join(dir, "a.txt"))).toBe("a1")
@@ -674,6 +687,14 @@ describe("revert + compact workflow", () => {
           })
           expect((yield* session.get(sid)).revert).toBeUndefined()
           expect(yield* read(path.join(dir, "a.txt"))).toBe("a3")
+          yield* write(path.join(dir, "a.txt"), "manual edit between turns")
+          const fourth = yield* turn("a4")
+          expect((yield* revert.preview({ sessionID: sid, messageID: first }))[0]?.conflict).toBe(true)
+          expect((yield* revert.preview({ sessionID: sid, messageID: fourth }))[0]?.conflict).toBe(false)
+          expect(yield* Effect.flip(revert.revert({ sessionID: sid, messageID: first }))).toBeInstanceOf(Snapshot.Error)
+          expect(yield* read(path.join(dir, "a.txt"))).toBe("a4")
+          yield* revert.revert({ sessionID: sid, messageID: fourth })
+          expect(yield* read(path.join(dir, "a.txt"))).toBe("manual edit between turns")
         }),
       { git: true },
     ),

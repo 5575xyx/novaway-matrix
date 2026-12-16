@@ -3392,8 +3392,8 @@ export default function Layout(props: ParentProps) {
     )
     // A metadata refresh should update the group, not remount its session rows.
     const groupedDirectories = createMemo(() => [...groupedProjects().keys()])
-    // 「不分组」把可见项目合成一个伪项目传给 ProjectTaskList —— 它只需要目录列表，
-    // 而 sortedRootSessionsFrom 自己按会话 id 去重，跨项目合并不会出现重复行。
+    const pinnedProjectDirectories = createMemo(() => taskFilter() === "pinned" ? [] : groupedDirectories().filter(layout.pinned.project))
+    const regularProjectDirectories = createMemo(() => groupedDirectories().filter((dir) => !layout.pinned.project(dir)))
     const mergedProject = createMemo<LocalProject>(() => {
       const head = visibleProjects()[0]
       const dirs = visibleProjects().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
@@ -3406,6 +3406,24 @@ export default function Layout(props: ParentProps) {
     const mergedArchived = createMemo(() =>
       [mergedProject().worktree, ...(mergedProject().sandboxes ?? [])].flatMap((dir) => archived()[dir] ?? []),
     )
+    const mergedModel = useProjectTaskList({
+      get project() { return mergedProject() },
+      filter: taskFilter,
+      archived: mergedArchived,
+      sortNow,
+      labelMatches,
+      pinned: layout.pinned.sessions,
+      sort: layout.taskList.sortBy,
+      recency: layout.taskList.recency,
+    })
+    const isPinned = (session: Session) => taskFilter() !== "archived" && layout.pinned.session(session.id)
+    const pinnedSessions = createMemo(() => mergedModel.sessions().filter(isPinned))
+    const recentProjectSessions = createMemo(() => mergedModel.sessions().filter((session) => !isPinned(session)))
+    const pinnedSectionCount = () => pinnedProjectDirectories().length + pinnedSessions().length
+    const pinnedProjectExpanded = () => store.projectExpanded["__sidebar_pinned__"] ?? true
+    const projectsExpanded = () => store.projectExpanded["__sidebar_projects__"] ?? true
+    const recentExpanded = () => store.projectExpanded["__sidebar_recent__"] ?? true
+    const toggleSection = (key: string) => setStore("projectExpanded", key, (value) => !(value ?? true))
     /**
      * 「按日期 / 自定义」的分段。两者共用一条渲染路径：都先把可见工作区摊平成
      * 一个伪项目（mergedProject），再按各自的分桶函数切段 —— 分桶只做筛选，
@@ -3437,24 +3455,13 @@ export default function Layout(props: ParentProps) {
       return []
     })
     const MergedTaskLists = () => {
-      const model = useProjectTaskList({
-        get project() {
-          return mergedProject()
-        },
-        filter: taskFilter,
-        archived: mergedArchived,
-        sortNow,
-        labelMatches,
-        pinned: layout.pinned.sessions,
-        sort: layout.taskList.sortBy,
-        recency: layout.taskList.recency,
-      })
+      const model = mergedModel
       const byBucket = createMemo(() => {
         const groups = new Map<string, Session[]>()
         const mode = layout.taskList.groupBy()
         if (mode !== "date" && mode !== "custom") return groups
         const now = mode === "date" ? sortNow() : 0
-        for (const session of model.sessions()) {
+        for (const session of recentProjectSessions()) {
           const key = mode === "date" ? dateBucketOf(session, now) : layout.taskList.groupOf(session.id) || "unassigned"
           const group = groups.get(key)
           if (group) group.push(session)
@@ -3483,6 +3490,125 @@ export default function Layout(props: ParentProps) {
             )}
           </For>
         </>
+      )
+    }
+    const renderProject = (directory: string) => {
+      const project = () => groupedProjects().get(directory)!
+      // 展开态直接读持久化的 store，不要用本地 signal 快照：
+      // 桌面端 `persisted` 走异步 IPC，面板先渲染、store 后水合，
+      // 快照会把"还没水合"的 undefined 固化成 true 且再也不更新 ——
+      // 表现就是"每次重启都忘了分组是收起的"。
+      const isExpanded = () => store.projectExpanded[directory] ?? true
+      const projectArchived = () =>
+        [directory, ...(project().sandboxes ?? [])].flatMap((directory) => archived()[directory] ?? [])
+      const projectName = () => project().name || getFilename(directory)
+      const source = useProjectTaskList({
+        get project() {
+          return project()
+        },
+        filter: taskFilter,
+        archived: projectArchived,
+        sortNow,
+        labelMatches,
+        pinned: layout.pinned.sessions,
+        sort: layout.taskList.sortBy,
+        recency: layout.taskList.recency,
+      })
+      const model = { ...source, sessions: createMemo(() => source.sessions().filter((session) => !isPinned(session))) }
+      const workspaceLoading = () => model.listStates().includes("loading")
+      const projectTaskCount = () => model.sessions().length
+      const loadProjectSessions = () => globalSync.project.loadSessions(directory)
+      const toggleExpand = () => {
+        if (!isExpanded()) void loadProjectSessions()
+        setStore("projectExpanded", directory, !isExpanded())
+      }
+      let warmPending = false
+      const warmProject = () => {
+        if (!firstScreenReady() || warmPending) return
+        warmPending = true
+        void globalSync.background.run(loadProjectSessions, 2).finally(() => {
+          warmPending = false
+        })
+      }
+      return (
+        <div class="mt-1">
+          <div
+            classList={{
+              "group flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors hover:bg-hover": true,
+              "bg-selected": pathKey(directory) === treeKey(),
+            }}
+            onPointerEnter={warmProject}
+          >
+            <button
+              aria-label={
+                isExpanded()
+                  ? language.t("sidebar.project.collapse")
+                  : language.t("sidebar.project.expand")
+              }
+              onClick={toggleExpand}
+            >
+              <Icon name={isExpanded() ? "chevron-down" : "chevron-right"} size="small" />
+            </button>
+            {/* 点名字 = 切到该项目（跳到它最近的任务）并顺带展开分组；
+                展开态仍由左侧箭头单独控制，两个热区语义分开 ——
+                此前整行只做展开/收起，导致必须先点进项目下任意会话才能切过去。 */}
+            <button
+              type="button"
+              class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              aria-label={projectName()}
+              onClick={() => {
+                if (!isExpanded()) toggleExpand()
+                void openProject(directory)
+              }}
+            >
+              <Icon name="folder" size="small" class="shrink-0 text-foreground-subtle" />
+              <Show when={workspaceLoading() && projectTaskCount() === 0}>
+                <Icon
+                  name="lu-loader"
+                  size="small"
+                  class="shrink-0 animate-spin text-foreground-subtle"
+                  aria-hidden="true"
+                />
+              </Show>
+              <Show when={layout.pinned.project(directory)}>
+                <Icon name="pin" size="small" class="shrink-0 text-foreground-subtlest" />
+              </Show>
+              <span class="text-ui-caption text-foreground font-medium truncate min-w-0">
+                {projectName()}
+              </span>
+              {/* 项目有多少任务：分组头右侧的圆角计数
+                  （只用缩进不写数字的话，收起时完全看不出里面有东西）。 */}
+              <Show when={projectTaskCount() > 0}>
+                <span class="ml-auto shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-ui-xs font-medium leading-none text-foreground-subtle tabular-nums">
+                  {projectTaskCount()}
+                </span>
+              </Show>
+              <span class="flex-1 min-w-0" />
+            </button>
+            {/* 还不是 Git 仓库的项目：名字旁边给一个 branch 图标（悬停出现），
+                点开是「初始化 Git 仓库」的小浮层。以前这个入口是会话右上角
+                一张常驻的空卡，既占位置又跟会话无关。 */}
+            <Show when={project().vcs !== "git"}>
+              <Suspense fallback={null}>
+                <ProjectGitInit project={project()} />
+              </Suspense>
+            </Show>
+            <IconButton
+              icon="plus-small"
+              variant="ghost"
+              size="small"
+              aria-label={language.t("sidebar.newTask")}
+              class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              onClick={() => navigateWithSidebarReset(`/${base64Encode(directory)}/session`)}
+            />
+            <ProjectMenu project={project()} ctx={projectSidebarCtx} />
+          </div>
+          <Show when={isExpanded()}>
+            <div class="flex flex-col gap-0.5 sidebar-group-enter">
+              <ProjectTaskList {...taskListView} model={model} />
+            </div>
+          </Show>
+        </div>
       )
     }
     // 「视图 → 工作区」当前选中项在菜单触发器上的回显。筛掉的项目已被关掉时
@@ -4122,129 +4248,54 @@ export default function Layout(props: ParentProps) {
                   </div>
                 }
               >
-                <Show when={!isGrouped()}>
+                <Show when={pinnedSectionCount() > 0}>
+                  <section data-sidebar-section="pinned" class="sidebar-session-section">
+                    <button type="button" data-action="sidebar-section-toggle" aria-expanded={pinnedProjectExpanded()}
+                      onClick={() => toggleSection("__sidebar_pinned__")}>
+                      <Icon name={pinnedProjectExpanded() ? "chevron-down" : "chevron-right"} size="small" />
+                      <span>{language.t("sidebar.section.pinned")}</span>
+                      <span data-slot="sidebar-section-count">{pinnedSectionCount()}</span>
+                    </button>
+                    <Show when={pinnedProjectExpanded()}>
+                      <Show when={pinnedSessions().length > 0}>
+                        <ProjectTaskList {...taskListView} model={mergedModel} bucketSessions={pinnedSessions} />
+                      </Show>
+                      <For each={pinnedProjectDirectories()}>{renderProject}</For>
+                    </Show>
+                  </section>
+                </Show>
+                <Show when={taskFilter() === "pinned" && !pinnedSessions().length}>
+                  <div class="px-2 py-2 text-ui-caption text-foreground-subtle">{language.t("sidebar.filter.empty")}</div>
+                </Show>
+                <Show when={!isGrouped() && layout.taskList.groupBy() !== "none"}>
                   <MergedTaskLists />
                 </Show>
-                <For each={groupedDirectories()}>
-                  {(directory) => {
-                    const project = () => groupedProjects().get(directory)!
-                    // 展开态直接读持久化的 store，不要用本地 signal 快照：
-                    // 桌面端 `persisted` 走异步 IPC，面板先渲染、store 后水合，
-                    // 快照会把"还没水合"的 undefined 固化成 true 且再也不更新 ——
-                    // 表现就是"每次重启都忘了分组是收起的"。
-                    const isExpanded = () => store.projectExpanded[directory] ?? true
-                    const projectArchived = () =>
-                      [directory, ...(project().sandboxes ?? [])].flatMap((directory) => archived()[directory] ?? [])
-                    const projectName = () => project().name || getFilename(directory)
-                    const model = useProjectTaskList({
-                      get project() {
-                        return project()
-                      },
-                      filter: taskFilter,
-                      archived: projectArchived,
-                      sortNow,
-                      labelMatches,
-                      pinned: layout.pinned.sessions,
-                      sort: layout.taskList.sortBy,
-                      recency: layout.taskList.recency,
-                    })
-                    const workspaceLoading = () => model.listStates().includes("loading")
-                    const projectTaskCount = () => model.sessions().length
-                    const loadProjectSessions = () => globalSync.project.loadSessions(directory)
-                    const toggleExpand = () => {
-                      if (!isExpanded()) void loadProjectSessions()
-                      setStore("projectExpanded", directory, !isExpanded())
-                    }
-                    let warmPending = false
-                    const warmProject = () => {
-                      if (!firstScreenReady() || warmPending) return
-                      warmPending = true
-                      void globalSync.background.run(loadProjectSessions, 2).finally(() => {
-                        warmPending = false
-                      })
-                    }
-                    return (
-                      <div class="mt-1">
-                        <div
-                          classList={{
-                            "group flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors hover:bg-hover": true,
-                            "bg-selected": pathKey(directory) === treeKey(),
-                          }}
-                          onPointerEnter={warmProject}
-                        >
-                          <button
-                            aria-label={
-                              isExpanded()
-                                ? language.t("sidebar.project.collapse")
-                                : language.t("sidebar.project.expand")
-                            }
-                            onClick={toggleExpand}
-                          >
-                            <Icon name={isExpanded() ? "chevron-down" : "chevron-right"} size="small" />
-                          </button>
-                          {/* 点名字 = 切到该项目（跳到它最近的任务）并顺带展开分组；
-                              展开态仍由左侧箭头单独控制，两个热区语义分开 ——
-                              此前整行只做展开/收起，导致必须先点进项目下任意会话才能切过去。 */}
-                          <button
-                            type="button"
-                            class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                            aria-label={projectName()}
-                            onClick={() => {
-                              if (!isExpanded()) toggleExpand()
-                              void openProject(directory)
-                            }}
-                          >
-                            <Icon name="folder" size="small" class="shrink-0 text-foreground-subtle" />
-                            <Show when={workspaceLoading() && projectTaskCount() === 0}>
-                              <Icon
-                                name="lu-loader"
-                                size="small"
-                                class="shrink-0 animate-spin text-foreground-subtle"
-                                aria-hidden="true"
-                              />
-                            </Show>
-                            <Show when={layout.pinned.project(directory)}>
-                              <Icon name="pin" size="small" class="shrink-0 text-foreground-subtlest" />
-                            </Show>
-                            <span class="text-ui-caption text-foreground font-medium truncate min-w-0">
-                              {projectName()}
-                            </span>
-                            {/* 项目有多少任务：分组头右侧的圆角计数
-                                （只用缩进不写数字的话，收起时完全看不出里面有东西）。 */}
-                            <Show when={projectTaskCount() > 0}>
-                              <span class="ml-auto shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-ui-xs font-medium leading-none text-foreground-subtle tabular-nums">
-                                {projectTaskCount()}
-                              </span>
-                            </Show>
-                            <span class="flex-1 min-w-0" />
-                          </button>
-                          {/* 还不是 Git 仓库的项目：名字旁边给一个 branch 图标（悬停出现），
-                              点开是「初始化 Git 仓库」的小浮层。以前这个入口是会话右上角
-                              一张常驻的空卡，既占位置又跟会话无关。 */}
-                          <Show when={project().vcs !== "git"}>
-                            <Suspense fallback={null}>
-                              <ProjectGitInit project={project()} />
-                            </Suspense>
-                          </Show>
-                          <IconButton
-                            icon="plus-small"
-                            variant="ghost"
-                            size="small"
-                            aria-label={language.t("sidebar.newTask")}
-                            class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                            onClick={() => navigateWithSidebarReset(`/${base64Encode(directory)}/session`)}
-                          />
-                          <ProjectMenu project={project()} ctx={projectSidebarCtx} />
-                        </div>
-                        <Show when={isExpanded()}>
-                          <div class="flex flex-col gap-0.5 sidebar-group-enter">
-                            <ProjectTaskList {...taskListView} model={model} />
-                          </div>
-                        </Show>
-                      </div>
-                    )
-                  }}
-                </For>
+                <Show when={regularProjectDirectories().length > 0 && taskFilter() !== "pinned"}>
+                  <section data-sidebar-section="projects" class="sidebar-session-section">
+                    <button type="button" data-action="sidebar-section-toggle" aria-expanded={projectsExpanded()}
+                      onClick={() => toggleSection("__sidebar_projects__")}>
+                      <Icon name={projectsExpanded() ? "chevron-down" : "chevron-right"} size="small" />
+                      <span>{language.t("sidebar.section.projects")}</span>
+                      <span data-slot="sidebar-section-count">{regularProjectDirectories().length}</span>
+                    </button>
+                    <Show when={projectsExpanded()}>
+                      <For each={regularProjectDirectories()}>{renderProject}</For>
+                    </Show>
+                  </section>
+                </Show>
+                <Show when={layout.taskList.groupBy() === "none" && taskFilter() !== "pinned"}>
+                  <section data-sidebar-section="recent" class="sidebar-session-section">
+                    <button type="button" data-action="sidebar-section-toggle" aria-expanded={recentExpanded()}
+                      onClick={() => toggleSection("__sidebar_recent__")}>
+                      <Icon name={recentExpanded() ? "chevron-down" : "chevron-right"} size="small" />
+                      <span>{language.t("sidebar.section.recent")}</span>
+                      <span data-slot="sidebar-section-count">{recentProjectSessions().length}</span>
+                    </button>
+                    <Show when={recentExpanded()}>
+                      <ProjectTaskList {...taskListView} model={mergedModel} bucketSessions={recentProjectSessions} />
+                    </Show>
+                  </section>
+                </Show>
 
                 {/* 分支隔离的会话库提示。
                     开发构建把数据库按分支拆成 `novaway-<分支>.db`，`git checkout` 之后

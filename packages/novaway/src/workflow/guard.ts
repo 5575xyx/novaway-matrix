@@ -1,5 +1,18 @@
 export type TaskAccess = "normal" | "read-only" | "verification"
 
+/** Explicit follow-up constraints refine the same task, without granting permissions. */
+export function refinesTaskScope(text: string) {
+  return continuesTaskScope(text) ||
+    /^(?:继续[，, ]*)?(?:不能写死|不要写死|补充要求[：:]|新增约束[：:]|另外要求[：:]|do not hardcode\b|additional constraint:)/iu.test(text.trim())
+}
+
+export function isInquiry(text: string) {
+  const value = text.trim()
+  if (/(?:帮我|请你|顺便|并且|并|然后|直接|开始|执行|修复|修改|实现|创建|生成|写入|部署|提交|删除|优化|完善|\b(?:run|fix|change|implement|create|delete|deploy|write|update)\b)/iu.test(value))
+    return false
+  return /^(?:为什么|如何|怎么|哪些|什么是|是否|目前.{0,30}(?:是否|支持哪些)|请解释|解释一下|what\b|why\b|how\b|which\b)/iu.test(value)
+}
+
 const INSPECTION_TOOLS = new Set([
   "read",
   "glob",

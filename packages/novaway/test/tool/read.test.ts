@@ -633,10 +633,22 @@ describe("tool.read loaded instructions", () => {
   )
 })
 
-const LF_CHAR = String.fromCharCode(10)
-const minimalPdf = () =>
-  ["%PDF-1.4", "1 0 obj", "<< /Type /Catalog >>", "endobj", "trailer", "<< /Root 1 0 R >>", "%%EOF"].join(LF_CHAR) +
-  LF_CHAR
+const minimalPdf = () => {
+  // A real single blank page so installed Poppler exercises the success path.
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 72 72] >>",
+  ]
+  let body = "%PDF-1.4\n"
+  const offsets = objects.map((object, index) => {
+    const offset = body.length
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`
+    return String(offset).padStart(10, "0") + " 00000 n \n"
+  })
+  return body + "xref\n0 4\n0000000000 65535 f \n" + offsets.join("") +
+    `trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${body.length}\n%%EOF\n`
+}
 
 describe("tool.read PDF handling", () => {
   it.instance("inlines a small PDF as a document attachment", () =>
@@ -724,6 +736,18 @@ describe("tool.read binary detection", () => {
 })
 
 describe("tool.read dedupe", () => {
+  it.live("standalone workers and the conversation each receive their own file content", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const filePath = path.join(dir, "shared.txt")
+      yield* put(filePath, "worker fixture\n")
+      const worker = { ...ctx, extra: { standaloneRead: true } }
+      for (const context of [worker, worker, ctx, worker]) {
+        expect((yield* exec(dir, { filePath }, context)).output).toContain("worker fixture")
+      }
+    }),
+  )
+
   it.live("returns a stub for the same unchanged range", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()

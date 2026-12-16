@@ -15,6 +15,8 @@ import { Persist, persisted } from "@/utils/persist"
 import { playSoundById } from "@/utils/sound"
 import { shouldNotifyTeamRunTransition, TEAM_RUN_ATTENTION_STATES } from "./notification.logic"
 import { createAdaptivePoll } from "@/utils/adaptive-poll"
+import { pathKey } from "@/utils/path-key"
+import { turnDeliveryKey, readWorkflowState } from "@/components/session/workflow-status-state"
 
 type NotificationBase = {
   directory?: string
@@ -267,6 +269,9 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
      * 之前每条都弹一次通知，同一个任务就连续提醒多次。这里按状态边沿去重。
      */
     const running = new Map<string, boolean>()
+    const identity = (directory: string, id: string) => JSON.stringify([pathKey(directory), id])
+    const pendingIdle = new Map<string, symbol>()
+    const [delivery, setDelivery] = createStore<Record<string, ReturnType<typeof turnDeliveryKey>>>({})
     /** 每轮只提醒一次：记住已经提醒过的会话，重新开跑时清掉。 */
     const notified = new Set<string>()
     /** 用户正在看这个会话（窗口有焦点）时不打扰。 */
@@ -278,16 +283,31 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
       if (!sessionID) return
       // 已知处于空闲（同一次收尾里的第二条 idle）就直接跳过；
       // 没观察到运行状态的（比如页面中途连上）允许提醒一次。
-      const wasRunning = running.get(sessionID)
-      running.set(sessionID, false)
+      const key = identity(directory, sessionID)
+      const wasRunning = running.get(key)
+      running.set(key, false)
       if (wasRunning === false) return
-      if (notified.has(sessionID)) return
-      notified.add(sessionID)
+      if (notified.has(key)) return
+      notified.add(key)
+      const token = Symbol()
+      pendingIdle.set(key, token)
 
-      void lookup(directory, sessionID).then((session) => {
-        if (meta.disposed) return
-        if (!session) return
-        if (session.parentID) return
+      void lookup(directory, sessionID).then(async (session) => {
+        if (meta.disposed || pendingIdle.get(key) !== token) return
+        if (!session || session.parentID) {
+          pendingIdle.delete(key)
+          return
+        }
+        const [child] = globalSync.child(directory, { bootstrap: false })
+        const latestTurn = () => child.message[sessionID]?.findLast((message) => message.role === "user")?.id
+        const turnID = latestTurn()
+        const state = turnID ? await readWorkflowState(globalSDK, sessionID, directory) : undefined
+        if (meta.disposed || pendingIdle.get(key) !== token) return
+        pendingIdle.delete(key)
+        if (turnID !== latestTurn()) return
+        const label = turnDeliveryKey(state, turnID)
+        setDelivery(key, label)
+        const title = language.t(label ?? "notification.session.responseReady.title")
 
         const viewed = viewedInCurrentSession(directory, sessionID)
         if (watching(directory, sessionID)) return
@@ -306,10 +326,10 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
 
         const href = `/${base64Encode(directory)}/session/${sessionID}`
         if (settings.notifications.agent()) {
-          void platform.notify(language.t("notification.session.responseReady.title"), session.title ?? sessionID, href)
+          void platform.notify(title, session.title ?? sessionID, href)
         }
         sendFeishuNotification(
-          language.t("notification.session.responseReady.title"),
+          title,
           session.title ?? sessionID,
           href,
           settings.notifications.feishu.agent(),
@@ -326,10 +346,15 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
     ) => {
       const sessionID = event.properties.sessionID
       // 同一个错误在一次收尾里也会重复广播；同一会话的报错一轮只提醒一次。
-      const key = `error:${sessionID ?? "global"}`
+      const id = identity(directory, sessionID ?? "global")
+      const key = `error:${id}`
       if (notified.has(key)) return
       notified.add(key)
-      if (sessionID) running.set(sessionID, false)
+      if (sessionID) {
+        running.set(id, false)
+        pendingIdle.delete(id)
+        setDelivery(id, undefined)
+      }
       void lookup(directory, sessionID).then((session) => {
         if (meta.disposed) return
         if (session?.parentID) return
@@ -491,10 +516,13 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
         // 先发 status=idle 再发 session.idle，若这里就把状态置回空闲，
         // 后面那条 idle 会被当成重复而吞掉，用户就永远收不到完成提醒。
         if (props.status.type !== "idle") {
-          running.set(props.sessionID, true)
+          const key = identity(directory, props.sessionID)
+          running.set(key, true)
+          pendingIdle.delete(key)
+          setDelivery(key, undefined)
           // 重新开跑：允许下一轮结束时再提醒一次，并把这一轮的报错去重键复位。
-          notified.delete(props.sessionID)
-          notified.delete(`error:${props.sessionID}`)
+          notified.delete(key)
+          notified.delete(`error:${key}`)
         }
         return
       }
@@ -515,6 +543,10 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
     return {
       ready,
       session: {
+        delivery(directory: string, sessionID: string) {
+          const label = delivery[identity(directory, sessionID)]
+          return label ? language.t(label) : undefined
+        },
         all(session: string) {
           return index.session.all[session] ?? empty
         },

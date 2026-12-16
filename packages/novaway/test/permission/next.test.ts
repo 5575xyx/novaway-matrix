@@ -5,6 +5,7 @@ import { Bus } from "../../src/bus"
 import { CrossSpawnSpawner } from "@novaway/core/cross-spawn-spawner"
 import { Permission } from "../../src/permission"
 import { PermissionID } from "../../src/permission/schema"
+import { operationPermissionID } from "../../src/permission/operation"
 import { InstanceBootstrap } from "../../src/project/bootstrap-service"
 import { InstanceStore } from "../../src/project/instance-store"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
@@ -76,6 +77,65 @@ const list = () =>
   })
 
 // fromConfig tests
+
+const operation = {
+  sessionID: SessionID.make("ses_approval_scope"),
+  directory: "/work/a",
+  operationID: "run:task:attempt:1",
+  permission: "bash",
+  patterns: ["publish"],
+  taskInput: { command: "publish", account: "test", target: "staging" },
+  metadata: { resource: "docs" },
+}
+
+test("operation approvals bind the task, arguments, destination and access scope across restarts", () => {
+  const id = operationPermissionID(operation)
+  expect(operationPermissionID({ ...operation, taskInput: { target: "staging", account: "test", command: "publish" } })).toBe(id)
+  expect(id).not.toContain("publish")
+  for (const change of [
+    { sessionID: "ses_other" },
+    { directory: "/work/b" },
+    { operationID: "run:task:attempt:2" },
+    { taskInput: { ...operation.taskInput, account: "other" } },
+    { taskInput: { ...operation.taskInput, target: "production" } },
+    { taskInput: { ...operation.taskInput, command: "publish --force" } },
+    { metadata: { resource: "packages" } },
+    { patterns: ["*"] },
+    { permission: "external_directory" },
+  ]) expect(operationPermissionID({ ...operation, ...change })).not.toBe(id)
+})
+
+it.instance(
+  "a broad approval neither releases pending operations nor authorizes a changed operation",
+  () =>
+    Effect.gen(function* () {
+      const request = {
+        sessionID: operation.sessionID,
+        permission: operation.permission,
+        metadata: operation.metadata,
+        patterns: operation.patterns,
+        always: ["*"],
+        ruleset: [],
+      }
+      const id = operationPermissionID(operation)
+      const first = yield* ask({ ...request, id }).pipe(Effect.forkScoped)
+      yield* waitForPending(1)
+      const generic = yield* ask(request).pipe(Effect.forkScoped)
+      const pending = yield* waitForPending(2)
+      yield* reply({ requestID: pending.find((item) => item.id !== id)!.id, reply: "always" })
+      yield* Fiber.join(generic)
+      expect((yield* list()).map((item) => item.id)).toEqual([id])
+      yield* reply({ requestID: id, reply: "once" })
+      yield* Fiber.join(first)
+      yield* ask({ ...request, id })
+      const changed = operationPermissionID({ ...operation, directory: "/work/b" })
+      const second = yield* ask({ ...request, id: changed }).pipe(Effect.forkScoped)
+      expect((yield* waitForPending(1))[0]?.id).toBe(changed)
+      yield* reply({ requestID: changed, reply: "reject" })
+      expect(Exit.isFailure(yield* Fiber.await(second))).toBe(true)
+    }),
+  { git: true },
+)
 
 test("fromConfig - string value becomes wildcard rule", () => {
   const result = Permission.fromConfig({ bash: "allow" })

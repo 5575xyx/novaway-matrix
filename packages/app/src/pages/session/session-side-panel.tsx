@@ -4,6 +4,7 @@ import { dockPaneTab, splitAxis, updatePaneLayout, type PaneNode, type SplitEdge
 import { mergeToolPanes, orientToolSplit, splitToolPane, toolPaneLeaves, toolTabGroup } from "./tool-pane-layout"
 import { openPaneContextMenu } from "./pane-context-menu"
 import { PreviewPanel } from "@/pages/session/preview-panel"
+import { SuperAgentPanel } from "@/pages/session/super-agent-panel"
 import {
   For,
   lazy,
@@ -17,7 +18,6 @@ import {
   createSignal,
   type JSX,
 } from "solid-js"
-import { Portal } from "solid-js/web"
 import { createStore } from "solid-js/store"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
@@ -96,11 +96,12 @@ const sidePaneTabs: Array<{
   { id: "browser", icon: "browser", labelKey: "sidePane.tab.browser" },
   { id: "terminal", icon: "terminal", labelKey: "sidePane.tab.terminal" },
   { id: "review", icon: "review", labelKey: "sidePane.tab.review" },
+  { id: "super-agent", icon: "task", labelKey: "sidePane.tab.superAgent" },
   { id: "android-emulator", icon: "smartphone", labelKey: "sidePane.tab.androidEmulator" },
 ]
 
 const sidePaneTabMeta = (tab: string) => sidePaneTabs.find((item) => item.id === tab) ?? sidePaneTabs[0]
-const workspaceOnlyTabs = new Set<SidePaneTab>(["preview", "office", "terminal", "review"])
+const workspaceOnlyTabs = new Set<SidePaneTab>(["preview", "office", "terminal", "review", "super-agent"])
 
 /**
  * 动态标签（会话）的图标与标题。
@@ -127,7 +128,6 @@ function sessionTabPresentation(
 }
 
 export function SessionSidePanel(props: {
-  tabsTarget: () => HTMLDivElement | undefined
   workspaceAvailable: boolean
   canReview: () => boolean
   diffs: () => (SnapshotFileDiff | VcsFileDiff)[]
@@ -627,7 +627,7 @@ export function SessionSidePanel(props: {
             }
           >
             <Show when={sdk.directory || "global"} keyed>
-              {(_directory) => <FileTabContent tab={id} />}
+              {(_directory) => <FileTabContent tab={id} onBrowse={(path) => openFileTab(file.tab(path))} />}
             </Show>
           </Suspense>
         </Tabs>
@@ -649,6 +649,7 @@ export function SessionSidePanel(props: {
         </Show>
       )
     if (id === "review") return props.reviewPanel()
+    if (id === "super-agent") return <SuperAgentPanel />
     if (id === "android-emulator")
       return (
         <Suspense fallback={paneLoading()}>
@@ -869,6 +870,7 @@ export function SessionSidePanel(props: {
           <span aria-hidden="true" class="h-5 w-0.5 shrink-0 bg-interactive-hover" />
         </Show>
         <SidePaneAddTabMenu
+          empty={items().length === 0 && visiblePaneIds().length === 0}
           group={group}
           onCreateFile={() => openNewFile(group)}
           workspaceAvailable={props.workspaceAvailable}
@@ -1013,28 +1015,24 @@ export function SessionSidePanel(props: {
         max={typeof window === "undefined" ? 1000 : window.innerWidth * 0.6}
         onResize={(next) => layout.sidePane.resize(next)}
       />
-      <Show when={open() && props.tabsTarget()}>
-        {(target) => (
-          <Portal mount={target()}>
-            <div
-              data-component="side-pane-titlebar"
-              class="relative flex h-9 min-w-0 items-stretch"
-              onPointerDown={() => hijackLiveFollow()}
-            >
-              <Show when={!legacy()} fallback={<div class="flex min-w-0 flex-1 px-1.5">{renderToolStrip("primary")}</div>}>
-                <For each={groups().filter((group) => bounds(group).y === 0)}>
-                  {(group) => (
-                    <div class="absolute flex min-w-0 overflow-hidden px-1.5" classList={{ "border-l border-border": bounds(group).x > 0 }}
-                      style={{ left: `${Math.max(0, bounds(group).x - (bounds(group).x ? 2 : 0))}px`,
-                        width: `max(0px, min(${bounds(group).width + 2}px, 100% - ${bounds(group).x}px))` }}>
-                      {renderToolStrip(group)}
-                    </div>
-                  )}
-                </For>
-              </Show>
-            </div>
-          </Portal>
-        )}
+      <Show when={open()}>
+        <div
+          data-component="side-pane-titlebar"
+          class="relative flex h-11 shrink-0 min-w-0 items-center border-b border-border"
+          onPointerDown={() => hijackLiveFollow()}
+        >
+          <Show when={!legacy()} fallback={<div class="flex min-w-0 flex-1 px-1.5">{renderToolStrip("primary")}</div>}>
+            <For each={groups().filter((group) => bounds(group).y === 0)}>
+              {(group) => (
+                <div class="absolute flex min-w-0 overflow-hidden px-1.5" classList={{ "border-l border-border": bounds(group).x > 0 }}
+                  style={{ left: `${Math.max(0, bounds(group).x - (bounds(group).x ? 2 : 0))}px`,
+                    width: `max(0px, min(${bounds(group).width + 2}px, 100% - ${bounds(group).x}px))` }}>
+                  {renderToolStrip(group)}
+                </div>
+              )}
+            </For>
+          </Show>
+        </div>
       </Show>
       <div
         ref={paneBody}
@@ -1377,6 +1375,7 @@ function SidePaneFileTabTrigger(props: {
 
 /** 「+」菜单:新增右侧面板标签(浏览器/终端/审查)或打开文件、开辅助对话。 */
 function SidePaneAddTabMenu(props: {
+  empty: boolean
   group: SidePaneGroup
   onCreateFile: () => void
   workspaceAvailable: boolean
@@ -1386,15 +1385,21 @@ function SidePaneAddTabMenu(props: {
   const language = useLanguage()
   const sideChat = useSideChat()
   return (
-    <DropdownMenu placement="bottom-end" gutter={4}>
-      <DropdownMenu.Trigger
-        as={IconButton}
-        icon="plus-small"
-        variant="ghost"
-        size="small"
-        class="shrink-0"
-        aria-label={language.t("sidePane.addTab")}
-      />
+    <DropdownMenu placement={props.empty ? "bottom-start" : "bottom-end"} gutter={4}>
+      <Show when={props.empty} fallback={
+        <DropdownMenu.Trigger as={IconButton} icon="plus-small" variant="ghost" size="small"
+          class="shrink-0" aria-label={language.t("sidePane.addTab")} />
+      }>
+        <div data-slot="empty-tool-tab" class="flex h-7 min-w-0 flex-1 max-w-60 items-center rounded-lg bg-surface pr-1">
+          <DropdownMenu.Trigger class="flex h-full min-w-0 flex-1 items-center gap-1 px-2 text-ui-sm"
+            aria-label={language.t("sidePane.addTab")}>
+            <Icon name="plus" size="small" />
+            <span class="truncate">{language.t("sidePane.newTab")}</span>
+          </DropdownMenu.Trigger>
+          <IconButton icon="close-small" size="small" variant="ghost"
+            aria-label={language.t("sidePane.collapse")} onClick={() => layout.sidePane.close()} />
+        </div>
+      </Show>
       <DropdownMenu.Portal>
         <DropdownMenu.Content style={{ "min-width": "140px" }}>
           <Show when={props.workspaceAvailable}>
@@ -1477,6 +1482,7 @@ function SidePaneTabTrigger(props: {
         data-component="side-pane-tab"
         onKeyDown={openPaneContextMenu}
         data-tool-tab={props.tab}
+        data-active={props.active}
         class="shrink-0 touch-none select-none"
         classList={{
           "opacity-50": props.dragging,
@@ -1487,7 +1493,8 @@ function SidePaneTabTrigger(props: {
       >
         <button
           disabled={disabled()}
-          title={disabled() ? language.t("sidebar.globalChat.title") : undefined}
+          aria-current={props.active ? "page" : undefined}
+          title={disabled() ? language.t("sidebar.globalChat.title") : label(props.tab)}
           class="flex items-center gap-1 px-2 h-7 rounded-md text-ui-xs transition-colors whitespace-nowrap text-foreground disabled:cursor-not-allowed disabled:opacity-40"
           onClick={() => layout.sidePane.setActive(props.tab)}
         >
@@ -1594,7 +1601,16 @@ function SidePaneEmptyState(props: {
                   <path d="M1 9h46M27 9v24M6 5h2m3 0h2" opacity=".5" />
                   <path d="M7 15h13m-13 5h10m-10 5h7" opacity=".35" />
                   <rect x="27" y="9" width="20" height="24" rx="3" fill="currentColor" fill-opacity=".09" />
-                  <path d="M33 21h8m-4-4v8" stroke-width="1.5" />
+                  <g stroke-width="1.4" stroke-linejoin="round">
+                    <path data-preview="default" d="M33 21h8m-4-4v8" />
+                    <path data-preview="tree" d="M32 15h5m-4 0v11h4m-4-6h4m2 0h3m-3 6h3" />
+                    <path data-preview="file" d="M32 14h6l4 4v10H32zM38 14v4h4m-7 4h4m-4 3h3" />
+                    <path data-preview="browser" d="M31 15h12v12H31zM31 19h12m-9-2h.1" />
+                    <path data-preview="terminal" d="m32 17 4 4-4 4m6 0h4" />
+                    <path data-preview="review" d="M32 17h4m-2-2v4m4-2h4m-10 8h4m2 0h4" />
+                    <path data-preview="chat" d="M31 16h12v9h-6l-4 3v-3h-2zM34 20h6" />
+                    <path data-preview="android-emulator" d="M33 14h8v14h-8zM36 25h2" />
+                  </g>
                 </svg>
                 <h2 class="text-ui-lg font-semibold text-foreground">{language.t("sidePane.empty.title")}</h2>
                 <p class="text-13-regular leading-5 text-foreground-subtle">{language.t("sidePane.empty.description")}</p>

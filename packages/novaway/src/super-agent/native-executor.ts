@@ -30,6 +30,8 @@ export type NativeToolExecutorInput = {
   acceptanceIDs?: readonly string[]
   timeoutMs?: number
   leaseMs?: number
+  /** Durable host owner used to fence a late result after another worker takes over. */
+  runOwner?: string
 }
 
 /**
@@ -46,6 +48,7 @@ export function createNativeToolExecutor(input: NativeToolExecutorInput): SuperA
     evidenceKind: input.evidenceKind,
     timeoutMs: input.timeoutMs,
     context: () => ({
+      extra: { standaloneRead: true },
       sessionID: input.sessionID,
       messageID: input.messageID,
       agent: input.agent,
@@ -126,7 +129,11 @@ export function createNativeToolExecutorEffect(input: NativeToolExecutorInput) {
           if (!input.store) return { type: "tool_completed" as const, tool: instruction.tool, output }
           const evidenceID = `${operationID}:evidence`
           const measured =
-            input.evidenceKind === "test" ? (passedExecution(rawMetadata, output) ? "pass" : "fail") : "tool execution completed"
+            input.evidenceKind === "test"
+              ? passedExecution(rawMetadata, output)
+                ? "pass"
+                : "fail"
+              : "tool execution completed"
           yield* input.store.evidence({
             id: evidenceID,
             runID: run.id,
@@ -144,8 +151,15 @@ export function createNativeToolExecutorEffect(input: NativeToolExecutorInput) {
             output,
             evidenceIDs: [evidenceID],
           }
-          yield* input.store.resolveOperation(operationID, "succeeded", completed)
-          if (reservationID) yield* input.store.settleBudget(reservationID, { toolCalls: 1 })
+          if (!reservationID) throw new Error("tool budget reservation is unavailable")
+          const committed = yield* input.store.completeOperation({
+            operationID,
+            reservationID,
+            result: completed,
+            settled: { toolCalls: 1 },
+            ...(input.runOwner ? { owner: input.runOwner } : {}),
+          })
+          if (!committed) throw new Error("tool result and budget could not be committed")
           yield* input.store.appendEvent({
             runID: run.id,
             type: "tool_operation_completed",
@@ -264,6 +278,7 @@ function inputContext(
   instruction: Extract<import("./types").AgentInstruction, { type: "run_tool" }>,
 ): Tool.Context {
   return {
+    extra: { standaloneRead: true },
     sessionID: input.sessionID,
     messageID: input.messageID,
     agent: input.agent,

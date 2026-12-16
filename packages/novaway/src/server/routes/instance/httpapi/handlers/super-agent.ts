@@ -3,6 +3,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { InstanceRef } from "@/effect/instance-ref"
 import { ensureSuperAgentHost } from "@/super-agent/host-service"
 import { SuperAgentStore } from "@/super-agent"
+import { publicEvent } from "@/super-agent/public-event"
 import { bindExecutableSuperAgentContributions } from "@/super-agent/plugin-contributions"
 import { createNativeToolExecutorEffect } from "@/super-agent/native-executor"
 import { SuperAgentVerificationCoordinator } from "@/super-agent/verification-coordinator"
@@ -26,6 +27,7 @@ import { notFound } from "../errors"
 
 const view = (run: any) => ({
   ...run,
+  supportsCriterionReview: true,
   createdAt: run.createdAt,
   updatedAt: run.updatedAt,
 })
@@ -318,7 +320,11 @@ export const superAgentHandlers = HttpApiBuilder.group(InstanceHttpApi, "super-a
         Effect.gen(function* () {
           const run = yield* find(ctx.params.runID)
           if (!run) return yield* notFound(`没有 Super-Agent run ${ctx.params.runID}`)
-          return yield* store.events(run.id, ctx.query.after ?? 0, ctx.query.limit ?? 1000)
+          const events = yield* store.events(run.id, ctx.query.after ?? 0, ctx.query.limit ?? 1000)
+          return events.map((event) => {
+            const safe = publicEvent(event)
+            return { ...event, ...safe, idempotencyKey: safe.eventID }
+          })
         }),
       )
       .handle("executeSuperAgentTool", (ctx) =>
@@ -561,15 +567,23 @@ export const superAgentHandlers = HttpApiBuilder.group(InstanceHttpApi, "super-a
         Effect.gen(function* () {
           const run = yield* find(ctx.params.runID)
           if (!run) return yield* notFound(`没有 Super-Agent run ${ctx.params.runID}`)
+          const acceptanceID = ctx.payload.acceptanceID
+          if (acceptanceID !== undefined && run.status !== "needs_review")
+            return yield* notFound("当前没有待复核的验收项")
+          if (acceptanceID !== undefined && run.goal.acceptanceCriteria.filter((item) => item.required && item.id === acceptanceID).length !== 1)
+            return yield* notFound(`没有对应的必需验收项`)
           const pluginContributions = yield* executableContributions
           const verifiers = new VerifierRegistry()
           verifiers.register(builtinTestVerifier)
           verifiers.register(builtinArtifactVerifier)
           for (const verifier of pluginContributions.verifiers.list()) verifiers.register(verifier)
+          if (run.status !== "completed" && !verifiers.resolve(ctx.payload.verifierID))
+            return yield* notFound("指定的复核器不可用")
           const coordinator = new SuperAgentVerificationCoordinator(store, verifiers)
           const result = yield* coordinator
             .verifyAndFinish({
               runID: run.id,
+              acceptanceID,
               verifierID: ctx.payload.verifierID,
               summary: ctx.payload.summary,
             })

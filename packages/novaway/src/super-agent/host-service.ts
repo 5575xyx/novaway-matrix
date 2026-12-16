@@ -7,13 +7,14 @@ import { InstanceRef } from "@/effect/instance-ref"
 import { registerDisposer } from "@/effect/instance-registry"
 import type { Interface as PermissionInterface } from "@/permission"
 import { MessageID, SessionID } from "@/session/schema"
-import { PermissionID } from "@/permission/schema"
+import { operationPermissionID } from "@/permission/operation"
 import type { Interface as ToolRegistryInterface } from "@/tool/registry"
 import type { Interface as MCPInterface } from "@/mcp"
 import type { AgentRuntimeRegistry } from "./adapter"
 import type { Interface as SuperAgentStoreInterface } from "./store"
 import { SuperAgentOutboxHost, type SuperAgentEventPublisher } from "./outbox"
 import { createSuperAgentExternalPublisher } from "./external-publisher"
+import { publicEvent } from "./public-event"
 import { createNativeToolExecutorEffect } from "./native-executor"
 import { SuperAgentVerificationCoordinator } from "./verification-coordinator"
 import { SuperAgentDelegationCoordinator } from "./delegation"
@@ -133,12 +134,13 @@ async function persistGraphWithRetry(
   store: SuperAgentStoreInterface,
   run: SuperAgentRun,
   desired: TaskGraph,
+  owner: string,
 ): Promise<SuperAgentRun | undefined> {
   let current = run
   let candidate = desired
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
-      const updated = await Effect.runPromise(store.updateGraph(run.id, candidate, current.graph.version))
+      const updated = await Effect.runPromise(store.updateGraph(run.id, candidate, current.graph.version, owner))
       if (updated) return updated
     } catch (error) {
       if (!String(error).includes("version conflict")) throw error
@@ -359,7 +361,7 @@ class SuperAgentExecutionHost {
     const permission = this.options.permission
     const sessionID = SessionID.make(run.goal.sessionId)
     const operationID = `${run.id}:tool:${instruction.instructionID}`
-    const permissionRequestID = `per_${run.id}`
+    const directory = this.context.directory
     const workerPermission = (request: Parameters<PermissionInterface["ask"]>[0]) =>
       Effect.gen(function* () {
         const current = yield* store.get(run.id)
@@ -370,6 +372,8 @@ class SuperAgentExecutionHost {
             payload: { from: "running", to: "waiting_approval", source: "permission-gate" },
           })
         const resume = Effect.gen(function* () {
+          const before = yield* store.get(run.id)
+          if (leaseLost() || before?.status !== "waiting_approval" || before.graph.version !== run.graph.version) return
           yield* store.resolveOperation(operationID, "started")
           yield* store.heartbeatOperation(operationID, operationLeaseMs())
           const latest = yield* store.get(run.id)
@@ -381,10 +385,19 @@ class SuperAgentExecutionHost {
             })
         })
         yield* store.resolveOperation(operationID, "waiting", undefined, "permission request pending")
-        return yield* permission
+        yield* permission
           .ask({
             ...request,
-            id: PermissionID.make(permissionRequestID),
+            id: operationPermissionID({
+              sessionID,
+              operationID,
+              directory,
+              taskInput,
+              permission: request.permission,
+              patterns: request.patterns,
+              metadata: request.metadata,
+            }),
+            always: [],
             sessionID,
             tool: {
               messageID: MessageID.make(`msg_${run.id}_worker_permission`),
@@ -393,6 +406,9 @@ class SuperAgentExecutionHost {
             ruleset: [],
           })
           .pipe(Effect.ensuring(resume))
+        const latest = yield* store.get(run.id)
+        if (leaseLost() || latest?.status !== "running" || latest.graph.version !== run.graph.version)
+          return yield* Effect.die(new Error("Operation changed while awaiting approval"))
       }).pipe(Effect.orDie)
     const runAbort = new AbortController()
     this.runAborts.set(run.id, runAbort)
@@ -426,6 +442,7 @@ class SuperAgentExecutionHost {
       acceptanceIDs: task?.acceptanceCriteria.map((criterion) => criterion.id),
       timeoutMs: typeof taskInput.timeoutMs === "number" ? taskInput.timeoutMs : undefined,
       leaseMs: operationLeaseMs(),
+      runOwner: this.owner,
       ask: workerPermission,
     })
     const delegatedExecutor = this.options.delegation
@@ -477,7 +494,7 @@ class SuperAgentExecutionHost {
     if (leaseLost()) return
 
     const next = runtime.snapshot()
-    const updated = await persistGraphWithRetry(this.store, run, next.graph)
+    const updated = await persistGraphWithRetry(this.store, run, next.graph, this.owner)
     if (!updated) return
 
     // Do not let a stale worker resurrect a user pause/cancel that happened
@@ -517,7 +534,9 @@ class SuperAgentExecutionHost {
         const planned = await this.options.replan({ run: latest, reason })
         const merged = planned ? mergeReplannedGraph(latest.graph, planned) : undefined
         if (merged) {
-          const replanned = await Effect.runPromise(this.store.updateGraph(latest.id, merged, latest.graph.version))
+          const replanned = await Effect.runPromise(
+            this.store.updateGraph(latest.id, merged, latest.graph.version, this.owner),
+          )
           if (replanned) {
             await Effect.runPromise(
               this.store.appendEvent({
@@ -697,10 +716,9 @@ export function ensureSuperAgentHost(
     Effect.promise(() =>
       Bus.publish(ctx, SuperAgentOutboxPublished, {
         runID: event.runID,
-        eventID: event.eventID,
+        ...publicEvent(event),
         sequence: event.sequence,
         eventType: event.type,
-        payload: event.payload,
       }),
     )
   const externalPublisher = options.externalPublisher ?? configuredExternalPublisher()

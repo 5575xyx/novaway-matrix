@@ -19,6 +19,34 @@ function migrations() {
 }
 
 describe("session scope migration", () => {
+  test("receipt upgrade preserves legacy sessions and restores the pre-upgrade copy", () => {
+    const sqlite = new Database(":memory:")
+    const entries = migrations()
+    const index = entries.findIndex((entry) => entry.name === "20261216090457_prompt_receipt")
+    expect(index).toBeGreaterThan(0)
+    const db = drizzle({ client: sqlite })
+    migrate(db, entries.slice(0, index))
+    sqlite.run("INSERT INTO project (id, worktree, time_created, time_updated, sandboxes) VALUES ('p','/tmp',1,1,'[]')")
+    sqlite.run(
+      "INSERT INTO session (id, project_id, slug, directory, title, version, time_created, time_updated) VALUES ('s','p','s','/tmp','old','1',1,1)",
+    )
+    const backup = sqlite.serialize()
+    migrate(db, entries.slice(index, index + 1))
+    const legacy = "SELECT title, scope FROM session WHERE id = 's'"
+    expect(sqlite.query(legacy).get()).toEqual({ title: "old", scope: "project" })
+    sqlite.run("PRAGMA foreign_keys = ON")
+    const insert = "INSERT INTO prompt_receipt VALUES ('m','s','digest',1)"
+    sqlite.run(insert)
+    expect(() => sqlite.run(insert)).toThrow()
+    sqlite.run("DELETE FROM session WHERE id = 's'")
+    expect(sqlite.query("SELECT * FROM prompt_receipt").all()).toEqual([])
+    const restored = Database.deserialize(backup)
+    expect(restored.query(legacy).get()).toEqual({ title: "old", scope: "project" })
+    expect(restored.query("SELECT name FROM sqlite_master WHERE name = 'prompt_receipt'").all()).toEqual([])
+    restored.close()
+    sqlite.close()
+  })
+
   test("marks existing sessions as project scoped", () => {
     const sqlite = new Database(":memory:")
     const db = drizzle({ client: sqlite })

@@ -1,5 +1,34 @@
 import { describe, expect, test } from "bun:test"
-import { shouldQueueFollowup } from "./session-followup"
+import { dispatchFollowup, shouldQueueFollowup } from "./session-followup"
+
+test("a lost acknowledgement is reconciled by the original message ID without resending", async () => {
+  const records = new Map<string, string>()
+  const sends: string[] = []
+  const checks: string[] = []
+  const input = {
+    sessionID: "session",
+    id: "queued",
+    storage: {
+      getItem: (key: string) => records.get(key) ?? null,
+      setItem: (key: string, value: string) => { records.set(key, value) },
+    },
+    allocate: () => "dispatched",
+    send: async (id: string) => {
+      sends.push(id)
+      throw new Error("connection lost")
+    },
+    received: async (id: string) => {
+      checks.push(id)
+      return checks.length > 1
+    },
+  }
+  await expect(dispatchFollowup(input)).rejects.toThrow("connection lost")
+  expect(await dispatchFollowup(input)).toBe(false)
+  expect(await dispatchFollowup(input)).toBe(true)
+  expect(await dispatchFollowup(input)).toBe(true)
+  expect(sends).toEqual(["dispatched"])
+  expect(checks).toEqual(["dispatched", "dispatched"])
+})
 
 describe("shouldQueueFollowup", () => {
   test("idle: neither mode queues", () => {

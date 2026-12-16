@@ -2269,6 +2269,38 @@ test("interruption recovery stays single-flight and permits retry on error", asy
   await expect(fold).toHaveAttribute("aria-expanded", "false")
 })
 
+test("turn changes preview on hover without expanding the timeline", async ({ page }) => {
+  const id = "ses_hover_diff"
+  await prepareDock(page, id)
+  const diffs = Array.from({ length: 5 }, (_, i) => {
+    const file = `src/lib/version${i}.ts`
+    return { file, additions: 1, deletions: 1, status: "modified",
+      patch: `--- a/${file}\n+++ b/${file}\n@@ -42 +42 @@\n-const oldValue = 1\n+const newValue = 2\n` }
+  })
+  const info = { id: "msg_001", sessionID: id, role: "user", time: { created: Date.now() },
+    agent: "build", model: { providerID: "fixture", modelID: "fixture" }, summary: { diffs } }
+  await page.route((url) => url.pathname === `/session/${id}/message`,
+    (route) => route.fulfill({ json: [{ info, parts: [] }] }))
+  await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
+  const rows = page.locator('[data-slot="session-turn-diff-trigger"]')
+  const preview = page.locator('[data-component="turn-diff-preview"]')
+  const more = page.locator('[data-slot="session-turn-diffs-more"]')
+  await expect(rows).toHaveCount(3)
+  const height = await more.evaluate((node) => node.parentElement!.offsetHeight)
+  await rows.first().hover()
+  await expect(preview.locator("header")).toContainText(diffs[0].file)
+  await expect(preview.getByText("newValue", { exact: false }).first()).toBeVisible()
+  expect(await more.evaluate((node) => node.parentElement!.offsetHeight)).toBe(height)
+  await preview.hover()
+  await expect(preview).toBeVisible()
+  await page.mouse.move(5, 5)
+  await expect(preview).toHaveCount(0)
+  await more.click()
+  await expect(rows).toHaveCount(5)
+  await more.click()
+  await expect(rows).toHaveCount(3)
+})
+
 test("review keeps the full path accessible for nested files", async ({ page }) => {
   const id = "ses_diff_fixture"
   await prepareDock(page, id)
@@ -2440,9 +2472,9 @@ test("large conversation search skips excluded turns and limits rendered matches
   await expect(search.locator("[data-slot=conversation-hit]")).toHaveCount(40)
 })
 
-test("desktop wallpaper keeps only a blurred thumbnail across reloads", async ({ page }) => {
-  await page.setViewportSize({ width: 1680, height: 900 })
+test("desktop wallpaper preserves detail and adjustable blur across reloads", async ({ page }) => {
   await prepareDock(page, "ses_wallpaper")
+  await page.setViewportSize({ width: 1680, height: 900 })
   await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
   const controls = page.locator('[data-action="wallpaper"]')
   const open = async () => {
@@ -2455,22 +2487,71 @@ test("desktop wallpaper keeps only a blurred thumbnail across reloads", async ({
   const picker = controls.locator('input[type="file"]')
   const png = await page.evaluate(() => {
     const canvas = document.createElement("canvas")
-    canvas.getContext("2d")!.fillRect(0, 0, 300, 150)
+    canvas.width = 1200
+    canvas.height = 600
+    const ctx = canvas.getContext("2d")!
+    ctx.fillStyle = "white"
+    ctx.fillRect(0, 0, 1200, 600)
+    ctx.fillStyle = "black"
+    ctx.fillRect(590, 0, 20, 600)
     return canvas.toDataURL().split(",")[1]
   })
   await picker.setInputFiles({ name: "sky.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") })
-  const range = controls.getByRole("slider")
-  await expect(range).toHaveValue("10", { timeout: 10000 })
+  const range = controls.getByRole("slider").first()
+  await expect(range).toHaveValue("16", { timeout: 10000 })
   await range.press("ArrowRight")
-  await page.screenshot({ path: "e2e/test-results/wall-controls.png" })
+  const blur = controls.getByRole("slider").last()
+  await expect(blur).toHaveValue("2")
+  await blur.press("Home")
+  expect(await page.evaluate(async () => {
+    const img = new Image()
+    img.src = document.documentElement.style.getPropertyValue("--desktop-wallpaper").split('"')[1]
+    await img.decode()
+    const ctx = document.createElement("canvas").getContext("2d")!
+    ctx.drawImage(img, -580, 0)
+    return img.width === 1200 && img.height === 600 && ctx.getImageData(20, 10, 1, 1).data[0] < 20
+      && ctx.getImageData(2, 10, 1, 1).data[0] > 235
+  })).toBe(true)
   await picker.setInputFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("bad") })
   await expect(controls.getByRole("alert")).toBeVisible({ timeout: 5000 })
   await page.reload()
   const frame = page.locator('[data-component="conv-frame"]').first()
-  await expect.poll(() => frame.evaluate((node) => getComputedStyle(node, "::before").opacity)).toBe("0.11")
-  await page.screenshot({ path: "e2e/test-results/wall-frame.png" })
+  const wallpaper = () => page.evaluate(() => {
+    const layer = getComputedStyle(document.body, "::after")
+    return [layer.position, layer.width, layer.height, layer.opacity, layer.pointerEvents]
+  })
+  await expect.poll(wallpaper).toEqual(["fixed", "1680px", "900px", "0.17", "none"])
+  await page.setViewportSize({ width: 2200, height: 900 })
+  await expect.poll(wallpaper).toEqual(["fixed", "2200px", "900px", "0.17", "none"])
+  const shores = frame.locator('[data-slot="chat-shores"]')
+  await expect.poll(() => shores.evaluate((node) => parseFloat(getComputedStyle(node, "::before").width))).toBeGreaterThan(0)
+  await page.setViewportSize({ width: 1680, height: 900 })
   await open()
-  await expect(range).toHaveValue("11", { timeout: 5000 })
+  await expect(blur).toHaveValue("0")
+  expect(await page.evaluate(() => getComputedStyle(document.body, "::after").filter)).toBe("blur(0px)")
+  await expect(range).toHaveValue("17", { timeout: 5000 })
+  expect(await wallpaper()).toEqual(["fixed", "1680px", "900px", "0.17", "none"])
+  const mode = (value: string) => controls.locator(`[data-background-mode="${value}"]`)
+  const preset = (id: string) => page.locator(`[data-theme-preset="${id}"]`)
+  await mode("none").click()
+  await expect(page.locator("html")).not.toHaveAttribute("data-wallpaper", "")
+  await preset("osaka-jade").click()
+  await expect(mode("shared")).toHaveAttribute("aria-pressed", "true")
+  await expect(range).toHaveValue("17")
+  await mode("personal").click()
+  await expect(range).toHaveCount(0)
+  await picker.setInputFiles({ name: "jade.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") })
+  await expect(range).toHaveValue("16")
+  await blur.press("ArrowRight")
+  await page.reload()
+  await open()
+  await expect(mode("personal")).toHaveAttribute("aria-pressed", "true")
+  await expect(blur).toHaveValue("3")
+  await preset("novaway").click()
+  await expect(mode("none")).toHaveAttribute("aria-pressed", "true")
+  await mode("shared").click()
+  await expect(range).toHaveValue("17")
+  await expect(blur).toHaveValue("0")
   await controls.getByRole("button", { name: /Remove|移除/ }).click()
   await expect(range).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--desktop-wallpaper"))).toBe("")

@@ -48,12 +48,19 @@ export function NewSessionView(props: NewSessionViewProps) {
   const command = useCommand()
   const files = useFile()
   const actions = [
-    { id: "project.open", icon: "folder", label: "command.project.open" },
-    { id: "knowledge.open", icon: "book", label: "sidebar.knowledge" },
-    { id: "automation.open", icon: "lu-clock", label: "sidebar.automation" },
+    { id: "project.open", label: "command.project.open", shape: "M3 16V5h6l2 2h9v3M3 19l3-9h16l-3 9Z", detail: "M9 13h7" },
+    { id: "knowledge.open", label: "sidebar.knowledge", shape: "M12 7Q7 4 2 5v13q5-1 10 2 5-3 10-2V5q-5-1-10 2v13", detail: "M16 5.5v7l2-2 2 1.5V5" },
+    { id: "automation.open", label: "sidebar.automation", shape: "M4 9a8.5 8.5 0 1 1 1 8M2 5l2 4 4-2", detail: "M12 8v5l3 2" },
   ] as const
   const dialog = useDialog()
   type Shortcut = typeof actions[number]
+  const ShortcutIcon = (props: { action: Shortcut }) => (
+    <svg data-slot="shortcut-icon" aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"
+      fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">
+      <path d={props.action.shape} fill="currentColor" fill-opacity=".07" />
+      <path d={props.action.detail} stroke="var(--nw-ink)" stroke-width="1.8" />
+    </svg>
+  )
   const [prefs, setPrefs] = persisted(Persist.global("draft-shortcut-order"), createStore({
     order: [] as string[], hidden: [] as string[], pinned: [] as string[],
   }))
@@ -90,12 +97,16 @@ export function NewSessionView(props: NewSessionViewProps) {
               const hidden = () => prefs.hidden.includes(item.id)
               const neighbor = (delta: number) => available()[index() + delta]
               return (
-                <div class="flex flex-wrap items-center gap-1 rounded-lg border border-border p-2" draggable="true"
+                <div class="flex flex-wrap items-center gap-1 rounded-lg p-2" draggable="true"
+                  data-hidden={hidden()} data-pinned={pinned(item)}
                   onDragStart={(event) => { dragging = item; event.dataTransfer?.setData("text/plain", item.id) }}
                   onDragEnd={() => { dragging = undefined }}
                   onDragOver={(event) => { if (dragging && movable(dragging, item)) event.preventDefault() }}
                   onDrop={(event) => { event.preventDefault(); if (dragging) move(dragging, item) }}>
-                  <span class="mr-auto cursor-grab text-13-medium">{language.t(item.label)}</span>
+                  <span class="mr-auto flex cursor-grab items-center gap-2 text-13-medium">
+                    <span aria-hidden="true" data-slot="shortcut-grip" />
+                    <ShortcutIcon action={item} />{language.t(item.label)}
+                  </span>
                   <button type="button" disabled={!movable(item, neighbor(-1))} aria-label={language.t("session.new.shortcuts.up")}
                     onClick={() => move(item, neighbor(-1))}>↑</button>
                   <button type="button" disabled={!movable(item, neighbor(1))} aria-label={language.t("session.new.shortcuts.down")}
@@ -213,11 +224,11 @@ export function NewSessionView(props: NewSessionViewProps) {
               <div data-component="draft-shortcuts" class="flex flex-wrap justify-center gap-2">
                 <For each={shortcuts()}>
                   {(action) => (
-                    <button type="button" data-shortcut={action.id} onClick={() => {
+                    <button type="button" data-shortcut={action.id} data-pinned={pinned(action)} onClick={() => {
                       setUsage(action.id, (count) => (count ?? 0) + 1)
                       command.trigger(action.id)
                     }}>
-                      <Icon name={action.icon} size="small" />{language.t(action.label)}
+                      <ShortcutIcon action={action} />{language.t(action.label)}
                     </button>
                   )}
                 </For>

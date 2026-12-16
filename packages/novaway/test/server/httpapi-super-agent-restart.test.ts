@@ -12,6 +12,103 @@ const tempRoot = path.join(os.tmpdir(), `novaway-super-agent-restart-${Date.now(
 const database = path.join(tempRoot, "super-agent.sqlite")
 const workspace = path.join(tempRoot, "workspace")
 let child: ReturnType<typeof Bun.spawn> | undefined
+test("keeps an issued remote operation unknown after the writer process crashes", async () => {
+  await fs.mkdir(tempRoot, { recursive: true })
+  const runID = `t20-${Date.now()}`
+  const marker = path.join(tempRoot, "remote-operation-count.txt")
+  const report = path.join(tempRoot, "recovery.json")
+  const t20Database = path.join(tempRoot, "t20-operation.sqlite")
+  const remote = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 })
+      const previous = await fs.readFile(marker, "utf8").catch(() => "")
+      await fs.writeFile(marker, `${previous}1`)
+      return new Response("accepted", { status: 202 })
+    },
+  })
+  const env = { ...process.env, NOVAWAY_DB: t20Database }
+  const writer = Bun.spawn(
+    [process.execPath, "test/super-agent/crash-recovery-child.ts", "write", runID, remote.url.toString()],
+    {
+    cwd: root,
+    env,
+    stdout: "ignore",
+    stderr: "pipe",
+    },
+  )
+  try {
+    const deadline = Date.now() + 45_000
+    while (Date.now() < deadline && !(await fs.stat(marker).catch(() => undefined))) await Bun.sleep(50)
+    expect(await fs.readFile(marker, "utf8")).toBe("1")
+    writer.kill("SIGKILL")
+    expect(await writer.exited).not.toBe(0)
+    const recoverer = Bun.spawn(
+      [process.execPath, "test/super-agent/crash-recovery-child.ts", "recover", runID, report],
+      { cwd: root, env, stdout: "ignore", stderr: "pipe" },
+    )
+    expect(await recoverer.exited).toBe(0)
+    expect(JSON.parse(await fs.readFile(report, "utf8"))).toEqual({
+      status: "needs_review",
+      reviewRequired: true,
+      operation: "unknown",
+      reservation: "overrun",
+    })
+    expect(await fs.readFile(marker, "utf8")).toBe("1")
+  } finally {
+    if (writer.exitCode === null) {
+      writer.kill("SIGKILL")
+      await writer.exited
+    }
+    remote.stop(true)
+  }
+}, 90_000)
+
+test("fences a late worker result after a second process takes ownership and cancels", async () => {
+  await fs.mkdir(tempRoot, { recursive: true })
+  const runID = `t21-${Date.now()}`
+  const marker = path.join(tempRoot, "t21-remote-operation-count.txt")
+  const signal = path.join(tempRoot, "t21-release-old-worker.txt")
+  const ownerReport = path.join(tempRoot, "t21-owner-report.json")
+  const lateReport = path.join(tempRoot, "t21-late-report.json")
+  const t21Database = path.join(tempRoot, "t21-operation.sqlite")
+  const remote = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 })
+      const previous = await fs.readFile(marker, "utf8").catch(() => "")
+      await fs.writeFile(marker, `${previous}1`)
+      return new Response("accepted", { status: 202 })
+    },
+  })
+  const env = { ...process.env, NOVAWAY_DB: t21Database }
+  const firstOwner = Bun.spawn(
+    [process.execPath, "test/super-agent/crash-recovery-child.ts", "lease-a", runID, remote.url.toString(), signal, lateReport],
+    { cwd: root, env, stdout: "ignore", stderr: "pipe" },
+  )
+  try {
+    const deadline = Date.now() + 45_000
+    while (Date.now() < deadline && !(await fs.stat(marker).catch(() => undefined))) await Bun.sleep(50)
+    expect(await fs.readFile(marker, "utf8")).toBe("1")
+    await Bun.sleep(1_100)
+    const secondOwner = Bun.spawn(
+      [process.execPath, "test/super-agent/crash-recovery-child.ts", "lease-b", runID, ownerReport],
+      { cwd: root, env, stdout: "ignore", stderr: "pipe" },
+    )
+    expect(await secondOwner.exited).toBe(0)
+    expect(JSON.parse(await fs.readFile(ownerReport, "utf8"))).toEqual({ acquired: true, status: "cancelled" })
+    await fs.writeFile(signal, "return")
+    expect(await firstOwner.exited).toBe(0)
+    expect(JSON.parse(await fs.readFile(lateReport, "utf8"))).toEqual({ committed: false, status: "cancelled", usage: 0 })
+    expect(await fs.readFile(marker, "utf8")).toBe("1")
+  } finally {
+    remote.stop(true)
+    if (firstOwner.exitCode === null) firstOwner.kill("SIGKILL")
+    await firstOwner.exited
+  }
+}, 90_000)
 
 async function reservePort() {
   return await new Promise<number>((resolve, reject) => {

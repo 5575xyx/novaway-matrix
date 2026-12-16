@@ -86,7 +86,15 @@ export class SuperAgentRepairCoordinator {
     return Effect.gen(function* () {
       let run = yield* store.get(input.runID)
       if (!run) return yield* Effect.fail(new Error(`run not found: ${input.runID}`))
-      if (run.status !== "failed" && run.status !== "needs_review")
+      const isRepairRetry = run.graph.nodes.some(
+        (task) =>
+          task.kind === "repair" &&
+          task.input !== null &&
+          typeof task.input === "object" &&
+          JSON.stringify([...(Reflect.get(task.input, "failedVerificationIDs") ?? [])].sort()) ===
+            JSON.stringify([...input.failedVerificationIDs].sort()),
+      )
+      if (run.status !== "failed" && run.status !== "needs_review" && !isRepairRetry)
         return yield* Effect.fail(new Error("run is not awaiting repair"))
       const records = yield* store.verifications(run.id)
       const ids = new Set(input.failedVerificationIDs)
@@ -99,10 +107,26 @@ export class SuperAgentRepairCoordinator {
       for (const failure of failed) {
         if (failure.outcome !== "fail" || (failure.taskID && failure.taskID !== sourceID))
           return yield* Effect.fail(new Error("verification is not a failure for this task"))
-        if (records.some((item) => item.id !== failure.id &&
-          item.acceptanceID === failure.acceptanceID && item.createdAt >= failure.createdAt))
+        if (
+          records.some(
+            (item) =>
+              item.id !== failure.id &&
+              item.acceptanceID === failure.acceptanceID &&
+              item.createdAt >= failure.createdAt,
+          )
+        )
           return yield* Effect.fail(new Error("repair verification is superseded or ambiguous"))
       }
+      const existingRepair = run.graph.nodes.find(
+        (task) =>
+          task.kind === "repair" &&
+          Array.isArray(task.input) === false &&
+          task.input !== null &&
+          typeof task.input === "object" &&
+          JSON.stringify([...(Reflect.get(task.input, "failedVerificationIDs") ?? [])].sort()) ===
+            JSON.stringify([...input.failedVerificationIDs].sort()),
+      )
+      if (existingRepair) return { run, task: existingRepair, duplicate: true }
       const task = strategies.create(input.strategyID, {
         runID: run.id,
         failed,
@@ -143,7 +167,7 @@ export class SuperAgentRepairCoordinator {
               payload: { from: "needs_review", to: "running", source: "repair-request" },
             })
           : undefined
-      return { run: resumed?.run ?? updated, task }
+      return { run: resumed?.run ?? updated, task, duplicate: false }
     })
   }
 

@@ -167,6 +167,63 @@ describe("Super-Agent HttpApi", () => {
     expect(replay.status).toBe(200)
     expect(((await replay.json()) as { completed: boolean }).completed).toBe(true)
   })
+  test("rechecks one required criterion without writing or accepting missing siblings", async () => {
+    await using tmp = await tmpdir({ git: true })
+    const directory = tmp.path
+    const criteria = ["build", "test"].map((id) => ({ id, text: id, required: true }))
+    const created = await request("/super-agent/runs", directory, "POST", {
+      goal: { text: "targeted review", acceptanceCriteria: criteria },
+    })
+    const run = (await created.json()) as { id: string; supportsCriterionReview: boolean }
+    const url = `/super-agent/runs/${run.id}`
+    const post = (suffix: string, body = {}) => request(url + suffix, directory, "POST", body)
+    await post("/start")
+    const detail = await (await request(url, directory)).json()
+    expect(detail.supportsCriterionReview).toBe(true)
+    const taskID = detail.graph.rootTaskID
+    await post("/transition", { status: "verifying" })
+    await post("/transition", { status: "needs_review" })
+    const check = (acceptanceID: string) =>
+      post("/verify-finish", { acceptanceID, verifierID: "builtin.test", summary: "recheck" })
+    expect((await check("unknown")).status).toBe(404)
+    const unavailable = await post("/verify-finish", {
+      acceptanceID: "build",
+      verifierID: "missing.verifier",
+      summary: "recheck",
+    })
+    expect(unavailable.status).toBe(404)
+    expect((await (await request(url, directory)).json()).status).toBe("needs_review")
+    expect(await (await request(url + "/verifications", directory)).json()).toEqual([])
+    for (const item of criteria) {
+      expect((await post("/evidence", {
+        id: `${run.id}:evidence:sk-private-fixture:${item.id}`,
+        taskID,
+        kind: "test",
+        source: "C:\\Users\\sensitive-fixture",
+        measured: "pass",
+        acceptanceIDs: [item.id],
+      })).status).toBe(200)
+    }
+    const first = await check("build")
+    const history = await request(url + "/events", directory)
+    expect(history.status).toBe(200)
+    const events = await history.text()
+    expect(events).toContain("evidence_recorded")
+    expect(events).not.toMatch(/sk-private-fixture|sensitive-fixture/)
+    expect(first.status).toBe(200)
+    expect(await first.json()).toMatchObject({ completed: false, run: { status: "needs_review" } })
+    const records = async () => (await (await request(url + "/verifications", directory)).json()) as
+      Array<{ id: string; acceptanceID: string; outcome: string }>
+    const initial = await records()
+    expect(initial).toHaveLength(1)
+    expect(initial[0]).toMatchObject({ acceptanceID: "build", outcome: "pass" })
+    const second = await check("test")
+    expect(second.status).toBe(200)
+    expect(await second.json()).toMatchObject({ completed: true, run: { status: "completed" } })
+    const final = await records()
+    expect(final).toHaveLength(2)
+    expect(final.find((item) => item.acceptanceID === "build")).toEqual(initial[0])
+  })
   test("executes a native registered tool and persists task/evidence/usage", async () => {
     await using tmp = await tmpdir({ git: true })
     const directory = tmp.path

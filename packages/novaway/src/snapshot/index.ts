@@ -2,6 +2,8 @@ import { Cause, Duration, Effect, Layer, Schedule, Schema, Semaphore, Context } 
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { formatPatch, structuredPatch } from "diff"
 import path from "path"
+import { createHash } from "node:crypto"
+import { lstat, readFile } from "node:fs/promises"
 import { AppProcess } from "@novaway/core/process"
 import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@novaway/core/filesystem"
@@ -108,6 +110,7 @@ interface GitResult {
 type State = Omit<Interface, "init">
 
 export interface Interface {
+  readonly conflicts: (expected: ReadonlyMap<string, string>) => Effect.Effect<Set<string>>
   readonly init: () => Effect.Effect<void>
   readonly cleanup: () => Effect.Effect<void>
   readonly capture: () => Effect.Effect<ID | undefined>
@@ -118,7 +121,7 @@ export interface Interface {
   readonly checkout: (snapshot: string) => Effect.Effect<void, Error>
   readonly track: () => Effect.Effect<string | undefined>
   readonly patch: (hash: string) => Effect.Effect<Patch>
-  readonly revert: (patches: Patch[]) => Effect.Effect<void>
+  readonly revert: (patches: Patch[], expected?: ReadonlyMap<string, string>) => Effect.Effect<void, Error>
   readonly diffText: (hash: string) => Effect.Effect<string>
   readonly diffFull: (from: string, to: string) => Effect.Effect<FileDiff[]>
 }
@@ -501,9 +504,56 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
             )
           })
 
-          const revert = Effect.fnUntraced(function* (patches: Patch[]) {
+          // Compare bytes on disk, including untracked replacements and files
+          // excluded by the snapshot size limit. Never trust a cached index here.
+          const conflicts = Effect.fnUntraced(function* (expected: ReadonlyMap<string, string>) {
+            const unsafe = new Set<string>()
+            for (const [file, hash] of expected) {
+              const rel = normalizeRelative(file)
+              const segments = rel.split("/")
+              if (!/^[a-f0-9]{40,64}$/.test(hash) || segments.some((s) => !s || s === "." || s === ".." || s.includes(":"))) {
+                unsafe.add(file)
+                continue
+              }
+              const tree = yield* git([...core, "--literal-pathspecs", ...args(["ls-tree", "-z", hash, "--", rel])], {
+                cwd: state.worktree,
+              })
+              if (tree.code !== 0) {
+                unsafe.add(file)
+                continue
+              }
+              const entry = /^(100644|100755) blob ([0-9a-f]+)\t/.exec(tree.text)
+              const matches = yield* Effect.tryPromise(async () => {
+                let current = state.worktree
+                for (const segment of segments) {
+                  current = path.join(current, segment)
+                  const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+                    if (error.code === "ENOENT") return undefined
+                    throw error
+                  })
+                  if (!info) return tree.text === ""
+                  if (info.isSymbolicLink()) return false
+                  if (current !== path.join(state.worktree, rel)) {
+                    if (!info.isDirectory()) return false
+                    continue
+                  }
+                  if (!entry || !info.isFile() || info.size > limit) return false
+                  if (process.platform !== "win32" && Boolean(info.mode & 0o111) !== (entry[1] === "100755")) return false
+                }
+                const bytes = await readFile(current)
+                return createHash(hash.length === 64 ? "sha256" : "sha1")
+                  .update(`blob ${bytes.length}\0`).update(bytes).digest("hex") === entry?.[2]
+              }).pipe(Effect.orElseSucceed(() => false))
+              if (!matches) unsafe.add(file)
+            }
+            return unsafe
+          })
+
+          const revert = Effect.fnUntraced(function* (patches: Patch[], expected?: ReadonlyMap<string, string>) {
             return yield* locked(
               Effect.gen(function* () {
+                if (expected && (yield* conflicts(expected)).size)
+                  return yield* new Error({ operation: "restore", message: "Files changed after delivery. Preview again." })
                 invalidateTree()
                 const ops: { hash: string; file: string; rel: string }[] = []
                 const seen = new Set<string>()
@@ -522,17 +572,15 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
 
                 const single = Effect.fnUntraced(function* (op: (typeof ops)[number]) {
                   log.info("reverting", { file: op.file, hash: op.hash })
-                  const result = yield* git([...core, ...args(["checkout", op.hash, "--", op.file])], {
+                  const result = yield* git([...core, "--literal-pathspecs", ...args(["checkout", op.hash, "--", op.rel])], {
                     cwd: state.worktree,
                   })
                   if (result.code === 0) return
-                  const tree = yield* git([...core, ...args(["ls-tree", op.hash, "--", op.rel])], {
+                  const tree = yield* git([...core, "--literal-pathspecs", ...args(["ls-tree", op.hash, "--", op.rel])], {
                     cwd: state.worktree,
                   })
-                  if (tree.code === 0 && tree.text.trim()) {
-                    log.info("file existed in snapshot but checkout failed, keeping", { file: op.file, hash: op.hash })
-                    return
-                  }
+                  if (tree.code !== 0 || tree.text.trim())
+                    return yield* new Error({ operation: "restore", message: "Cannot confirm snapshot contents" })
                   log.info("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
                   yield* remove(op.file)
                 })
@@ -558,7 +606,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                   }
 
                   const tree = yield* git(
-                    [...core, ...args(["ls-tree", "--name-only", first.hash, "--", ...run.map((item) => item.rel)])],
+                    [...core, "--literal-pathspecs", ...args(["ls-tree", "-z", "--name-only", first.hash, "--", ...run.map((item) => item.rel)])],
                     {
                       cwd: state.worktree,
                     },
@@ -576,18 +624,12 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                     continue
                   }
 
-                  const have = new Set(
-                    tree.text
-                      .trim()
-                      .split("\n")
-                      .map((item) => item.trim())
-                      .filter(Boolean),
-                  )
+                  const have = new Set(tree.text.split("\0").filter(Boolean))
                   const list = run.filter((item) => have.has(item.rel))
                   if (list.length) {
                     log.info("reverting", { hash: first.hash, files: list.length })
                     const result = yield* git(
-                      [...core, ...args(["checkout", first.hash, "--", ...list.map((item) => item.file)])],
+                      [...core, "--literal-pathspecs", ...args(["checkout", first.hash, "--", ...list.map((item) => item.rel)])],
                       {
                         cwd: state.worktree,
                       },
@@ -888,7 +930,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
           const files = Effect.fn("Snapshot.files")(function* (input: CompareInput) {
             const comparison = yield* compare("files", input)
             const result = yield* git(
-              [...quote, ...args(["diff", "--name-only", "-z", comparison.from, comparison.to])],
+              [...quote, ...args(["diff", "--no-renames", "--name-only", "-z", comparison.from, comparison.to])],
               { cwd: state.directory },
             )
             if (result.code !== 0) return yield* new Error({ operation: "files", message: "Failed to get file list" })
@@ -948,7 +990,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
             Effect.forkScoped,
           )
 
-          return { cleanup, capture, files, diff, preview, restore, checkout, track, patch, revert, diffText, diffFull }
+          return { cleanup, capture, files, diff, preview, restore, checkout, track, patch, revert, diffText, diffFull, conflicts }
         }),
       )
 
@@ -961,6 +1003,9 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
         }),
         capture: Effect.fn("Snapshot.capture")(function* () {
           return yield* InstanceState.useEffect(state, (s) => s.capture())
+        }),
+        conflicts: Effect.fn("Snapshot.conflicts")(function* (expected) {
+          return yield* InstanceState.useEffect(state, (s) => s.conflicts(expected))
         }),
         files: Effect.fn("Snapshot.files")(function* (input: CompareInput) {
           return yield* InstanceState.useEffect(state, (s) => s.files(input))
@@ -983,8 +1028,8 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
         patch: Effect.fn("Snapshot.patch")(function* (hash: string) {
           return yield* InstanceState.useEffect(state, (s) => s.patch(hash))
         }),
-        revert: Effect.fn("Snapshot.revert")(function* (patches: Patch[]) {
-          return yield* InstanceState.useEffect(state, (s) => s.revert(patches))
+        revert: Effect.fn("Snapshot.revert")(function* (patches: Patch[], expected?: ReadonlyMap<string, string>) {
+          return yield* InstanceState.useEffect(state, (s) => s.revert(patches, expected))
         }),
         diffText: Effect.fn("Snapshot.diffText")(function* (hash: string) {
           return yield* InstanceState.useEffect(state, (s) => s.diffText(hash))

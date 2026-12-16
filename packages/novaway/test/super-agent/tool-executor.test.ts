@@ -124,6 +124,9 @@ describe("Super-Agent native tool executor", () => {
         return Effect.succeed(event)
       },
       reserveBudget: () => Effect.succeed({} as never),
+      completeOperation: () => {
+        return Effect.succeed(operation)
+      },
       settleBudget: () => Effect.succeed({} as never),
       releaseBudget: () => Effect.succeed({} as never),
       evidence: (item: unknown) => {
@@ -294,6 +297,10 @@ describe("Super-Agent native tool executor", () => {
       beginOperation: () => Effect.succeed(operation),
       appendEvent: (event: unknown) => Effect.succeed(event),
       reserveBudget: () => Effect.succeed({} as never),
+      completeOperation: () => {
+        operationStatus = "succeeded"
+        return Effect.succeed(operation)
+      },
       settleBudget: () => Effect.succeed({} as never),
       releaseBudget: () => {
         released = true
@@ -396,6 +403,10 @@ describe("Super-Agent native tool executor", () => {
       beginOperation: () => Effect.succeed(operation),
       appendEvent: (event: unknown) => Effect.succeed(event),
       reserveBudget: () => Effect.succeed({} as never),
+      completeOperation: () => {
+        operationStatus = "succeeded"
+        return Effect.succeed(operation)
+      },
       settleBudget: () => Effect.succeed({} as never),
       releaseBudget: () => Effect.succeed({} as never),
       evidence: (item: unknown) => Effect.succeed(item),

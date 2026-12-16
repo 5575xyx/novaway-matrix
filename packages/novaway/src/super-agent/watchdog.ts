@@ -64,8 +64,12 @@ export class SuperAgentWatchdog {
       )
       const run = await Effect.runPromise(this.store.get(operation.runID))
       if (run && canTransitionRun(run.status, "needs_review")) {
-        const updated = await Effect.runPromise(this.store.transition(operation.runID, "needs_review"))
-        if (updated) escalated.push(updated)
+        const updated = await Effect.runPromise(this.store.transitionWithEvent(operation.runID, "needs_review", {
+          type: "operation_unknown",
+          at,
+          payload: { operationID: operation.id, reason: "lease expired" },
+        }))
+        if (updated) escalated.push(updated.run)
       }
     }
     return { operations, escalated }

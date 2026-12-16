@@ -1,9 +1,10 @@
 import type { Config } from "@novaway/sdk/v2/client"
 import { Select } from "@novaway/ui/select"
 import { Switch } from "@novaway/ui/switch"
+import { TextField } from "@novaway/ui/text-field"
 import { showToast } from "@novaway/ui/toast"
 import { useMutation } from "@tanstack/solid-query"
-import { createMemo, type Component, type JSX } from "solid-js"
+import { createMemo, Show, type Component, type JSX } from "solid-js"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
 import { SettingsGroup, SettingsNumberField, SettingsPage, SettingsRow } from "./settings-parts"
@@ -47,7 +48,14 @@ export const SettingsAutomation: Component = () => {
   })
   const permissionAuto = createMemo(() => globalSync.data.config.permission_auto ?? {})
   const sandbox = createMemo(() => globalSync.data.config.sandbox ?? {})
-  const windowsSandboxUnsupported = typeof window !== "undefined" && navigator.platform.toLowerCase().includes("win")
+  const container = () => sandbox().backend === "docker" || sandbox().backend === "podman"
+  const backendHint = () => {
+    if (container()) return "需要 Linux 执行服务和容器镜像。"
+    if (sandbox().backend === "landlock") return "Landlock 暂不可用，请选择其他隔离后端。"
+    if (sandbox().backend === "seatbelt") return "需要 macOS 执行服务和 sandbox-exec。"
+    if (sandbox().backend === "bwrap") return "需要 Linux 执行服务和 Bubblewrap。"
+    return "根据执行服务所在系统自动选择 Linux 的 Bubblewrap 或 macOS 的 Seatbelt。"
+  }
 
   const save = useMutation(() => ({
     mutationFn: (config: Config) => globalSync.updateConfig(config),
@@ -199,11 +207,7 @@ export const SettingsAutomation: Component = () => {
         <SettingsGroup>
           <SettingsRow
             label="命令 OS 沙盒"
-            description={
-              windowsSandboxUnsupported
-                ? "Windows 暂无可用的 OS 级隔离后端；开启沙盒时命令会拒绝执行，不会裸跑。"
-                : "启用后 Shell 和验证命令通过所选后端隔离运行；后端不可用时不会静默降级执行。"
-            }
+            description="Windows 执行服务暂不支持命令隔离。启用后若隔离不可用，受保护的命令会被拒绝。仍可在对话中请求只读分析。"
             control={
               <Switch
                 checked={sandbox().enabled === true}
@@ -218,7 +222,7 @@ export const SettingsAutomation: Component = () => {
               <div data-wb="subforms">
                 <SettingsRow
                   label="隔离后端"
-                  description={windowsSandboxUnsupported ? "此平台暂无已验证后端。" : undefined}
+                  description={backendHint()}
                   control={
                     <Select
                       options={sandboxBackends}
@@ -226,13 +230,36 @@ export const SettingsAutomation: Component = () => {
                       value={(option) => option.value}
                       label={(option) => option.label}
                       onSelect={(option) => option && updateSandbox({ backend: option.value })}
-                      disabled={save.isPending || sandbox().enabled !== true || windowsSandboxUnsupported}
+                      disabled={save.isPending || sandbox().enabled !== true}
                       variant="secondary"
                       size="small"
                       triggerVariant="settings"
                     />
                   }
                 />
+                <Show when={container()}>
+                  <SettingsRow
+                    label="容器镜像"
+                    description={!sandbox().docker_image || /^-|[\s\0]/u.test(sandbox().docker_image ?? "")
+                      ? "请填写有效镜像名。配置无效时命令不会执行。"
+                      : "按 Enter 或离开输入框保存。"}
+                    control={
+                      <TextField
+                        label="容器镜像"
+                        hideLabel
+                        value={sandbox().docker_image ?? ""}
+                        disabled={save.isPending || sandbox().enabled !== true}
+                        onBlur={(event: FocusEvent & { currentTarget: HTMLInputElement }) => {
+                          const image = event.currentTarget.value.trim()
+                          if (image !== (sandbox().docker_image ?? "")) updateSandbox({ docker_image: image })
+                        }}
+                        onKeyDown={(event: KeyboardEvent & { currentTarget: HTMLInputElement }) => {
+                          if (!event.isComposing && event.key === "Enter") event.currentTarget.blur()
+                        }}
+                      />
+                    }
+                  />
+                </Show>
                 <SettingsRow
                   label="允许网络"
                   control={

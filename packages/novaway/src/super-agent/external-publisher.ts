@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { publicEvent } from "./public-event"
 import type { SuperAgentOutboxRecord } from "./store"
 import { assertExternalURL, type SuperAgentSecurityPolicy } from "./security"
 import type { SuperAgentEventPublisher } from "./outbox"
@@ -26,20 +27,21 @@ export function createSuperAgentExternalPublisher(
   return (event: SuperAgentOutboxRecord) =>
     Effect.tryPromise({
       try: async () => {
+        const safe = publicEvent(event)
         const response = await request(endpoint, {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            "idempotency-key": event.eventID,
-            "x-novaway-event-id": event.eventID,
+            "idempotency-key": safe.eventID,
+            "x-novaway-event-id": safe.eventID,
             ...options.headers,
           },
           body: JSON.stringify({
-            eventID: event.eventID,
+            eventID: safe.eventID,
             runID: event.runID,
             sequence: event.sequence,
             eventType: event.type,
-            payload: event.payload,
+            payload: safe.payload,
           }),
         })
         if (!response.ok) throw new Error(`external Super-Agent consumer returned HTTP ${response.status}`)

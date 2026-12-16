@@ -16757,6 +16757,7 @@ export class SuperAgent extends HeyApiClient {
       runID: string
       verifierID?: string
       summary?: string
+      acceptanceID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -16768,6 +16769,7 @@ export class SuperAgent extends HeyApiClient {
             { in: "path", key: "runID" },
             { in: "body", key: "verifierID" },
             { in: "body", key: "summary" },
+            { in: "body", key: "acceptanceID" },
           ],
         },
       ],

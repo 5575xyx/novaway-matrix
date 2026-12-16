@@ -17279,7 +17279,14 @@ export type SessionRevertPreviewResponses = {
   /**
    * Preview of file changes
    */
-  200: Array<SnapshotFileDiff>
+  200: Array<{
+    file?: string
+    patch?: string
+    additions: number
+    deletions: number
+    status?: "added" | "deleted" | "modified"
+    conflict?: boolean
+  }>
 }
 
 export type SessionRevertPreviewResponse = SessionRevertPreviewResponses[keyof SessionRevertPreviewResponses]
@@ -21645,6 +21652,7 @@ export type SuperAgentVerifyAndFinishSuperAgentRunData = {
   body?: {
     verifierID: string
     summary: string
+    acceptanceID?: string
   }
   path: {
     runID: string

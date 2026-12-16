@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { continuesTaskScope, requestsReadOnly, taskAccessDenial } from "../src/workflow/guard"
+import { continuesTaskScope, isInquiry, refinesTaskScope, requestsReadOnly, taskAccessDenial } from "../src/workflow/guard"
 
 describe("explicit task scope", () => {
+  test("distinguishes task refinements, questions and new actions", () => {
+    expect(refinesTaskScope("不能写死，要适配其他协议")).toBe(true)
+    expect(refinesTaskScope("继续")).toBe(true)
+    expect(refinesTaskScope("另一个任务，修改主题")).toBe(false)
+    expect(isInquiry("目前我们支持哪些协议？")).toBe(true)
+    expect(isInquiry("如何配置 API？然后帮我修改")).toBe(false)
+    expect(isInquiry("What protocols are supported?")).toBe(true)
+  })
   test("follow-ups without new instructions preserve the original scope", () => {
     expect(continuesTaskScope("继续完善呀")).toBe(true)
     expect(continuesTaskScope("继续优化吧")).toBe(true)
