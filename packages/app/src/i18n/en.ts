@@ -1490,6 +1490,7 @@ export const dict = {
   "preview.empty.description": "Enter a URL to preview your local dev server, a local HTML file, or any website.",
   "preview.empty.hint":
     "Local files are opened by absolute path. Some sites refuse to be embedded and will show a blank page.",
+  "preview.failed": "Page failed to load",
   "preview.loading": "Loading page…",
   "preview.loading.slow": "Still loading: CDN assets referenced by the local HTML need to be downloaded first.",
   "preview.autoOpened": "Dev server detected, preview opened",
@@ -1515,6 +1516,7 @@ export const dict = {
   "sidePane.tab.superAgent": "Super-Agent",
   "sidePane.tab.context": "Context",
   "sidePane.switchFile": "Switch open file",
+  "sidePane.resize": "Drag or use arrow keys to resize the right panel. Double-click or press Enter to reset.",
   "sidePane.tab.moveEarlier": "Move Tab Earlier",
   "sidePane.tab.moveLater": "Move Tab Later",
   "sidePane.tab.openLeft": "Open to the Left",

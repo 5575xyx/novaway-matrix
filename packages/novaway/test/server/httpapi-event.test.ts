@@ -111,7 +111,7 @@ describe("event HttpApi", () => {
     }
   })
 
-  test("delivers instance bus events after the initial event", async () => {
+  test("delivers each instance event once even when both buses forward it", async () => {
     await using tmp = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
     const response = await app().request(EventPaths.event, { headers: { "x-novaway-directory": tmp.path } })
     if (!response.body) throw new Error("missing response body")
@@ -120,13 +120,16 @@ describe("event HttpApi", () => {
     try {
       expect(await readEvent(reader)).toMatchObject({ type: "server.connected", properties: {} })
 
-      const next = readEvent(reader)
       const ctx = await reloadTestInstance({ directory: tmp.path })
-      await AppRuntime.runPromise(
-        Bus.Service.use((svc) => svc.publish(ServerEvent.Connected, {})).pipe(Effect.provideService(InstanceRef, ctx)),
-      )
-
-      expect(await next).toMatchObject({ type: "server.connected", properties: {} })
+      for (const id of ["first", "second", "third"]) {
+        const next = readEvent(reader)
+        await AppRuntime.runPromise(
+          Bus.Service.use((svc) => svc.publish(ServerEvent.Connected, {}, { id })).pipe(
+            Effect.provideService(InstanceRef, ctx),
+          ),
+        )
+        expect(await next).toMatchObject({ id, type: "server.connected", properties: {} })
+      }
     } finally {
       await reader.cancel()
     }

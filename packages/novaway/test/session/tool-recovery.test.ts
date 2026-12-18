@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { toolRecovery } from "../../src/session/tool-recovery"
+import { testEvidence, testFollowup, toolRecovery, unresolvedTests } from "../../src/session/tool-recovery"
 
 const input = { command: "bun test", workdir: "packages/app", description: "first" }
 const failure = {
@@ -8,10 +8,181 @@ const failure = {
   state: { status: "completed", input, metadata: { exit: 1 }, output: "private diagnostic" },
 }
 const first = { info: { role: "assistant" }, parts: [failure] }
+
+test("only a subsequent effective pass in the same project clears failed tests", () => {
+  const run = (output: string, start: number, workdir = ".", metadata = {}) => {
+    const result = testEvidence({
+      ...failure,
+      state: {
+        ...failure.state, input: { ...input, workdir }, output,
+        metadata: { exit: 0, ...metadata }, time: { start, end: start + 2 },
+      },
+    }, process.cwd())
+    if (!result) throw new Error("expected a completed test run")
+    return result
+  }
+  const failed = run("2 pass\n1 fail", 10)
+  const pass = "3 pass\n0 fail"
+  expect(unresolvedTests([failed, run(pass, 5), run(pass, 11), run(pass, 14, "other")])).toHaveLength(1)
+  expect(unresolvedTests([run(pass, 14), failed])).toHaveLength(0)
+  expect(unresolvedTests([failed, run(pass, 14, process.cwd())])).toHaveLength(0)
+  expect(unresolvedTests([failed, run(pass, 14), run("0 pass\n3 skip\n0 fail", 18)])).toHaveLength(1)
+  expect(unresolvedTests([failed, run(pass, 14, ".", { exit: 1 })])).toHaveLength(1)
+  expect(unresolvedTests([failed, run(pass, 14, ".", { failed: 1 })])).toHaveLength(1)
+})
+
+test("retests must follow workspace edits and diagnostic feedback excludes private data", () => {
+  const run = (start: number, output: string, command = "bun test --token private-value") => {
+    const result = testEvidence({
+      ...failure,
+      state: {
+        ...failure.state, input: { command, workdir: "private-project" }, output,
+        time: { start, end: start + 2 }, metadata: { exit: 0 },
+      },
+    }, process.cwd())
+    if (!result) throw new Error("missing run")
+    return result
+  }
+  const failed = run(10, "private-output\n2 pass\n1 fail")
+  const passed = run(15, "3 pass\n0 fail")
+  const edits = new Map([[failed.workspace, 16]])
+  expect(unresolvedTests([failed, passed], edits)).toEqual([
+    { runner: "bun test", filtered: true, failed: 1, reason: "edited after retest started" },
+  ])
+  expect(unresolvedTests([failed, passed], new Map([["other", 20]]))).toHaveLength(0)
+  expect(unresolvedTests([failed, passed, run(20, "3 pass\n0 fail")], edits)).toHaveLength(0)
+  expect(unresolvedTests([failed, run(12, "3 pass\n0 fail")])).toHaveLength(1)
+  const empty = run(25, "0 pass\n0 fail", "TOKEN=private-value bun test")
+  expect(unresolvedTests([empty])).toEqual([
+    { runner: "bun test", filtered: true, failed: 0, reason: "no effective tests" },
+  ])
+})
+
+test("new skips cannot conceal lost coverage on the latest retest", () => {
+  const run = (output: string, start: number) => {
+    const result = testEvidence({
+      ...failure,
+      state: { ...failure.state, output, metadata: { exit: 0 }, time: { start, end: start + 1 } },
+    }, process.cwd())
+    if (!result) throw new Error("missing result")
+    return result
+  }
+  const failed = run("2 pass\n1 skip\n1 fail", 1)
+  const skipped = run("2 pass\n2 skip\n0 fail", 5)
+  expect(unresolvedTests([failed, skipped])).toHaveLength(1)
+  expect(unresolvedTests([skipped, failed, run("3 pass\n1 skip\n0 fail", 3)])).toHaveLength(1)
+  expect(unresolvedTests([failed, skipped, run("3 pass\n1 skip\n0 fail", 7)])).toHaveLength(0)
+  expect(unresolvedTests([failed, run("3 pass\n2 skip\n0 fail", 8)])).toHaveLength(0)
+})
+
+test("ignores diagnostics, compound commands and incomplete results", () => {
+  for (const command of ["cat test.log", "echo 'bun test'", "bun test | tee log", "bun test && echo done"]) {
+    expect(testEvidence({
+      ...failure, state: { ...failure.state, input: { command }, output: "1 pass\n1 fail" },
+    }, process.cwd())).toBeUndefined()
+  }
+  for (const metadata of [{ background: true }, { cancelled: true }, { timedOut: true }, { exit: null }]) {
+    expect(testEvidence({
+      ...failure, state: { ...failure.state, output: "1 pass\n0 fail", metadata: { exit: 0, ...metadata } },
+    }, process.cwd())).toBeUndefined()
+  }
+  expect(testEvidence({
+    ...failure, tool: "run_verification",
+    state: { ...failure.state, input: {}, metadata: { command: "bun test", ok: false, failed: 1 } },
+  }, process.cwd())?.failed).toBe(true)
+})
+
+test("test feedback distinguishes edits, failures and confirmed command results", () => {
+  const run = (exit: number, output: string) => ({
+    ...first,
+    parts: [{ ...failure, state: { ...failure.state, output, metadata: { exit } } }],
+  })
+  const failed = run(1, "19 pass\n2 fail")
+  const passed = run(0, "21 pass\n0 fail")
+  const edit = { ...first, parts: [{ ...failure, tool: "edit" }, { type: "patch" }] }
+  expect(testFollowup([failed])).toContain("expected")
+  expect(testFollowup([failed, edit, edit])).toContain("rerun")
+  expect(testFollowup([failed, edit, passed])).toContain("report")
+  expect(testFollowup([passed, edit])).toBeUndefined()
+  expect(testFollowup([run(1, "21 pass\n0 fail")])).toBeUndefined()
+  expect(testFollowup([run(0, "0 pass\n0 fail")])).toBeUndefined()
+  expect(testFollowup([failed, { info: { role: "user" }, parts: [] }, edit])).toBeUndefined()
+})
+
+test("Bun timing noise cannot reset recovery for a masked failing test", () => {
+  const attempt = (ms: number, reason = "Expected: 42", exit = 0, tool = "bash") => ({
+    ...first,
+    parts: [
+      {
+        ...failure,
+        tool,
+        state: {
+          ...failure.state,
+          metadata: { exit, ...(tool === "run_verification" ? { ok: false } : {}) },
+          output: [
+            ...(tool === "run_verification" ? ["command: bun test", `result: failed (1 failed, ${ms}ms)`] : []),
+            reason,
+            `(fail) auth > login [${ms}.20ms]`,
+            "(pass) logout [1.20ms]",
+            " 1 pass",
+            " 12 filtered out",
+            " 1 fail",
+            `Ran 2 tests across 1 file. [${ms}.40s]`,
+          ].join("\n"),
+        },
+      },
+    ],
+  })
+  for (const tool of ["bash", "powershell", "run_verification"]) {
+    for (const exit of [0, 1]) {
+      const previous = attempt(1, undefined, exit, tool)
+      const guard = toolRecovery([previous, attempt(2, undefined, exit, tool)])
+      expect(guard?.tool).toBe(tool)
+      expect(guard?.message).toContain("failing test")
+      expect(guard?.message).not.toContain("auth")
+      expect(toolRecovery([previous, attempt(2, "Expected: 43", exit, tool)])).toBeUndefined()
+    }
+  }
+})
+
+test("empty test selection prompts a filter correction without blocking a new command", () => {
+  const empty = (ms: number) => ({
+    ...first,
+    parts: [
+      {
+        ...failure,
+        state: {
+          ...failure.state,
+          metadata: { exit: 0 },
+          output: `error: regex "none" matched 0 tests. Searched 1 file (skipping 4 tests) [${ms}ms]`,
+        },
+      },
+    ],
+  })
+  const guard = toolRecovery([empty(4), empty(7)])
+  expect(guard?.message).toContain("filter")
+  expect(guard?.matches("bash", { ...input, command: "bun test auth" })).toBe(false)
+})
 const second = {
   info: first.info,
   parts: [{ ...failure, state: { ...failure.state, input: { ...input, description: "second" } } }],
 }
+
+test("diagnostic exits and reading a failed test log do not trigger recovery", () => {
+  const repeated = (command: string, exit: number, output = "") => {
+    const state = { ...failure.state, metadata: { exit }, input: { command }, output }
+    const message = { ...first, parts: [{ ...failure, state }] }
+    return toolRecovery([message, message])
+  }
+  for (const command of ["rg missing", "diff before after", "findstr.exe missing file", "test -f missing"]) {
+    expect(repeated(command, 1)).toBeUndefined()
+    expect(repeated(command, 2)?.tool).toBe("bash")
+  }
+  expect(repeated("robocopy src dst", 3)).toBeUndefined()
+  expect(repeated("robocopy src dst", 8)?.tool).toBe("bash")
+  expect(repeated("cat test.log", 0, "1 pass\n1 fail")).toBeUndefined()
+  expect(repeated("cd app && bun test | tee test.log", 0, "1 pass\n1 fail")?.tool).toBe("bash")
+})
 
 test("repeated command failures ignore cosmetic descriptions but allow changed execution inputs", () => {
   const recovery = toolRecovery([first, second])
@@ -58,16 +229,18 @@ test("two consecutive refusals exhaust the guard only for the same operation", (
 test("verification duration alone is not progress even when a failing suite exits zero", () => {
   const verify = (duration: number, diagnostic: string, ok = false) => ({
     info: first.info,
-    parts: [{
-      type: "tool",
-      tool: "run_verification",
-      state: {
-        input: { action: "run", id: "unit" },
-        status: "completed",
-        metadata: { exit: 0, ok, durationMs: duration },
-        output: `command: bun test\nresult: failed (1 failed, ${duration}ms)\n\n<verification_output>\n${diagnostic}`,
+    parts: [
+      {
+        type: "tool",
+        tool: "run_verification",
+        state: {
+          input: { action: "run", id: "unit" },
+          status: "completed",
+          metadata: { exit: 0, ok, durationMs: duration },
+          output: `command: bun test\nresult: failed (1 failed, ${duration}ms)\n\n<verification_output>\n${diagnostic}`,
+        },
       },
-    }],
+    ],
   })
   const previous = verify(8, "case A")
   expect(toolRecovery([previous, verify(13, "case A")])?.tool).toBe("run_verification")

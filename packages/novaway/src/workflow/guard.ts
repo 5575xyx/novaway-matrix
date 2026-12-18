@@ -67,6 +67,14 @@ export function requestsReadOnly(text: string): boolean {
 
 /** Bare continuation text does not assign a new task or change its scope. */
 export function continuesTaskScope(text: string) {
+  // Strip only conversational lead-ins and a completion request. An object,
+  // new constraint or question following the verb must remain visible.
+  const request = text.trim()
+    .replace(/^(?:可以|好的?|没问题)[，, ]+/u, "")
+    .replace(/^(?:那)?(?:现在)?(?:就)?按(?:照)?(?:这样|这个方案|之前的方案|你的建议|你觉得最好的方案(?:和建议)?)(?:来)?/u, "")
+    .replace(/^(?:那就|那现在就|请你)/u, "")
+  if (/^(?:请)?继续(?:进行)?(?:优化改进|优化|改进|完善|执行|完成)?(?:吧|呀|啊)?(?:[，, ]*直到完成(?:为止)?)?[.。!！…\s]*$/u.test(request))
+    return true
   return /^(?:(?:请)?(?:继续(?:做|下去|做下去|完善|优化|完成(?:任务|为止)?)?(?:吧|呀|啊)?|接着(?:做|来|完成)|全部做完再告诉我|继续直到完成|继续把剩下的做完)|(?:please\s+)?(?:continue(?:\s+please)?|go on|keep going|finish the remaining work))[.。!！…\s]*$/iu.test(
     text.trim(),
   )

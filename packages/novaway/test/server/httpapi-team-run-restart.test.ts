@@ -16,6 +16,7 @@ import { TeamRunOpTable, TeamRunTable, TeamRunTeamTable } from "@/team/run.sql"
 import { idempotencyKey } from "@/team/op-log"
 import { Database } from "@/storage/db"
 import { describe, expect } from "bun:test"
+import { teamFileVerifier } from "./team-file-verifier"
 import { eq } from "drizzle-orm"
 import { Config, Effect, Layer } from "effect"
 import fs from "node:fs/promises"
@@ -167,7 +168,7 @@ const prepare = (dir: string, llmURL: string) =>
       text: "仓库里有 src/refund.md",
       kind: "test",
       owner: teamID,
-      verifier: { kind: "command", run: "test -f src/refund.md", timeoutMs: 30_000 },
+      verifier: teamFileVerifier("refund"),
     })).json) as { id: string }
 
     yield* post(dir, `/run/${id}/policy`, { directory: dir, readOnly: false })

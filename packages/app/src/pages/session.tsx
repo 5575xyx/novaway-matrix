@@ -2898,15 +2898,13 @@ export default function Page(props: { embedded?: boolean } = {}) {
                       const bounds = () => geometry()?.groups[group]
                       const start = () => {
                         const x = bounds()?.x ?? 0
-                        const divider = geometry()?.dividers.find(
-                          (d) => d.direction === "right" && d.y === 0 && Math.abs(d.x + d.width - x) < 0.01,
-                        )
-                        return divider ? divider.x + divider.width / 2 - 0.5 + tabOffset() : 0
+                        // The 1px border sits immediately before the matching pane.
+                        return x > 0 ? tabOffset() + x - 1 : 0
                       }
                       return (
                         <div
-                          class="pointer-events-auto absolute inset-y-0 flex min-w-0 items-center overflow-hidden border-border pl-1"
-                          classList={{ "border-l": start() > 0 }}
+                          class="pointer-events-auto absolute inset-y-0 flex min-w-0 items-center overflow-hidden border-border"
+                          classList={{ "border-l": start() > 0, "pl-1": start() === 0 }}
                           style={{
                             left: `${start()}px`,
                             right: `max(0px, calc(100% - ${tabOffset() + (bounds()?.x ?? 0) + (bounds()?.width ?? 0)}px))`,
@@ -2968,6 +2966,9 @@ export default function Page(props: { embedded?: boolean } = {}) {
                 on:focusin={{ capture: true, handleEvent: () => layout.chatCompanion.focusGroup(routeGroup()) }}
                 style={paneStyle(routeGroup())}
               >
+                <Show when={routeGroup() && (geometry()?.groups[routeGroup()!]?.y ?? 0) > 0}>
+                  <ChatGroupStrip split={menuChatSplit} group={routeGroup()!} />
+                </Show>
                 <Show
                   when={routeViewVisible()}
                   fallback={

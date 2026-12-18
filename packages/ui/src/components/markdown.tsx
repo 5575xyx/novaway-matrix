@@ -99,7 +99,10 @@ function attachFileIcon(element: HTMLElement, path: string, type: "file" | "dire
   const svg = document.createElementNS(ns, "svg")
   svg.setAttribute("data-component", "file-icon")
   svg.setAttribute("aria-hidden", "true")
-  svg.innerHTML = fileIconArtwork(path, type, `markdown-file-icon-${crypto.randomUUID()}`)
+  const id = `markdown-file-icon-${crypto.randomUUID()}`
+  svg.innerHTML = fileIconArtwork(path, type, id, false, () => {
+    if (svg.parentNode === element) svg.innerHTML = fileIconArtwork(path, type, id)
+  })
   element.setAttribute("data-file-reference", "")
   element.insertBefore(svg, element.firstChild)
 }

@@ -423,11 +423,11 @@ export function BasicTool(props: BasicToolProps) {
                 type="button"
                 data-slot="tool-attachment"
                 title={file.filename}
-                onClick={() =>
-                  dialog.show(() => (
-                    <ImagePreview src={file.url} alt={file.filename ?? i18n.t("ui.imagePreview.alt")} />
-                  ))
-                }
+                onClick={() => {
+                  const group = images()
+                  const items = group.map((item) => ({ src: item.url, alt: item.filename }))
+                  dialog.show(() => <ImagePreview src={file.url} items={items} initial={group.indexOf(file)} />)
+                }}
               >
                 <img
                   data-slot="tool-attachment-image"

@@ -457,6 +457,10 @@ type State = {
   read: ReadDef
 }
 
+// Keep specialist schemas discoverable without charging every coding turn for them.
+const specialist =
+  /^(?:office_|computer_|database_|cron_|(?:memory_embedding|provider|lsp|mcp)_setup$|(?:skill|plugin)_install$|knowledge_(?:ocr|manage)$|installation_doctor$|notebook_edit$)/
+
 export interface Interface {
   readonly ids: () => Effect.Effect<string[]>
   readonly all: () => Effect.Effect<Tool.Def[]>
@@ -468,6 +472,7 @@ export interface Interface {
     /** Session used for deferred-tool activation. Omit to include every tool. */
     sessionID?: SessionID
     builtinOnly?: boolean
+    switches?: Record<string, boolean>
   }) => Effect.Effect<Tool.Def[]>
   /** 已激活的延迟工具（tool_search / mcp_tool_search 共用同一份会话状态）。 */
   readonly activeTools: (sessionID: SessionID) => Effect.Effect<string[]>
@@ -1134,9 +1139,10 @@ export const layer: Layer.Layer<
         // description. Names cost a few dozen tokens; full schemas cost far
         // more and most sessions never touch these tools.
         const deferredNames = deferBuiltin
-          ? [...builtinList, ...custom.map(decorate)]
-              .filter((item) => item.capabilities?.deferLoading)
-              .map((item) => item.id)
+          ? [
+              ...builtinList.filter((item) => item.capabilities?.deferLoading || specialist.test(item.id)),
+              ...custom.map(decorate).filter((item) => item.capabilities?.deferLoading),
+            ].map((item) => item.id)
           : []
 
         const search: Tool.Def = {
@@ -1161,6 +1167,28 @@ export const layer: Layer.Layer<
             Effect.gen(function* () {
               const query = String((args as { query?: unknown }).query ?? "")
               const limit = Math.max(1, Math.min(Number((args as { max_results?: unknown }).max_results ?? 5) || 5, 20))
+              const lookup = /^agent:(.+)$/i.exec(query.trim())?.[1]?.trim().toLowerCase()
+              if (lookup) {
+                const caller = yield* agents.get(ctx.agent)
+                const hits = caller
+                  ? (yield* agents.list()).filter(
+                      (item) =>
+                        item.mode !== "primary" &&
+                        Permission.evaluate("task", item.name, caller.permission).action !== "deny" &&
+                        (item.name.toLowerCase().includes(lookup) || item.description?.toLowerCase().includes(lookup)),
+                    )
+                  : []
+                const top = hits
+                  .toSorted((a, b) => Number(b.name.toLowerCase() === lookup) - Number(a.name.toLowerCase() === lookup))
+                  .slice(0, limit)
+                return {
+                  title: `${top.length} agents`,
+                  output:
+                    top.map((item) => `- ${item.name}: ${item.description ?? "Manual invocation only."}`).join(NL) ||
+                    "No matching agents.",
+                  metadata: { matches: top.map((item) => item.name), total: hits.length },
+                }
+              }
               const allDefs = [...builtinList, ...custom.map(decorate)]
               const select = /^select:(.+)$/i.exec(query.trim())
               const pattern = select?.[1]?.trim()
@@ -1252,7 +1280,7 @@ export const layer: Layer.Layer<
       ].join("\n")
     })
 
-    const describeTask = Effect.fn("ToolRegistry.describeTask")(function* (agent: Agent.Info) {
+    const describeTask = Effect.fn("ToolRegistry.describeTask")(function* (agent: Agent.Info, compact: boolean) {
       const items = (yield* agents.list()).filter((item) => item.mode !== "primary")
       const filtered = items.filter(
         (item) => Permission.evaluate("task", item.name, agent.permission).action !== "deny",
@@ -1264,11 +1292,29 @@ export const layer: Layer.Layer<
             `- ${item.name}: ${item.description ?? "This subagent should only be called manually by the user."}`,
         )
         .join("\n")
-      return ["Available agent types and the tools they have access to:", description].join("\n")
+      if (!compact || description.length <= 8000)
+        return ["Available agent types and the tools they have access to:", description].join("\n")
+      return [
+        "Available agent types. Use tool_search with query agent:<name or keyword> for specialist descriptions.",
+        ...list
+          .filter((item) => item.native)
+          .map((item) => `- ${item.name}: ${item.description ?? "Manual invocation only."}`),
+        "Specialists: " +
+          list
+            .filter((item) => !item.native && item.description)
+            .map((item) => item.name)
+            .join(", "),
+        "Manual invocation only: " +
+          list
+            .filter((item) => !item.native && !item.description)
+            .map((item) => item.name)
+            .join(", "),
+      ].join("\n")
     })
 
     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
-      const allTools = input.builtinOnly ? (yield* InstanceState.get(state)).builtin : yield* all()
+      const catalog = yield* InstanceState.get(state)
+      const allTools = input.builtinOnly ? catalog.builtin : [...catalog.builtin, ...catalog.custom]
       const cfg = yield* config.get()
       const teamOrchestrationEnabled = TeamSwitch.enabled(cfg.experimental)
       const session = input.sessionID
@@ -1320,6 +1366,16 @@ export const layer: Layer.Layer<
       const toolOverrides = cfg.tools ?? {}
       const deferBuiltin = cfg.experimental?.defer_loading ?? true
       const deferEnabled = deferBuiltin && input.sessionID !== undefined
+      const compact =
+        deferEnabled &&
+        !input.builtinOnly &&
+        (!allow || allow.has("*") || allow.has("tool_search")) &&
+        !deny.has("tool_search") &&
+        input.switches?.tool_search !== false &&
+        toolOverrides.tool_search !== false &&
+        !Permission.disabled(["tool_search"], Permission.merge(input.agent.permission, session?.permission ?? [])).has(
+          "tool_search",
+        )
       const activated = deferEnabled && input.sessionID ? new Set(yield* activation.list(input.sessionID)) : undefined
       const filtered = allTools.filter((tool) => {
         if (allow && !allow.has("*") && !allow.has(tool.id)) return false
@@ -1328,6 +1384,16 @@ export const layer: Layer.Layer<
         // 否则模型仍可能绕过 team_run 自行创建临时团队或只建看板。
         if (collaborationToolIDs.has(tool.id) && !collaborationToolsEnabled) return false
         if (toolOverrides[tool.id] === false) return false
+        if (
+          compact &&
+          specialist.test(tool.id) &&
+          catalog.builtin.includes(tool) &&
+          !allow?.has(tool.id) &&
+          !input.switches?.[tool.id] &&
+          !toolOverrides[tool.id] &&
+          !activated?.has(tool.id)
+        )
+          return false
         if (!browserEnabled && (tool.id.startsWith("browser_") || tool.id === PdfCreateTool.id)) return false
         // 文档评审是主会话向用户本人要拍板的通道；子代理走 plan_approval，
         // 拿到 review_document 只会在没人能点卡片的会话里干等。
@@ -1370,7 +1436,7 @@ export const layer: Layer.Layer<
             id: tool.id,
             description: [
               output.description,
-              tool.id === TaskTool.id ? yield* describeTask(input.agent) : undefined,
+              tool.id === TaskTool.id ? yield* describeTask(input.agent, compact) : undefined,
               tool.id === SkillTool.id ? yield* describeSkill(input.agent) : undefined,
             ]
               .filter(Boolean)

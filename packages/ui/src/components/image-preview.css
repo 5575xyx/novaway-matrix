@@ -1,78 +1,121 @@
 [data-component="image-preview"] {
   position: fixed;
   inset: 0;
-  /*
-   * 必须和 `dialog-overlay` 同层或更高。
-   *
-   * 图片预览是走 `dialog.show()` 挂上去的，DialogProvider 会先渲染一层遮罩
-   * （`[data-component="dialog-overlay"]`，z-index: 100，半透明底色 + backdrop blur）。
-   * 这里原来是 50 —— 遮罩盖在图片上面，于是**所有**图片点开都蒙了一层灰白 + 2px 模糊，
-   * 看起来就是"糊糊的"。普通弹窗没这个问题，因为 `[data-component="dialog"]` 也是 100、
-   * 且排在遮罩之后。
-   */
   z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* 铺满全屏只是为了让内容居中，不能吃掉点击：
-     点图片外面仍然应当落到遮罩上（关掉预览）。 */
   pointer-events: none;
-
-  [data-slot="image-preview-container"] {
-    position: relative;
-    z-index: 100;
-    width: min(calc(100vw - 32px), 90vw);
-    max-width: 1200px;
-    height: min(calc(100vh - 32px), 90vh);
+  [data-slot="image-preview-content"] {
+    position: absolute;
+    inset: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    pointer-events: none;
-
-    [data-slot="image-preview-content"] {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      width: 100%;
-      max-height: 100%;
-      border-radius: var(--radius-lg);
-      background: var(--popover);
-      /* 图片贴纸之外（标题栏与留白）自己接走点击，避免"点到卡片上却把弹窗关了"。 */
-      pointer-events: auto;
-      box-shadow:
-        0 15px 45px 0 color-mix(in oklab, var(--shadow-color) 35%, transparent),
-        0 3.35px 10.051px 0 color-mix(in oklab, var(--shadow-color) 25%, transparent),
-        0 0.998px 2.993px 0 color-mix(in oklab, var(--shadow-color) 20%, transparent);
-      overflow: hidden;
-
-      &:focus-visible {
-        outline: none;
-      }
-
-      [data-slot="image-preview-header"] {
-        display: flex;
-        padding: 8px 8px 0;
-        justify-content: flex-end;
-        align-items: center;
-        align-self: stretch;
-      }
-
-      [data-slot="image-preview-body"] {
-        width: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 16px;
-        overflow: auto;
-      }
-
-      [data-slot="image-preview-image"] {
-        max-width: 100%;
-        max-height: calc(90vh - 100px);
-        object-fit: contain;
-        border-radius: var(--radius-md);
-      }
-    }
+    pointer-events: auto;
+    outline: none;
+    color: var(--foreground);
+    gap: 12px;
+    padding: 12px;
+    -webkit-app-region: no-drag;
+  }
+  [data-slot="image-preview-header"],
+  [data-slot="image-edit-tools"],
+  [data-slot="image-arrow"] {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    max-width: 100%;
+    flex-wrap: wrap;
+    padding: 5px 10px;
+    border-radius: 18px;
+    background: var(--popover);
+    border: 1px solid var(--border);
+    font-size: 13px;
+    box-shadow: 0 4px 20px #0002;
+  }
+  strong {
+    max-width: min(40vw, 450px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  span {
+    color: var(--foreground-subtle);
+  }
+  button,
+  a {
+    cursor: pointer;
+    border-radius: 12px;
+    padding: 5px 8px;
+  }
+  button:hover,
+  a:hover,
+  button[aria-pressed="true"] {
+    background: var(--hover);
+    color: var(--text-interactive-base);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  input {
+    border: 1px solid var(--border);
+    padding: 4px;
+    border-radius: 6px;
+    width: 130px;
+  }
+  input[type="number"] {
+    width: 70px;
+  }
+  [data-slot="image-preview-stage"]:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 0;
+    flex: 1;
+  }
+  [data-slot="image-arrow"] {
+    padding: 4px;
+    flex: none;
+  }
+  [data-slot="image-preview-body"]:not([hidden]) {
+    display: flex;
+    overflow: auto;
+    height: 100%;
+    min-width: 0;
+    flex: 1;
+  }
+  img,
+  canvas {
+    max-width: 100%;
+    max-height: 100%;
+    margin: auto;
+    flex: none;
+    border-radius: 8px;
+    box-shadow: 0 4px 24px #0002;
+  }
+  img {
+    cursor: zoom-in;
+    height: auto;
+  }
+  [data-slot="image-edit-stage"] {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    width: 100%;
+    overflow: hidden;
+  }
+  canvas {
+    touch-action: none;
+    cursor: crosshair;
+    width: auto;
+    height: auto;
+  }
+  [role="alert"] {
+    margin: auto;
+    background: var(--popover);
+    padding: 12px;
+    border-radius: 10px;
   }
 }

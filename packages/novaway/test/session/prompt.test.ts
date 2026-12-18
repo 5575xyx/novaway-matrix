@@ -505,10 +505,10 @@ workflow.instance(
   60_000,
 )
 
-const compactConversation = Effect.fn("test.compactConversation")(function* (original: MessageV2.User) {
+const compactConversation = Effect.fn("test.compactConversation")(function* (original: MessageV2.User, at = Date.now()) {
   const sessions = yield* Session.Service
   const { directory } = yield* TestInstance
-  const compacted = yield* sessions.updateMessage({ ...original, id: MessageID.ascending(), time: { created: Date.now() } })
+  const compacted = yield* sessions.updateMessage({ ...original, id: MessageID.ascending(), time: { created: at } })
   yield* sessions.updatePart({
     id: PartID.ascending(),
     messageID: compacted.id,
@@ -525,7 +525,7 @@ const compactConversation = Effect.fn("test.compactConversation")(function* (ori
     mode: "build",
     agent: "build",
     path: { cwd: directory, root: directory },
-    time: { created: Date.now(), completed: Date.now() },
+    time: { created: at, completed: at },
     cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     summary: true,
@@ -538,7 +538,7 @@ const compactConversation = Effect.fn("test.compactConversation")(function* (ori
     type: "text",
     text: "Resume the task.",
   })
-  const continuation = yield* sessions.updateMessage({ ...original, id: MessageID.ascending(), time: { created: Date.now() } })
+  const continuation = yield* sessions.updateMessage({ ...original, id: MessageID.ascending(), time: { created: at } })
   yield* sessions.updatePart({
     id: PartID.ascending(),
     messageID: continuation.id,
@@ -546,9 +546,11 @@ const compactConversation = Effect.fn("test.compactConversation")(function* (ori
     type: "text",
     text: "Continue the task",
     synthetic: true,
+    metadata: { compaction_continue: true },
   })
   const visible = yield* MessageV2.filterCompactedEffect(original.sessionID)
   expect(visible.some((message) => message.info.id === original.id)).toBe(false)
+  return continuation
 })
 
 workflow.instance(
@@ -701,6 +703,145 @@ workflow.instance(
 )
 
 workflow.instance(
+  "automatic compaction retains the repeated failure guard and permits corrected arguments",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Resume reads", permissionMode: "bypassPermissions" })
+      const original = yield* user(session.id, "Read the project note after locating it")
+      const missing = { filePath: path.join(instance.directory, "missing.txt") }
+      for (const callID of ["one", "two"]) {
+        const assistant = yield* sessions.updateMessage({
+          id: MessageID.ascending(), role: "assistant", sessionID: session.id, parentID: original.id,
+          ...ref, agent: "build", mode: "build", cost: 0, finish: "tool-calls",
+          path: { cwd: instance.directory, root: instance.directory },
+          time: { created: Date.now(), completed: Date.now() },
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        })
+        yield* sessions.updatePart({
+          id: PartID.ascending(), messageID: assistant.id, sessionID: session.id, type: "tool", tool: "read", callID,
+          state: { status: "error", input: missing, error: "Missing note", time: { start: Date.now(), end: Date.now() } },
+        })
+      }
+      yield* compactConversation(original)
+      const filePath = path.join(instance.directory, "correct.txt")
+      yield* Effect.promise(() => Bun.write(filePath, "read-after-compaction"))
+      yield* server.llm.tool("read", missing)
+      yield* server.llm.tool("read", { filePath })
+      yield* server.llm.text("Read the note.")
+      yield* prompt.loop({ sessionID: session.id })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(3)
+      expect(JSON.stringify(hits[0].body)).toContain("failed twice with identical results")
+      expect(JSON.stringify(hits[1].body)).toContain("[repeated-tool-failure]")
+      expect(JSON.stringify(hits[2].body)).toContain("read-after-compaction")
+    }),
+  { git: true },
+  60_000,
+)
+
+for (const nested of [false, true]) workflow.instance(
+  nested
+    ? "a nested worker failure survives compaction and only a matching parent retest clears delivery"
+    : "a masked test failure survives compaction and blocks premature delivery after bounded repair",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Repair after compaction", permissionMode: "bypassPermissions" })
+      const original = yield* user(session.id, "Update the welcome note and test it")
+      const worker = nested
+        ? yield* sessions.create({ parentID: session.id, agent: "general", title: "Delegate" })
+        : session
+      const writer = nested
+        ? yield* sessions.create({ parentID: worker.id, agent: "general", title: "Implement" })
+        : session
+      const request = nested ? yield* user(writer.id, "Write and test the note") : original
+      const at = Date.now()
+      const assistant = yield* sessions.updateMessage({
+        id: MessageID.ascending(), role: "assistant", sessionID: writer.id, parentID: request.id,
+        ...ref, agent: "build", mode: "build", cost: 0, finish: "tool-calls",
+        path: { cwd: instance.directory, root: instance.directory },
+        time: { created: at, completed: at },
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+      for (const call of [
+        { tool: "write", input: { filePath: "welcome.txt" }, output: "written" },
+        { tool: "bash", input: { command: "bun test" }, output: "2 pass\n1 fail" },
+        { tool: "bash", input: { command: "bun test unrelated.test.ts" }, output: "1 pass\n0 fail" },
+      ]) {
+        yield* sessions.updatePart({
+          id: PartID.ascending(), messageID: assistant.id, sessionID: writer.id, type: "tool",
+          tool: call.tool, callID: PartID.ascending(),
+          state: {
+            status: "completed", input: call.input, title: call.tool, output: call.output,
+            metadata: { exit: 0 }, time: { start: at, end: at },
+          },
+        })
+      }
+      if (nested) {
+        // The worker passed a retest, then edited the same file again before compaction.
+        for (const call of [
+          { tool: "bash", input: { command: "bun test" }, output: "3 pass\n0 fail", time: at + 1 },
+          { tool: "edit", input: { filePath: "welcome.txt" }, output: "updated", time: at + 2 },
+        ]) {
+          yield* sessions.updatePart({
+            id: PartID.ascending(), messageID: assistant.id, sessionID: writer.id, type: "tool",
+            tool: call.tool, callID: PartID.ascending(),
+            state: {
+              status: "completed", input: call.input, title: call.tool, output: call.output,
+              metadata: { exit: 0 }, time: { start: call.time, end: call.time },
+            },
+          })
+        }
+      }
+      yield* compactConversation(original)
+      for (const text of ["Done.", "All passed.", "Finished."]) yield* server.llm.text(text)
+      const reply = yield* prompt.loop({ sessionID: session.id })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(3)
+      expect(JSON.stringify(hits[1].body)).toContain("<test-review>")
+      expect(JSON.stringify(hits[1].body)).toContain("bun test")
+      if (nested) expect(JSON.stringify(hits[1].body)).toContain("edited after retest started")
+      expect(reply.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
+      const state = Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
+        .where(eq(SessionWorkflowPolicyTable.session_id, session.id)).get())
+      expect(state).toMatchObject({ delivery_status: "blocked", verification_status: "failed" })
+      const resume = yield* user(session.id, "那就继续优化")
+      yield* server.llm.text("Already done.")
+      const stillBlocked = yield* prompt.loop({ sessionID: session.id })
+      expect(stillBlocked.info).toMatchObject({ finish: "error" })
+      expect(yield* server.llm.calls).toBe(4)
+      const retest = yield* sessions.updateMessage({
+        ...assistant, id: MessageID.ascending(), sessionID: session.id, parentID: resume.id,
+        time: { created: Date.now(), completed: Date.now() },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(), messageID: retest.id, sessionID: session.id, type: "tool",
+        tool: "bash", callID: "retest",
+        state: {
+          status: "completed", input: { command: "bun test" }, title: "Tests", output: "3 pass\n0 fail",
+          metadata: { exit: 0 }, time: { start: Date.now(), end: Date.now() },
+        },
+      })
+      yield* server.llm.text("All three tests passed.")
+      const recovered = yield* prompt.loop({ sessionID: session.id })
+      expect(recovered.info).toMatchObject({ finish: "stop" })
+      yield* user(session.id, "Explain the welcome note")
+      yield* server.llm.text("It welcomes readers.")
+      yield* prompt.loop({ sessionID: session.id })
+      expect(yield* server.llm.calls).toBe(6)
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
   "repeated tool refusals stop a stuck model without marking delivery complete",
   () =>
     Effect.gen(function* () {
@@ -760,7 +901,10 @@ for (const scenario of [
       const criteria = requestCriteria(request.id, scenario.text)
       yield* server.llm.tool("write", { filePath: path.join(instance.directory, scenario.file), content: "Welcome" })
       for (const answer of ["Done.", "Checking.", "No verifier available."]) yield* server.llm.text(answer)
-      yield* prompt.loop({ sessionID: session.id })
+      const reply = yield* prompt.loop({ sessionID: session.id })
+      expect(reply.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
+      const stored = Array.from(MessageV2.stream(session.id)).find((message) => message.info.id === reply.info.id)
+      expect(stored?.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
       const hits = yield* server.llm.hits
       expect(hits).toHaveLength(4)
       for (const item of criteria) expect(JSON.stringify(hits[2].body)).toContain(item.id)
@@ -789,7 +933,8 @@ workflow.instance(
       yield* seedFailedReview(session.id, "PARTIAL")
       yield* server.llm.tool("write", { filePath: path.join(instance.directory, "welcome.txt"), content: "Hello" })
       for (const answer of ["Done.", "Checking.", "Still failing."]) yield* server.llm.text(answer)
-      yield* prompt.loop({ sessionID: session.id })
+      const reply = yield* prompt.loop({ sessionID: session.id })
+      expect(reply.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
       const hits = yield* server.llm.hits
       expect(hits).toHaveLength(4)
       expect(JSON.stringify(hits[2].body)).toContain("verification subagent reported FAIL")
@@ -2270,8 +2415,8 @@ it.instance(
   60_000,
 )
 
-it.instance(
-  "goal execution completes on an independent verification PASS",
+for (const compacted of [false, true]) it.instance(
+  "goal execution completes on an independent verification PASS" + (compacted ? " after verifier compaction" : ""),
   () =>
     Effect.gen(function* () {
       const { dir, llm } = yield* useServerConfig((url) => ({
@@ -2313,20 +2458,21 @@ it.instance(
         "",
         "VERDICT: PASS",
       ].join("\n")
+      const request = yield* user(verifier.id, "Verify the manifest")
       const messageID = MessageID.ascending()
       const now = Date.now()
-      yield* sessions.updateMessage({
+      const execution = yield* sessions.updateMessage({
         id: messageID,
         sessionID: verifier.id,
         role: "assistant",
-        parentID: MessageID.ascending(),
+        parentID: request.id,
         modelID: ModelID.make("test-model"),
         providerID: ProviderID.make("test"),
         mode: "build",
         agent: "verification",
         path: { cwd: verifier.directory, root: verifier.directory },
         // 时间戳落在工作轮编辑之后,模拟子代理「先收到改动、再完成验证」的时序。
-        time: { created: now, completed: now + 60_000 },
+        time: { created: now, completed: now + 52_000 },
         cost: 0,
         tokens: { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
       })
@@ -2351,12 +2497,16 @@ it.instance(
           },
         })
       }
+      const continuation = compacted ? yield* compactConversation(request, now + 53_000) : undefined
+      const final = continuation
+        ? yield* sessions.updateMessage({
+            ...execution, id: MessageID.ascending(), finish: "stop",
+            time: { created: now + 54_000, completed: now + 60_000 },
+            parentID: continuation.id,
+          })
+        : execution
       yield* sessions.updatePart({
-        id: PartID.ascending(),
-        messageID,
-        sessionID: verifier.id,
-        type: "text",
-        text: report,
+        id: PartID.ascending(), messageID: final.id, sessionID: verifier.id, type: "text", text: report,
       })
 
       const target = path.join(dir, "package.json").replaceAll("\\", "/")

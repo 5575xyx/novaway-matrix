@@ -17,6 +17,7 @@ import { Plugin } from "../../src/plugin"
 import { provideTmpdirInstance, TestInstance } from "../fixture/fixture"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
+import { SessionTurn } from "../../src/session/turn"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { SessionStatus } from "../../src/session/status"
 import { SessionSummary } from "../../src/session/summary"
@@ -1511,10 +1512,76 @@ describe("session.compaction.process", () => {
       expect(result).toBe("continue")
       expect(last?.info.role).toBe("user")
       expect(last?.parts.some((part) => part.type === "file")).toBe(false)
+      expect(last && SessionTurn.isUserTurn(last)).toBe(false)
+      expect(last && SessionTurn.replayOf(last)).toBe(replay.id)
+      expect(last?.parts.some((part) => part.type === "text" && part.text === "image")).toBe(true)
       expect(
         last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
       ).toBe(true)
     }),
+  )
+
+  itCompaction.instance(
+    "overflow after a delegated action preserves its result without queuing another subtask",
+    () => {
+      const stub = llm()
+      let captured = ""
+      stub.push(reply("summary", (input) => (captured = JSON.stringify(input.messages))))
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "root")
+        const request = yield* createUserMessage(session.id, "Inspect once")
+        yield* ssn.updatePart({
+          id: PartID.ascending(),
+          sessionID: session.id,
+          messageID: request.id,
+          type: "subtask",
+          agent: "explore",
+          prompt: "Inspect once",
+          description: "Inspect",
+        })
+        const assistant = yield* createAssistantMessage(session.id, request.id, (yield* TestInstance).directory)
+        yield* ssn.updatePart({
+          id: PartID.ascending(),
+          sessionID: session.id,
+          messageID: assistant.id,
+          type: "tool",
+          tool: "task",
+          callID: "delegate",
+          state: {
+            status: "completed",
+            input: {},
+            output: "inspected",
+            title: "Inspect",
+            metadata: {},
+            time: { start: 1, end: 2 },
+          },
+        })
+        yield* createSummaryCompaction(session.id)
+        const messages = yield* ssn.messages({ sessionID: session.id })
+        const result = yield* SessionCompaction.use.process({
+          parentID: messages.at(-1)!.info.id,
+          messages,
+          sessionID: session.id,
+          auto: true,
+          overflow: true,
+        })
+        expect(result).toBe("continue")
+        expect(captured).toContain("inspected")
+        const visible = MessageV2.filterCompacted(MessageV2.stream(session.id))
+        expect(MessageV2.latest(visible).tasks).toEqual([])
+        expect(
+          visible
+            .at(-1)
+            ?.parts.some((part) => part.type === "text" && part.synthetic && part.metadata?.compaction_continue),
+        ).toBe(true)
+        expect(visible.at(-1)?.parts.some((part) => part.type === "text" && part.text.includes("large media"))).toBe(
+          false,
+        )
+      }).pipe(withCompaction({ llm: stub.layer, config: cfg({ tail_turns: 0 }) }))
+    },
+    { git: true },
   )
 
   it.instance(

@@ -159,9 +159,12 @@ export function ReviewNavigator(props: {
     return { key, checked, setChecked }
   })
   const versions = createMemo(() => {
-    const revision = props.revision
+    const revision = props.revision == null ? undefined : fingerprint(props.revision)
     return new Map(
-      props.files.map((item) => [item.file, fingerprint(item.file) + "." + fingerprint(revision ?? item.patch ?? "")]),
+      props.files.map((item) => [
+        item.file,
+        fingerprint(item.file) + "." + (revision ?? fingerprint(item.patch ?? "")),
+      ]),
     )
   })
   const reviewed = (item: ReviewEntry) => progress().checked().has(versions().get(item.file)!)
@@ -183,6 +186,14 @@ export function ReviewNavigator(props: {
   }
   const remaining = createMemo(() => props.files.filter((item) => !reviewed(item)).length)
   const visible = createMemo(() => (pendingOnly() ? props.matches.filter((item) => !reviewed(item)) : props.matches))
+  const navigate = (direction: 1 | -1) => {
+    if (!pendingOnly()) return props.navigate?.(direction)
+    const files = visible()
+    if (!files.length) return
+    const current = files.findIndex((item) => item.file === props.current)
+    const start = current < 0 && direction < 0 ? 0 : current
+    props.select(files[(start + direction + files.length) % files.length].file)
+  }
   const groups = createMemo(() => {
     const root = folder()
     if (!opened()) return root
@@ -236,6 +247,19 @@ export function ReviewNavigator(props: {
               type="button"
               title={item.file}
               aria-current={props.current === item.file ? "page" : undefined}
+              aria-keyshortcuts="ArrowDown ArrowUp"
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+                const tree = event.currentTarget.closest('[data-slot="review-tree"]')
+                if (!tree) return
+                const buttons = Array.from(
+                  tree.querySelectorAll<HTMLButtonElement>('[data-slot="review-tree-file"] > button'),
+                ).filter((button) => button.getClientRects().length > 0)
+                const next = buttons[buttons.indexOf(event.currentTarget) + (event.key === "ArrowDown" ? 1 : -1)]
+                event.preventDefault()
+                event.stopPropagation()
+                next?.focus()
+              }}
               class="flex min-w-0 flex-1 items-center gap-2 text-left"
               classList={{ "text-foreground-subtle": reviewed(item) }}
               onClick={() => {
@@ -315,7 +339,7 @@ export function ReviewNavigator(props: {
                 if (event.key === "Enter" && props.navigate && !event.isComposing && event.keyCode !== 229) {
                   event.preventDefault()
                   event.stopPropagation()
-                  props.navigate(event.shiftKey ? -1 : 1)
+                  navigate(event.shiftKey ? -1 : 1)
                   return
                 }
                 if (event.key !== "Escape" || event.isComposing) return

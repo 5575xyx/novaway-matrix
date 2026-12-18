@@ -53,6 +53,7 @@ ${url()}
   const [store, setStore] = createStore({
     draft: url(),
     invalid: false,
+    failed: false,
     reload: 1,
     addresses: url() ? [url()] : [],
     position: url() ? 0 : -1,
@@ -145,6 +146,7 @@ ${url()}
   // iframe and webview must release them even when the panel itself remains mounted.
   const watchFrame = (element: HTMLElement, local: boolean) => {
     const listeners = new AbortController()
+    setStore("failed", false)
     setFrameLoaded(false)
     setSlowHint(false)
     const slow = setTimeout(() => setSlowHint(true), 4000)
@@ -155,8 +157,15 @@ ${url()}
       setFrameLoaded(true)
     }
     const options = { signal: listeners.signal }
-    if (local) element.addEventListener("load", finish, options)
-    else {
+    const fail = () => {
+      setStore("failed", true)
+      finish()
+    }
+    if (local) {
+      element.addEventListener("load", finish, options)
+      element.addEventListener("error", fail, options)
+    } else {
+      element.addEventListener("did-start-loading", () => setStore("failed", false), options)
       element.addEventListener("did-finish-load", finish, options)
       element.addEventListener("did-stop-loading", finish, options)
       element.addEventListener(
@@ -164,7 +173,7 @@ ${url()}
         (event) => {
           if ("isMainFrame" in event && event.isMainFrame === false) return
           if ("errorCode" in event && event.errorCode === -3) return
-          finish()
+          fail()
         },
         options,
       )
@@ -359,6 +368,20 @@ ${url()}
                     {language.t("preview.loading.slow")}
                   </div>
                 </Show>
+              </div>
+            </Show>
+            <Show when={embedUrl() && store.failed}>
+              <div
+                role="alert"
+                class="absolute inset-x-2 top-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-panel p-2 text-ui-caption shadow-sm"
+              >
+                <span class="flex-1">{language.t("preview.failed")}</span>
+                <button type="button" class="rounded-md px-2 py-1 hover:bg-hover" onClick={refresh}>
+                  {language.t("preview.refresh")}
+                </button>
+                <button type="button" class="rounded-md px-2 py-1 hover:bg-hover" onClick={openExternal}>
+                  {language.t("preview.openExternal")}
+                </button>
               </div>
             </Show>
             <Show when={!url()}>

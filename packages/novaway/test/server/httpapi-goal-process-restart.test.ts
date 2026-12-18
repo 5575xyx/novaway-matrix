@@ -39,7 +39,7 @@ async function startServer() {
   child = Bun.spawn(
     [
       process.execPath,
-      "--env-file=../../.env.local",
+      "--no-env-file",
       "run",
       "--conditions=browser",
       "./src/index.ts",
@@ -332,6 +332,7 @@ it.live(
         }),
       )
       expect(resumeResponse.status).toBe(204)
+      yield* awaitWithTimeout(llm.wait(2), "restarted Goal did not reach the first judge", "20 seconds")
       yield* awaitWithTimeout(llm.wait(3), "restarted Goal did not reach its continuation request", "20 seconds")
 
       const runningGoal = yield* pollWithTimeout(

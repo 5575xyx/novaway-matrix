@@ -22,7 +22,7 @@ import { createSizing, focusTerminalById } from "@/pages/session/helpers"
 import { getTerminalHandoff, setTerminalHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
 
-export function TerminalPanel(props: { variant?: "frame" | "pane" }) {
+export function TerminalPanel(props: { variant?: "frame" | "pane"; active?: boolean }) {
   const delays = [120, 240]
   const layout = useLayout()
   const terminal = useTerminal()
@@ -31,7 +31,7 @@ export function TerminalPanel(props: { variant?: "frame" | "pane" }) {
   const { params, view } = useSessionLayout()
 
   const paneMode = () => props.variant === "pane"
-  const opened = createMemo(() => paneMode() || view().terminal.opened())
+  const opened = createMemo(() => (paneMode() ? props.active !== false : view().terminal.opened()))
   const size = createSizing()
   const height = createMemo(() => layout.terminal.height())
   const close = () => view().terminal.close()
@@ -48,7 +48,7 @@ export function TerminalPanel(props: { variant?: "frame" | "pane" }) {
   const pane = () => Math.min(height(), max())
 
   onMount(() => {
-    if (typeof window === "undefined") return
+    if (paneMode() || typeof window === "undefined") return
 
     const sync = () => setStore("view", window.visualViewport?.height ?? window.innerHeight)
     const port = window.visualViewport
@@ -328,6 +328,7 @@ export function TerminalPanel(props: { variant?: "frame" | "pane" }) {
                             <Terminal
                               pty={pty()}
                               autoFocus={opened()}
+                              active={opened()}
                               onConnect={() => markTerminalConnected(terminalRecoveryKey(pty()), id, ops.trim)}
                               onCleanup={ops.update}
                               onConnectError={() => recoverTerminal(terminalRecoveryKey(pty()), id, ops.clone)}

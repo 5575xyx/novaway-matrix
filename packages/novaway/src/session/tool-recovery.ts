@@ -1,8 +1,23 @@
-import { isDeepStrictEqual } from "node:util"
+import path from "node:path"
+import { isDeepStrictEqual, stripVTControlCharacters } from "node:util"
+import { interpretCommandResult } from "../tool/command-semantics"
+import { parseSummary } from "../verify/summary"
 
-const supported = new Set(["read", "edit", "write", "multiedit", "apply_patch", "bash", "powershell", "run_verification"])
+const supported = new Set([
+  "read",
+  "edit",
+  "write",
+  "multiedit",
+  "apply_patch",
+  "bash",
+  "powershell",
+  "run_verification",
+])
 const shell = new Set(["bash", "powershell", "run_verification"])
 const rejected = "[repeated-tool-failure]"
+// Reading a log containing failed tests is itself a successful diagnostic.
+const testCommand =
+  /(?:^|[;&|\n])\s*(?:&\s+)?(?:[\w.-]+\s*=[^\s]+\s+)*((?:bun|npm|pnpm|yarn|go|cargo|dotnet|node)(?:\.exe)?\s+(?:run\s+)?(?:--)?test\b|(?:npx\s+|bunx\s+|python\d*\s+-m\s+)?(?:jest|vitest|pytest)\b)/i
 
 type Part = {
   type: string
@@ -14,13 +29,119 @@ type Part = {
     error?: string
     output?: string
     metadata?: Record<string, unknown>
-    time?: { compacted?: number; start?: number }
+    time?: { compacted?: number; start?: number; end?: number }
   }
+}
+
+// Only direct test runs have a reliable identity. A pipeline, a diagnostic
+// printing old logs or an unrelated successful suite cannot settle a failure.
+export function testEvidence(part: Part, cwd: string) {
+  const state = part.state
+  if (
+    part.type !== "tool" || !shell.has(part.tool ?? "") || part.metadata?.providerExecuted ||
+    state?.status !== "completed" || state.metadata?.cancelled || state.metadata?.background
+  ) return
+  const verification = part.tool === "run_verification"
+  const raw = verification ? state.metadata?.command : state.input.command
+  if (typeof raw !== "string") return
+  const command = raw.trim()
+  if (/[;&|<>\r\n]/.test(command)) return
+  const match = testCommand.exec(command)
+  if (!match) return
+  const summary = parseSummary(state.output ?? "")
+  const meta = state.metadata
+  const failed = summary.failed || summary.failures.length || summary.passed === 0 ||
+    meta?.ok === false || meta?.passed === 0 || meta?.failed ||
+    (Array.isArray(meta?.failures) && meta.failures.length) ||
+    (summary.passed && typeof meta?.exit === "number" && meta.exit !== 0)
+  const passed = meta?.exit === 0 && !meta.timedOut &&
+    (summary.passed || (verification && Number(meta.passed) > 0))
+  if (!failed && !passed) return
+  const workdir = state.input.workdir ?? state.input.cwd ?? "."
+  if (typeof workdir !== "string") return
+  // Only fixed runner names may cross the session boundary. Command arguments,
+  // paths, environment assignments and raw test output can contain secrets.
+  const runner = match[1].toLowerCase().replace(/\s+/g, " ")
+  return {
+    key: JSON.stringify([path.resolve(cwd, workdir), command]),
+    workspace: path.resolve(cwd),
+    runner,
+    filtered: match[1] !== command,
+    failed: !!failed,
+    passedCount: summary.passed ?? (typeof meta?.passed === "number" ? meta.passed : undefined),
+    skippedCount: summary.skipped ?? (typeof meta?.skipped === "number" ? meta.skipped : 0),
+    failedCount: summary.failed ?? (typeof meta?.failed === "number" ? meta.failed : 0),
+    start: state.time?.start ?? 0,
+    end: state.time?.end ?? 0,
+  }
+}
+
+type TestRun = NonNullable<ReturnType<typeof testEvidence>>
+
+export function unresolvedTests(runs: TestRun[], edits: ReadonlyMap<string, number> = new Map()) {
+  const passed = new Map<string, TestRun>()
+  for (const run of runs) {
+    if (!run.failed && run.start > (passed.get(run.key)?.start ?? 0)) passed.set(run.key, run)
+  }
+  const pending = new Map<string, { runner: string; filtered: boolean; reason: string; failed: number }>()
+  for (const run of runs) {
+    if (!run.failed) continue
+    const retest = passed.get(run.key)
+    const lastEdit = Math.max(edits.get(run.workspace) ?? 0, retest ? edits.get(retest.workspace) ?? 0 : 0)
+    // A new skip with fewer exercised cases can hide the original failure.
+    // A smaller suite alone is inconclusive (e.g. legitimate deduplication).
+    const reason = !retest || retest.start <= run.end
+      ? run.passedCount === 0 && !run.failedCount ? "no effective tests" : "failed"
+      : retest.start < lastEdit
+        ? "edited after retest started"
+        : retest.skippedCount > run.skippedCount && run.passedCount !== undefined &&
+          retest.passedCount !== undefined && retest.passedCount < run.passedCount + run.failedCount
+          ? "coverage lost to skips"
+          : undefined
+    if (reason && !pending.has(run.key))
+      pending.set(run.key, { runner: run.runner, filtered: run.filtered, reason, failed: run.failedCount })
+  }
+  return [...pending.values()]
 }
 
 function comparable(tool: string, input: unknown) {
   if (!shell.has(tool) || !input || typeof input !== "object") return input
   return Object.fromEntries(Object.entries(input).filter(([key]) => key !== "description"))
+}
+
+// Advice only. A successful command is not a delivery verdict, and an edit
+// must never prevent a legitimate rerun of a previously failing test.
+export function testFollowup(history: readonly { info: { role: string }; parts: readonly Part[] }[]) {
+  let edited = false
+  for (let index = history.length - 1; index >= Math.max(0, history.length - 6); index--) {
+    const message = history[index]
+    if (message.info.role !== "assistant") return
+    const calls = message.parts.filter((part) => part.type === "tool")
+    if (!calls.length) return
+    for (const call of calls) {
+      const state = call.state
+      if (
+        !state || state.status !== "completed" || state.time?.compacted || call.metadata?.providerExecuted ||
+        state.metadata?.cancelled || state.metadata?.background
+      ) return
+      if (["edit", "write", "multiedit", "apply_patch"].includes(call.tool ?? "")) {
+        edited = true
+        continue
+      }
+      if (calls.length !== 1 || !shell.has(call.tool ?? "")) return
+      const command = state.input.command
+      if (call.tool !== "run_verification" && (typeof command !== "string" || !testCommand.test(command))) return
+      const tests = parseSummary(state.output ?? "")
+      if (tests.failed || tests.failures.length) {
+        return edited
+          ? "Tests failed before the latest edits. Once the targeted fix is in place, rerun the affected checks now. Do not claim success from edits alone."
+          : "Tests failed. Compare expected and actual values, including how the fixture constructs the expected value. Check the implementation against the requirement, fix the cause without weakening coverage, and rerun."
+      }
+      if (!edited && tests.passed && state.metadata?.exit === 0 && state.metadata.ok !== false)
+        return "This test command passed. If the requested work and required verification are complete, report the evidence now. Avoid redundant edits or identical reruns."
+      return
+    }
+  }
 }
 
 // Only consecutive, single-operation rounds qualify. A parallel batch, patch,
@@ -36,30 +157,57 @@ export function toolRecovery(history: readonly { info: { role: string }; parts: 
     const state = call.state
     if (!state || state.time?.compacted || state.metadata?.background || state.metadata?.cancelled) break
     const exit = state.metadata?.exit
-    const verificationFailed = call.tool === "run_verification" && state.metadata?.ok === false
-    const commandFailed = shell.has(call.tool) && typeof exit === "number" && exit !== 0
-    if (state.status !== "error" && !(state.status === "completed" && (verificationFailed || commandFailed))) break
-    // Strip only the wrapper's elapsed time. Preserve the command, failing tests
-    // and raw output so a changed diagnostic remains a new observation.
-    const output = call.tool === "run_verification"
+    const command = typeof state.input.command === "string" ? state.input.command : ""
+    const verification = call.tool === "run_verification"
+    const tests =
+      state.status === "completed" && (verification || (shell.has(call.tool) && testCommand.test(command)))
+        ? parseSummary(state.output ?? "")
+        : undefined
+    const testFailure = tests?.failed || tests?.failures.length ? "failed" : tests?.passed === 0 ? "empty" : undefined
+    const verificationFailed = verification && state.metadata?.ok === false
+    const commandFailed =
+      shell.has(call.tool) &&
+      typeof exit === "number" &&
+      exit !== 0 &&
+      (verification || interpretCommandResult(command, exit).isError)
+    if (
+      state.status !== "error" &&
+      !(state.status === "completed" && (verificationFailed || commandFailed || testFailure))
+    )
+      break
+    // Ignore runner clocks only, never numbers in assertion messages or case names.
+    const output = verification
       ? state.output?.replace(/^(command: [^\n]*\nresult: failed \([^\n]*), \d+(?:\.\d+)?ms\)/, "$1)")
       : state.output
-    const failure = state.status === "error" ? state.error : `exit=${exit}\n${output ?? ""}`
+    const diagnostic = testFailure
+      ? stripVTControlCharacters(output ?? "")
+          .replaceAll("\r\n", "\n")
+          .replace(
+            /^(\((?:pass|fail|skip|todo)\) .+|Ran \d+ tests? across \d+ files?\.|error: regex .* matched 0 tests\. Searched .+) \[\d+(?:\.\d+)?(?:ms|s)\]$/gm,
+            "$1",
+          )
+      : output
+    const failure = state.status === "error" ? state.error : `exit=${String(exit)}\n${diagnostic ?? ""}`
     if (!failure) break
-    rounds.push({ tool: call.tool, input: comparable(call.tool, state.input), failure })
+    rounds.push({ tool: call.tool, input: comparable(call.tool, state.input), failure, testFailure })
   }
   const blocked = rounds.findIndex((round) => !round.failure.replace(/^Error: /, "").startsWith(rejected))
-  if (blocked < 0 || rounds.length < blocked + 2) return
+  if (blocked < 0 || rounds.length < blocked + 2) return undefined
   const last = rounds[blocked]
   const matches = (tool: string, input: unknown) =>
     tool === last.tool && isDeepStrictEqual(comparable(tool, input), last.input)
-  if (!rounds.slice(0, blocked + 2).every((round) => matches(round.tool, round.input))) return
-  if (last.failure !== rounds[blocked + 1].failure) return
-  const advice = last.tool === "read"
-    ? "Check the parent directory or locate the file with glob before reading again."
-    : shell.has(last.tool)
-      ? "Check the working directory, command syntax and prerequisites. Inspect any partial effects before retrying."
-      : "Read the current file and inspect the diff. Recompute the smallest valid edit, preserving existing changes."
+  if (!rounds.slice(0, blocked + 2).every((round) => matches(round.tool, round.input))) return undefined
+  if (last.failure !== rounds[blocked + 1].failure) return undefined
+  const advice =
+    last.testFailure === "empty"
+      ? "No tests ran. Check the test filter, file paths, working directory and skipped cases before retrying."
+      : last.testFailure === "failed"
+        ? "Inspect the failing test and its assertion. Isolate the cause, apply a targeted fix, then rerun the affected tests and the original suite. Do not weaken or skip checks."
+        : last.tool === "read"
+          ? "Check the parent directory or locate the file with glob before reading again."
+          : shell.has(last.tool)
+            ? "Check the working directory, command syntax and prerequisites. Inspect any partial effects before retrying."
+            : "Read the current file and inspect the diff. Recompute the smallest valid edit, preserving existing changes."
   const message = `The same ${last.tool} operation failed twice with identical results. ${advice} Do not repeat it unchanged, bypass permissions, or claim success without checking the result.`
   return { matches, message, refusal: rejected + " " + message, exhausted: blocked >= 2, tool: last.tool }
 }

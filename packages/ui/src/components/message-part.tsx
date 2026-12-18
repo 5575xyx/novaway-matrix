@@ -1422,8 +1422,10 @@ export function UserMessageDisplay(props: { message: UserMessage; parts: PartTyp
 
   const metaTail = stamp
 
-  const openImagePreview = (url: string, alt?: string) => {
-    dialog.show(() => <ImagePreview src={url} alt={alt} />)
+  const openImagePreview = (selected: FilePart) => {
+    const images = attachments().filter((file) => kind(file) === "image")
+    const items = images.map((file) => ({ src: file.url, alt: file.filename }))
+    dialog.show(() => <ImagePreview src={selected.url} items={items} initial={images.indexOf(selected)} />)
   }
 
   const handleCopy = async () => {
@@ -1485,11 +1487,19 @@ export function UserMessageDisplay(props: { message: UserMessage; parts: PartTyp
               return (
                 <div
                   data-slot="user-message-attachment"
+                  role={type === "image" ? "button" : undefined}
+                  tabIndex={type === "image" ? 0 : undefined}
+                  onKeyDown={(event) => {
+                    if (type !== "image" || !["Enter"," "].includes(event.key)) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    openImagePreview(file)
+                  }}
                   data-type={type}
                   data-clickable={type === "image" ? "true" : undefined}
                   title={type === "file" ? name : undefined}
                   onClick={() => {
-                    if (type === "image") openImagePreview(file.url, name)
+                    if (type === "image") openImagePreview(file)
                   }}
                 >
                   <Show
@@ -1501,7 +1511,7 @@ export function UserMessageDisplay(props: { message: UserMessage; parts: PartTyp
                       </div>
                     }
                   >
-                    <img data-slot="user-message-attachment-image" src={file.url} alt={name} />
+                    <img data-slot="user-message-attachment-image" decoding="async" loading="lazy" src={file.url} alt={name} />
                   </Show>
                 </div>
               )
@@ -1864,6 +1874,7 @@ function ResponseReader(props: { code?: HTMLElement; text: string; close: () => 
   const i18n = useI18n()
   const title = () => i18n.t(props.code ? "ui.message.viewCode" : "ui.message.readResponse")
   const [wrap, setWrap] = createSignal(false)
+  const [scale, setScale] = createSignal(100)
   const [feedback, setFeedback] = createSignal("")
   let dialog!: HTMLDialogElement
   let timer: number | undefined
@@ -1886,7 +1897,9 @@ function ResponseReader(props: { code?: HTMLElement; text: string; close: () => 
     const link = document.createElement("a")
     link.href = URL.createObjectURL(new Blob([props.text], { type: "text/plain;charset=utf-8" }))
     const language = props.code?.parentElement?.dataset.language ?? ""
-    link.download = props.code ? "code." + (/^(ts|tsx|js|jsx|css|json|py|rs|go|java|md|sql|yaml|toml)$/.test(language) ? language : "txt") : "response.md"
+    link.download = props.code
+      ? "code." + (/^(ts|tsx|js|jsx|css|json|py|rs|go|java|md|sql|yaml|toml)$/.test(language) ? language : "txt")
+      : "response.md"
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   }
@@ -1895,15 +1908,50 @@ function ResponseReader(props: { code?: HTMLElement; text: string; close: () => 
       <dialog ref={dialog} data-component="response-reader" aria-label={title()} onClose={props.close}>
         <header>
           <strong>{title()}</strong>
+          <div data-slot="reading-scale">
+            <button
+              type="button"
+              aria-label={i18n.t("ui.message.smaller")}
+              disabled={scale() <= 80}
+              onClick={() => setScale(scale() - 10)}
+            >
+              A−
+            </button>
+            <button type="button" title={i18n.t("ui.message.resetScale")} onClick={() => setScale(100)}>
+              {scale()}%
+            </button>
+            <button
+              type="button"
+              aria-label={i18n.t("ui.message.larger")}
+              disabled={scale() >= 180}
+              onClick={() => setScale(scale() + 10)}
+            >
+              A+
+            </button>
+          </div>
           <Show when={props.code}>
-            <button type="button" aria-pressed={wrap()} onClick={() => setWrap(!wrap())}>{i18n.t("ui.message.wrapLines")}</button>
+            <button type="button" aria-pressed={wrap()} onClick={() => setWrap(!wrap())}>
+              {i18n.t("ui.message.wrapLines")}
+            </button>
           </Show>
-          <button type="button" onClick={copy}>{i18n.t("ui.message.copy")}</button>
-          <button type="button" onClick={download}>{i18n.t("ui.message.download")}</button>
-          <button type="button" autofocus onClick={() => dialog.close()}>{i18n.t("ui.common.close")}</button>
+          <button type="button" onClick={copy}>
+            {i18n.t("ui.message.copy")}
+          </button>
+          <button type="button" onClick={download}>
+            {i18n.t("ui.message.download")}
+          </button>
+          <button type="button" autofocus onClick={() => dialog.close()}>
+            {i18n.t("ui.common.close")}
+          </button>
         </header>
         <div role="status">{feedback()}</div>
-        <article tabindex="0" data-wrap={wrap()} data-component="text-part">
+        <article
+          tabindex="0"
+          style={{ "--reading-scale": String(scale() / 100) }}
+          data-code={!!props.code}
+          data-wrap={wrap()}
+          data-component="text-part"
+        >
           <Show when={props.code} fallback={<Markdown text={props.text} streaming={false} />}>
             {(code) => <div data-component="markdown">{code().cloneNode(true) as HTMLElement}</div>}
           </Show>

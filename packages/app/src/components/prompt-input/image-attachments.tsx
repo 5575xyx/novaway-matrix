@@ -95,12 +95,19 @@ export const PromptImageAttachments: Component<PromptImageAttachmentsProps> = (p
                   >
                     <button
                       type="button"
-                      class="block rounded-md"
+                      class="block rounded-md focus-visible:outline-2 focus-visible:outline-interactive-base"
                       onClick={(event) => {
                         if (!suppressClick || !event.detail) props.onOpen(attachment)
                       }}
                     >
-                      <img draggable={false} src={attachment.dataUrl} alt={attachment.filename} class={imageClass} />
+                      <img
+                        draggable={false}
+                        decoding="async"
+                        loading="lazy"
+                        src={attachment.dataUrl}
+                        alt={attachment.filename}
+                        class={imageClass}
+                      />
                     </button>
                   </Show>
                   <button
@@ -113,6 +120,14 @@ export const PromptImageAttachments: Component<PromptImageAttachmentsProps> = (p
                   >
                     <Icon name="close" class="size-3 text-foreground-subtle" />
                   </button>
+                  <Show when={props.attachments.length > 1}>
+                    <span
+                      aria-hidden="true"
+                      class="pointer-events-none absolute left-1 top-1 min-w-4 rounded-full bg-black/60 px-1 text-center text-10-medium tabular-nums text-white"
+                    >
+                      {index() + 1}
+                    </span>
+                  </Show>
                   <div class={nameClass}>
                     <span class="text-10-regular text-foreground truncate block">{attachment.filename}</span>
                   </div>

@@ -1,4 +1,51 @@
+[data-component="chat-pane-divider"] {
+  color: var(--workspace-rule, var(--border));
+  z-index: 2;
+  &:is(:hover, :focus-visible, :active) {
+    color: var(--icon-interactive-base);
+  }
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  &[aria-orientation="vertical"]::before {
+    border-left: 1px solid currentColor;
+  }
+  &[aria-orientation="vertical"]::after {
+    border-right: 1px solid currentColor;
+  }
+  &[aria-orientation="horizontal"]::before {
+    border-top: 1px solid currentColor;
+  }
+  &[aria-orientation="horizontal"]::after {
+    border-bottom: 1px solid currentColor;
+  }
+}
+
 #side-pane {
+  [data-component="side-pane-file-tree"][data-overlay="true"] {
+    position:absolute;
+    inset:0 auto 0 0;
+    z-index:21;
+    background:var(--panel);
+    box-shadow:6px 0 16px rgb(0 0 0 / 9%);
+  }
+  [data-component="side-pane-file-tree"][aria-hidden="true"] { box-shadow:none; }
+  &:has(> [data-component="resize-handle"]:is([data-dragging], :focus-visible)) {
+    transition-duration: 0s !important;
+  }
+  [data-component="side-pane-file-tree"]:has([data-component="resize-handle"][data-dragging]) {
+    transition-duration: 0s !important;
+  }
+  &:has(> [data-component="resize-handle"][data-dragging]) :is(iframe, webview) {
+    pointer-events: none;
+  }
+  > [data-component="resize-handle"]:is(:hover, :focus-visible, [data-dragging])::after {
+    background: var(--pane-accent);
+  }
   --pane-accent: var(--icon-interactive-base);
   --pane-tint: color-mix(in srgb, var(--pane-accent) 9%, var(--panel));
   --pane-rule: color-mix(in srgb, var(--pane-accent) 18%, var(--border));

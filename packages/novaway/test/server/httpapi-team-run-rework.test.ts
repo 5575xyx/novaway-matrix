@@ -9,6 +9,7 @@
  */
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { describe, expect } from "bun:test"
+import { teamFileVerifier } from "./team-file-verifier"
 import { Config, Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
@@ -151,7 +152,7 @@ describe("team run rework", () => {
           kind: "test",
           owner: teamID,
           // 命令是「人」写的受控配置：退出码就是结论，不经过模型。
-          verifier: { kind: "command", run: "test -f src/refund.md", timeoutMs: 30_000 },
+          verifier: teamFileVerifier("refund"),
         })).json) as { id: string }
 
         // 默认只读；这次要真的写文件，放宽必须是显式的（模型没有提权通道）。

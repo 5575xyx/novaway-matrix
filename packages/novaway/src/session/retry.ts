@@ -44,6 +44,8 @@ export const RETRY_MAX_DELAY = 2_147_483_647 // max 32-bit signed integer for se
  * 是「还在努力」还是「已经卡死」。
  */
 export const MAX_API_ATTEMPTS = 10
+// Budget per model request. Never shorten a provider's requested cooldown.
+export const RATE_LIMIT_WAIT_BUDGET = 60_000
 
 /** 连续过载几次就停止自动重试（对齐 CC 的 `MAX_529_RETRIES = 3`）。 */
 export const MAX_OVERLOAD_ATTEMPTS = 3
@@ -56,16 +58,18 @@ export const MAX_OVERLOAD_ATTEMPTS = 3
 export type Tracker = {
   attempts: number
   overloads: number
-  exhausted?: "attempts" | "overload"
+  rateLimitWait: number
+  exhausted?: "attempts" | "overload" | "rate_limit"
 }
 
 export function tracker(): Tracker {
-  return { attempts: 0, overloads: 0 }
+  return { attempts: 0, overloads: 0, rateLimitWait: 0 }
 }
 
 export function reset(value: Tracker) {
   value.attempts = 0
   value.overloads = 0
+  value.rateLimitWait = 0
   value.exhausted = undefined
 }
 
@@ -79,9 +83,11 @@ export function reset(value: Tracker) {
 export function explain<T extends Err>(error: T, value: Tracker): T {
   if (!value.exhausted) return error
   const message =
-    value.exhausted === "overload"
-      ? `供应商连续 ${value.overloads} 次过载，已停止自动重试。稍后再试，或在模型选择里换一个模型/供应商。`
-      : `已自动重试 ${value.attempts} 次仍未成功。稍后再试，或在模型选择里换一个模型/供应商。`
+    value.exhausted === "rate_limit"
+      ? `供应商限流，继续等待将超过本次请求的 ${RATE_LIMIT_WAIT_BUDGET / 1000} 秒自动等待上限，已停止重试。请稍后继续或切换模型。`
+      : value.exhausted === "overload"
+        ? `供应商连续 ${value.overloads} 次过载，已停止自动重试。稍后再试，或在模型选择里换一个模型/供应商。`
+        : `已自动重试 ${value.attempts} 次仍未成功。稍后再试，或在模型选择里换一个模型/供应商。`
   // 返回的是"同一类错误、换一句人话"，调用方据此把错误挂回消息；
   // 泛型只是让 `assistantMessage.error` 的联合类型不被擦成宽泛的 Err。
   if (MessageV2.APIError.isInstance(error)) {
@@ -100,27 +106,25 @@ export function delay(attempt: number, error?: MessageV2.APIError) {
     if (headers) {
       const retryAfterMs = headers["retry-after-ms"]
       if (retryAfterMs) {
-        const parsedMs = Number.parseFloat(retryAfterMs)
-        if (!Number.isNaN(parsedMs)) {
-          return cap(parsedMs)
+        const parsedMs = Number(retryAfterMs)
+        if (retryAfterMs.trim() && Number.isFinite(parsedMs) && parsedMs >= 0) {
+          return cap(Math.ceil(parsedMs))
         }
       }
 
       const retryAfter = headers["retry-after"]
       if (retryAfter) {
-        const parsedSeconds = Number.parseFloat(retryAfter)
-        if (!Number.isNaN(parsedSeconds)) {
+        const parsedSeconds = Number(retryAfter)
+        if (retryAfter.trim() && Number.isFinite(parsedSeconds) && parsedSeconds >= 0) {
           // convert seconds to milliseconds
           return cap(Math.ceil(parsedSeconds * 1000))
         }
         // Try parsing as HTTP date format
-        const parsed = Date.parse(retryAfter) - Date.now()
+        const parsed = /^[a-z]{3}/i.test(retryAfter.trim()) ? Date.parse(retryAfter) - Date.now() : NaN
         if (!Number.isNaN(parsed) && parsed > 0) {
           return cap(Math.ceil(parsed))
         }
       }
-
-      return cap(RETRY_INITIAL_DELAY * Math.pow(RETRY_BACKOFF_FACTOR, attempt - 1))
     }
   }
 
@@ -312,8 +316,16 @@ export function policy(opts: {
         }
         return Cause.done(meta.attempt)
       }
+      const wait = delay(meta.attempt, MessageV2.APIError.isInstance(error) ? error : undefined)
+      if (retry.kind === "rate_limit" && state) {
+        if (state.rateLimitWait + wait > RATE_LIMIT_WAIT_BUDGET) {
+          state.attempts = meta.attempt - 1
+          state.exhausted = "rate_limit"
+          return Cause.done(meta.attempt)
+        }
+        state.rateLimitWait += wait
+      }
       return Effect.gen(function* () {
-        const wait = delay(meta.attempt, MessageV2.APIError.isInstance(error) ? error : undefined)
         const now = yield* Clock.currentTimeMillis
         yield* opts.set({
           attempt: meta.attempt,

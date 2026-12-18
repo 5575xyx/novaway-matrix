@@ -640,10 +640,22 @@ describe("session.llm.stream", () => {
             sessionID,
             model: resolved,
             agent,
-            permission: [{ permission: "question", pattern: "*", action: "allow" }],
+            permission: [
+              { permission: "question", pattern: "*", action: "allow" },
+              { permission: "bash", pattern: "*", action: "deny" },
+              { permission: "bash", pattern: "bun test", action: "allow" },
+              { permission: "bash", pattern: "npm test", action: "allow" },
+              { permission: "bash", pattern: "npm test", action: "deny" },
+              { permission: "bash", pattern: "custom --private-arg", action: "allow" },
+            ],
             system: ["You are a helpful assistant."],
             messages: [{ role: "user", content: "Hello" }],
             tools: {
+              bash: tool({
+                description: "Run a command",
+                inputSchema: z.object({ command: z.string() }),
+                execute: async () => ({ output: "" }),
+              }),
               question: tool({
                 description: "Ask a question",
                 inputSchema: z.object({}),
@@ -657,6 +669,11 @@ describe("session.llm.stream", () => {
         const capture = await request
         const tools = capture.body.tools as Array<{ function?: { name?: string } }> | undefined
         expect(tools?.some((item) => item.function?.name === "question")).toBe(true)
+        const messages = JSON.stringify(capture.body.messages)
+        expect(messages).toContain("bash: bun test")
+        expect(messages).toContain("禁止用空测试")
+        expect(messages).not.toContain("bash: npm test")
+        expect(messages).not.toContain("--private-arg")
       },
     })
   })

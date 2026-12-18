@@ -1,7 +1,7 @@
 import { chatTabGroup } from "@/pages/session/chat-pane-layout"
 import { CHAT_SESSION_DRAG } from "@/pages/session/chat-drop"
 import { type Session } from "@novaway/sdk/v2/client"
-import { createMemo, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
+import { createMemo, createSignal, For, Index, onMount, onCleanup, Show, type JSX, type Accessor } from "solid-js"
 import { produce } from "solid-js/store"
 import { useNavigate, useParams } from "@solidjs/router"
 import { Button } from "@novaway/ui/button"
@@ -95,7 +95,7 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
     () => {
       const filter = props.filter()
       if (filter === "archived")
-        return (props.archived() ?? []).filter((s) => !!s.time?.archived && props.labelMatches(s.id))
+        return (props.archived() ?? []).filter((s) => s.time?.archived != null && props.labelMatches(s.id))
       const recency = props.recency?.() ?? "all"
       const now = recency === "all" ? 0 : props.sortNow()
       return sorted().filter((session) => {
@@ -118,7 +118,7 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
   const observed = new Map<Element, { session: Session; visible: boolean; queued: boolean }>()
   let observer: IntersectionObserver | undefined
   const observeChildren = (element: Element, session: Session) => {
-    if (!desktop || session.time.archived || typeof IntersectionObserver === "undefined") return
+    if (!desktop || session.time.archived != null || typeof IntersectionObserver === "undefined") return
     observer ??= new IntersectionObserver((entries) => {
       for (const entry of entries) {
         const row = observed.get(entry.target)
@@ -203,12 +203,82 @@ export function useTaskCounts(props: {
       // 表现为顶部分段有数字、项目下面却显示「没有匹配的任务」。
       for (const dir of dirs) {
         counts.archived += (props.archived()[dir] ?? []).filter(
-          (session) => !!session.time?.archived && props.labelMatches(session.id),
+          (session) => session.time?.archived != null && props.labelMatches(session.id),
         ).length
       }
     }
     return counts
   })
+}
+
+// The project groups share one scrollport. Keep the block's space while its rows are offscreen.
+function TaskWindow(props: { rows: Session[]; active?: string; children: (row: Session) => JSX.Element }) {
+  const updates = new WeakMap<Element, (visible: boolean) => void>()
+  let observer: IntersectionObserver | undefined
+  onCleanup(() => observer?.disconnect())
+  const positions = createMemo(() => {
+    const map = new Map<string, number>()
+    if (props.rows.length > 48) props.rows.forEach((row, i) => map.set(row.id, Math.floor(i / 12)))
+    return map
+  })
+  const activeBlock = createMemo(() => (props.active ? positions().get(props.active) : undefined))
+  const blocks = createMemo<Session[][]>((previous) => {
+    const rows = props.rows
+    return Array.from({ length: Math.ceil(rows.length / 12) }, (_, i) => {
+      const prior = previous?.[i]
+      const start = i * 12
+      if (prior?.length === Math.min(12, rows.length - start) && prior.every((row, j) => row === rows[start + j]))
+        return prior
+      return rows.slice(start, start + 12)
+    })
+  })
+  return (
+    <Show
+      when={props.rows.length > 48 && typeof IntersectionObserver !== "undefined"}
+      fallback={<For each={props.rows}>{props.children}</For>}
+    >
+      <Index each={blocks()}>
+        {(rows, index) => {
+          let block!: HTMLDivElement
+          const [visible, setVisible] = createSignal(index === 0)
+          const [focused, setFocused] = createSignal(false)
+          const [dragging, setDragging] = createSignal(false)
+          onMount(() => {
+            updates.set(block, setVisible)
+            observer ??= new IntersectionObserver(
+              (entries) => {
+                for (const entry of entries) updates.get(entry.target)?.(entry.isIntersecting)
+              },
+              { root: block.closest('[data-slot="sidebar-task-scroll"]'), rootMargin: "240px 0px" },
+            )
+            observer.observe(block)
+            onCleanup(() => {
+              observer?.unobserve(block)
+              updates.delete(block)
+            })
+          })
+          return (
+            <div
+              ref={block}
+              data-slot="task-block"
+              class="flex flex-col gap-0.5 shrink-0"
+              style={{
+                height: `calc((var(--task-height, 34px) + 2px) * ${rows().length} + var(--spacing, 4px) * ${(rows().length - 1) / 2})`,
+              }}
+              onFocusIn={() => setFocused(true)}
+              onFocusOut={() => setFocused(false)}
+              onDragStart={() => setDragging(true)}
+              onDragEnd={() => setDragging(false)}
+            >
+              <Show when={visible() || focused() || dragging() || activeBlock() === index}>
+                <For each={rows()}>{props.children}</For>
+              </Show>
+            </div>
+          )
+        }}
+      </Index>
+    </Show>
+  )
 }
 
 export function ProjectTaskList(props: {
@@ -263,11 +333,28 @@ export function ProjectTaskList(props: {
 
   const { sessions: allSessions, childrenByParent, listStates, retry } = props.model
   const sessions = () => props.bucketSessions?.() ?? allSessions()
+  const taskRows = createMemo(
+    () => {
+      const children = childrenByParent()
+      if (!children.size) return sessions()
+      const rows: Session[] = []
+      for (const session of sessions()) {
+        rows.push(session)
+        const kids = children.get(session.id)
+        if (kids?.length && !props.childCollapsed(session.id)) {
+          for (const kid of kids) rows.push(kid)
+        }
+      }
+      return rows
+    },
+    [],
+    { equals: sameItems },
+  )
   const allSelected = () => sessions().every((session) => props.batch.selected(session.id))
   const loading = () =>
     props.filter() !== "archived" && listStates().some((state) => state === "idle" || state === "loading")
   const failed = () => props.filter() !== "archived" && listStates().includes("error")
-  const hasChildren = createMemo(() => [...childrenByParent().values()].some((children) => children.length > 0))
+  const hasChildren = createMemo(() => childrenByParent().size > 0)
   const setAllChildrenCollapsed = (collapsed: boolean) => {
     const children = childrenByParent()
     for (const session of sessions()) {
@@ -509,9 +596,11 @@ export function ProjectTaskList(props: {
                   aria-hidden="true"
                   class="pointer-events-none absolute top-0 bottom-1 left-[15px] w-px bg-border"
                 />
-                <For each={sessions()}>
-                  {(session) => (
-                    <>
+                <TaskWindow rows={taskRows()} active={selectedTask()?.id}>
+                  {(session) =>
+                    session.parentID ? (
+                      rowFor(session, 2)
+                    ) : (
                       <div class="flex items-center" ref={(element) => props.model.observeChildren(element, session)}>
                         <Show when={props.batch.active()}>
                           <input
@@ -524,16 +613,9 @@ export function ProjectTaskList(props: {
                         </Show>
                         <div class="min-w-0 flex-1">{rowFor(session, 1)}</div>
                       </div>
-                      <Show
-                        when={
-                          !props.childCollapsed(session.id) && (childrenByParent().get(session.id) ?? []).length > 0
-                        }
-                      >
-                        <For each={childrenByParent().get(session.id) ?? []}>{(child) => rowFor(child, 2)}</For>
-                      </Show>
-                    </>
-                  )}
-                </For>
+                    )
+                  }
+                </TaskWindow>
               </div>
             </Show>
           </Show>

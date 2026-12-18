@@ -37,6 +37,7 @@ export type PreviewMenuItem = {
 
 export type PreviewMenuGroup = {
   label?: string
+  nested?: boolean
   items: PreviewMenuItem[]
 }
 
@@ -247,7 +248,7 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
       </div>
 
       <div data-slot="preview-actions" class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5">
-        <Show when={props.onUndo}>
+        <Show when={props.onUndo && props.canUndo}>
           <IconButton
             icon="lu-undo"
             variant="ghost"
@@ -263,7 +264,7 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
             onClick={() => props.onUndo?.()}
           />
         </Show>
-        <Show when={props.onRedo}>
+        <Show when={props.onRedo && props.canRedo}>
           <IconButton
             icon="lu-redo"
             variant="ghost"
@@ -279,7 +280,7 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
             onClick={() => props.onRedo?.()}
           />
         </Show>
-        <Show when={props.onSave}>
+        <Show when={props.onSave && (dirty() || props.saveStatus === "saving")}>
           <IconButton
             data-action="file-preview-save"
             icon="lu-save"
@@ -403,6 +404,7 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
           <DropdownMenu gutter={4} placement="bottom-end">
             <DropdownMenu.Trigger
               as={IconButton}
+              data-action="file-more"
               icon="dot-grid"
               variant="ghost"
               size="small"
@@ -415,15 +417,37 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
                 <For each={groups()}>
                   {(group, index) => (
                     <>
-                      <Show when={index() > 0}>
-                        <DropdownMenu.Separator />
+                      <Show
+                        when={group.nested}
+                        fallback={
+                          <>
+                            <Show when={index() > 0}>
+                              <DropdownMenu.Separator />
+                            </Show>
+                            <DropdownMenu.Group>
+                              <Show when={group.label}>
+                                <DropdownMenu.GroupLabel>{group.label}</DropdownMenu.GroupLabel>
+                              </Show>
+                              <MenuItems items={group.items} />
+                            </DropdownMenu.Group>
+                          </>
+                        }
+                      >
+                        <DropdownMenu.Sub>
+                          <DropdownMenu.SubTrigger>
+                            <span>{group.label}</span>
+                            <Icon name="chevron-right" size="small" class="ml-auto text-foreground-subtlest" />
+                          </DropdownMenu.SubTrigger>
+                          <DropdownMenu.Portal>
+                            <DropdownMenu.SubContent
+                              class="max-h-[70vh] overflow-y-auto"
+                              style={{ "min-width": "210px" }}
+                            >
+                              <MenuItems items={group.items} />
+                            </DropdownMenu.SubContent>
+                          </DropdownMenu.Portal>
+                        </DropdownMenu.Sub>
                       </Show>
-                      <DropdownMenu.Group>
-                        <Show when={group.label}>
-                          <DropdownMenu.GroupLabel>{group.label}</DropdownMenu.GroupLabel>
-                        </Show>
-                        <MenuItems items={group.items} />
-                      </DropdownMenu.Group>
                     </>
                   )}
                 </For>

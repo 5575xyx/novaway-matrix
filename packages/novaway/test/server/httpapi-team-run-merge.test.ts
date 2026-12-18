@@ -10,6 +10,7 @@
  */
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { describe, expect } from "bun:test"
+import { teamFileVerifier } from "./team-file-verifier"
 import { Config, Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
@@ -181,7 +182,7 @@ describe("team run merge", () => {
           text: "仓库里有 src/refund.md",
           kind: "test",
           owner: alphaID,
-          verifier: { kind: "command", run: "test -f src/refund.md", timeoutMs: 30_000 },
+          verifier: teamFileVerifier("refund"),
         })).json) as { id: string }
         const docB = (yield* (yield* post(dir, `/run/${id}/acceptance`, {
           directory: dir,
@@ -189,7 +190,7 @@ describe("team run merge", () => {
           text: "仓库里有 src/policy.md",
           kind: "test",
           owner: betaID,
-          verifier: { kind: "command", run: "test -f src/policy.md", timeoutMs: 30_000 },
+          verifier: teamFileVerifier("policy"),
         })).json) as { id: string }
 
         // 默认只读；这次要真的写文件，放宽必须是显式的（模型没有提权通道）。

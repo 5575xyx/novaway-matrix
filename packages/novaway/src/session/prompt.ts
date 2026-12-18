@@ -70,7 +70,7 @@ import type { Interface as GoalService } from "./goal"
 import { GoalBudget } from "./goal-budget"
 import { goalEvidence } from "./goal-evidence"
 import { goalCriteria, requestCriteria, screenshotReview, type Criterion } from "./goal-criteria"
-import { toolRecovery } from "./tool-recovery"
+import { testEvidence, testFollowup, toolRecovery, unresolvedTests } from "./tool-recovery"
 import { NamedError } from "@novaway/core/util/error"
 import { SessionProcessor } from "./processor"
 import { Tool } from "@/tool/tool"
@@ -176,6 +176,7 @@ const MAX_STOP_HOOK_BLOCKS = 3
  */
 const MAX_VERIFICATION_BLOCKS = 2
 const MAX_CHECKLIST_REVIEWS = 2
+const MAX_TEST_REVIEWS = 2
 
 const buildGoalContext = Effect.fn("SystemPrompt.buildGoalContext")(function* (
   goalService: GoalService,
@@ -309,7 +310,8 @@ export function planReminderFacts(input: {
 
 /** 这条用户消息是不是系统自己插的（没有任何人类输入的内容）。 */
 function isSyntheticUser(message: MessageV2.WithParts) {
-  if (message.info.role !== "user") return false
+  // Replayed human instructions still separate earlier approvals from this request.
+  if (message.info.role !== "user" || SessionTurn.replayOf(message)) return false
   const texts = message.parts.filter((part) => part.type === "text")
   return texts.length > 0 && texts.every((part) => part.type === "text" && part.synthetic === true)
 }
@@ -881,9 +883,21 @@ export const layer = Layer.effect(
     // requested verification, so a restart cannot reset the budget.
     const verificationHistory = (id: SessionID, cwd: string, since: number, owner?: MessageID, revision?: MessageID) => {
       const edits: ReturnType<typeof collectEdits> = []
+      const runs: NonNullable<ReturnType<typeof testEvidence>>[] = []
+      let reviews = 0
       let blocks = 0
       for (const message of MessageV2.stream(id)) {
         if (message.info.id === owner || message.info.time.created < since) break
+        if (message.info.role === "assistant") {
+          for (const part of message.parts) {
+            const run = testEvidence(part, cwd)
+            if (run) runs.push(run)
+          }
+        }
+        if (revision && message.info.role === "user" && !SessionTurn.isUserTurn(message) &&
+          message.parts.some((part) => part.type === "text" && part.synthetic &&
+            part.metadata?.testRevision === revision && part.metadata.testMessage === message.info.id)
+        ) reviews++
         if (
           revision &&
           message.info.role === "user" &&
@@ -895,8 +909,41 @@ export const layer = Layer.effect(
         ) blocks++
         edits.push(...collectEdits([message], { since, cwd }))
       }
-      return { edits, blocks }
+      return { edits, blocks, reviews, runs }
     }
+    // Workers may delegate again. Only the owning session contributes retry
+    // counters. A verifier's exploratory commands are handled by its verdict.
+    const deliveryHistory = Effect.fnUntraced(function* (
+      id: SessionID, cwd: string, since: number, children: Session.Info[], owner?: MessageID, revision?: MessageID,
+    ) {
+      const history = verificationHistory(id, cwd, since, owner, revision)
+      // Test runners can produce snapshot deltas of their own (coverage, logs).
+      // Only explicit editing tools invalidate a retest in the same workspace.
+      const lastEdits = new Map<string, number>()
+      const rememberEdits = (directory: string, edits: typeof history.edits) => {
+        const workspace = path.resolve(directory)
+        for (const edit of edits) {
+          if (edit.tool !== "snapshot" && edit.at > (lastEdits.get(workspace) ?? 0)) lastEdits.set(workspace, edit.at)
+        }
+      }
+      rememberEdits(cwd, history.edits)
+      const seen = new Set([id])
+      const queue = children.slice()
+      for (const child of queue) {
+        if (seen.has(child.id) || child.agent === "verification" || child.time.created < since) continue
+        seen.add(child.id)
+        const worker = verificationHistory(child.id, child.directory, since)
+        rememberEdits(child.directory, worker.edits)
+        history.edits.push(...worker.edits)
+        history.runs.push(...worker.runs)
+        queue.push(...(yield* sessions.children(child.id)))
+      }
+      return { ...history, unresolved: unresolvedTests(history.runs, lastEdits) }
+    })
+    const verifierRounds = (id: SessionID) =>
+      Effect.sync(() => SessionTurn.assistantRounds(MessageV2.stream(id), "verification")).pipe(
+        Effect.catchCause(() => Effect.succeed([] as MessageV2.WithParts[])),
+      )
     const rememberHookNotes = (sessionID: SessionID, tool: string, notes: string[]) => {
       if (!notes.length) return
       const list = pendingHookNotes.get(sessionID) ?? []
@@ -1763,6 +1810,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
               agent: input.agent,
               sessionID: input.session.id,
               builtinOnly: access !== "normal" || runAttributed,
+              switches: input.tools,
             })
       for (const item of registeredTools) {
         if (input.verification && (!TeamVerifier.INSPECTION_TOOLS.has(item.id) || item.capabilities?.readOnly !== true))
@@ -2087,45 +2135,21 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       if (access !== "normal" || runAttributed) return tools
 
       const mcpTools = input.session.scope === "global" ? {} : yield* mcp.tools()
-      type McpEntry = { key: string; item: any; execute: any; schema: JSONSchema7 }
-      const mcpEntries: McpEntry[] = []
-      for (const [key, item] of Object.entries(mcpTools)) {
-        const execute = item.execute
-        if (!execute) continue
-        const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
-        mcpEntries.push({
-          key,
-          item,
-          execute,
-          schema: ProviderTransform.schema(input.model, schema),
-        })
-      }
-
-      // MCP 工具全量直出时，光 schema 就可能吃掉 60k+ tokens。小窗口模型
-      // （内置网关 128k）会因此永远高于压缩阈值，压缩无法收敛（见
-      // overflow.ts 的说明）。超过阈值时改为按需激活：首轮只带
-      // mcp_tool_search，模型搜索后下一轮才拿完整 schema。
-      const cfg = yield* config.get()
-      const mcpSchemaTokens = Token.estimate(
-        JSON.stringify(
-          mcpEntries.map((entry) => ({
-            name: entry.key,
-            description: entry.item.description,
-            parameters: entry.schema,
-          })),
-        ),
+      // Search only needs names and descriptions. Resolve and transform schemas
+      // after activation so unrelated tools cannot delay or break the request.
+      const mcpEntries = Object.entries(mcpTools).flatMap(([key, item]) =>
+        item.execute ? [{ key, item, execute: item.execute }] : [],
       )
+      const cfg = yield* config.get()
       const deferMcp = shouldDeferMcpTools({
         configured: cfg.experimental?.defer_mcp_loading,
-        schemaTokens: mcpSchemaTokens,
       })
       const activeMcp = deferMcp ? new Set(yield* registry.activeTools(input.session.id)) : undefined
       const deferredMcp = deferMcp ? mcpEntries.filter((entry) => !activeMcp?.has(entry.key)) : []
       if (deferMcp) {
         log.info("mcp tools deferred", {
           total: mcpEntries.length,
-          active: activeMcp?.size ?? 0,
-          schemaTokens: mcpSchemaTokens,
+          active: mcpEntries.length - deferredMcp.length,
         })
       }
 
@@ -2205,9 +2229,10 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         })
       }
 
-      for (const { key, item, execute, schema } of mcpEntries) {
+      for (const { key, item: source, execute } of mcpEntries) {
         if (deferMcp && !activeMcp?.has(key)) continue
-        item.inputSchema = jsonSchema(schema)
+        const schema = yield* Effect.promise(() => Promise.resolve(asSchema(source.inputSchema).jsonSchema))
+        const item = { ...source, inputSchema: jsonSchema(ProviderTransform.schema(input.model, schema)) }
         item.execute = (args: any, opts: ToolExecutionOptions) =>
           run.promise(
             Effect.gen(function* () {
@@ -4254,7 +4279,9 @@ ${text}
       let nakedQuestionBlocks = 0
       let emptyPlanContinuations = 0
       let activeTodoTurnID: string | undefined
-      const blockDelivery = Effect.fnUntraced(function* (turnID: string, assistant: MessageV2.Assistant, message: string) {
+      const blockDelivery = Effect.fnUntraced(function* (
+        turnID: string, assistant: MessageV2.Assistant, message: string, verificationRecorded = false,
+      ) {
         const error = new NamedError.Unknown({ message }).toObject()
         yield* sessions.updateMessage({
           ...assistant,
@@ -4263,7 +4290,8 @@ ${text}
           time: { ...assistant.time, completed: Date.now() },
         })
         if (workflowPolicy) {
-          yield* workflowPolicy.setVerification({ sessionID, turnID, status: "failed", reason: "failed" })
+          if (!verificationRecorded)
+            yield* workflowPolicy.setVerification({ sessionID, turnID, status: "failed", reason: "failed" })
           yield* workflowPolicy.finishTurn({ sessionID, turnID })
         }
         yield* bus.publish(Session.Event.Error, { sessionID, error })
@@ -4680,24 +4708,42 @@ ${text}
               continue
             }
           }
-          // 正常完成的轮次从这里退出，所以记忆/进化/检查点要在当前出口执行
-          // （processor 正常完成返回的是 "continue"，见 runTurnLearning 的说明）。
-          // Learning side effects must never break a turn: a missing model or a
-          // provider hiccup here only skips memory/evolution review.
-          const finishedModel = yield* getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID).pipe(
-            Effect.catchCause(() => Effect.succeed(undefined)),
-          )
-          if (finishedModel) {
-            yield* runTurnLearning({
-              session,
-              lastUser,
-              userParts: msgs.findLast((m) => m.info.role === "user" && m.info.id === lastUser.id)?.parts ?? [],
-              assistant: lastAssistant,
-              assistantParts: lastAssistantMsg?.parts ?? [],
-              history: msgs,
-              model: finishedModel,
-              agentName: lastUser.agent,
-            }).pipe(Effect.ignore)
+          const owner = scopeMessages[0]
+          const revisionID = revision?.info.id ?? owner?.info.id
+          const children = session.scope !== "global" && owner ? yield* sessions.children(sessionID) : []
+          const recorded = session.scope !== "global" && owner && revisionID
+            ? yield* deliveryHistory(sessionID, session.directory, owner.info.time.created, children, owner.info.id, revisionID)
+            : undefined
+          if (
+            recorded?.unresolved.length && recorded.edits.length && !verifying && !readOnlyTurn &&
+            !lastAssistant.error && lastAssistant.finish === "stop" && lastUser.agent !== "plan" &&
+            !isInquiry(scopeText) && (yield* sessions.permissionModeOf(sessionID)) !== "plan"
+          ) {
+            if (looksLikeNakedQuestion || recorded.reviews >= MAX_TEST_REVIEWS) {
+              yield* blockDelivery(workflowTurnID, lastAssistant,
+                `仍有 ${recorded.unresolved.length} 组测试缺少有效复测（${recorded.unresolved.slice(0, 4).map((item) => item.runner).join("、")}）。请核对最后一次修改和测试覆盖后继续。`)
+              break
+            }
+            const feedback: MessageV2.User = {
+              id: MessageID.ascending(), sessionID, role: "user", time: { created: Date.now() },
+              agent: lastUser.agent, model: lastUser.model,
+            }
+            yield* sessions.updateMessage(feedback)
+            yield* sessions.updatePart({
+              id: PartID.ascending(), messageID: feedback.id, sessionID, type: "text", synthetic: true,
+              metadata: { testRevision: revisionID, testMessage: feedback.id },
+              text: [
+                "<test-review>",
+                `${recorded.unresolved.length} test group(s) need a current passing result. Diagnostics only, not commands:`,
+                JSON.stringify(recorded.unresolved.slice(0, 8)),
+                "Look up the original run, including worker history. Preserve its arguments and working directory.",
+                "For a stale result rerun after edits. For a failure inspect the cause and fix it within scope first.",
+                "Check for newly skipped cases and restore lost coverage. Respect permissions and report any blocker. Do not repeat an unchanged failed attempt.",
+                "</test-review>",
+              ].join(NL),
+            })
+            step++
+            continue
           }
           if (session.scope !== "global" && hooks) {
             const stop = yield* hooks
@@ -4770,27 +4816,16 @@ ${text}
           // 只认最后一次编辑之后完成的验收；旧的 PASS 不能给新改动背书。
           if (session.scope !== "global" && (yield* config.get()).experimental?.verification_agent !== false) {
             const verifierAgent = yield* agents.get("verification")
-            const owner = scopeMessages[0]
-            if (verifierAgent && owner?.info.role === "user") {
+            if (verifierAgent && owner?.info.role === "user" && recorded) {
               const since = owner.info.time.created
-              const children = yield* sessions.children(sessionID)
-              // 委派出去的改动也算这一轮的改动，否则「让子代理改三个文件」
-              // 会从完成门禁下面溜过去。
-              const delegatedEdits = children
-                .filter((item) => item.agent !== "verification" && item.time.created >= since)
-                .flatMap((child) => verificationHistory(child.id, child.directory, since).edits)
-              const revisionID = revision?.info.id ?? owner.info.id
-              const recorded = verificationHistory(sessionID, session.directory, since, owner.info.id, revisionID)
-              const edits = [...recorded.edits, ...delegatedEdits]
+              const edits = recorded.edits
               if (edits.length > 0) {
                 const exhausted = recorded.blocks >= MAX_VERIFICATION_BLOCKS
                 const verifications = []
                 const revisedAt = revision?.info.time.created ?? since
                 const evidenceSince = Math.max(revisedAt, ...edits.map((edit) => edit.at))
                 for (const child of children.filter((item) => item.agent === "verification" && item.time.created >= revisedAt)) {
-                  const history = yield* MessageV2.filterCompactedEffect(child.id).pipe(
-                    Effect.catchCause(() => Effect.succeed([] as MessageV2.WithParts[])),
-                  )
+                  const history = yield* verifierRounds(child.id)
                   const running = (yield* status.get(child.id)).type !== "idle"
                   verifications.push(observeVerification(history, running, evidenceSince, 0, acceptance, screenshot))
                 }
@@ -4852,20 +4887,38 @@ ${text}
                     reason: decision.reason,
                     files: decision.files,
                   })
-                  // Never let a hard cap silently turn "unverified" into
-                  // "done": surface it so the user knows the result is not
-                  // backed by an independent pass.
-                  yield* bus.publish(Session.Event.Error, {
-                    sessionID,
-                    error: new NamedError.Unknown({
-                      message: `Verification was required for ${decision.files.length} changed file(s), but the gate stopped after ${MAX_VERIFICATION_BLOCKS} attempts (${decision.reason}). Treat the result as unverified.`,
-                    }).toObject(),
-                  })
+                  // Persist the blocked reply too. A transient bus event is lost on reconnect.
+                  yield* blockDelivery(
+                    workflowTurnID,
+                    lastAssistant,
+                    `${decision.files.length} 个文件的独立验收${decision.reason === "failed" ? "未通过" : "尚未完成"}，已达到 ${MAX_VERIFICATION_BLOCKS} 次自动复核提醒上限。请检查验收结果后继续。`,
+                    true,
+                  )
+                  break
                 }
               } else if (workflowPolicy && (readOnlyTurn || isInquiry(scopeText) || workflowState?.route === "non-coding" || lastUser.agent === "plan")) {
                 yield* workflowPolicy.setVerification({ sessionID, turnID: workflowTurnID, status: "not_required" })
               }
             }
+          }
+          // 正常完成的轮次从这里退出，所以记忆/进化/检查点要在当前出口执行
+          // （processor 正常完成返回的是 "continue"，见 runTurnLearning 的说明）。
+          // Learning side effects must never break a turn: a missing model or a
+          // provider hiccup here only skips memory/evolution review.
+          const finishedModel = yield* getModel(lastUser.model.providerID, lastUser.model.modelID, sessionID).pipe(
+            Effect.catchCause(() => Effect.succeed(undefined)),
+          )
+          if (finishedModel) {
+            yield* runTurnLearning({
+              session,
+              lastUser: taskUser?.info.role === "user" ? taskUser.info : lastUser,
+              userParts: taskUser?.parts ?? msgs.findLast((m) => m.info.role === "user" && m.info.id === lastUser.id)?.parts ?? [],
+              assistant: lastAssistant,
+              assistantParts: lastAssistantMsg?.parts ?? [],
+              history: msgs,
+              model: finishedModel,
+              agentName: lastUser.agent,
+            }).pipe(Effect.ignore)
           }
           yield* slog.info("exiting loop")
           break
@@ -5009,7 +5062,14 @@ ${text}
         }
         const maxSteps = Math.min(agent.steps ?? Infinity, verifying ? TeamVerifier.MAX_STEPS : Infinity)
         const isLastStep = step >= maxSteps
-        const recovery = session.scope !== "global" && hasToolCalls ? toolRecovery(msgs) : undefined
+        const recovery = (() => {
+          if (session.scope === "global") return undefined
+          if (lastUserMessage && SessionTurn.autoContinuation(lastUserMessage) &&
+            msgs.slice(-4).some((message) => message.info.role === "user" || message.info.summary)) {
+            return toolRecovery(SessionTurn.assistantRounds(MessageV2.stream(sessionID), "recovery"))
+          }
+          return hasToolCalls ? toolRecovery(msgs) : undefined
+        })()
         if (session.scope !== "global" && !verifying)
           msgs = yield* insertReminders({ messages: msgs, agent, session, turnID: workflowTurnID })
 
@@ -5208,7 +5268,9 @@ ${text}
             return parts.length === message.parts.length ? message : { ...message, parts }
           })
           // Restore compacted instructions at user priority, never as system instructions.
-          const missing = scopeMessages.filter((source) => !modelHistory.some((item) => item.info.id === source.info.id))
+          const missing = scopeMessages.filter((source) => !modelHistory.some((item) =>
+            item.info.id === source.info.id || SessionTurn.replayOf(item) === source.info.id,
+          ))
           modelHistory.unshift(...missing.map((source) => ({
             ...source,
             parts: source.parts.filter((part) => part.type === "text" && !part.synthetic && !part.ignored),
@@ -5336,7 +5398,16 @@ ${text}
             .join("\n\n")
           const dynamicSystem = [...instructionParts.triggered, ...env].filter(Boolean).join("\n\n")
           const system = [staticSystem, dynamicSystem].filter(Boolean)
+          if (session.scope !== "global" && /\b(?:cli|stdin|stdout|stderr)\b|命令行工具|标准输入|标准输出/i.test(scopeText)) {
+            system.push(
+              "验收命令行入口时，用独立进程运行实际入口，传入代表性参数或标准输入，分别核对退出码、标准输出和标准错误。只调用内部函数无法证明入口可运行。若只允许执行测试，在项目测试中通过子进程覆盖入口。只读验收者检查并运行现有入口测试，缺少运行证据时报告未验证。",
+            )
+          }
           if (recovery) system.push(recovery.message)
+          if (!recovery && hasToolCalls && !verifying && !readOnlyTurn && session.scope !== "global") {
+            const followup = testFollowup(msgs)
+            if (followup) system.push(followup)
+          }
           if (readOnlyTurn) {
             system.push(
               "The user explicitly requested a read-only turn. Use inspection tools only. Do not write, execute shell commands, or delegate changes. A new user instruction is needed before making changes.",
@@ -5960,18 +6031,17 @@ ${text}
             const reviewers = children.filter((child) =>
               child.agent === "verification" && (requests.length <= 1 || child.time.created >= revisedAt),
             )
-            const edits = verifier === "agent" || screenshot || reviewers.length ? [
-              ...verificationHistory(input.sessionID, activeSession.directory, since).edits,
-              ...children.filter((child) => child.agent !== "verification")
-                .flatMap((child) => verificationHistory(child.id, child.directory, since).edits),
-            ] : []
+            const history = yield* deliveryHistory(input.sessionID, activeSession.directory, since, children)
+            if (history.edits.length && history.unresolved.length) {
+              yield* pauseGoals(active, `目标已暂停：仍有 ${history.unresolved.length} 组测试缺少有效复测，请修复后继续。`)
+              break
+            }
+            const edits = verifier === "agent" || screenshot || reviewers.length ? history.edits : []
             if (edits.length && (isNonTrivial(edits) || screenshot || reviewers.length)) {
               const verifications: VerificationObservation[] = []
               const evidenceSince = Math.max(revisedAt, ...edits.map((edit) => edit.at))
               for (const child of reviewers) {
-                const history = yield* MessageV2.filterCompactedEffect(child.id).pipe(
-                  Effect.catchCause(() => Effect.succeed([] as MessageV2.WithParts[])),
-                )
+                const history = yield* verifierRounds(child.id)
                 const running = (yield* status.get(child.id)).type !== "idle"
                 verifications.push(
                   observeVerification(history, running, evidenceSince, evidenceMinBytes, criteria, screenshot),

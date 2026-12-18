@@ -311,7 +311,6 @@ export default function Layout(props: ParentProps) {
 
   const pageReady = createMemo(() => ready())
 
-  let scrollContainerRef: HTMLDivElement | undefined
   let dialogRun = 0
   let dialogDead = false
 
@@ -479,7 +478,6 @@ export default function Layout(props: ParentProps) {
     autoselect: !initialDirectory && !isGlobalChatRoute(),
     busyWorkspaces: {} as Record<string, boolean>,
     hoverProject: undefined as string | undefined,
-    scrollSessionKey: undefined as string | undefined,
     settings: {
       open: false,
       directory: undefined as string | undefined,
@@ -1020,21 +1018,6 @@ export default function Layout(props: ParentProps) {
   useUpdatePolling()
   useSDKNotificationToasts()
 
-  function scrollToSession(sessionId: string, sessionKey: string) {
-    if (!scrollContainerRef) return
-    if (state.scrollSessionKey === sessionKey) return
-    const element = scrollContainerRef.querySelector(`[data-session-id="${sessionId}"]`)
-    if (!element) return
-    const containerRect = scrollContainerRef.getBoundingClientRect()
-    const elementRect = element.getBoundingClientRect()
-    if (elementRect.top >= containerRect.top && elementRect.bottom <= containerRect.bottom) {
-      setState("scrollSessionKey", sessionKey)
-      return
-    }
-    setState("scrollSessionKey", sessionKey)
-    element.scrollIntoView({ block: "nearest", behavior: "smooth" })
-  }
-
   const currentProject = createMemo(() => {
     const directory = currentDir()
     if (!directory) return
@@ -1434,6 +1417,7 @@ export default function Layout(props: ParentProps) {
   }
 
   const pumpPrefetch = (directory: string) => {
+    if (document.hidden) return
     const q = queueFor(directory)
     if (q.running >= prefetchConcurrency) return
 
@@ -1457,6 +1441,14 @@ export default function Layout(props: ParentProps) {
         if (prefetchToken.value === token) pumpPrefetch(directory)
       })
   }
+
+  makeEventListener(document, "visibilitychange", () => {
+    if (document.hidden) return
+    for (const [directory, queue] of prefetchQueues) {
+      const count = Math.min(prefetchConcurrency - queue.running, queue.pending.length)
+      for (let i = 0; i < count; i++) pumpPrefetch(directory)
+    }
+  })
 
   const prefetchSession = (session: Session, priority: "high" | "low" = "low") => {
     const directory = session.directory
@@ -2441,7 +2433,6 @@ export default function Layout(props: ParentProps) {
     if (expanded === false) {
       setStore("workspaceExpanded", directory, true)
     }
-    requestAnimationFrame(() => scrollToSession(id, `${directory}:${id}`))
     return root
   }
 
@@ -4401,6 +4392,20 @@ export default function Layout(props: ParentProps) {
                 的任务下面随列表滚动，而不是钉在底部另起一块。 */}
             <div
               data-slot="sidebar-task-scroll"
+              onKeyDown={(event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
+                const selector = 'button[data-slot="task-title"]'
+                if (!event.target.matches(selector)) return
+                const titles = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(selector))
+                const index = titles.findIndex((title) => title === event.target)
+                const next = titles[index + (event.key === "ArrowDown" ? 1 : -1)]
+                if (!next) return
+                event.preventDefault()
+                event.stopPropagation()
+                next.focus({ preventScroll: true })
+                next.scrollIntoView({ block: "nearest" })
+              }}
               class="flex-1 min-h-0 overflow-y-auto no-scrollbar px-2 pb-3 [overflow-anchor:none]"
             >
               <Show

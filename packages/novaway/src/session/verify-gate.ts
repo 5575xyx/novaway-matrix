@@ -1,3 +1,5 @@
+import { Option } from "effect"
+import { canonicalJson } from "../dynamic-workflow/engine/hash"
 import { passedExecution } from "../verify/summary"
 import { criterionIssues, type Criterion, type ScreenshotReview } from "./goal-criteria"
 
@@ -217,6 +219,22 @@ type MessageLike = {
   parts: ReadonlyArray<PartLike>
 }
 
+const normalizeToolInput = Option.liftThrowable((text: string) => canonicalJson(JSON.parse(text)))
+
+function matchesObservation(output: string, quote: string, minimum: number) {
+  const source = output.replaceAll("\r\n", "\n")
+  const excerpt = quote.replaceAll("\r\n", "\n").trim()
+  if (!excerpt) return false
+  if (source.trim() === excerpt) return true
+  if (excerpt.replace(/\s/g, "").length < minimum) return false
+  for (let i = source.indexOf(excerpt); i !== -1; i = source.indexOf(excerpt, i + 1)) {
+    if (/^\d/.test(excerpt) && /\d/.test(source.charAt(i - 1))) continue
+    if (/\d$/.test(excerpt) && /\d/.test(source.charAt(i + excerpt.length))) continue
+    return true
+  }
+  return false
+}
+
 // A later failed execution invalidates the previous output, including a tied result.
 function latestExecutions(history: readonly MessageLike[], since: number) {
   const executions = new Map<string, {
@@ -237,9 +255,9 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
       if (start === undefined || start < since) continue
       const meta = state.metadata && typeof state.metadata === "object" ? state.metadata as Record<string, unknown> : {}
       const shell = ["bash", "shell", "powershell", "run_verification"].includes(part.tool)
-      const command = shell ? meta.command ?? state.input?.command : part.tool + " " + JSON.stringify(state.input ?? {})
+      const command = shell ? meta.command ?? state.input?.command : part.tool + " " + canonicalJson(state.input ?? {})
       if (typeof command !== "string" || !command.trim()) continue
-      const key = command.trim()
+      const key = (shell ? "shell:" : "tool:") + command.trim()
       const at = state.time?.end ?? start
       const previous = executions.get(key)
       if (previous && previous.at > at) continue
@@ -284,9 +302,7 @@ export function judgeCriterionIssues(input: {
     : [input.summary]
   const checks = (input.checks ?? []).filter((check) => {
     const quote = check.quote.trim()
-    return quote && input.evidence.includes(quote) && sources.some((source) =>
-      source.trim() === quote || (quote.replace(/\s/g, "").length >= 4 && source.includes(quote)),
-    )
+    return matchesObservation(input.evidence, quote, 1) && sources.some((source) => matchesObservation(source, quote, 4))
   })
   return criterionIssues(input.criteria, checks)
 }
@@ -302,15 +318,28 @@ export function verifyRecordedChecks(
   const report = parseVerificationReport(text)
   if (report.verdict !== "PASS") return report
   const executions = latestExecutions(history, since)
-  for (const check of report.checks) {
-    const recorded = executions.get(check.commandRun ?? "")
-    if (!recorded?.ok || !recorded.output.replaceAll("\r\n", "\n").includes(check.outputObserved ?? "")) {
+  const resolve = (command: string) => {
+    const tool = /^(\S+)\s+(\{.*\})$/s.exec(command)
+    if (tool) {
+      const input = normalizeToolInput(tool[2])
+      if (Option.isSome(input)) {
+        const key = "tool:" + tool[1] + " " + input.value
+        if (executions.has(key)) return key
+      }
+    }
+    return "shell:" + command
+  }
+  const checks = report.checks.map((check) => {
+    const command = resolve(check.commandRun ?? "")
+    const recorded = executions.get(command)
+    if (!recorded?.ok || !matchesObservation(recorded.output, check.outputObserved ?? "", 2)) {
       report.violations.push(`"${check.title}" lacks a matching successful execution and output after the last edit`)
     }
-  }
+    return { ...check, command, recorded }
+  })
   if (requireScreenshot) {
-    const captures = report.checks.flatMap((check) => {
-      const result = executions.get(check.commandRun ?? "")
+    const captures = checks.flatMap((check) => {
+      const result = check.recorded
       return check.kind === "check" && result?.ok && result.screenshot ? [result] : []
     })
     if (!captures.length) report.violations.push("missing a screenshot check with an image attachment after the last edit")
@@ -327,9 +356,9 @@ export function verifyRecordedChecks(
       }
     }
   }
-  report.violations.push(...criterionIssues(criteria, report.checks
+  report.violations.push(...criterionIssues(criteria, checks
     .filter((check) => check.kind === "check")
-    .map((check) => ({ criterion: check.criterion, quote: check.outputObserved, command: check.commandRun }))))
+    .map((check) => ({ criterion: check.criterion, quote: check.outputObserved, command: check.command }))))
   if (report.violations.length) report.verdict = "UNVERIFIED"
   return report
 }

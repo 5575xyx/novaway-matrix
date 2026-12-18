@@ -1,5 +1,8 @@
 import { createSignal, For, Show, type JSX } from "solid-js"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
+import { ContextMenu } from "@novaway/ui/context-menu"
+import { ContextMenu as Kobalte } from "@kobalte/core/context-menu"
+import { openPaneContextMenu } from "./pane-context-menu"
 import { IconButton } from "@novaway/ui/icon-button"
 import { CommentsProvider } from "@/context/comments"
 import { FileProvider } from "@/context/file"
@@ -137,42 +140,111 @@ export function ChatGroupStrip(props: {
       <div ref={bindTabStrip} class="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
         <For each={tabs()}>
           {(tab, index) => (
-            <div
-              data-slot="chat-tab"
-              data-insert-before={insertion() === tab ? "true" : undefined}
-              draggable={true}
-              onDragStart={(event) => {
-                if (!event.dataTransfer) return
-                event.dataTransfer.setData(
-                  CHAT_SESSION_DRAG,
-                  new URLSearchParams({ id: tab, directory: pathKey(sdk.directory) }).toString(),
-                )
-                event.dataTransfer.effectAllowed = "copyMove"
-              }}
-              data-active={active() === tab ? "true" : "false"}
-              class="flex h-7 min-w-0 max-w-44 shrink-0 items-center rounded-full border border-border bg-background/60 transition-colors"
-              onDragOver={(event) => allow(event, tab)}
-              onDrop={(event) => drop(event, tab)}
-            >
-              <button
-                type="button"
-                aria-current={active() === tab ? "page" : undefined}
-                title={title(tab, index())}
-                class="min-w-0 truncate px-2.5 text-ui-xs"
-                onClick={() => layout.chatCompanion.update({ type: "select", group: props.group, tab })}
+            <ContextMenu>
+              {/* Keep the chat-tab slot for active styling and the drag insertion marker. */}
+              <Kobalte.Trigger
+                as="div"
+                onKeyDown={openPaneContextMenu}
+                data-slot="chat-tab"
+                data-insert-before={insertion() === tab ? "true" : undefined}
+                draggable={true}
+                onDragStart={(event: DragEvent) => {
+                  if (!event.dataTransfer) return
+                  event.dataTransfer.setData(
+                    CHAT_SESSION_DRAG,
+                    new URLSearchParams({ id: tab, directory: pathKey(sdk.directory) }).toString(),
+                  )
+                  event.dataTransfer.effectAllowed = "copyMove"
+                }}
+                data-active={active() === tab ? "true" : "false"}
+                class="flex h-7 min-w-0 max-w-44 shrink-0 items-center rounded-full border border-border bg-background/60 transition-colors"
+                onDragOver={(event: DragEvent) => allow(event, tab)}
+                onDrop={(event: DragEvent) => drop(event, tab)}
               >
-                {title(tab, index())}
-              </button>
-              <IconButton
-                icon="close-small"
-                variant="ghost"
-                size="small"
-                class="mr-0.5 size-5 shrink-0"
-                aria-label={`${language.t("common.closeTab")}: ${title(tab, index())}`}
-                title={language.t("common.closeTab")}
-                onClick={() => layout.chatCompanion.update({ type: "close", group: props.group, tab })}
-              />
-            </div>
+                <button
+                  type="button"
+                  aria-current={active() === tab ? "page" : undefined}
+                  title={title(tab, index())}
+                  class="min-w-0 truncate px-2.5 text-ui-xs"
+                  onClick={() => layout.chatCompanion.update({ type: "select", group: props.group, tab })}
+                >
+                  {title(tab, index())}
+                </button>
+                <IconButton
+                  icon="close-small"
+                  variant="ghost"
+                  size="small"
+                  class="mr-0.5 size-5 shrink-0"
+                  aria-label={`${language.t("common.closeTab")}: ${title(tab, index())}`}
+                  title={language.t("common.closeTab")}
+                  onClick={() => layout.chatCompanion.update({ type: "close", group: props.group, tab })}
+                />
+              </Kobalte.Trigger>
+              <ContextMenu.Portal>
+                <ContextMenu.Content class="novaway-remote-menu z-[200]">
+                  <Show when={tabs().length > 1}>
+                    <For each={[-1, 1]}>
+                      {(step) => (
+                        <ContextMenu.Item
+                          disabled={!tabs()[index() + step]}
+                          onSelect={() =>
+                            layout.chatCompanion.update({
+                              type: "move",
+                              from: props.group,
+                              to: props.group,
+                              tab,
+                              index: index() + step,
+                            })
+                          }
+                        >
+                          {language.t(step < 0 ? "sidePane.tab.moveEarlier" : "sidePane.tab.moveLater")}
+                        </ContextMenu.Item>
+                      )}
+                    </For>
+                  </Show>
+                  <ContextMenu.Item
+                    onSelect={() => layout.chatCompanion.update({ type: "close", group: props.group, tab })}
+                  >
+                    {language.t("common.closeTab")}
+                  </ContextMenu.Item>
+                  <Show when={tabs().length > 1}>
+                    <ContextMenu.Separator />
+                    <ContextMenu.Item
+                      disabled={!props.split(tab, props.group, "right")}
+                      onSelect={() => props.split(tab, props.group, "right")?.()}
+                    >
+                      {language.t("sidePane.tab.openRight")}
+                    </ContextMenu.Item>
+                    <ContextMenu.Item
+                      disabled={!props.split(tab, props.group, "below")}
+                      onSelect={() => props.split(tab, props.group, "below")?.()}
+                    >
+                      {language.t("sidePane.tab.openBelow")}
+                    </ContextMenu.Item>
+                  </Show>
+                  <For each={others()}>
+                    {(to) => (
+                      <ContextMenu.Item
+                        onSelect={() => {
+                          const target = pane()?.groups[to]
+                          if (target)
+                            layout.chatCompanion.update({
+                              type: "move",
+                              from: props.group,
+                              to,
+                              tab,
+                              index: target.tabs.length,
+                            })
+                        }}
+                      >
+                        {language.t("sidePane.tab.moveGroup")}
+                        <Show when={others().length > 1}>{" · " + title(pane()?.groups[to]?.active ?? "", 0)}</Show>
+                      </ContextMenu.Item>
+                    )}
+                  </For>
+                </ContextMenu.Content>
+              </ContextMenu.Portal>
+            </ContextMenu>
           )}
         </For>
       </div>

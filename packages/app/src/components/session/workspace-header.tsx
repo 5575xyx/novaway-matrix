@@ -1,4 +1,5 @@
-import { Show, createMemo, type JSX } from "solid-js"
+import { useSettings } from "@/context/settings"
+import { For, Show, createMemo, type JSX } from "solid-js"
 import { useNavigate } from "@solidjs/router"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { IconButton } from "@novaway/ui/icon-button"
@@ -12,6 +13,7 @@ import { decode64 } from "@/utils/base64"
 import { displaySessionTitle } from "@/utils/session-title"
 
 export function WorkspaceHeader(props: { embedded?: boolean; children?: JSX.Element }) {
+  const settings = useSettings()
   const navigate = useNavigate()
   const language = useLanguage()
   const globalSync = useGlobalSync()
@@ -118,6 +120,19 @@ export function WorkspaceHeader(props: { embedded?: boolean; children?: JSX.Elem
             >
               <DropdownMenu.ItemLabel>{language.t("workspace.header.copyTitle")}</DropdownMenu.ItemLabel>
             </DropdownMenu.Item>
+            <DropdownMenu.Separator />
+            <For each={["compact", "auto", "expanded"] as const}>
+              {(mode) => (
+                <DropdownMenu.Item onSelect={() => settings.appearance.setToolDetails(mode)}>
+                  <DropdownMenu.ItemLabel>
+                    {language.t("settings.toolDetails.title")} · {language.t(`settings.toolDetails.${mode}`)}
+                  </DropdownMenu.ItemLabel>
+                  <Show when={settings.appearance.toolDetails() === mode}>
+                    <span class="ml-auto pl-2">✓</span>
+                  </Show>
+                </DropdownMenu.Item>
+              )}
+            </For>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu>

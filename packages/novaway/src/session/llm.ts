@@ -174,6 +174,7 @@ const live: Layer.Layer<
         input.model.api.url,
       ].find((value): value is string => typeof value === "string" && value.length > 0)
       const trace = { ...baseTrace, configuredEndpoint: endpoint ? safeEndpoint(endpoint) : undefined }
+      const preparing = performance.now()
       log.info("stream", trace)
       // TODO: move this to a proper hook
       const isOpenaiOauth = item.id === "openai" && info?.type === "oauth"
@@ -205,6 +206,7 @@ const live: Layer.Layer<
       // 与循环里的完成门禁配套；subagent / small 调用不注入。
       const VERIFICATION_DIRECTIVE = [
         "<verification>",
+        "优先补充可长期保留的回归测试。临时探针应在验收前清理或转为有效测试。禁止用空测试、跳过或删除有效断言来消除失败。",
         "在把非平凡任务（3 处以上文件编辑、后端/API 行为、依赖或 CI 改动、用户会实际运行的东西）报告为完成之前，必须做一次独立验收：",
         '1. 调用 task 工具，subagent_type 填 "verification"。它是只读的，不会替你改代码。',
         "2. 像交接工作一样把原始需求、改了哪些文件、要证明的用户可见行为、预期要跑的命令都告诉它。",
@@ -257,6 +259,20 @@ const live: Layer.Layer<
         })
       }
       const canUse = (name: string) => input.toolChoice !== "none" && Object.hasOwn(tools, name)
+      const shellRules = Permission.merge(input.agent.permission, input.permission ?? [])
+      const restrictedShell = ["bash", "powershell"].filter((name) => {
+        if (!canUse(name)) return false
+        const fallback = shellRules.findLast((rule) => rule.pattern === "*" && Wildcard.match(name, rule.permission))
+        return fallback?.action === "deny"
+      })
+      // Only advertise known test commands explicitly allowed by the effective
+      // rules. Arbitrary permission patterns can contain private arguments.
+      const allowedTests = restrictedShell.flatMap((name) =>
+        ["bun test", "npm test", "pnpm test", "yarn test", "cargo test", "go test ./...", "pytest"].flatMap((cmd) => {
+          const rule = Permission.evaluate(name, cmd, shellRules)
+          return rule.action === "allow" && rule.pattern === cmd ? [`${name}: ${cmd}`] : []
+        }),
+      )
       const legacyCreovaAlias =
         (input.agent.name === "build" || input.agent.name === "plan") && !cfg.agent?.[input.agent.name]
       const workspacePrimary = input.scope !== "global" && input.agent.mode !== "subagent" && !input.small
@@ -316,6 +332,14 @@ const live: Layer.Layer<
             ? [input.agent.prompt]
             : SystemPrompt.provider(input.model)),
         creovaDirective,
+        ...(restrictedShell.length
+          ? [
+              `${restrictedShell.join(", ")} 默认拒绝命令。查找和读取文件优先使用可用的 glob、grep、read。只执行明确允许的命令，不附加管道或重定向。权限拒绝后不要换终端或换写法重复已被拒绝的操作。`,
+              ...(allowedTests.length
+                ? [`当前规则允许的精确测试命令（工具名: 命令）为 ${allowedTests.join("、")}。使用匹配项目和本次请求的命令原文，不追加文件名、参数或工作目录切换。`]
+                : []),
+            ]
+          : []),
         // Keep the existing team policy for other primary agents without
         // advertising dispatch when their current tool set excludes it.
         ...(!creova && teamDispatch && cfg.experimental?.auto_delegate !== false ? [AUTO_DELEGATE_DIRECTIVE] : []),
@@ -574,8 +598,34 @@ const live: Layer.Layer<
           })
         : undefined
 
+      const dispatched = performance.now()
+      const timing = {
+        llmTraceID: trace.llmTraceID,
+        prepareMs: Math.round(dispatched - preparing),
+        activeToolCount: Object.keys(sortedTools).length,
+        systemChars: system.reduce((size, part) => size + part.length, 0),
+      }
+      let firstChunkMs: number | undefined
       return streamText({
+        onChunk({ chunk }) {
+          if (firstChunkMs !== undefined) return
+          firstChunkMs = Math.round(performance.now() - dispatched)
+          log.info("stream first chunk", { ...timing, firstChunkMs, type: chunk.type })
+        },
+        onFinish({ finishReason }) {
+          log.info("stream finished", {
+            ...timing,
+            firstChunkMs,
+            elapsedMs: Math.round(performance.now() - dispatched),
+            finishReason,
+          })
+        },
         onError(event) {
+          log.info("stream timing on error", {
+            ...timing,
+            firstChunkMs,
+            elapsedMs: Math.round(performance.now() - dispatched),
+          })
           if (APICallError.isInstance(event.error)) {
             const failure = ProviderError.parseAPICallError({ providerID: input.model.providerID, error: event.error })
             const safeFailure = {

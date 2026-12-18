@@ -40,7 +40,7 @@ export type CodeEditorHandle = {
   scrollTop: number
   scrollLeft: number
   focus: () => void
-  setSelectionRange: (start: number, end: number) => void
+  setSelectionRange: (start: number, end: number, focus?: boolean) => void
   getBoundingClientRect: () => DOMRect
 }
 
@@ -401,7 +401,7 @@ export const CodeEditor: Component<Props> = (props) => {
     focus() {
       view?.focus()
     },
-    setSelectionRange(start: number, end: number) {
+    setSelectionRange(start: number, end: number, focus = true) {
       if (!view) return
       const length = view.state.doc.length
       const anchor = Math.max(0, Math.min(length, start))
@@ -410,7 +410,7 @@ export const CodeEditor: Component<Props> = (props) => {
         selection: { anchor, head },
         effects: EditorView.scrollIntoView(head, { y: "nearest" }),
       })
-      view.focus()
+      if (focus) view.focus()
     },
     getBoundingClientRect() {
       return view?.dom.getBoundingClientRect() ?? host.getBoundingClientRect()

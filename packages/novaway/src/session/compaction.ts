@@ -6,6 +6,7 @@ import * as Session from "./session"
 import { SessionID, MessageID, PartID } from "./schema"
 import { Provider } from "@/provider/provider"
 import { MessageV2 } from "./message-v2"
+import { SessionTurn } from "./turn"
 import { Token } from "@/util/token"
 import * as Log from "@novaway/core/util/log"
 import { SessionProcessor } from "./processor"
@@ -622,6 +623,7 @@ export const layer = Layer.effect(
       const compactionPart = parent.parts.find((part): part is MessageV2.CompactionPart => part.type === "compaction")
 
       let messages = input.messages
+      let resumeProgress = false
       let replay:
         | {
             info: MessageV2.User
@@ -632,7 +634,17 @@ export const layer = Layer.effect(
         const idx = input.messages.findIndex((m) => m.info.id === input.parentID)
         for (let i = idx - 1; i >= 0; i--) {
           const msg = input.messages[i]
+          // Slicing at the request would discard its execution history. Replaying
+          // a subtask would also enqueue an already dispatched action a second time.
+          if (msg.parts.some((part) => part.type === "tool" || part.type === "patch" || part.type === "subtask")) {
+            resumeProgress = true
+            break
+          }
           if (msg.info.role === "user" && !msg.parts.some((p) => p.type === "compaction")) {
+            if (!SessionTurn.isUserTurn(msg)) {
+              resumeProgress = true
+              break
+            }
             replay = { info: msg.info, parts: msg.parts }
             messages = input.messages.slice(0, i)
             break
@@ -976,18 +988,29 @@ export const layer = Layer.effect(
             format: original.format,
             tools: original.tools,
             system: original.system,
+            autoMode: original.autoMode,
           })
+          const marker = { compactionReplayOf: original.id, compactionReplayMessage: replayMsg.id }
+          let marked = false
           for (const part of replay.parts) {
             if (part.type === "compaction") continue
             const replayPart =
               part.type === "file" && MessageV2.isMedia(part.mime)
-                ? { type: "text" as const, text: `[Attached ${part.mime}: ${part.filename ?? "file"}]` }
+                ? { type: "text" as const, text: `[Attached ${part.mime}: ${part.filename ?? "file"}]`, metadata: {} }
                 : part
+            if (replayPart.type === "text") marked = true
             yield* session.updatePart({
               ...replayPart,
+              ...(replayPart.type === "text" ? { synthetic: true, metadata: { ...replayPart.metadata, ...marker } } : {}),
               id: PartID.ascending(),
               messageID: replayMsg.id,
               sessionID: input.sessionID,
+            })
+          }
+          if (!marked) {
+            yield* session.updatePart({
+              id: PartID.ascending(), sessionID: input.sessionID, messageID: replayMsg.id,
+              type: "text", synthetic: true, metadata: marker, text: "Continue the original request.",
             })
           }
         } else {
@@ -1000,7 +1023,7 @@ export const layer = Layer.effect(
             model: userMessage.model,
           })
           const text =
-            (input.overflow
+            (input.overflow && !resumeProgress
               ? "The previous request exceeded the provider's size limit due to large media attachments. The conversation was compacted and media files were removed from context. If the user was asking about attached images or files, explain that the attachments were too large to process and suggest they try again with smaller or fewer files.\n\n"
               : "") +
             "Continue the user's original request. Do not present the summary as the final answer; resume unfinished work and continue until complete or genuinely blocked."

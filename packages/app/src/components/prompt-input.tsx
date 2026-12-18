@@ -720,9 +720,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     ),
   )
-  const imageAttachments = createMemo(() =>
-    prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image"),
-  )
+  // Prompt snapshots clone parts on every keystroke. Preserve unchanged thumbnail nodes and focus.
+  const imageAttachments = createMemo<ImageAttachmentPart[]>((previous) => {
+    const images = prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image")
+    if (!previous?.length || !images.length) return previous?.length === images.length ? previous : images
+    const stable = images.map((part, index) => {
+      const prior = previous[index]?.id === part.id ? previous[index] : previous.find((item) => item.id === part.id)
+      return prior && prior.filename === part.filename && prior.mime === part.mime && prior.dataUrl === part.dataUrl
+        ? prior
+        : part
+    })
+    return stable.length === previous.length && stable.every((part, i) => part === previous[i]) ? previous : stable
+  })
 
   /*
    * 电脑控制入口：只有「启用电脑控制 + 允许输入框显示按钮」时才出现。
@@ -1463,13 +1472,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (store.mode === "shell") return 0
     return prompt.context.items().filter((item) => !!item.comment?.trim()).length
   })
-  const blank = createMemo(() => {
-    const text = prompt
-      .current()
-      .map((part) => ("content" in part ? part.content : ""))
-      .join("")
-    return text.trim().length === 0 && imageAttachments().length === 0 && commentCount() === 0
-  })
+  const blank = createMemo(
+    () => !prompt.current().some((part) => part.type === "image" || /\S/.test(part.content)) && commentCount() === 0,
+  )
   const stopping = createMemo(() => working() && blank())
   const tip = () => {
     if (stopping()) {
@@ -2339,9 +2344,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         ? rawParts[0].content
         : rawParts.map((p) => ("content" in p ? p.content : "")).join("")
     const hasNonText = rawParts.some((part) => part.type !== "text")
-    const textContent = (editorRef.textContent ?? "").replace(/\u200B/g, "")
     const shouldReset =
-      textContent.length === 0 && rawText.replace(/\n/g, "").length === 0 && !hasNonText && images.length === 0
+      !hasNonText && images.length === 0 && !/[^\n]/.test(rawText) && !/[^\u200B]/.test(editorRef.textContent ?? "")
 
     window.clearTimeout(snapshotTimer)
     if (!rawText.trim() && !hasNonText) rememberDraft()
@@ -2361,7 +2365,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const shellMode = store.mode === "shell"
 
     if (!shellMode) {
-      const atMatch = rawText.substring(0, cursorPosition).match(/@(\S*)$/)
+      const atMatch = rawText.includes("@") ? rawText.substring(0, cursorPosition).match(/@(\S*)$/) : null
       const slashMatch = rawText.match(/^\/(\S+)(?:[\t ]+([\s\S]*))?$/)
       // Trailing text is only accepted for a known slash command (`/compact x`),
       // so a message that merely starts with a slash path is not treated as one.
@@ -2875,18 +2879,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       event.preventDefault()
       if (event.repeat) return
       if (agentsLoading() || providersLoading() || !local.agent.current() || !local.model.current()) return
-      if (
-        working() &&
-        prompt
-          .current()
-          .map((part) => ("content" in part ? part.content : ""))
-          .join("")
-          .trim().length === 0 &&
-        imageAttachments().length === 0 &&
-        commentCount() === 0
-      ) {
-        return
-      }
+      if (stopping()) return
       void handleSubmit(event)
     }
   }
@@ -3087,9 +3080,23 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         />
         <PromptImageAttachments
           attachments={imageAttachments()}
-          onOpen={(attachment) =>
-            dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
-          }
+          onOpen={(attachment) => {
+            const images = imageAttachments().filter((part) => part.mime.startsWith("image/"))
+            const scope = [params.dir, sessionID()]
+            const items = images.map((part) => ({ src: part.dataUrl, alt: part.filename }))
+            dialog.show(() => (
+              <ImagePreview
+                {...items[0]}
+                items={items}
+                initial={images.findIndex((part) => part.id === attachment.id)}
+                onAttach={(file) => {
+                  if (params.dir !== scope[0] || sessionID() !== scope[1]) return
+                  void addAttachments([file])
+                  dialog.close()
+                }}
+              />
+            ))
+          }}
           onRemove={removeAttachment}
           onMove={moveAttachment}
           onClear={clearAttachments}
@@ -3746,7 +3753,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             .trim()
                           const next = current ? current + String.fromCharCode(10) + item.prompt : item.prompt
                           // 用 prompt.set 更新 store，触发 dirty = true，占位 div 才隐藏
-                          prompt.set([{ type: "text", content: next, start: 0, end: next.length }], next.length)
+                          prompt.set(
+                            [{ type: "text", content: next, start: 0, end: next.length }, ...imageAttachments()],
+                            next.length,
+                          )
                           setEditorText(next)
                           restoreFocus()
                         }}
@@ -4570,9 +4580,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           description={language.t("sidebar.library.pickHint")}
                           onSelect={() => {
                             closeAddMenu()
-                            window.dispatchEvent(new CustomEvent(OPEN_MATERIALS_EVENT, {
-                              detail: { composer, targetDirectory: sdk.directory, targetSessionID: sessionID() },
-                            }))
+                            window.dispatchEvent(
+                              new CustomEvent(OPEN_MATERIALS_EVENT, {
+                                detail: { composer, targetDirectory: sdk.directory, targetSessionID: sessionID() },
+                              }),
+                            )
                           }}
                         />
                         <AddMenuItem

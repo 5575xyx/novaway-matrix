@@ -44,6 +44,9 @@ function eventResponse(bus: Bus.Interface) {
       Stream.map(() => ({ id: Bus.createID(), type: "server.heartbeat", properties: {} })),
     )
 
+    // Bus.publish forwards the same payload to both streams. Keep global-only
+    // events, but deliver each shared object once per subscriber.
+    const delivered = new WeakSet<object>()
     log.info("event connected")
     return HttpServerResponse.stream(
       Stream.make({ id: Bus.createID(), type: "server.connected", properties: {} }).pipe(
@@ -53,6 +56,12 @@ function eventResponse(bus: Bus.Interface) {
             Stream.merge(heartbeat, { haltStrategy: "left" }),
           ),
         ),
+        Stream.filter((payload) => {
+          if (!payload || typeof payload !== "object") return true
+          if (delivered.has(payload)) return false
+          delivered.add(payload)
+          return true
+        }),
         Stream.map(eventData),
         Stream.pipeThroughChannel(Sse.encode()),
         Stream.encodeText,

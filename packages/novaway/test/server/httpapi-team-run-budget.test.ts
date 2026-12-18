@@ -9,6 +9,7 @@
  */
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { describe, expect } from "bun:test"
+import { teamFileVerifier } from "./team-file-verifier"
 import { Config, Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
@@ -114,7 +115,7 @@ const prepare = (dir: string, budget: Record<string, unknown>, llmURL: string) =
       text: "仓库里有 src/doc.md",
       kind: "test",
       owner: teamID,
-      verifier: { kind: "command", run: "test -f src/doc.md", timeoutMs: 30_000 },
+      verifier: teamFileVerifier("doc"),
     })
     const widened = (yield* (yield* post(dir, `/run/${id}/policy`, { directory: dir, readOnly: false })).json) as Detail
     yield* post(dir, `/run/${id}/approve`, {

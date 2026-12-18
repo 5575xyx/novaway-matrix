@@ -9,6 +9,6 @@
  */
 export const MCP_DEFER_THRESHOLD_TOKENS = 20_000
 
-export function shouldDeferMcpTools(input: { configured?: boolean; schemaTokens: number }) {
+export function shouldDeferMcpTools(input: { configured?: boolean; schemaTokens?: number }) {
   return input.configured ?? true
 }

@@ -1,7 +1,7 @@
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
-import { createSignal, For, Match, Show, Switch, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, For, Match, Show, Switch, type Accessor, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { DialogDeleteSession } from "@/pages/layout/dialog-delete-session"
@@ -57,12 +57,31 @@ const STATUS_DOT_CLASS: Record<TaskStatus, string> = {
   idle: "bg-border-hover",
 }
 
+// Track each scrollport separately. Remounting the same virtual row must not undo manual scrolling.
+const revealed = new WeakMap<HTMLElement, string>()
+
 export const TaskRow = (props: TaskRowProps): JSX.Element => {
   const language = useLanguage()
   const dialog = useDialog()
   const t = language.t
   const now = () => Date.now()
-  const selected = () => props.selected?.() ?? false
+  const selected = createMemo(() => props.selected?.() ?? false)
+  let row!: HTMLDivElement
+  createEffect(() => {
+    const id = props.sessionID
+    if (!selected() || !id) return
+    const scroll = row.closest<HTMLElement>('[data-slot="sidebar-task-scroll"]')
+    if (!scroll || revealed.get(scroll) === id) return
+    const frame = requestAnimationFrame(() => {
+      if (revealed.get(scroll) === id || !row.isConnected || !scroll.clientHeight) return
+      revealed.set(scroll, id)
+      const bounds = scroll.getBoundingClientRect()
+      const item = row.getBoundingClientRect()
+      const delta = item.top < bounds.top ? item.top - bounds.top : Math.max(0, item.bottom - bounds.bottom)
+      if (delta) scroll.scrollTop += delta
+    })
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
 
   // 行内重命名：对齐侧栏会话项的交互（点菜单「重命名」后标题就地变输入框），
   // 不做弹窗——任务行的标题本来就短，就地编辑更快。
@@ -107,6 +126,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
 
   return (
     <div
+      ref={row}
       data-component="task-row"
       aria-current={selected() ? "true" : undefined}
       draggable={!editing() && !!props.onDragStart}

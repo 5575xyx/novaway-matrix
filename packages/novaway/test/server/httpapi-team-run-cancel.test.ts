@@ -13,8 +13,10 @@
  */
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { describe, expect } from "bun:test"
+import { teamFileVerifier } from "./team-file-verifier"
 import { Config, Effect, Layer } from "effect"
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
+import * as Http from "node:http"
 import * as Socket from "effect/unstable/socket/Socket"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { resetDatabase } from "../fixture/db"
@@ -34,9 +36,18 @@ const servedRoutes: Layer.Layer<never, Config.ConfigError, HttpServer.HttpServer
   { disableListenLog: true },
 )
 
+// This fixture deliberately interrupts an open SSE response. Close any
+// remaining test sockets after checking cancellation, before layer teardown.
+const server = Http.createServer()
+const listener = HttpServer.layerTestClient.pipe(
+  Layer.provide(
+    FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.RequestInit)({ keepalive: false }))),
+  ),
+  Layer.provideMerge(NodeHttpServer.layer(() => server, { host: "127.0.0.1", port: 0 })),
+)
 const layer = Layer.mergeAll(testStateLayer, servedRoutes, TestLLMServer.layer).pipe(
   Layer.provide(Socket.layerWebSocketConstructorGlobal),
-  Layer.provideMerge(NodeHttpServer.layerTest),
+  Layer.provideMerge(listener),
   Layer.provideMerge(NodeServices.layer),
 )
 
@@ -106,6 +117,7 @@ describe("team run cancel", () => {
     () =>
       Effect.gen(function* () {
         const llm = yield* TestLLMServer
+        yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()))
         const dir = yield* tmpdirScoped({ git: true })
         yield* Effect.promise(() => Bun.write(dir + "/novaway.json", JSON.stringify(providerConfig(llm.url), null, 2)))
 
@@ -146,7 +158,7 @@ describe("team run cancel", () => {
           text: "仓库里有 src/refund.md",
           kind: "test",
           owner: teamID,
-          verifier: { kind: "command", run: "test -f src/refund.md", timeoutMs: 30_000 },
+          verifier: teamFileVerifier("refund"),
         })
 
         const widened = (yield* (yield* post(dir, `/run/${id}/policy`, { directory: dir, readOnly: false }))
@@ -166,9 +178,12 @@ describe("team run cancel", () => {
         const held = new Promise<void>((resolve) => {
           release = resolve
         })
+        yield* Effect.addFinalizer(() => Effect.sync(release))
         yield* llm.pushMatch(captainMatch, reply().wait(held).text("{}").stop())
 
-        expect((yield* post(dir, `/run/${id}/execute`, { directory: dir })).status).toBe(200)
+        const started = yield* post(dir, `/run/${id}/execute`, { directory: dir })
+        expect(started.status).toBe(200)
+        yield* started.text
 
         const events = () =>
           Effect.gen(function* () {
@@ -196,6 +211,7 @@ describe("team run cancel", () => {
 
         const cancelled = yield* post(dir, `/run/${id}/cancel`, { directory: dir })
         expect(cancelled.status).toBe(200)
+        yield* cancelled.text
 
         let detail: Detail | undefined
         for (let i = 0; i < 200; i++) {
@@ -233,7 +249,6 @@ describe("team run cancel", () => {
 
         // 放掉那条卡住的响应，连接正常结束；服务端不留悬空的流。
         release()
-        yield* Effect.sleep("100 millis")
       }),
     120_000,
   )

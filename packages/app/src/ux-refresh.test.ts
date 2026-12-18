@@ -120,7 +120,8 @@ describe("sidebar rail labels and footer", () => {
   test("file icons preserve the shared sprite colors without a theme mask", () => {
     const fileIcon = read("../../ui/src/components/file-icon.tsx")
     const markdown = read("../../ui/src/components/markdown.tsx")
-    expect(fileIcon).toContain('from "./file-icons/sprite.svg?raw"')
+    expect(fileIcon).toContain('import("./file-icons/sprite.svg?raw")')
+    expect(fileIcon).not.toContain('from "./file-icons/sprite.svg?raw"')
     expect(fileIcon).not.toContain("<mask")
     expect(markdown).toContain("svg.innerHTML = fileIconArtwork(")
   })
@@ -226,7 +227,9 @@ describe("workspace and pane headers retain separate responsibilities", () => {
 describe("reduced motion preference", () => {
   test("limits animation, transition, and smooth-scroll motion globally", () => {
     const appCss = read("index.css")
-    const reducedMotion = appCss.split("@media (prefers-reduced-motion: reduce)").at(-1)
+    const reducedMotion = appCss.match(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{[^}]*\}/,
+    )?.[0]
     expect(reducedMotion).toContain("animation-duration: 0.01ms !important")
     expect(reducedMotion).toContain("animation-iteration-count: 1 !important")
     expect(reducedMotion).toContain("transition-duration: 0.01ms !important")

@@ -264,6 +264,27 @@ describe("deferred tools", () => {
       // tool_search activates what it returns for this session.
       const search = before.find((tool) => tool.id === "tool_search")
       if (!search) throw new Error("tool_search missing")
+      expect(before.some((tool) => tool.id === "office_document_edit")).toBe(false)
+      expect(search.description).toContain("office_document_edit")
+      const direct = yield* registry.tools({
+        ...ref,
+        agent: build,
+        sessionID: chat.id,
+        switches: { tool_search: false },
+      })
+      expect(direct.some((tool) => tool.id === "office_document_edit")).toBe(true)
+      const context = {
+        sessionID: chat.id,
+        messageID: MessageID.make("msg_specialist"),
+        agent: "build",
+        abort: new AbortController().signal,
+        messages: [],
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      }
+      const lookup = yield* search.execute({ query: "agent:explore" }, context)
+      expect(lookup.output).toContain("explore")
+      yield* search.execute({ query: "select:office_document_edit" }, context)
       yield* search.execute(
         { query: "select:browser_click" },
         {
@@ -279,6 +300,7 @@ describe("deferred tools", () => {
 
       const after = yield* registry.tools({ ...ref, agent: build, sessionID: chat.id })
       expect(after.some((tool) => tool.id === "browser_click")).toBe(true)
+      expect(after.some((tool) => tool.id === "office_document_edit")).toBe(true)
     }),
   )
 

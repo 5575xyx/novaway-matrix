@@ -35,6 +35,7 @@ const TOGGLE_TERMINAL_ID = "terminal.toggle"
 const DEFAULT_TOGGLE_TERMINAL_KEYBIND = "ctrl+`"
 export interface TerminalProps extends ComponentProps<"div"> {
   pty: LocalPTY
+  active?: boolean
   autoFocus?: boolean
   onSubmit?: () => void
   onCleanup?: (pty: Partial<LocalPTY> & { id: string }) => void
@@ -185,7 +186,15 @@ export const Terminal = (props: TerminalProps) => {
   const password = auth?.password ?? ""
   const sameOrigin = new URL(url, location.href).origin === location.origin
   let container!: HTMLDivElement
-  const [local, others] = splitProps(props, ["pty", "class", "classList", "autoFocus", "onConnect", "onConnectError"])
+  const [local, others] = splitProps(props, [
+    "pty",
+    "class",
+    "classList",
+    "active",
+    "autoFocus",
+    "onConnect",
+    "onConnectError",
+  ])
   const id = local.pty.id
   const restore = typeof local.pty.buffer === "string" ? local.pty.buffer : ""
   const restoreSize =
@@ -205,7 +214,6 @@ export const Terminal = (props: TerminalProps) => {
   const [contextSelection, setContextSelection] = createSignal("")
   let serializeAddon: SerializeAddon
   let fitAddon: FitAddon
-  let handleResize: () => void
   let fitFrame: number | undefined
   let sizeTimer: ReturnType<typeof setTimeout> | undefined
   let pendingSize: { cols: number; rows: number } | undefined
@@ -269,19 +277,23 @@ export const Terminal = (props: TerminalProps) => {
 
   const scheduleFit = () => {
     if (disposed) return
-    if (!fitAddon) return
+    if (!fitAddon || local.active === false || document.hidden) return
     if (fitFrame !== undefined) return
 
     fitFrame = requestAnimationFrame(() => {
       fitFrame = undefined
-      if (disposed) return
+      if (disposed || local.active === false || document.hidden || !container.clientWidth || !container.clientHeight)
+        return
       fitAddon.fit()
     })
   }
 
   const scheduleSize = (cols: number, rows: number) => {
     if (disposed) return
-    if (lastSize?.cols === cols && lastSize?.rows === rows) return
+    if (lastSize?.cols === cols && lastSize?.rows === rows) {
+      pendingSize = undefined
+      return
+    }
 
     pendingSize = { cols, rows }
 
@@ -317,6 +329,10 @@ export const Terminal = (props: TerminalProps) => {
     scheduleFit()
   })
 
+  createEffect(() => {
+    if (local.active !== false) scheduleFit()
+  })
+
   let zoom = platform.webviewZoom?.()
   createEffect(() => {
     const next = platform.webviewZoom?.()
@@ -331,7 +347,9 @@ export const Terminal = (props: TerminalProps) => {
     if (!t) return
     t.focus()
     t.textarea?.focus()
-    setTimeout(() => t.textarea?.focus(), 0)
+    setTimeout(() => {
+      if (!disposed && local.active !== false && container.contains(document.activeElement)) t.textarea?.focus()
+    }, 0)
   }
   const handlePointerDown = () => {
     const activeElement = document.activeElement
@@ -457,10 +475,13 @@ export const Terminal = (props: TerminalProps) => {
       cleanups.push(() => disposeIfDisposable(onKey))
 
       const startResize = () => {
-        fit.observeResize()
-        handleResize = scheduleFit
-        window.addEventListener("resize", handleResize)
-        cleanups.push(() => window.removeEventListener("resize", handleResize))
+        const observer = new ResizeObserver(scheduleFit)
+        observer.observe(container)
+        document.addEventListener("visibilitychange", scheduleFit)
+        cleanups.push(() => {
+          observer.disconnect()
+          document.removeEventListener("visibilitychange", scheduleFit)
+        })
       }
 
       const write = (data: string) =>

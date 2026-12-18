@@ -298,6 +298,52 @@ describe("verification evidence", () => {
     expect(verifyRecordedChecks(REPORT("PASS"), [msg(recorded)], 12).verdict).toBe("UNVERIFIED")
     expect(verifyRecordedChecks(REPORT("PASS").replace("3 pass", "99 pass"), [msg(recorded)], 10).verdict).toBe("UNVERIFIED")
   })
+  test("reordered tool inputs share failure history and criterion identity", () => {
+    const input = { viewport: { width: 390, height: 844 }, tabs: [1, 2] }
+    const reordered = { tabs: [1, 2], viewport: { height: 844, width: 390 } }
+    const capture = {
+      type: "tool", tool: "browser_screenshot",
+      state: { status: "completed", input, time: { start: 11, end: 12 }, output: "phone layout", attachments: [image] },
+    }
+    const failed = { ...capture, state: { status: "error", input: reordered, time: { start: 13, end: 14 } } }
+    const report = REPORT("PASS").replace("bun test auth`", "browser_screenshot " + JSON.stringify(input) + "`")
+      .replace("3 pass, 0 fail", "phone layout")
+    const verify = (parts: MsgPart[], text = report) =>
+      verifyRecordedChecks(text, [msg([...recorded, ...parts])], 10, [], screenshotReview("请截图")).verdict
+    expect(verify([capture, failed])).toBe("UNVERIFIED")
+    expect(verify([failed, capture])).toBe("UNVERIFIED")
+    expect(verify([capture, { ...failed, state: { ...failed.state, input: { ...reordered, tabs: [2, 1] } } }])).toBe("PASS")
+    const retry = { ...capture, state: { ...capture.state, input: reordered, time: { start: 15, end: 16 } } }
+    expect(verify([capture, failed, retry])).toBe("PASS")
+    expect(verify([retry], report.replace(JSON.stringify(input), "{bad}"))).toBe("UNVERIFIED")
+    expect(verify([retry], report.replace('{"viewport"', '{"__proto__":{},"viewport"'))).toBe("UNVERIFIED")
+    const criteria = goalCriteria({ id: "g", title: "Page", successCriteria: ["Layout", "Colors"] })
+    const judge = (parts: MsgPart[]) => judgeCriterionIssues({
+      criteria, since: 10, history: [msg([...recorded, ...parts])], summary: "", evidence: "phone layout\n401 Unauthorized",
+      checks: [{ criterion: criteria[0].id, quote: "phone layout" }, { criterion: criteria[1].id, quote: "401 Unauthorized" }],
+    })
+    expect(judge([capture, failed])).toHaveLength(1)
+    expect(judge([capture, failed, retry])).toEqual([])
+    const duplicate = report.replace("bun test auth:expired", "browser_screenshot " + JSON.stringify(reordered))
+      .replace("401 Unauthorized", "phone layout")
+      .replace("session cookie", `session cookie\nCriterion: ${criteria[0].id}`)
+      .replace("token is rejected", `token is rejected\nCriterion: ${criteria[1].id}`)
+    expect(verifyRecordedChecks(duplicate, [msg([...recorded, capture, retry])], 10, criteria).verdict).toBe("UNVERIFIED")
+  })
+
+  test("observations cannot quote a fragment of a number or a single stray character", () => {
+    const verify = (quote: string) => verifyRecordedChecks(
+      REPORT("PASS").replace("401 Unauthorized", quote), [msg(recorded)], 10,
+    ).verdict
+    expect(verify("01 Unauthorized")).toBe("UNVERIFIED")
+    expect(verify("40")).toBe("UNVERIFIED")
+    expect(verify("U")).toBe("UNVERIFIED")
+    expect(verify("401")).toBe("PASS")
+    const short = { ...recorded[1], state: { ...recorded[1].state, output: "0" } }
+    expect(verifyRecordedChecks(REPORT("PASS").replace("401 Unauthorized", "0"),
+      [msg(recorded.with(1, short))], 10).verdict).toBe("PASS")
+  })
+
   test("a later failure invalidates the earlier successful command", () => {
     const first = recorded[0]!
     const failed = { ...first, state: { ...first.state, metadata: { exit: 1 }, time: { start: 14, end: 15 } } }

@@ -129,8 +129,6 @@ import {
   type TextEdit,
 } from "@novaway/core/office/text/commands"
 import {
-  nextMatch,
-  previousMatch,
   replaceAll,
   replaceMatch,
   searchMatches,
@@ -2912,24 +2910,20 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   // 大纲（Markdown）：outline 侧栏，
   // 点一条标题就把光标和滚动带到那一行，不用在长文里翻。
   const [outlineOpen, setOutlineOpen] = createSignal(false)
-  const outlineItems = createMemo(() => (isMarkdown() ? markdownOutline(draft()) : []))
-  const codeOutlineItems = createMemo(() => (codeEditor() ? codeOutlineOf(draft()) : []))
+  const outlineItems = createMemo(() => (outlineOpen() && isMarkdown() ? markdownOutline(draft()) : []))
+  const codeOutlineItems = createMemo(() => (outlineOpen() && codeEditor() ? codeOutlineOf(draft()) : []))
   const [lspOutlineItems, setLspOutlineItems] = createSignal<CodeOutlineItem[]>([])
   const [lspOutlineBusy, setLspOutlineBusy] = createSignal(false)
-  let lspOutlineSequence = 0
-  const loadLspOutline = async () => {
-    const target = path()
-    if (!target || !codeEditor()) return
-    const sequence = ++lspOutlineSequence
-    setLspOutlineBusy(true)
+  const loadLspOutline = async (target: string, text: string, signal: AbortSignal) => {
     try {
       const url = new URL(`/lsp/document-symbols?directory=${encodeURIComponent(sdk.directory)}`, sdk.url)
       const response = await sdk.request(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ path: target, text: draft() }),
+        body: JSON.stringify({ path: target, text }),
+        signal,
       })
-      if (!response.ok || sequence !== lspOutlineSequence) return
+      if (!response.ok || signal.aborted) return
       const raw = (await response.json()) as Array<Record<string, any>>
       const flatten = (items: Array<Record<string, any>>, level = 1): CodeOutlineItem[] =>
         items.flatMap((item) => {
@@ -2938,17 +2932,29 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
           const children = Array.isArray(item.children) ? flatten(item.children, Math.min(4, level + 1)) : []
           return [current, ...children]
         })
-      setLspOutlineItems(flatten(raw).slice(0, 300))
+      if (!signal.aborted) setLspOutlineItems(flatten(raw).slice(0, 300))
     } catch {
-      if (sequence === lspOutlineSequence) setLspOutlineItems([])
+      if (!signal.aborted) setLspOutlineItems([])
     } finally {
-      if (sequence === lspOutlineSequence) setLspOutlineBusy(false)
+      if (!signal.aborted) setLspOutlineBusy(false)
     }
   }
   createEffect(() => {
-    if (outlineOpen() && codeEditor()) void loadLspOutline()
+    const target = path()
+    setLspOutlineItems([])
+    if (!target || !outlineOpen() || !codeEditor()) {
+      setLspOutlineBusy(false)
+      return
+    }
+    const text = draft()
+    const controller = new AbortController()
+    setLspOutlineBusy(true)
+    const timer = window.setTimeout(() => void loadLspOutline(target, text, controller.signal), 300)
+    onCleanup(() => {
+      window.clearTimeout(timer)
+      controller.abort()
+    })
   })
-  createEffect(on(path, () => setLspOutlineItems([])))
   const visibleOutlineItems = createMemo(() =>
     codeEditor() ? (lspOutlineItems().length > 0 ? lspOutlineItems() : codeOutlineItems()) : outlineItems(),
   )
@@ -2979,10 +2985,10 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   // ---------------------------------------------------------------------------
   const [notesOpen, setNotesOpen] = createSignal(false)
   const noteTagItems = createMemo(() =>
-    isMarkdown() ? [...new Set(scanNoteTags(draft()).map((item) => item.tag))] : [],
+    notesOpen() && isMarkdown() ? [...new Set(scanNoteTags(draft()).map((item) => item.tag))] : [],
   )
-  const noteLinkItems = createMemo(() => (isMarkdown() ? scanNoteLinks(draft()) : []))
-  const noteHeading = createMemo(() => (isMarkdown() ? scanNoteTitle(draft()) : undefined))
+  const noteLinkItems = createMemo(() => (notesOpen() && isMarkdown() ? scanNoteLinks(draft()) : []))
+  const noteHeading = createMemo(() => (notesOpen() && isMarkdown() ? scanNoteTitle(draft()) : undefined))
   const [backlinks, setBacklinks] = createSignal<Array<{ path: string; line: number; text: string }>>([])
   const [backlinksBusy, setBacklinksBusy] = createSignal(false)
   let backlinkSequence = 0
@@ -3067,7 +3073,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   const [propertiesOpen, setPropertiesOpen] = createSignal(false)
   const [newPropertyKey, setNewPropertyKey] = createSignal("")
   const [newPropertyValue, setNewPropertyValue] = createSignal("")
-  const frontMatter = createMemo(() => (isMarkdown() ? parseFrontMatter(draft()) : undefined))
+  const frontMatter = createMemo(() => (propertiesOpen() && isMarkdown() ? parseFrontMatter(draft()) : undefined))
   const propertyRows = createMemo(() => frontMatter()?.entries ?? [])
 
   const setPropertyText = (key: string, text: string) => {
@@ -3095,6 +3101,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
 
   /** 匹配结果永远由纯函数现算：文档改了（含 AI 跟写）就自动跟着变。 */
   const findMatches = createMemo<SearchMatch[]>(() => {
+    if (!findOpen()) return []
     const query = findQuery()
     if (!query) return []
     try {
@@ -3122,38 +3129,34 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     return Math.min(findActive(), total - 1)
   })
 
-  /** 把匹配落到 textarea 选区，并把所在行滚进视野（行高固定 24px）。 */
-  const revealMatch = (match: SearchMatch | undefined) => {
-    if (!match) return
-    const index = findMatches().findIndex((item) => item.start === match.start && item.end === match.end)
-    if (index >= 0) setFindActive(index)
-    const element = editorRef
-    if (!element) return
-    element.focus()
-    element.setSelectionRange(match.start, match.end)
-    const line = draft().slice(0, match.start).split("\n").length
-    element.scrollTop = Math.max(0, (line - 3) * 24)
+  // Matches are sorted and non-overlapping. Reuse the current scan for both directions.
+  const matchIndexAt = (offset: number, direction: 1 | -1) => {
+    const matches = findMatches()
+    let low = 0
+    let high = matches.length
+    while (low < high) {
+      const middle = (low + high) >>> 1
+      if (matches[middle].start < offset) low = middle + 1
+      else high = middle
+    }
+    return direction === 1 ? (low === matches.length ? 0 : low) : low === 0 ? matches.length - 1 : low - 1
   }
 
   const findStep = (direction: 1 | -1) => {
-    const query = findQuery()
-    if (!query) return
     const element = editorRef
-    // 从上一次选区边界继续找：Enter 连按就是逐个往下走，不会停在原地。
-    const from = direction === 1 ? (element?.selectionEnd ?? 0) : (element?.selectionStart ?? 0)
-    try {
-      revealMatch(
-        direction === 1
-          ? nextMatch(draft(), query, from, findOptions())
-          : previousMatch(draft(), query, from, findOptions()),
-      )
-    } catch (error) {
-      showToast({
-        variant: "error",
-        title: "查找失败",
-        description: error instanceof Error ? error.message : String(error),
-      })
+    if (!element || !findMatches().length) return
+    const from = direction === 1 ? element.selectionEnd : element.selectionStart
+    const index = matchIndexAt(from, direction)
+    const match = findMatches()[index]
+    setFindActive(index)
+    if (element instanceof HTMLTextAreaElement) {
+      element.setSelectionRange(match.start, match.end)
+      const line = draft().slice(0, match.start).split("\n").length
+      element.scrollTop = Math.max(0, (line - 3) * 24)
+    } else {
+      element.setSelectionRange(match.start, match.end, false)
     }
+    findInputRef?.focus({ preventScroll: true })
   }
 
   const replaceCurrentFind = () => {
@@ -3161,12 +3164,8 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     if (!query) return
     const element = editorRef
     const start = element?.selectionStart ?? -1
-    const end = element?.selectionEnd ?? -1
     try {
-      // 选中的正好是一个匹配就换它，否则先跳到下一个再换。
-      const match =
-        findMatches().find((item) => item.start === start && item.end === end) ??
-        nextMatch(draft(), query, Math.max(0, start), findOptions())
+      const match = findMatches()[matchIndexAt(Math.max(0, start), 1)]
       if (!match) return
       const replacement = findReplacement()
       const next = replaceMatch(draft(), match, replacement)
@@ -4270,13 +4269,9 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
         onSelect: openDirectoryInTerminal,
       },
     ]
-    const groups: PreviewMenuGroup[] = [
-      { label: "编辑器", items: editor },
-      { label: "代码", items: code },
-      { label: "路径与分栏", items: file },
-    ]
+    const split: PreviewMenuItem[] = []
     if (!isOfficeDocumentPreview(path() ?? "")) {
-      groups[2].items.push(
+      split.push(
         {
           id: "code-split-right",
           label: "在右侧打开",
@@ -4295,7 +4290,14 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
         },
       )
     }
-    return groups
+    const quick = new Set(["code-palette", "code-wrap", "code-focus", "code-diff"])
+    return [
+      { items: editor.filter((item) => quick.has(item.id) && !item.disabled) },
+      { label: "导航与搜索", nested: true, items: editor.filter((item) => !quick.has(item.id)) },
+      { label: "代码编辑", nested: true, items: code },
+      { label: "文件与路径", nested: true, items: file },
+      { label: "分栏", nested: true, items: split.filter((item) => !item.disabled) },
+    ]
   })
 
   const headerMenu = createMemo<PreviewMenuGroup[]>(() => {

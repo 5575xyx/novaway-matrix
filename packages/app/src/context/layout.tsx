@@ -1694,11 +1694,17 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         /**
          * Keep the empty launcher compact. Opening a tool restores the full working width.
          */
+        maxWidth: createMemo(() => Math.floor(viewportWidth() * 0.6)),
         width: createMemo(() => {
           const pane = readSidePane()
-          if (pane?.widthCustom && typeof pane.width === "number") return pane.width
+          if (pane?.widthCustom && typeof pane.width === "number")
+            return Math.min(Math.floor(viewportWidth() * 0.6), Math.max(320, pane.width))
           if (!pane.tabs?.length) return Math.min(400, Math.max(320, Math.round(viewportWidth() * 0.25)))
-          return Math.max(320, Math.round(viewportWidth() * 0.45))
+          const width = viewportWidth()
+          const ideal = Math.round(width * (width < 1200 ? 0.5 : 0.45))
+          if (width < 1280 || store.sidebar.expanded === false) return Math.max(320, ideal)
+          // Leave room for the visible sidebar, frame gutters and a readable conversation.
+          return Math.max(320, Math.min(ideal, width - Math.max(DEFAULT_SIDEBAR_WIDTH, store.sidebar.width) - 64 - 440))
         }),
         open() {
           setChatFocus(false)
@@ -1750,6 +1756,9 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         },
         resize(width: number) {
           writeSidePane({ width, widthCustom: true })
+        },
+        resetWidth() {
+          writeSidePane({ widthCustom: false })
         },
         /** 把标签拆到次要窗格（右/下）。 */
         openSecondary(tab: SidePaneTab, axis: SidePaneSplitAxis) {

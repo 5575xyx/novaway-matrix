@@ -3,7 +3,7 @@
  *
  * 前两条端到端只让模型回 JSON：证明得了「计划→批准→派发→验证→结算」的链路，
  * 却证明不了「成员在团队副本里干活」。这条补上真实工具调用 —— 队长用 `task`
- * 派给名册里的某个人，成员用 `write` 落文件，验收项跑 `test -f` 看退出码。
+ * 派给名册里的某个人，成员用 `write` 落文件，验收项检查文件类型和退出码。
  *
  * 两件事必须同时成立：
  * 1. 文件落在团队 worktree 里（否则合并、验证都对着空目录）；
@@ -11,6 +11,7 @@
  */
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { describe, expect } from "bun:test"
+import { teamFileVerifier } from "./team-file-verifier"
 import { Config, Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
@@ -151,7 +152,7 @@ describe("team run with real tool calls", () => {
           kind: "test",
           owner: teamID,
           // 命令是「人」写的受控配置：退出码就是结论，不经过模型。
-          verifier: { kind: "command", run: "test -f src/refund.md", timeoutMs: 30_000 },
+          verifier: teamFileVerifier("refund"),
         })).json) as { id: string }
 
         // 默认只读；这次要真的写文件，放宽必须是显式的（模型没有提权通道）。

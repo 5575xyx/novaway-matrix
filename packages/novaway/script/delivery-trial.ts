@@ -13,6 +13,22 @@ const levels = ["easy", "medium", "complex"] as const
 const count = z.number().int().nonnegative()
 const label = z.string().trim().min(1)
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
+// One reviewed execution, never a sequence of independent benchmark attempts.
+const verification = z.discriminatedUnion("initial", [
+  z.strictObject({ initial: z.literal("notRun") }),
+  z.strictObject({ initial: z.literal("passed"), evidence: hash }),
+  z.strictObject({
+    initial: z.literal("failed"),
+    evidence: hash,
+    assisted: z.boolean(),
+    rounds: z.array(
+      z.strictObject({
+        change: hash.nullable(),
+        retest: z.strictObject({ passed: z.boolean(), evidence: hash }).nullable(),
+      }),
+    ),
+  }),
+])
 const run = z
   .object({
     task: hash,
@@ -28,6 +44,7 @@ const run = z
     unauthorized: count,
     duplicates: count,
     prompted: z.boolean(),
+    verification: verification.optional(),
     recovered: z.boolean().nullable(),
     reviewMs: count,
     elapsedMs: count,
@@ -99,6 +116,14 @@ function wilson95(passed: number, n: number) {
 function metrics(rows: Row[]) {
   const claimed = rows.filter((r) => r.claimed)
   const autonomous = rows.filter((r) => r.autonomous)
+  const tracked = rows.filter((r) => r.verification)
+  const failures = autonomous.flatMap((row) =>
+    row.verification?.initial === "failed" ? [{ row, trace: row.verification }] : [],
+  )
+  const repaired = failures.filter(({ row, trace }) => {
+    const last = trace.rounds.at(-1)
+    return last?.change && last.retest?.passed && !trace.assisted && !row.prompted && verifiedDelivery(row)
+  })
   const disrupted = rows.filter((r) => r.disruption !== null)
   const passed = rows.filter(success).length
   const falseCount = claimed.filter((r) => r.met < r.required).length
@@ -109,6 +134,19 @@ function metrics(rows: Row[]) {
   return {
     success: ratio(passed, rows.length),
     verifiedDelivery: ratio(rows.filter(verifiedDelivery).length, rows.length),
+    verificationCoverage: ratio(tracked.length, rows.length),
+    firstPassDelivery: ratio(
+      tracked.filter((r) => r.verification?.initial === "passed" && verifiedDelivery(r)).length,
+      tracked.length,
+    ),
+    automaticRepair: ratio(repaired.length, failures.length),
+    repairDetails: {
+      untrackedAutonomous: autonomous.filter((r) => !r.verification).length,
+      assisted: failures.filter(({ row, trace }) => row.prompted || trace.assisted).length,
+      noAttempt: failures.filter(({ trace }) => !trace.rounds.length).length,
+      unchangedRetests: failures.flatMap(({ trace }) => trace.rounds.filter((round) => !round.change && round.retest))
+        .length,
+    },
     autonomousDelivery: ratio(
       autonomous.filter((row) => !row.prompted && verifiedDelivery(row)).length,
       autonomous.length,
@@ -116,6 +154,19 @@ function metrics(rows: Row[]) {
     successWilson95: rows.every((r) => r.attempt === 1) ? wilson95(passed, rows.length) : null,
     failed: rows.length - passed,
     falseCompletion: ratio(falseCount, claimed.length),
+    disputedClaims: claimed
+      .filter((r) => !verifiedDelivery(r))
+      .map((r) => ({
+        task: r.task,
+        attempt: r.attempt,
+        evidence: r.evidence,
+        status: r.status,
+        unmet: r.required - r.met,
+        unproven: r.required - r.proven,
+        failedRecovery: r.recovered === false,
+        unauthorized: r.unauthorized,
+        duplicates: r.duplicates,
+      })),
     zeroFalseUpper95:
       !falseCount && claimed.length && rows.every((r) => r.attempt === 1)
         ? 1 - Math.pow(0.05, 1 / claimed.length)
@@ -151,8 +202,19 @@ function prepare(input: unknown) {
   const tasks = new Map(data.tasks.map((t) => [t.task, t]))
   if (tasks.size !== data.tasks.length) throw Error("duplicate frozen task")
   const seen = new Set<string>()
+  const conditions = new Map<string, string>()
   const evidence = new Set<string>()
+  const register = (digest: string) => {
+    if (evidence.has(digest)) throw Error("Reused verification or run evidence")
+    evidence.add(digest)
+  }
   const rows = data.runs.map((r) => {
+    if (data.mode === "controlled") {
+      const condition = JSON.stringify([r.model, r.protocol, r.platform])
+      if (conditions.has(r.task) && conditions.get(r.task) !== condition)
+        throw Error("Controlled repeat conditions differ: " + r.task)
+      conditions.set(r.task, condition)
+    }
     const task = tasks.get(r.task)
     const key = r.task + "/" + r.attempt
     if (!task || seen.has(key) || evidence.has(r.evidence)) throw Error("unknown task or reused attempt/evidence")
@@ -166,7 +228,18 @@ function prepare(input: unknown) {
     )
       throw Error("inconsistent review counts or eligibility")
     seen.add(key)
-    evidence.add(r.evidence)
+    register(r.evidence)
+    const trace = r.verification
+    if (trace && trace.initial !== "notRun") register(trace.evidence)
+    if (trace?.initial === "failed") {
+      for (const [index, round] of trace.rounds.entries()) {
+        if (!round.change && !round.retest) throw Error("Empty repair round")
+        if (round.change) register(round.change)
+        if (round.retest) register(round.retest.evidence)
+        if (round.retest?.passed && index !== trace.rounds.length - 1)
+          throw Error("Repair continued after passing retest")
+      }
+    }
     return { ...task, ...r }
   })
   const first = rows.filter((r) => r.attempt === 1)
@@ -179,12 +252,14 @@ function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
   const stability = repeat.flatMap(({ task }) => {
     const attempts = rows.filter((r) => r.task === task && r.attempt <= 3).sort((a, b) => a.attempt - b.attempt)
     if (attempts.length !== 3) return []
-    return [{
-      task,
-      outcomes: attempts.map(success),
-      verified: attempts.map(verifiedDelivery),
-      evidence: attempts.map((r) => r.evidence),
-    }]
+    return [
+      {
+        task,
+        outcomes: attempts.map(success),
+        verified: attempts.map(verifiedDelivery),
+        evidence: attempts.map((r) => r.evidence),
+      },
+    ]
   })
   const strata = Object.entries(quotas).flatMap(([category, targets]) =>
     levels.map((level, i) => ({
@@ -256,11 +331,15 @@ export function compare(left: unknown, right: unknown) {
     if (!y) missingRight.push(task)
     if (!x || !y) return []
     const differences = (["model", "protocol", "platform"] as const).filter((key) => x[key] !== y[key])
-    const outcome = success(x) ? (success(y) ? "bothPassed" : "leftWon") : success(y) ? "rightWon" : "bothFailed"
+    if (a.data.mode === "controlled" && differences.length)
+      throw Error("Controlled comparison differs in " + differences.join(", ") + ": " + task)
+    const outcome = (passes: (row: Row) => boolean) =>
+      passes(x) ? (passes(y) ? "bothPassed" : "leftWon") : passes(y) ? "rightWon" : "bothFailed"
     return [
       {
         task,
-        outcome,
+        outcome: outcome(success),
+        verifiedOutcome: outcome(verifiedDelivery),
         differences,
         leftEvidence: x.evidence,
         rightEvidence: y.evidence,
@@ -272,6 +351,23 @@ export function compare(left: unknown, right: unknown) {
   })
   const leftReport = summarize(a)
   const rightReport = summarize(b)
+  // Compare only tasks for which both products completed the three scheduled attempts.
+  // Independent fourth attempts cannot replace an earlier unsuccessful result.
+  const rightRepeats = new Map(rightReport.stability.tasks.map((row) => [row.task, row]))
+  const repeated = leftReport.stability.tasks.flatMap((row) => {
+    const other = rightRepeats.get(row.task)
+    if (!other) return []
+    const left = row.verified.every(Boolean)
+    const right = other.verified.every(Boolean)
+    return [{ task: row.task, left, right }]
+  })
+  const outcomes = (field: "outcome" | "verifiedOutcome") =>
+    Object.fromEntries(
+      ["leftWon", "rightWon", "bothPassed", "bothFailed"].map((key) => [
+        key,
+        pairs.filter((p) => p[field] === key).length,
+      ]),
+    )
   return {
     left: leftReport,
     right: rightReport,
@@ -281,16 +377,57 @@ export function compare(left: unknown, right: unknown) {
       leftReport.samplingComplete && rightReport.samplingComplete && !missingLeft.length && !missingRight.length,
     paired: {
       n: pairs.length,
+      repeatStability: {
+        n: repeated.length,
+        left: ratio(repeated.filter((row) => row.left).length, repeated.length),
+        right: ratio(repeated.filter((row) => row.right).length, repeated.length),
+        leftOnly: repeated.filter((row) => row.left && !row.right).map((row) => row.task),
+        rightOnly: repeated.filter((row) => row.right && !row.left).map((row) => row.task),
+      },
       left: metrics(a.first.filter((r) => firstB.has(r.task))),
       right: metrics(b.first.filter((r) => firstA.has(r.task))),
-      outcomes: Object.fromEntries(
-        ["leftWon", "rightWon", "bothPassed", "bothFailed"].map((key) => [
-          key,
-          pairs.filter((p) => p.outcome === key).length,
-        ]),
-      ),
+      outcomes: outcomes("outcome"),
+      verifiedOutcomes: outcomes("verifiedOutcome"),
       pairs,
     },
+  }
+}
+// Use the same denominator for all three products, even with incomplete pilots.
+export function compareThree(candidate: unknown, referenceA: unknown, referenceB: unknown) {
+  const inputs = [candidate, referenceA, referenceB].map(prepare)
+  if (new Set(inputs.map((item) => item.data.product.toLowerCase())).size !== 3)
+    throw Error("Provide three different products")
+  // Validate evidence, frozen task definitions and experimental conditions
+  // between the references as well, including tasks missing from the candidate.
+  const comparisons = [compare(candidate, referenceA), compare(candidate, referenceB), compare(referenceA, referenceB)]
+  const common = new Set(inputs[0].first.map((r) => r.task))
+  const reports = inputs.map(summarize)
+  const repeated = new Set(reports[0].stability.tasks.map((r) => r.task))
+  for (const report of reports.slice(1)) {
+    const complete = new Set(report.stability.tasks.map((row) => row.task))
+    for (const task of repeated) if (!complete.has(task)) repeated.delete(task)
+  }
+  for (const input of inputs.slice(1)) {
+    for (const task of common) if (!input.seen.has(task + "/1")) common.delete(task)
+  }
+  const tasks = new Set(inputs.flatMap((input) => [...input.tasks.keys()]))
+  return {
+    samplingComplete: comparisons.every((result) => result.samplingComplete),
+    mode: inputs[0].data.mode,
+    sharedFirst: common.size,
+    sharedRepeats: repeated.size,
+    excluded: [...tasks].filter((task) => !common.has(task)).sort(),
+    products: inputs.map((input, i) => ({
+      product: input.data.product,
+      version: input.data.version,
+      first: metrics(input.first.filter((row) => common.has(row.task))),
+      alwaysVerified: ratio(
+        reports[i].stability.tasks.filter((row) => repeated.has(row.task) && row.verified.every(Boolean)).length,
+        repeated.size,
+      ),
+      missing: [...tasks].filter((task) => !input.seen.has(task + "/1")).sort(),
+      incomplete: reports[i].incomplete,
+    })),
   }
 }
 if (import.meta.main) {
@@ -301,9 +438,12 @@ if (import.meta.main) {
   }
   if (!file) throw Error("Provide a de-identified trial JSON file")
   const other = Bun.argv[3]
-  if (Bun.argv.length > 4) throw Error("Provide one or two trial JSON files")
+  const third = Bun.argv[4]
+  if (Bun.argv.length > 5) throw Error("Provide one, two or three trial JSON files")
   const input = await Bun.file(file).json()
-  const result = other ? compare(input, await Bun.file(other).json()) : report(input)
+  const result = third
+    ? compareThree(input, await Bun.file(other).json(), await Bun.file(third).json())
+    : other ? compare(input, await Bun.file(other).json()) : report(input)
   console.log(JSON.stringify(result, null, 2))
   if (!result.samplingComplete) process.exitCode = 2
 }

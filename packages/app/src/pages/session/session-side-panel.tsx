@@ -43,6 +43,7 @@ import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import {
   SIDE_PANE_TREE_MAX_WIDTH,
+  DEFAULT_SIDE_PANE_TREE_WIDTH,
   SIDE_PANE_TREE_MIN_WIDTH,
   useLayout,
   type SidePaneSessionTab,
@@ -191,18 +192,6 @@ export function SessionSidePanel(props: {
     })
     return officeKeepAlive
   }
-
-  const preloadedOfficePaths = new Set<string>()
-  createEffect(() => {
-    for (const tab of layout.sidePane.tabs()) {
-      const path = file.pathFromTab(tab)
-      if (!path || !isOfficePreviewPath(path) || preloadedOfficePaths.has(path)) continue
-      preloadedOfficePaths.add(path)
-      void import("@/pages/session/office-editor-host")
-        .then((module) => module.preloadOfficeEditorFor(path))
-        .catch(() => preloadedOfficePaths.delete(path))
-    }
-  })
 
   /**
    * 切到另一条任务时，如果右侧正停着上一条任务的辅助对话，把那个标签收起来
@@ -459,6 +448,22 @@ export function SessionSidePanel(props: {
     return [...new Set(ids.filter((id): id is string => !!id))].sort()
   })
 
+  createEffect(() => {
+    if (!open() || !visiblePaneIds().includes("office")) return
+    const tab = activeOfficeFileTab()
+    const path = tab && filePathOfTab(tab)
+    if (!path) return
+    let cancelled = false
+    onCleanup(() => {
+      cancelled = true
+    })
+    void import("@/pages/session/office-editor-host")
+      .then((module) => {
+        if (!cancelled) return module.preloadOfficeEditorFor(path)
+      })
+      .catch(() => undefined)
+  })
+
   const retainedToolIds = ["browser", "terminal", "preview", "office"]
   const [retainedTools, setRetainedTools] = createSignal<string[]>([])
   createEffect(() => {
@@ -501,60 +506,95 @@ export function SessionSidePanel(props: {
   })
 
   /** 文件树独立于编辑区挂载；切换文件、显示空态或改变编辑器分屏都不替换它。 */
+  const previewWidth = createMemo(() => {
+    const group = toolTabGroup(tools(), "preview")
+    const width = group && !legacy() ? bounds(group)?.width : size().width
+    return width || layout.sidePane.width()
+  })
+  const overlayTree = () => previewWidth() < 500 && !!activeWorkspaceFileTab()
+  const treeWidth = () => {
+    const saved = layout.sidePane.treeWidth()
+    if (!activeWorkspaceFileTab()) return saved
+    if (overlayTree()) return Math.min(saved, Math.max(180, previewWidth() - 44))
+    return Math.min(
+      saved,
+      Math.max(SIDE_PANE_TREE_MIN_WIDTH, previewWidth() - (saved === DEFAULT_SIDE_PANE_TREE_WIDTH ? 350 : 280)),
+    )
+  }
+  createEffect(
+    on(
+      activeWorkspaceFileTab,
+      (next, previous) => {
+        if (next && next !== previous && treeVisible() && overlayTree() && open()) layout.sidePane.setTree(false)
+      },
+      { defer: true },
+    ),
+  )
   const fileTreePane = () => (
-    <div
-      data-component="side-pane-file-tree"
-      aria-hidden={!treeVisible()}
-      inert={!treeVisible()}
-      class="relative flex min-h-0 shrink-0 overflow-hidden border-border transition-[width,opacity,transform,border-width] duration-300 ease-out motion-reduce:transition-none"
-      classList={{
-        "translate-x-0 opacity-100 border-r": treeVisible(),
-        "-translate-x-3 opacity-0 border-r-0": !treeVisible(),
-      }}
-      style={{ width: `${treeVisible() ? layout.sidePane.treeWidth() : 0}px`, "max-width": "70%" }}
-    >
-      <div class="relative flex h-full min-h-0 w-full min-w-0 flex-col">
-        {/* Keep the tree measurable so switching views doesn't reset its virtual scroll window. */}
-        <div class="flex min-h-0 flex-1 flex-col" classList={{ invisible: showingGit() }} inert={showingGit()}>
-          <Show when={treeRequested()} fallback={<div class="flex-1" />}>
-            <Suspense
-              fallback={
-                <div
-                  class="flex flex-1 items-center justify-center text-12-regular text-foreground-subtle"
-                  role="status"
-                >
-                  {language.t("common.loading")}
-                </div>
-              }
-            >
-              <WorkspaceFileTree
-                directory={sdk.directory}
-                sessionKey={sessionKey}
-                onOpenGit={() => setFileTreeView("git")}
-                active={filesVisible}
-              />
-            </Suspense>
+    <>
+      <Show when={treeVisible() && overlayTree()}>
+        <button
+          type="button"
+          class="absolute inset-0 z-20 bg-black/10"
+          aria-label={language.t("common.close")}
+          onClick={() => layout.sidePane.setTree(false)}
+        />
+      </Show>
+      <div
+        data-component="side-pane-file-tree"
+        data-overlay={overlayTree()}
+        aria-hidden={!treeVisible()}
+        inert={!treeVisible()}
+        class="relative flex min-h-0 shrink-0 overflow-hidden border-border transition-[width,opacity,transform,border-width] duration-300 ease-out motion-reduce:transition-none"
+        classList={{
+          "translate-x-0 opacity-100 border-r": treeVisible(),
+          "-translate-x-3 opacity-0 border-r-0": !treeVisible(),
+        }}
+        style={{ width: `${treeVisible() ? treeWidth() : 0}px`, "max-width": overlayTree() ? "90%" : "70%" }}
+      >
+        <div class="relative flex h-full min-h-0 w-full min-w-0 flex-col">
+          {/* Keep the tree measurable so switching views doesn't reset its virtual scroll window. */}
+          <div class="flex min-h-0 flex-1 flex-col" classList={{ invisible: showingGit() }} inert={showingGit()}>
+            <Show when={treeRequested()} fallback={<div class="flex-1" />}>
+              <Suspense
+                fallback={
+                  <div
+                    class="flex flex-1 items-center justify-center text-12-regular text-foreground-subtle"
+                    role="status"
+                  >
+                    {language.t("common.loading")}
+                  </div>
+                }
+              >
+                <WorkspaceFileTree
+                  directory={sdk.directory}
+                  sessionKey={sessionKey}
+                  onOpenGit={() => setFileTreeView("git")}
+                  active={filesVisible}
+                />
+              </Suspense>
+            </Show>
+          </div>
+          <Show when={showingGit() && treeVisible()}>
+            <div class="absolute inset-0 flex flex-col">
+              <Suspense fallback={paneLoading()}>
+                <GitSourceControlPanel onOpenFile={props.focusReviewDiff} onBack={() => setFileTreeView("files")} />
+              </Suspense>
+            </div>
+          </Show>
+          <Show when={treeVisible() && !overlayTree()}>
+            <ResizeHandle
+              direction="horizontal"
+              edge="end"
+              size={treeWidth()}
+              min={SIDE_PANE_TREE_MIN_WIDTH}
+              max={SIDE_PANE_TREE_MAX_WIDTH}
+              onResize={(next) => layout.sidePane.resizeTree(next)}
+            />
           </Show>
         </div>
-        <Show when={showingGit() && treeVisible()}>
-          <div class="absolute inset-0 flex flex-col">
-            <Suspense fallback={paneLoading()}>
-              <GitSourceControlPanel onOpenFile={props.focusReviewDiff} onBack={() => setFileTreeView("files")} />
-            </Suspense>
-          </div>
-        </Show>
-        <Show when={treeVisible()}>
-          <ResizeHandle
-            direction="horizontal"
-            edge="end"
-            size={layout.sidePane.treeWidth()}
-            min={SIDE_PANE_TREE_MIN_WIDTH}
-            max={SIDE_PANE_TREE_MAX_WIDTH}
-            onResize={(next) => layout.sidePane.resizeTree(next)}
-          />
-        </Show>
       </div>
-    </div>
+    </>
   )
 
   const emptyPane = () => (
@@ -648,7 +688,7 @@ export function SessionSidePanel(props: {
       return (
         <Show when={layout.sidePane.opened()}>
           <Suspense fallback={paneLoading()}>
-            <TerminalPanel variant="pane" />
+            <TerminalPanel variant="pane" active={open() && visiblePaneIds().includes("terminal")} />
           </Suspense>
         </Show>
       )
@@ -1016,7 +1056,15 @@ export function SessionSidePanel(props: {
         }}
       >
         <Show when={fileHost} fallback={renderPane(id)}>
-          <div class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div
+            class="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+              if (id !== "preview" || !overlayTree() || !treeVisible()) return
+              event.stopPropagation()
+              layout.sidePane.setTree(false)
+            }}
+          >
             <Show when={id === "preview" && props.workspaceAvailable}>{fileTreePane()}</Show>
             <div class="flex min-h-0 min-w-0 flex-1 flex-col">
               <Show when={fileTabs().length > 0}>
@@ -1084,7 +1132,28 @@ export function SessionSidePanel(props: {
         edge="start"
         size={layout.sidePane.width()}
         min={320}
-        max={typeof window === "undefined" ? 1000 : window.innerWidth * 0.6}
+        max={layout.sidePane.maxWidth()}
+        tabIndex={0}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={language.t("sidePane.resize")}
+        title={language.t("sidePane.resize")}
+        aria-valuemin={Math.min(320, layout.sidePane.maxWidth())}
+        aria-valuemax={layout.sidePane.maxWidth()}
+        aria-valuenow={Math.min(layout.sidePane.width(), layout.sidePane.maxWidth())}
+        onDblClick={() => layout.sidePane.resetWidth()}
+        onKeyDown={(event) => {
+          if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return
+          if (!["ArrowLeft", "ArrowRight", "Home", "End", "Enter"].includes(event.key)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === "Enter") return layout.sidePane.resetWidth()
+          const step = event.shiftKey ? 64 : 16
+          const max = layout.sidePane.maxWidth()
+          const next = layout.sidePane.width() + (event.key === "ArrowLeft" ? step : -step)
+          const width = event.key === "Home" ? 320 : event.key === "End" ? max : next
+          layout.sidePane.resize(Math.min(max, Math.max(320, width)))
+        }}
         onResize={(next) => layout.sidePane.resize(next)}
       />
       <Show when={open()}>

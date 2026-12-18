@@ -30,7 +30,7 @@ export function fnv1a(text: string): string {
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, item) => {
     if (item && typeof item === "object" && !Array.isArray(item)) {
-      const sorted: Record<string, unknown> = {}
+      const sorted: Record<string, unknown> = Object.create(null)
       for (const key of Object.keys(item as Record<string, unknown>).sort()) {
         sorted[key] = (item as Record<string, unknown>)[key]
       }

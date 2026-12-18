@@ -3096,3 +3096,68 @@ html:is([data-density="compact"], [data-density="comfortable"])
     margin-left: 0;
   }
 }
+
+/* Shared controls keep the same hit area and keyboard focus across the three columns. */
+:root {
+  --nw-action-size: 26px;
+  --nw-action-gap: 4px;
+  --nw-action-time: 140ms;
+}
+html[data-density="comfortable"] { --nw-action-size: 30px; }
+html[data-density="compact"] { --nw-action-size: 24px; }
+html[data-color-scheme="dark"] {
+  --nw-float: 0 2px 6px #0003, 0 12px 32px #0004;
+  --nw-line: color-mix(in srgb, var(--foreground) 18%, transparent);
+}
+
+:is([data-component="composer-toolbar"], [data-slot="browser-tools"], [data-slot="review-navigator-toolbar"],
+  [data-component="response-reader"] > header) {
+  gap: var(--nw-action-gap);
+  font-family: inherit;
+  font-size: var(--text-ui-caption, 13px);
+}
+:is([data-component="task-row"] [data-row-action], [data-component="composer-toolbar"], [data-slot="browser-tools"],
+  [data-slot="review-navigator-toolbar"], [data-component="response-reader"] > header, [data-slot="pane-pages"])
+  :is(button[data-component="icon-button"], button[aria-label], [data-slot="reading-scale"] button) {
+  min-width: var(--nw-action-size);
+  min-height: var(--nw-action-size);
+  border-radius: var(--nw-control-radius);
+  transition: color var(--nw-action-time), background-color var(--nw-action-time);
+  > [data-component="icon"] { flex-shrink: 0; }
+  &:disabled { opacity: 0.45; cursor: default; }
+}
+:is([data-component="response-reader"], [data-component="review-navigator"], [data-slot="browser-tools"],
+  [data-slot="pane-pages"], [data-component="composer-toolbar"], [data-component="task-row"] [data-row-action])
+  button:focus-visible {
+  outline: 2px solid var(--icon-interactive-base);
+  outline-offset: -2px;
+}
+[data-component="response-reader"][open] {
+  border-radius: var(--nw-panel-radius);
+  box-shadow: var(--nw-float);
+  [data-slot="reading-scale"] {
+    display: flex;
+    align-items: center;
+    background: var(--hover);
+    border-radius: var(--nw-control-radius);
+    font-variant-numeric: tabular-nums;
+    button { padding: 3px 7px; }
+  }
+  > article {
+    flex: 1;
+    scrollbar-gutter: stable;
+    > [data-component="markdown"] { zoom: var(--reading-scale, 1); }
+    &[data-code="false"] > [data-component="markdown"] {
+      max-width: 78ch;
+      margin-inline: auto;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --nw-action-time: 0s; }
+  :is([data-component="task-row"], [data-component="side-pane-file-tree"], [data-component="response-reader"],
+    [data-slot="preview-loading"], [data-component="side-pane-tab"]) {
+    transition: none !important;
+    animation: none !important;
+  }
+}

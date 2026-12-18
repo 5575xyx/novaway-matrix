@@ -952,7 +952,10 @@ function TimelineToolEvidenceRow(props: { images: EvidenceImage[] }) {
                   type="button"
                   class="evidence-in absolute inset-0 block h-full w-full cursor-zoom-in"
                   title={frame.name ?? frame.tool}
-                  onClick={() => dialog.show(() => <ImagePreview src={frame.url} alt={frame.name} />)}
+                  onClick={() => {
+                    const items = props.images.map((item) => ({ src: source(item.url), alt: item.name ?? item.tool }))
+                    dialog.show(() => <ImagePreview src={frame.url} items={items} initial={frame.index} />)
+                  }}
                 >
                   <img
                     src={frame.url}
@@ -1023,24 +1026,44 @@ export function MessageTimeline(props: {
     if (!id) return emptyMessages
     return sync.data.message[id] ?? emptyMessages
   })
-  createEffect(() => {
+  const info = createMemo(() => {
+    const id = sessionID()
+    if (!id) return
+    return sync.session.get(id)
+  })
+  const titleValue = createMemo(() => info()?.title)
+  const titleLabel = createMemo(() => sessionTitle(titleValue()))
+  const materialTitle = createMemo(() => (info() ? (titleLabel() ?? "") : undefined))
+  const materialSource = createMemo(() => {
     const id = sessionID()
     if (!id || sdk.directory === "global-chat") return
-    const session = sync.data.session.find((item) => item.id === id)
-    if (!session) return
-    const assets = sessionMessages().flatMap((message) => {
-      if (message.role === "assistant" && (message.time.completed === undefined || message.error)) return []
+    const title = materialTitle()
+    if (title !== undefined) return { directory: sdk.directory, sessionID: id, sessionTitle: title }
+  })
+  // Keep part dependencies local to each message. A completed turn must not parse older patches again.
+  const materialRows = mapArray(sessionMessages, (message) =>
+    createMemo(() => {
+      if (message.role === "assistant" && (message.time.completed === undefined || message.error)) return
+      const source = materialSource()
+      if (!source) return
       return collectMaterialsAssets({
-        directory: sdk.directory,
-        sessionID: id,
-        sessionTitle: sessionTitle(session.title) ?? "",
+        ...source,
         messageID: message.id,
-      createdAt: "completed" in message.time ? message.time.completed ?? message.time.created : message.time.created,
-      role: message.role,
+        createdAt: "completed" in message.time ? message.time.completed ?? message.time.created : message.time.created,
+        role: message.role,
         parts: sync.data.part[message.id] ?? emptyParts,
       })
+    }),
+  )
+  const indexed = new WeakSet<ReturnType<typeof collectMaterialsAssets>>()
+  createEffect(() => {
+    const assets = materialRows().flatMap((read) => {
+      const row = read()
+      if (!row?.length || indexed.has(row)) return []
+      indexed.add(row)
+      return row
     })
-    untrack(() => indexMaterialsAssets(assets))
+    if (assets.length) untrack(() => indexMaterialsAssets(assets))
   })
   const messageByID = createMemo(() => new Map(sessionMessages().map((message) => [message.id, message] as const)))
   const assistantMessagesByParent = createMemo(() => {
@@ -1176,13 +1199,6 @@ export function MessageTimeline(props: {
 
     return undefined
   })
-  const info = createMemo(() => {
-    const id = sessionID()
-    if (!id) return
-    return sync.session.get(id)
-  })
-  const titleValue = createMemo(() => info()?.title)
-  const titleLabel = createMemo(() => sessionTitle(titleValue()))
   const parentID = createMemo(() => info()?.parentID)
   const parent = createMemo(() => {
     const id = parentID()
@@ -1566,10 +1582,16 @@ export function MessageTimeline(props: {
     if (!id) return
     const rows = untrack(timelineRows)
     const positions = untrack(rowIndex).positions
+    // A running tool may follow the live answer. Keep both through the initial
+    // height correction so the virtualizer doesn't discard the highlighted code.
+    const retained: number[] = []
     for (let index = keys.length - 1; index >= 0; index--) {
       const row = rows[positions.get(keys[index]!)!]
-      if (row && "userMessageID" in row && row.userMessageID === id) return [index]
+      if (!row || !("userMessageID" in row) || row.userMessageID !== id) continue
+      if (!retained.length || row._tag === "AssistantPart") retained.unshift(index)
+      if (row._tag === "AssistantPart" || row._tag === "UserMessage") break
     }
+    return retained.length ? retained : undefined
   })
   createEffect(on(timelineRowKeys, scheduleMeasuredBottomAnchor, { defer: true }))
 
@@ -3024,7 +3046,7 @@ export function MessageTimeline(props: {
     const open = createMemo(() => {
       if (turnFoldTouched[foldKey()]) return turnFoldOpen[foldKey()] ?? false
       const mode = settings.appearance.toolDetails()
-      return mode === "expanded"
+      return mode === "expanded" || (mode === "auto" && toolSummary().failed > 0)
     })
     const toggle = () => {
       const next = !open()

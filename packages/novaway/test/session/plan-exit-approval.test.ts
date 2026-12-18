@@ -88,6 +88,24 @@ const otherToolPart = (): AnyWithParts => ({
 const check = (messages: AnyWithParts[], target: AnyWithParts) => approvedByPlanExit(messages as never, target as never)
 
 describe("approvedByPlanExit", () => {
+  test("overflow replay cannot inherit a previous plan approval", () => {
+    const replay = {
+      ...userMessage("msg_replay"),
+      parts: [{
+        ...textPart("msg_replay", "Review this change", true),
+        metadata: { compactionReplayOf: "msg_original", compactionReplayMessage: "msg_replay" },
+      }],
+    }
+    const reminder = userMessage("msg_reminder", { synthetic: true })
+    const messages = [
+      assistantMessage("msg_assistant", [planExitPart({ status: "completed", metadata: { execution: "standard" } })]),
+      replay,
+      reminder,
+    ]
+    expect(check(messages, replay)).toBe(false)
+    expect(check(messages, reminder)).toBe(false)
+  })
+
   test("a standard approval hands the turn to implementation", () => {
     const handoff = userMessage("msg_handoff", { synthetic: true })
     const messages = [

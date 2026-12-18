@@ -47,6 +47,29 @@ const cases = [
   ["D40", "逐尺寸核对实测视口和溢出", "session/verify-gate", "every viewport needs a fresh screenshot with matching measured layout"],
   ["D41", "小改动保留已启动的验证并在修复后重新核验", "session/verify-gate", "small edits cannot discard a started review or reuse it after a repair"],
   ["D42", "部分完成不能覆盖未解决的失败", "session/verify-gate", "a partial report cannot erase an unresolved failure"],
+  ["D43", "工具参数换序不能绕过失败记录或重复计入验收", "session/verify-gate", "reordered tool inputs share failure history and criterion identity"],
+  ["D44", "验证引用保留数字边界和完整短输出", "session/verify-gate", "observations cannot quote a fragment of a number or a single stray character"],
+  ["D45", "独立重跑不计入首次通过或自动修复", "delivery-trial", "independent reruns cannot erase a failed first check or count as automatic repairs"],
+  ["D46", "自动修复需有实际改动和独立复测", "delivery-trial", "automatic repair requires an unassisted change and a passing independent retest"],
+  ["D47", "拒绝重复修复证据和矛盾的复测顺序", "delivery-trial", "repair traces reject recycled evidence and impossible round sequences"],
+  ["D48", "对照评测区分证据不足与必需项未完成", "delivery-trial", "paired review separates unproven claims from unmet requirements"],
+  ["D49", "筛选或待办测试不掩盖失败", "verify/summary", "Bun filtered runs and pending tests cannot hide failures behind exit zero"],
+  ["D50", "测试耗时变化不重置纠错次数", "session/tool-recovery", "Bun timing noise cannot reset recovery for a masked failing test"],
+  ["D51", "未选中测试时引导修正筛选条件", "session/tool-recovery", "empty test selection prompts a filter correction without blocking a new command"],
+  ["D52", "普通诊断结果不触发错误拦截", "session/tool-recovery", "diagnostic exits and reading a failed test log do not trigger recovery"],
+  ["D53", "压缩保留验证记录且摘要不能充当验收结论", "session/turn", "automatic compaction preserves evidence but cannot supply a verdict or cross a user turn"],
+  ["D54", "多次自动压缩保留最近的纠错记录", "session/turn", "recovery preserves four recent operations across successive automatic compactions"],
+  ["D55", "重放附件沿用原需求且不掩盖新指令", "session/turn", "replayed attachments retain the original turn without hiding new instructions"],
+  ["D56", "溢出重放不继承旧计划批准", "session/plan-exit-approval", "overflow replay cannot inherit a previous plan approval"],
+  ["D57", "同一项目后续有效复测才能消除失败", "session/tool-recovery", "only a subsequent effective pass in the same project clears failed tests"],
+  ["D58", "诊断输出和未完成命令不能当作复测", "session/tool-recovery", "ignores diagnostics, compound commands and incomplete results"],
+  ["D59", "跨套件识别被掩盖的失败", "verify/summary", "a passing suite cannot hide a later failure"],
+  ["D60", "口语化续接保留任务范围", "workflow-guard", "follow-ups without new instructions preserve the original scope"],
+  ["D61", "受控试验禁止变更模型、协议或平台", "delivery-trial", "controlled comparisons reject drift across products and repeat attempts"],
+  ["D62", "仅配对比较双方完成三轮的任务", "delivery-trial", "paired stability requires three matching attempts on both sides"],
+  ["D63", "三方使用相同任务交集并拒绝复用证据", "delivery-trial", "three products share the same trial denominator and cannot reuse evidence"],
+  ["D64", "复测新增跳过且有效用例减少时保留失败", "session/tool-recovery", "new skips cannot conceal lost coverage on the latest retest"],
+  ["D65", "复测结果匹配最新编辑且诊断信息脱敏", "session/tool-recovery", "retests must follow workspace edits and diagnostic feedback excludes private data"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")
@@ -63,13 +86,13 @@ const xml = await Bun.file(report).text().catch(() => "")
 await rm(report, { force: true })
 await rmdir(directory)
 const tests = [...xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)].map((entry) => ({
-  file: /\bfile="([^"]+)"/.exec(entry[1]!)?.[1]?.replaceAll("\\", "/"),
-  name: /\bname="([^"]+)"/.exec(entry[1]!)?.[1],
+  file: /\bfile="([^"]+)"/.exec(entry[1])?.[1]?.replaceAll("\\", "/"),
+  name: /\bname="([^"]+)"/.exec(entry[1])?.[1],
   passed: !/<(?:failure|error|skipped)\b/.test(entry[2] ?? ""),
 }))
 const results = cases.map(([id, task, suite, check]) => {
   const found = tests.filter((t) => t.file === "test/" + suite + ".test.ts" && t.name === check)
-  return { id, task, suite, check, status: found.length !== 1 ? "unverified" : found[0]!.passed ? "pass" : "not_passed" }
+  return { id, task, suite, check, status: found.length !== 1 ? "unverified" : found[0].passed ? "pass" : "not_passed" }
 })
 const passed = results.filter((result) => result.status === "pass").length
 const output = {

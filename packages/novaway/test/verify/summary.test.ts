@@ -6,6 +6,35 @@ import { parseSummary, passedExecution, summarize, tail } from "@/verify/summary
 import { run } from "@/verify/runner"
 
 describe("verify.summary", () => {
+  test("a passing suite cannot hide a later failure", () => {
+    for (const output of [
+      "Tests: 4 passed, 4 total\nTests: 1 failed, 1 total",
+      "test result: ok. 4 passed; 0 failed\n test binary\ntest result: FAILED. 0 passed; 1 failed",
+      "# pass 4\n# fail 1",
+      "ℹ pass 4\nℹ fail 1",
+      "=== 1 failed in 0.05s ===",
+      "ok \texample.org/main\t0.02s\nFAIL\texample.org/other\t0.4s",
+    ]) expect(passedExecution({ exit: 0 }, output)).toBe(false)
+    expect(parseSummary("ok \texample.org/app\t(cached)").passed).toBe(1)
+    expect(parseSummary("ok \texample.org/app\t0.02s [no tests to run]").passed).toBe(0)
+    expect(parseSummary("0 errors").passed).toBeUndefined()
+  })
+  test("Bun filtered runs and pending tests cannot hide failures behind exit zero", () => {
+    for (const output of [
+      " 1 pass\n 100 filtered out\n 1 fail",
+      " 0 pass\n 1 skip\n 1 todo\n 1 fail",
+      " 0 pass\n 3 todo\n 0 fail",
+      'error: regex "nothing" matched 0 tests. Searched 1 file (skipping 4 tests) [2.41s]',
+      " 3 pass\n 0 fail\n 1 error",
+      "\x1b[32m 3 pass\x1b[0m\r\n 2 filtered out\r\n\x1b[31m 1 fail\x1b[0m",
+      " 3 pass\n 0 fail\nRan 3 tests across 1 file. [1.20s]\n 2 pass\n 1 fail",
+    ]) {
+      expect(passedExecution({ exit: 0 }, output)).toBe(false)
+    }
+    expect(summarize({ output: " 2 pass\n 1 skip\n 1 todo\n 8 filtered out\n 0 fail", exitCode: 0 }))
+      .toMatchObject({ ok: true, passed: 2, skipped: 2, failed: 0 })
+    expect(passedExecution({ exit: 0 }, "build finished in 1.2s")).toBe(true)
+  })
   test("an already cancelled verification cannot start a child", async () => {
     const result = await run({ command: "echo unexpected", cwd: process.cwd(), signal: AbortSignal.abort() })
     expect(result).toMatchObject({ exitCode: null, ok: false, summary: "cancelled", output: "" })

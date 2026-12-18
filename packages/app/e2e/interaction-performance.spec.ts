@@ -133,7 +133,7 @@ async function openFixture(
   previews?: Record<string, () => Promise<string>>,
   withCompanion = false,
   intercept?: (route: Route) => Promise<boolean>,
-  options?: { waitUntil?: "commit" | "domcontentloaded"; otherDirectory?: string },
+  options?: { waitUntil?: "commit" | "domcontentloaded"; otherDirectory?: string; extraTasks?: number },
 ) {
   let archiveCalls = 0
   await page.addInitScript(
@@ -204,7 +204,12 @@ async function openFixture(
       case "/session":
         if (other) return json([scopedSession])
         if (requestedDirectory !== directory) return json([])
-        return json([rootTask, childTask, ...(withCompanion ? [companionTask, nestedTask] : [])])
+        return json([
+          rootTask,
+          childTask,
+          ...Array.from({ length: options?.extraTasks ?? 0 }, (_, i) => task("ses_scale_" + i, "Research task " + i, i % 10 ? sessionID : undefined)),
+          ...(withCompanion ? [companionTask, nestedTask] : []),
+        ])
       case "/experimental/session":
         if (url.searchParams.get("archived") === "true") archiveCalls++
         return json([])
@@ -301,6 +306,97 @@ async function openFixture(
   await page.goto(`/${slug}/session/${sessionID}`, { waitUntil: options?.waitUntil ?? "domcontentloaded" })
   return { archiveCalls: () => archiveCalls }
 }
+
+test("large sidebar stays bounded during multi-window scrolling and preview switching", async ({ browser }) => {
+  const seconds = Number(process.env.NOVAWAY_SOAK_SECONDS ?? 0)
+  test.skip(browser.browserType().name() !== "chromium", "Samples JavaScript heap with CDP")
+  test.setTimeout(120_000 + seconds * 1000)
+  const errors: string[] = []
+  const windows = await Promise.all(
+    Array.from({ length: seconds ? 3 : 1 }, async (_, index) => {
+      const page = await browser.newPage({
+        viewport: { width: index === 1 ? 1280 : 1440, height: 800 },
+        colorScheme: index ? "dark" : "light",
+        reducedMotion: index ? "reduce" : "no-preference",
+      })
+      page.on("pageerror", (error) => errors.push(error.message))
+      const cdp = await page.context().newCDPSession(page)
+      await openFixture(
+        page,
+        true,
+        undefined,
+        messages,
+        {
+          "notes.txt": async () => "Meeting notes",
+          "summary.txt": async () => "Summary",
+        },
+        false,
+        undefined,
+        { extraTasks: seconds ? 5000 : 500 },
+      )
+      const scroll = page.locator('[data-slot="sidebar-task-scroll"]').first()
+      await expect(scroll.locator('[data-slot="task-block"]').first()).toBeAttached()
+      await expect.poll(() => scroll.locator('[data-slot="task-block"]').count()).toBeGreaterThan(seconds ? 370 : 40)
+      const panel = page.locator("#side-pane")
+      await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+      const step = async (i: number) => {
+        const bottom = i % 2 === 1
+        await scroll.evaluate((el, end) => {
+          el.scrollTop = end ? el.scrollHeight : 0
+        }, bottom)
+        await expect(
+          scroll
+            .locator('[data-slot="task-block"]')
+            [bottom ? "last" : "first"]()
+            .locator('[data-component="task-row"]')
+            .first(),
+        ).toBeAttached()
+        await panel.getByRole("treeitem", { name: bottom ? "summary.txt" : "notes.txt", exact: true }).click()
+        await expect(panel.locator(".cm-content:visible").first()).toContainText(bottom ? "Summary" : "Meeting notes")
+        expect(await scroll.locator('[data-component="task-row"]').count()).toBeLessThan(90)
+      }
+      await step(0)
+      await step(1)
+      await expect
+        .poll(() =>
+          page
+            .locator('[data-component="chat-pane-layout"]')
+            .first()
+            .evaluate((el) => el.clientWidth),
+        )
+        .toBeGreaterThanOrEqual(438)
+      const sample = async () => {
+        await cdp.send("HeapProfiler.collectGarbage")
+        return {
+          heapMiB: Math.round((await cdp.send("Runtime.getHeapUsage")).usedSize / 1048576),
+          nodes: await page.locator("*").count(),
+          blocks: await scroll.locator('[data-slot="task-block"]').count(),
+        }
+      }
+      return { page, step, sample }
+    }),
+  )
+  try {
+    const samples = () => Promise.all(windows.map((win) => win.sample()))
+    const baseline = await samples()
+    const start = Date.now()
+    let cycles = 0
+    do {
+      await Promise.all(windows.map((win) => win.step(cycles)))
+      cycles++
+      if (cycles % 50 === 0) console.info("soak", cycles, await samples())
+    } while (cycles < 4 || Date.now() - start < seconds * 1000)
+    const end = await samples()
+    console.info("sidebar soak", { cycles, baseline, end })
+    expect(errors).toEqual([])
+    end.forEach((value, index) => {
+      expect(value.heapMiB - baseline[index].heapMiB).toBeLessThan(24)
+      expect(value.nodes - baseline[index].nodes).toBeLessThan(500)
+    })
+  } finally {
+    await Promise.all(windows.map((win) => win.page.close()))
+  }
+})
 
 test("long HTML code scrolls inside the conversation column without widening the surrounding Markdown", async ({
   page,
@@ -1591,6 +1687,7 @@ test("chat drag respects available space and can merge before a tab without navi
 
   const firstTab = strips.first().getByRole("button", { name: rootTask.title, exact: true })
   const secondTab = strips.last().getByRole("button", { name: companionTask.title, exact: true })
+  await expect(strips.locator('[data-slot="chat-tab"][data-active="true"]')).toHaveCount(2)
   await secondTab.dragTo(firstTab, { targetPosition: { x: 4, y: 8 } })
   await expect(strips).toHaveCount(1)
   const titles = strips.locator("button:not([aria-label])")
@@ -1694,12 +1791,7 @@ test("chat drag respects available space and can merge before a tab without navi
   await expect(merge).toHaveCount(0)
   await expect(strips).toHaveCount(2)
   await expect(strips.first().getByRole("button", { name: nestedTask.title, exact: true })).toBeVisible()
-  await strips
-    .first()
-    .getByRole("button", { name: nestedTask.title, exact: true })
-    .locator("xpath=ancestor::*[.//button[@aria-label='Close tab']][1]")
-    .getByRole("button", { name: "Close tab" })
-    .click()
+  await strips.first().getByRole("button", { name: `Close tab: ${nestedTask.title}`, exact: true }).click()
   await expect(strips).toHaveCount(2)
   await expect(nested).toHaveCount(0)
 })
@@ -1789,7 +1881,7 @@ test("tool split moves the browser without remounting and restores its group", a
       { steps: 12 },
     )
   }
-  await page.setViewportSize({ width: 1024, height: 1000 })
+  await page.setViewportSize({ width: 940, height: 1000 })
   await expect.poll(async () => (await dropTarget.boundingBox())?.width ?? Infinity).toBeLessThan(480)
   await expectToolHeaderAligned()
   await dragToEdge("right")
@@ -1947,6 +2039,7 @@ test("tool and chat groups stay scoped while switching workspace routes", async 
     .getByRole("button", { name: /Add panel tab|新增面板标签/ })
     .click()
   await page.getByRole("menuitem", { name: /^(Browser|浏览器)$/ }).click()
+  await expect(page.locator('[data-component="dropdown-menu-content"]')).toHaveCount(0)
   await page
     .locator('[data-tool-tab="browser"]')
     .getByRole("button", { name: /^(Browser|浏览器)$/ })
@@ -1963,6 +2056,7 @@ test("tool and chat groups stay scoped while switching workspace routes", async 
 
   await groups.getByRole("button", { name: /Open Chat Split|打开会话分屏/ }).click()
   await page.getByRole("menuitem", { name: companionTask.title }).click()
+  await expect(page.locator('[data-component="dropdown-menu-content"]')).toHaveCount(0)
   await groups.getByRole("button", { name: companionTask.title, exact: true }).press("Shift+F10")
   await expect(below).toBeVisible()
   await expect(page.locator('[role="menu"]:focus, [role="menuitem"]:focus')).toHaveCount(1)
@@ -2088,6 +2182,7 @@ test("tool panes nest four groups beside an existing browser without replacing i
 
   await add.click()
   await page.getByRole("menuitem", { name: /^Review$/ }).click()
+  await expect(page.locator('[data-component="dropdown-menu-content"]')).toHaveCount(0)
   const source = (await primary.locator('[data-tool-tab="review"] button').first().boundingBox())!
   const target = (await frame.locator('[data-pane-slot="primary"]').boundingBox())!
   await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
@@ -2189,12 +2284,12 @@ test("batch tasks pin, unpin, move to a custom group and undo archive", async ({
   await expect(rows).toHaveCount(3)
   await select()
   await page.getByRole("button", { name: "Pin", exact: true }).click()
-  await page.locator('[data-filter="pinned"]').click()
-  await expect(rows).toHaveCount(2)
+  const pinned = page.locator('[data-sidebar-section="pinned"] [data-component="task-row"][data-level="1"]')
+  await expect(pinned).toHaveCount(2)
   await select()
   await page.getByRole("button", { name: "Unpin", exact: true }).click()
-  await expect(rows).toHaveCount(0)
-  await page.locator('[data-filter="all"]').click()
+  await expect(pinned).toHaveCount(0)
+  await expect(rows).toHaveCount(3)
   await select()
   await page.getByRole("button", { name: "Label tasks" }).click()
   await page.getByLabel("Label name", { exact: true }).fill("Urgent")
@@ -2347,6 +2442,79 @@ test("file search stays in the focused editor and saves the edited text", async 
   await expect(query).toHaveCount(0)
 })
 
+test("narrow preview lets the workspace tree overlay the editor and dismisses on selection", async ({ page }) => {
+  await page.setViewportSize({ width: 940, height: 800 })
+  await openFixture(page, false, undefined, messages, {
+    "one.txt": async () => "First",
+    "two.txt": async () => "Second",
+  })
+  const panel = page.locator("#side-pane")
+  await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await panel.getByRole("treeitem", { name: "one.txt", exact: true }).click()
+  const tree = panel.locator('[data-component="side-pane-file-tree"]')
+  await expect(tree).toHaveAttribute("data-overlay", "true")
+  await expect(tree).toHaveAttribute("aria-hidden", "true")
+  const reopen = async () => {
+    await panel
+      .getByRole("button", { name: /Add panel tab|新增面板标签/ })
+      .first()
+      .click()
+    await page
+      .getByRole("menuitem", { name: /Workspace files|工作区文件/i })
+      .first()
+      .click()
+    await expect(tree).toHaveAttribute("aria-hidden", "false")
+  }
+  await reopen()
+  await tree.getByRole("treeitem", { name: "two.txt", exact: true }).click()
+  await expect(tree).toHaveAttribute("aria-hidden", "true")
+  await expect(panel.locator(".cm-content:visible").first()).toHaveText("Second")
+  await reopen()
+  await tree.getByRole("treeitem", { name: "two.txt", exact: true }).press("Escape")
+  await expect(tree).toHaveAttribute("aria-hidden", "true")
+})
+
+test("panel resize tracks the pointer and resets to responsive width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page, false)
+  const panel = page.locator("#side-pane")
+  await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  const handle = panel.locator(':scope > [data-component="resize-handle"]')
+  const width = async () => Math.round((await panel.boundingBox())!.width)
+  await expect.poll(width).toBe(648)
+  const box = (await handle.boundingBox())!
+  await page.mouse.move(box.x + 2, box.y + 80)
+  await page.mouse.down()
+  await expect(panel).toHaveCSS("transition-duration", "0s")
+  await page.mouse.move(box.x - 78, box.y + 80)
+  await expect.poll(width).toBe(728)
+  await page.mouse.up()
+  await handle.press("ArrowRight")
+  await expect.poll(width).toBe(712)
+  await handle.press("End")
+  await expect.poll(width).toBe(864)
+  await page.setViewportSize({ width: 1200, height: 900 })
+  await expect.poll(width).toBe(720)
+  await handle.press("ArrowRight")
+  await expect.poll(width).toBe(704)
+  await handle.press("Enter")
+  await expect.poll(width).toBe(540)
+  await handle.press("Home")
+  await expect.poll(width).toBe(320)
+  await handle.dblclick()
+  await expect.poll(width).toBe(540)
+  const tree = panel.locator('[data-component="side-pane-file-tree"]')
+  const edge = tree.locator('[data-component="resize-handle"]')
+  await edge.hover()
+  const treeWidth = (await tree.boundingBox())!.width
+  const position = (await edge.boundingBox())!
+  await page.mouse.down()
+  await expect(tree).toHaveCSS("transition-duration", "0s")
+  await page.mouse.move(position.x + position.width / 2 + 32, position.y + position.height / 2)
+  await expect.poll(async () => (await tree.boundingBox())!.width).toBe(treeWidth + 32)
+  await page.mouse.up()
+})
+
 test("panel image zoom and reversible edits survive switching files without text writes", async ({ page }) => {
   const png = await page.evaluate(() => {
     const canvas = document.createElement("canvas")
@@ -2358,17 +2526,22 @@ test("panel image zoom and reversible edits survive switching files without text
     ctx.fillStyle = "white"
     ctx.font = "bold 60px sans-serif"
     ctx.fillText("NovaWay", 60, 110)
+    ctx.fillStyle = "#ff0000"
+    ctx.fillRect(0, 0, 16, 16)
     return canvas.toDataURL().split(",")[1]
   })
   const writes: string[] = []
-  page.on("request", request => {
+  page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/file/write") writes.push(request.url())
   })
-  await page.setViewportSize({width:1440,height:900})
-  await openFixture(page,false,undefined,messages,{"sample.png":async()=>png,"notes.txt":async()=>"memo"})
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page, false, undefined, messages, {
+    "sample.png": async () => png,
+    "notes.txt": async () => "memo",
+  })
   const panel = page.locator("#side-pane")
   await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
-  await panel.getByRole("treeitem",{name:"sample.png",exact:true}).click()
+  await panel.getByRole("treeitem", { name: "sample.png", exact: true }).click()
   const viewer = panel.locator('[data-component="pane-image-preview"]')
   const img = viewer.locator("img")
   await expect(viewer).toContainText("800 × 400")
@@ -2376,47 +2549,264 @@ test("panel image zoom and reversible edits survive switching files without text
   await viewer.locator('[data-action="pane-zoom-out"]').click()
   expect((await img.boundingBox())!.width).toBeLessThan(width)
   await viewer.locator('[data-action="pane-zoom-reset"]').click()
-  await expect.poll(async ()=>(await img.boundingBox())!.width).toBe(800)
+  await expect.poll(async () => (await img.boundingBox())!.width).toBe(800)
   await viewer.locator('[data-action="pane-zoom-fit"]').click()
-  await viewer.getByRole("button",{name:"顺时针旋转 90°",exact:true}).click()
+  await viewer.getByRole("button", { name: "顺时针旋转 90°", exact: true }).click()
   await expect(viewer).toContainText("400 × 800")
-  await expect(viewer.locator("a[download]")).toHaveAttribute("download","sample-edited.png")
-  await panel.getByRole("treeitem",{name:"notes.txt",exact:true}).click()
+  await expect(viewer.locator("a[download]")).toHaveAttribute("download", "sample-edited.png")
+  await panel.getByRole("treeitem", { name: "notes.txt", exact: true }).click()
   await expect(panel.locator(".cm-content")).toHaveText("memo")
-  await panel.locator('[data-slot="file-switch"] select').selectOption({label:"sample.png"})
+  await panel.locator('[data-slot="file-switch"] select').selectOption({ label: "sample.png" })
   await expect(viewer).toContainText("400 × 800")
-  await viewer.getByRole("button",{name:"撤销上一步"}).click()
+  await viewer.getByRole("button", { name: "撤销上一步" }).click()
   await expect(viewer).toContainText("800 × 400")
-  await viewer.getByRole("button",{name:"水平翻转"}).click()
+  await viewer.getByRole("button", { name: "重做" }).click()
+  await expect(viewer).toContainText("400 × 800")
+  await viewer.getByRole("button", { name: "撤销上一步" }).click()
+  await expect(viewer).toContainText("800 × 400")
+  await panel.screenshot({ path: test.info().outputPath("image-preview.png") })
+  await viewer.getByRole("button", { name: "水平翻转" }).click()
   await expect(viewer.locator("a[download]")).toBeVisible()
-  await panel.screenshot({path:test.info().outputPath("image-preview.png")})
-  await viewer.getByRole("button",{name:"还原"}).click()
+  const [download] = await Promise.all([page.waitForEvent("download"), viewer.locator("a[download]").click()])
+  expect(download.suggestedFilename()).toBe("sample-edited.png")
+  const bytes = await (await import("node:fs/promises")).readFile(await download.path())
+  expect(bytes.subarray(1, 4).toString()).toBe("PNG")
+  const pixels = await page.evaluate(async (data) => {
+    const image = new Image()
+    image.src = "data:image/png;base64," + data
+    await image.decode()
+    const canvas = document.createElement("canvas")
+    canvas.width = image.width
+    canvas.height = image.height
+    const ctx = canvas.getContext("2d")!
+    ctx.drawImage(image, 0, 0)
+    return [image.width, image.height, ...ctx.getImageData(795, 5, 1, 1).data]
+  }, bytes.toString("base64"))
+  expect(pixels).toEqual([800, 400, 255, 0, 0, 255])
+  await viewer.getByRole("button", { name: "还原" }).click()
   await expect(viewer.locator("a[download]")).toHaveCount(0)
   expect(writes).toEqual([])
 })
 
-test("panel PDF tools use bounded page numbers and percent zoom", async ({page})=>{
+test("panel PDF tools use bounded page numbers and percent zoom", async ({ page }) => {
   const { PDFDocument } = await import("pdf-lib")
   const doc = await PDFDocument.create()
   doc.addPage().drawText("First")
   doc.addPage().drawText("Second")
   const pdf = await doc.saveAsBase64()
-  await page.setViewportSize({width:1440,height:900})
-  await openFixture(page,false,undefined,messages,{"guide.pdf":async()=>pdf})
-  const panel=page.locator("#side-pane")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page, false, undefined, messages, { "guide.pdf": async () => pdf })
+  const panel = page.locator("#side-pane")
   await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
-  await panel.getByRole("treeitem",{name:"guide.pdf",exact:true}).click()
+  await panel.getByRole("treeitem", { name: "guide.pdf", exact: true }).click()
   await panel.locator('[data-action="toggle-pdf-compat-tools"]').click()
-  const input=panel.locator('[data-slot="pane-pages"] input')
+  const input = panel.locator('[data-slot="pane-pages"] input')
   await expect(input).toBeEnabled()
   await input.fill("99")
   await input.press("Enter")
   await expect(input).toHaveValue("2")
   await expect(panel.locator('[data-slot="pane-pages"] button').last()).toBeDisabled()
   await panel.locator('[data-action="pane-zoom-in"]').click()
-  await expect(panel.locator('iframe[title="guide.pdf"]').first()).toHaveAttribute("src",/#page=2&zoom=110$/)
+  await expect(panel.locator('iframe[title="guide.pdf"]').first()).toHaveAttribute("src", /#page=2&zoom=110$/)
   await panel.locator('[data-slot="pane-pages"] button').first().click()
   await expect(input).toHaveValue("1")
   await panel.locator('[data-action="pane-zoom-fit"]').click()
-  await expect(panel.locator('iframe[title="guide.pdf"]').first()).toHaveAttribute("src",/#page=1&view=FitH$/)
+  await expect(panel.locator('iframe[title="guide.pdf"]').first()).toHaveAttribute("src", /#page=1&view=FitH$/)
+})
+
+test("gallery copies preserve originals and navigate from the selected attachment", async ({ page }) => {
+  page.setDefaultTimeout(12000)
+  await openFixture(page, true, undefined, messages, undefined, true)
+  const input = page.locator('[data-component="composer-toolbar"] input[type="file"]').first()
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 200
+    canvas.height = 100
+    const context = canvas.getContext("2d")!
+    context.fillStyle = "white"
+    context.fillRect(0, 0, 200, 100)
+    return canvas.toDataURL().split(",")[1]
+  })
+  const buffer = Buffer.from(png, "base64")
+  await input.setInputFiles(["one.png", "two.png"].map((name) => ({ name, mimeType: "image/png", buffer })))
+  const strip = page.locator('[data-component="prompt-attachments"]')
+  const thumbnail = strip.getByAltText("two.png")
+  await expect(thumbnail).toBeVisible()
+  await thumbnail.evaluate((node) => node.setAttribute("data-before-typing", "true"))
+  const composer = page.locator('[data-component="prompt-input"]').first()
+  await composer.pressSequentially("Review these screenshots")
+  await expect(thumbnail).toHaveAttribute("data-before-typing", "true")
+  await thumbnail.click()
+  const viewer = page.locator('[data-component="image-preview"]')
+  await expect(viewer.getByAltText("two.png")).toBeVisible()
+  await page.keyboard.press("ArrowLeft")
+  await expect(viewer.getByAltText("one.png")).toBeVisible()
+  await viewer.locator('[data-action="prev"]').click()
+  await expect(viewer.getByAltText("two.png")).toBeVisible()
+  await viewer.locator('[data-action="edit"]').click()
+  const canvas = viewer.locator("canvas")
+  const pixel = () => canvas.evaluate((node) => [...node.getContext("2d")!.getImageData(100, 50, 1, 1).data])
+  await viewer.getByRole("button", { name: /Remove solid background|移除纯色背景/ }).click()
+  expect((await pixel())[3]).toBe(0)
+  await viewer.getByRole("button", { name: /Undo|撤销/ }).click()
+  expect(await pixel()).toEqual([255, 255, 255, 255])
+  const rect = (await canvas.boundingBox())!
+  await page.mouse.move(rect.x + 30, rect.y + 50)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + 170, rect.y + 50, { steps: 5 })
+  await page.mouse.up()
+  expect((await pixel())[1]).toBeLessThan(100)
+  await viewer.locator('input[type="number"]').fill("50")
+  await viewer.locator('[data-action="attach"]').click()
+  await expect(strip.locator("img")).toHaveCount(3)
+  await expect(composer).toContainText("Review these screenshots")
+  await expect(strip.getByAltText("two-edited.png")).toHaveJSProperty("naturalWidth", 50)
+  const green = await strip.getByAltText("two-edited.png").evaluate((image: HTMLImageElement) => {
+    const canvas = document.createElement("canvas")
+    const context = canvas.getContext("2d")!
+    context.drawImage(image, 0, 0)
+    return context.getImageData(25, 12, 1, 1).data[1]
+  })
+  expect(green).toBeLessThan(255)
+  await strip.getByAltText("one.png").click()
+  await page.keyboard.press("Escape")
+  await expect(viewer).toHaveCount(0)
+})
+
+test("compact code menu groups commands and hides unavailable file actions", async ({ page }) => {
+  page.setDefaultTimeout(12000)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openFixture(page, true, undefined, messages, { "admin.html": async () => "<h1>test</h1>" })
+  const pane = page.locator('[data-component="side-pane-frame"]')
+  await pane.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await pane.getByRole("treeitem", { name: "admin.html", exact: true }).click()
+  const header = pane.locator('[data-component="file-preview-header"]')
+  await expect(header).toContainText("admin.html")
+  await expect(header.locator('[data-action="file-preview-save"]')).toHaveCount(0)
+  await header.locator('[data-action="file-more"]').click()
+  await expect(page.getByText("增加缩进", { exact: true })).toBeHidden()
+  await page.getByText("代码编辑", { exact: true }).hover()
+  await expect(page.getByText("增加缩进", { exact: true })).toBeVisible()
+})
+
+test("sent gallery skips document attachments and supports keyboard opening", async ({ page }) => {
+  page.setDefaultTimeout(12000)
+  const history = structuredClone(messages)
+  const user = history.at(-2)!
+  const url =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="
+  const files = ["left.png", "notes.txt", "right.png"].map((filename, i) => ({
+    id: "part_perf_31_file" + i,
+    messageID: user.info.id,
+    sessionID,
+    type: "file",
+    filename,
+    mime: i === 1 ? "text/plain" : "image/png",
+    url: i === 1 ? "data:text/plain,hello" : url,
+  }))
+  Object.assign(user, { parts: [...user.parts, ...files] })
+  await openFixture(page, true, undefined, history)
+  const right = page.locator('[data-slot="user-message-attachment"]').filter({ has: page.getByAltText("right.png") })
+  await right.press("Enter")
+  const viewer = page.locator('[data-component="image-preview"]')
+  await expect(viewer.getByAltText("right.png")).toBeVisible()
+  await viewer.locator('[data-action="next"]').click()
+  await expect(viewer.getByAltText("left.png")).toBeVisible()
+  await expect(viewer).toContainText("1 / 2")
+  await expect(viewer.locator('[data-action="attach"]')).toHaveCount(0)
+})
+
+test("file search keeps focus and cycles forward and backward without changing the document", async ({ page }) => {
+  page.setDefaultTimeout(15000)
+  await page.setViewportSize({ width: 1450, height: 900 })
+  await openFixture(page, false, undefined, messages, { "find.txt": async () => "one two one two one" })
+  const panel = page.locator('[data-component="side-pane-frame"]')
+  await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await panel.getByRole("treeitem", { name: "find.txt", exact: true }).click()
+  const content = panel.locator(".cm-content")
+  await expect(content).toHaveText("one two one two one")
+  await content.click()
+  await page.keyboard.press("Control+Home")
+  await page.keyboard.press("Control+f")
+  const input = panel.locator('[data-action="text-find-query"]')
+  await input.fill("one")
+  const status = panel.locator('[data-component="preview-find"] [role="status"]')
+  for (const [key, count] of [
+    ["Enter", "1/3"],
+    ["Enter", "2/3"],
+    ["Shift+Enter", "1/3"],
+    ["Shift+Enter", "3/3"],
+    ["Enter", "1/3"],
+  ]) {
+    await page.keyboard.press(key)
+    await expect(input).toBeFocused()
+    await expect(status).toHaveText(count)
+  }
+  await page.keyboard.press("Escape")
+  await expect(content).toBeFocused()
+  await expect(content).toHaveText("one two one two one")
+})
+
+test("sidebar arrow navigation moves focus without switching the conversation", async ({ page }) => {
+  page.setDefaultTimeout(15000)
+  await openFixture(page, true, undefined, messages, undefined, true)
+  const scroll = page.locator('[data-slot="sidebar-task-scroll"]').first()
+  const titles = scroll.locator('button[data-slot="task-title"]')
+  await expect(titles.nth(1)).toBeVisible()
+  await titles.first().focus()
+  await page.keyboard.press("ArrowDown")
+  await expect(titles.nth(1)).toBeFocused()
+  await page.keyboard.press("ArrowUp")
+  await expect(titles.first()).toBeFocused()
+  expect(page.url()).toContain(sessionID)
+})
+
+test("code outline requests symbols on demand and ignores closed results", async ({ page }) => {
+  page.setDefaultTimeout(15000)
+  await page.setViewportSize({ width: 1500, height: 900 })
+  let requests = 0
+  const result = Promise.withResolvers<void>()
+  await openFixture(
+    page,
+    true,
+    undefined,
+    messages,
+    { "demo.ts": async () => "export function hello() {}" },
+    false,
+    async (route) => {
+      if (new URL(route.request().url()).pathname !== "/lsp/document-symbols") return false
+      const headers = {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-headers": route.request().headers()["access-control-request-headers"] ?? "*",
+      }
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers }).then(() => true)
+      requests++
+      const first = requests === 1
+      if (first) await result.promise
+      await route.fulfill({ headers, json: [{ name: first ? "Stale symbol" : "Fresh symbol" }] })
+      return true
+    },
+  )
+  const panel = page.locator('[data-component="side-pane-frame"]')
+  await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await panel.getByRole("treeitem", { name: "demo.ts", exact: true }).click()
+  await expect(panel.locator(".cm-content")).toContainText("hello")
+  const open = async () => {
+    await panel.locator('[data-action="file-more"]').click()
+    await page.getByText("导航与搜索", { exact: true }).hover()
+    await page.getByText("符号大纲", { exact: true }).click()
+  }
+  expect(requests).toBe(0)
+  try {
+    await open()
+    await expect.poll(() => requests).toBe(1)
+    await panel.locator('[data-action="markdown-outline-jump"]').first().click()
+    await open()
+    await expect(panel.getByText("Fresh symbol")).toBeVisible()
+  } finally {
+    result.resolve()
+  }
+  await expect(panel.getByText("Stale symbol")).toHaveCount(0)
+  expect(requests).toBe(2)
 })

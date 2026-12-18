@@ -31,6 +31,12 @@ function wrap(message: unknown): ReturnType<NamedError["toObject"]> {
 }
 
 describe("session.retry.delay", () => {
+  test("caps fallback backoff with unrelated or malformed headers", () => {
+    expect(SessionRetry.delay(10, apiError({ "content-type": "application/json" }))).toBe(30000)
+    expect(SessionRetry.delay(10, apiError({ "retry-after": "300s" }))).toBe(30000)
+    expect(SessionRetry.delay(1, apiError({ "retry-after-ms": "-1", "retry-after": "4" }))).toBe(4000)
+  })
+
   test("caps delay at 30 seconds when headers missing", () => {
     const error = apiError()
     const delays = Array.from({ length: 10 }, (_, index) => SessionRetry.delay(index + 1, error))
@@ -427,6 +433,36 @@ describe("session.retry.policy limits", () => {
       )
     })
 
+  it.live("stops before exceeding the rate limit budget and resets for the next request", () =>
+    Effect.gen(function* () {
+      const tracker = SessionRetry.tracker()
+      const limited = () =>
+        decode(
+          new MessageV2.APIError({
+            message: "Too Many Requests",
+            statusCode: 429,
+            isRetryable: true,
+            responseHeaders: { "retry-after-ms": "1" },
+          }).toObject(),
+        )
+      const step = yield* Schedule.toStepWithMetadata(
+        SessionRetry.policy({ provider: retryProvider, parse: decode, tracker, set: () => Effect.void }),
+      )
+      tracker.rateLimitWait = SessionRetry.RATE_LIMIT_WAIT_BUDGET - 1
+      yield* step(limited())
+      expect(tracker.rateLimitWait).toBe(SessionRetry.RATE_LIMIT_WAIT_BUDGET)
+      expect(Exit.isFailure(yield* Effect.exit(step(limited())))).toBe(true)
+      expect(tracker.exhausted).toBe("rate_limit")
+      expect(tracker.attempts).toBe(1)
+      const result = SessionRetry.explain(limited(), tracker)
+      expect(result.data.statusCode).toBe(429)
+      expect(result.data.message).toContain("限流")
+      expect(result.data.isRetryable).toBe(false)
+      SessionRetry.reset(tracker)
+      expect(tracker).toEqual(SessionRetry.tracker())
+    }),
+  )
+
   it.live("stops after three consecutive overloads", () =>
     Effect.gen(function* () {
       const tracker = SessionRetry.tracker()
@@ -471,6 +507,7 @@ describe("session.retry.policy limits", () => {
 
   test("explain replaces the provider text after giving up", () => {
     const result = SessionRetry.explain(overload(), {
+      ...SessionRetry.tracker(),
       attempts: 3,
       overloads: 3,
       exhausted: "overload",
