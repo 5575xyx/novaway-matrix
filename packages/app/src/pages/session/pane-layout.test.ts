@@ -3,25 +3,40 @@ import { createPaneLayout, dockPaneTab, updatePaneLayout } from "./pane-layout"
 
 const workspace = () =>
   updatePaneLayout(updatePaneLayout(createPaneLayout("main"), { type: "open", group: "main", tab: "files" }), {
-    type: "open", group: "main", tab: "browser",
+    type: "open",
+    group: "main",
+    tab: "browser",
   })
 
 const split = (direction: "right" | "below") =>
-  updatePaneLayout(workspace(), { type: "split", tab: "browser", from: "main", target: "main", group: "other", direction })
+  updatePaneLayout(workspace(), {
+    type: "split",
+    tab: "browser",
+    from: "main",
+    target: "main",
+    group: "other",
+    direction,
+  })
 
 describe("pane layout", () => {
-  test.each(["right", "below"] as const)("splitting %s moves the same tab into an independently active group", (direction) => {
-    const layout = split(direction)
-    expect(layout.root).toEqual({
-      kind: "split", direction, ratio: 0.5,
-      first: { kind: "group", id: "main" }, second: { kind: "group", id: "other" },
-    })
-    const next = updatePaneLayout(layout, { type: "open", group: "main", tab: "terminal" })
-    expect(next.groups.main.active).toBe("terminal")
-    expect(next.groups.other).toEqual({ tabs: ["browser"], active: "browser" })
-    expect(next.focused).toBe("main")
-    expect(updatePaneLayout(next, { type: "focus", group: "other" }).groups).toBe(next.groups)
-  })
+  test.each(["right", "below"] as const)(
+    "splitting %s moves the same tab into an independently active group",
+    (direction) => {
+      const layout = split(direction)
+      expect(layout.root).toEqual({
+        kind: "split",
+        direction,
+        ratio: 0.5,
+        first: { kind: "group", id: "main" },
+        second: { kind: "group", id: "other" },
+      })
+      const next = updatePaneLayout(layout, { type: "open", group: "main", tab: "terminal" })
+      expect(next.groups.main.active).toBe("terminal")
+      expect(next.groups.other).toEqual({ tabs: ["browser"], active: "browser" })
+      expect(next.focused).toBe("main")
+      expect(updatePaneLayout(next, { type: "focus", group: "other" }).groups).toBe(next.groups)
+    },
+  )
 
   test("reorders, merges and collapses the empty source", () => {
     const layout = split("right")
@@ -48,21 +63,39 @@ describe("pane layout", () => {
 
   test("rejects invalid drops, duplicates, and splits beyond the limit", () => {
     const layout = updatePaneLayout(split("right"), { type: "open", group: "main", tab: "terminal" })
-    expect(updatePaneLayout(layout, { type: "split", tab: "terminal", from: "main", target: "other", group: "third", direction: "right" })).toBe(layout)
-    expect(updatePaneLayout(layout, { type: "split", tab: "browser", from: "other", target: "other", group: "third", direction: "right" })).toBe(layout)
+    expect(
+      updatePaneLayout(layout, {
+        type: "split",
+        tab: "terminal",
+        from: "main",
+        target: "other",
+        group: "third",
+        direction: "right",
+      }),
+    ).toBe(layout)
+    expect(
+      updatePaneLayout(layout, {
+        type: "split",
+        tab: "browser",
+        from: "other",
+        target: "other",
+        group: "third",
+        direction: "right",
+      }),
+    ).toBe(layout)
     expect(updatePaneLayout(layout, { type: "open", group: "main", tab: "browser" })).toBe(layout)
-    expect(updatePaneLayout(layout, { type: "move", tab: "terminal", from: "main", to: "missing", index: 0 })).toBe(layout)
+    expect(updatePaneLayout(layout, { type: "move", tab: "terminal", from: "main", to: "missing", index: 0 })).toBe(
+      layout,
+    )
     expect(updatePaneLayout(layout, { type: "select", group: "other", tab: "terminal" })).toBe(layout)
   })
 })
-
 
 test("opens a dragged sidebar session at its requested insertion index", () => {
   const start = updatePaneLayout(createPaneLayout("main"), { type: "open", group: "main", tab: "existing" })
   const next = updatePaneLayout(start, { type: "open", group: "main", tab: "incoming", index: 0 })
   expect(next.groups.main).toEqual({ tabs: ["incoming", "existing"], active: "incoming" })
 })
-
 
 test("docking at the center appends the tab and collapses only an emptied source", () => {
   const two = split("right")

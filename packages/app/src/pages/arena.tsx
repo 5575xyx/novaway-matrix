@@ -203,7 +203,15 @@ export const ArenaPage: Component<{
                     <For each={[0, 110]}>
                       {(offset) => (
                         <g transform={"translate(" + offset + " 0)"}>
-                          <rect x="2" y="10" width="90" height="68" rx="8" fill="var(--background)" stroke-opacity=".32" />
+                          <rect
+                            x="2"
+                            y="10"
+                            width="90"
+                            height="68"
+                            rx="8"
+                            fill="var(--background)"
+                            stroke-opacity=".32"
+                          />
                           <path d="M3 27h88" opacity=".22" />
                           <path d="M13 19h11" stroke-width="3" />
                           <path d="M14 39h52m-52 9h34m-34 18h44" opacity=".42" stroke-width="2" />
@@ -261,13 +269,22 @@ export const ArenaPage: Component<{
                     {(result) => {
                       const stats = totals(result)
                       return (
-                        <section hidden={!!focused() && focused() !== result.id} class="rounded-lg border border-border bg-surface-raised-base">
+                        <section
+                          hidden={!!focused() && focused() !== result.id}
+                          class="rounded-lg border border-border bg-surface-raised-base"
+                        >
                           <header class="flex shrink-0 flex-col gap-1 border-b border-border px-3 py-2">
                             <div class="flex items-center justify-between gap-2">
-                              <span title={result.id} class="min-w-0 flex-1 truncate text-13-medium text-foreground">{result.id}</span>
+                              <span title={result.id} class="min-w-0 flex-1 truncate text-13-medium text-foreground">
+                                {result.id}
+                              </span>
                               <span class={`text-11-medium ${statusTone(result.status)}`}>{result.status}</span>
                               <Show when={current().results.length > 1}>
-                                <Button size="small" variant="ghost" onClick={() => setFocused(focused() ? undefined : result.id)}>
+                                <Button
+                                  size="small"
+                                  variant="ghost"
+                                  onClick={() => setFocused(focused() ? undefined : result.id)}
+                                >
                                   {language.t(focused() ? "arena.compareAll" : "arena.focus")}
                                 </Button>
                               </Show>

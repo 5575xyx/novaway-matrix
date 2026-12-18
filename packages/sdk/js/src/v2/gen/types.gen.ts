@@ -4759,7 +4759,7 @@ export type HookActive1 = {
   startedAt: number | "NaN" | "Infinity" | "-Infinity"
 }
 
-export type BackgroundJobInfo1 = {
+export type BackgroundJobInfo2 = {
   id: string
   type: string
   title?: string
@@ -16059,7 +16059,7 @@ export type SessionUpdateData = {
       variant?: string
     }
     time?: {
-      archived?: number | null
+      archived?: number
     }
   }
   path: {
@@ -16731,6 +16731,43 @@ export type SessionTempFilesCleanResponses = {
 }
 
 export type SessionTempFilesCleanResponse = SessionTempFilesCleanResponses[keyof SessionTempFilesCleanResponses]
+
+export type SessionBackgroundRetryData = {
+  body?: {
+    startedAt: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+  }
+  path: {
+    sessionID: string
+    jobID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/background/{jobID}/retry"
+}
+
+export type SessionBackgroundRetryErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionBackgroundRetryError = SessionBackgroundRetryErrors[keyof SessionBackgroundRetryErrors]
+
+export type SessionBackgroundRetryResponses = {
+  /**
+   * Restarted background watcher
+   */
+  200: BackgroundJobInfo
+}
+
+export type SessionBackgroundRetryResponse = SessionBackgroundRetryResponses[keyof SessionBackgroundRetryResponses]
 
 export type SessionBackgroundCancelData = {
   body?: never
@@ -23531,6 +23568,7 @@ export type RunAcceptanceAddData = {
       kind: "command"
       run: string
       timeoutMs?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+      paths?: Array<string>
     }
   }
   path: {

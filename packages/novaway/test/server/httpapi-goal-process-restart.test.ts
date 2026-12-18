@@ -148,6 +148,59 @@ const providerConfig = (url: string) => ({
 })
 
 it.live(
+  "preserves exhausted verification retries across backend process restart",
+  () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLMServer
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          await stopServer()
+          await fs.rm(tempRoot, { recursive: true, force: true })
+        }),
+      )
+      port = yield* Effect.promise(reservePort)
+      serverURL = `http://127.0.0.1:${port}`
+      yield* Effect.promise(async () => {
+        await fs.mkdir(workspace, { recursive: true })
+        await Bun.write(path.join(workspace, "novaway.json"), JSON.stringify(providerConfig(llm.url)))
+        await startServer()
+      })
+      yield* Effect.promise(waitForServer)
+      const response = yield* Effect.promise(() => post("/session", {
+        title: "Verification recovery",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      }))
+      expect(response.status).toBe(200)
+      const session = (yield* Effect.promise(() => response.json())) as { id: string }
+      const endpoint = `/session/${session.id}/message`
+      const send = (text: string) => Effect.promise(() => post(endpoint, { parts: [{ type: "text", text }] }))
+      const filePath = path.join(workspace, "package.json")
+      yield* llm.tool("write", { filePath, content: "{}" })
+      yield* llm.text("Edited.")
+      yield* llm.text("Checking.")
+      yield* llm.text("Unable to verify.")
+      expect((yield* send("Update the package manifest")).status).toBe(200)
+      expect(yield* Effect.promise(() => Bun.file(filePath).text())).toBe("{}")
+      expect(yield* llm.calls).toBe(4)
+      yield* Effect.promise(stopServer)
+      yield* Effect.promise(startServer)
+      yield* Effect.promise(waitForServer)
+      yield* llm.text("Unable to verify after restart.")
+      expect((yield* send("继续")).status).toBe(200)
+      expect(yield* llm.calls).toBe(5)
+      const history = yield* Effect.promise(() => request(endpoint))
+      expect(history.status).toBe(200)
+      const messages = (yield* Effect.promise(() => history.json())) as Array<{
+        parts: Array<{ type: string; synthetic?: boolean; text?: string }>
+      }>
+      expect(messages.flatMap((message) => message.parts).filter(
+        (part) => part.type === "text" && part.synthetic && part.text?.startsWith("<verification-gate>"),
+      )).toHaveLength(2)
+    }),
+  120_000,
+)
+
+it.live(
   "resumes an interactive Goal through HTTP after a complete backend process restart",
   () =>
     Effect.gen(function* () {

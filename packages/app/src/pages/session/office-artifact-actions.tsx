@@ -341,43 +341,46 @@ export function OfficeArtifactActions(input: {
       showToast({ title: "暂无可查看版本", description: "请先保存到项目后再查看历史版本。" })
       return
     }
-    void globalSDK.client.office.platform.artifact.list().then((result) => {
-      const versions = (result.data ?? [])
-        .filter((artifact) => artifact.path === path)
-        .sort((a, b) => Number(b.version) - Number(a.version))
-      dialog.show(
-        () => (
-          <Dialog title={`产物版本：${input.artifact.title}`} class="w-full max-w-[620px] mx-auto">
-            <div class="flex flex-col gap-2 px-6 pb-5">
-              <Show
-                when={versions.length > 0}
-                fallback={<div class="text-12-regular text-foreground-subtle">当前文件还没有可恢复的历史版本。</div>}
-              >
-                <For each={versions}>
-                  {(artifact) => (
-                    <div class="flex items-center justify-between gap-3 rounded-[8px] border border-border bg-background p-3">
-                      <div class="min-w-0">
-                        <div class="text-12-medium text-foreground">v{artifact.version}</div>
-                        <div class="mt-0.5 truncate text-11-regular text-foreground-subtle">{artifact.path}</div>
+    void globalSDK.client.office.platform.artifact.list().then(
+      (result) => {
+        const versions = (result.data ?? [])
+          .filter((artifact) => artifact.path === path)
+          .sort((a, b) => Number(b.version) - Number(a.version))
+        dialog.show(
+          () => (
+            <Dialog title={`产物版本：${input.artifact.title}`} class="w-full max-w-[620px] mx-auto">
+              <div class="flex flex-col gap-2 px-6 pb-5">
+                <Show
+                  when={versions.length > 0}
+                  fallback={<div class="text-12-regular text-foreground-subtle">当前文件还没有可恢复的历史版本。</div>}
+                >
+                  <For each={versions}>
+                    {(artifact) => (
+                      <div class="flex items-center justify-between gap-3 rounded-[8px] border border-border bg-background p-3">
+                        <div class="min-w-0">
+                          <div class="text-12-medium text-foreground">v{artifact.version}</div>
+                          <div class="mt-0.5 truncate text-11-regular text-foreground-subtle">{artifact.path}</div>
+                        </div>
+                        <button
+                          type="button"
+                          class="h-8 shrink-0 rounded-[7px] border border-border px-2.5 text-11-medium text-foreground-subtle hover:text-interactive-base"
+                          disabled={restoringVersion() !== undefined}
+                          onClick={() => restoreArtifactVersion(artifact.id)}
+                        >
+                          {restoringVersion() === artifact.id ? "恢复中…" : "恢复"}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        class="h-8 shrink-0 rounded-[7px] border border-border px-2.5 text-11-medium text-foreground-subtle hover:text-interactive-base"
-                        disabled={restoringVersion() !== undefined}
-                        onClick={() => restoreArtifactVersion(artifact.id)}
-                      >
-                        {restoringVersion() === artifact.id ? "恢复中…" : "恢复"}
-                      </button>
-                    </div>
-                  )}
-                </For>
-              </Show>
-            </div>
-          </Dialog>
-        ),
-        () => dialog.close(),
-      )
-    }, () => showToast({ title: "读取历史版本失败", description: "请检查连接后重试。" }))
+                    )}
+                  </For>
+                </Show>
+              </div>
+            </Dialog>
+          ),
+          () => dialog.close(),
+        )
+      },
+      () => showToast({ title: "读取历史版本失败", description: "请检查连接后重试。" }),
+    )
   }
 
   function restoreArtifactVersion(id: string) {
@@ -434,10 +437,8 @@ export function OfficeArtifactActions(input: {
 
     void import("./office-export")
       .then((module) => module.createOfficeHtmlExportFile(artifact))
-      .then(
-        downloadOfficeFile,
-        (error) =>
-          showToast({ title: "导出失败", description: error instanceof Error ? error.message : "HTML 文件生成失败。" }),
+      .then(downloadOfficeFile, (error) =>
+        showToast({ title: "导出失败", description: error instanceof Error ? error.message : "HTML 文件生成失败。" }),
       )
   }
 
@@ -762,7 +763,9 @@ export function OfficeArtifactActions(input: {
               </DropdownMenu.Item>
               <DropdownMenu.Item disabled={!displayedSavedPath()} onSelect={openArtifactHistory}>
                 <Icon name="archive" size="small" />
-                <DropdownMenu.ItemLabel>{displayedSavedPath() ? "历史版本" : "历史版本（先保存）"}</DropdownMenu.ItemLabel>
+                <DropdownMenu.ItemLabel>
+                  {displayedSavedPath() ? "历史版本" : "历史版本（先保存）"}
+                </DropdownMenu.ItemLabel>
               </DropdownMenu.Item>
               <DropdownMenu.Item disabled={saveWorkflow.isPending} onSelect={() => saveWorkflow.mutate()}>
                 <Icon name="branch" size="small" />

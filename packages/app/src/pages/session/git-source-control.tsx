@@ -1,5 +1,7 @@
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
+import { DiffChanges } from "@novaway/ui/diff-changes"
+import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon } from "@novaway/ui/icon"
 import { Button } from "@novaway/ui/button"
 import { useLanguage } from "@/context/language"
@@ -62,54 +64,59 @@ function ChangeTree(props: ChangeTreeProps) {
           when={node.directory}
           fallback={
             <div
-              class="source-control-file group flex min-h-7 items-center gap-1 rounded-md px-1.5 text-ui-sm hover:bg-hover"
+              data-slot="source-control-file"
+              data-status={node.change!.status}
+              class="source-control-file group"
               style={{ "padding-left": 8 + depth() * 14 + "px" }}
             >
               <button
                 type="button"
-                class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                data-slot="source-control-file-main"
                 title={node.path}
                 onClick={() => props.open(node.path)}
               >
-                <Icon name="file-tree" size="small" class={"shrink-0 " + tone(node.change!)} />
-                <span class="min-w-0 flex-1 truncate">{node.name}</span>
+                <FileIcon node={{ path: node.path, type: "file" }} class="size-4 shrink-0" />
+                <span data-slot="source-control-file-name">{node.name}</span>
               </button>
-              <span class={"font-mono text-ui-xs " + tone(node.change!)}>
+              <span data-slot="source-control-file-code" class={tone(node.change!)}>
                 {node.change!.code || (node.change!.status === "untracked" ? "U" : "M")}
               </span>
-              <span class="source-control-stat font-mono text-ui-xs tabular-nums text-foreground-subtle">
-                <Show when={num(node.change!.additions) > 0}>+{num(node.change!.additions)}</Show>
-                <Show when={num(node.change!.deletions) > 0}> -{num(node.change!.deletions)}</Show>
+              <span data-slot="source-control-file-stat">
+                <DiffChanges
+                  changes={{ additions: num(node.change!.additions), deletions: num(node.change!.deletions) }}
+                />
               </span>
-              <button
-                type="button"
-                class="source-control-row-action rounded p-1 text-foreground-subtlest hover:bg-surface"
-                title={node.change!.staged ? language.t("git.unstage") : language.t("git.stage")}
-                onClick={() => props.stage(node.change!)}
-              >
-                <Icon name={node.change!.staged ? "check" : "plus-small"} size="small" />
-              </button>
-              <button
-                type="button"
-                class="source-control-row-action rounded p-1 text-foreground-subtlest hover:bg-surface hover:text-critical-base"
-                title={language.t("git.discard")}
-                onClick={() => props.discard(node.change!)}
-              >
-                <Icon name="close-small" size="small" />
-              </button>
+              <span data-slot="source-control-file-actions">
+                <button
+                  type="button"
+                  class="source-control-row-action"
+                  title={node.change!.staged ? language.t("git.unstage") : language.t("git.stage")}
+                  onClick={() => props.stage(node.change!)}
+                >
+                  <Icon name={node.change!.staged ? "check" : "plus-small"} size="small" />
+                </button>
+                <button
+                  type="button"
+                  class="source-control-row-action"
+                  title={language.t("git.discard")}
+                  onClick={() => props.discard(node.change!)}
+                >
+                  <Icon name="close-small" size="small" />
+                </button>
+              </span>
             </div>
           }
         >
           <button
             type="button"
-            class="flex w-full min-h-7 items-center gap-1 rounded-md px-1.5 text-left text-ui-sm text-foreground-subtle hover:bg-hover"
+            data-slot="source-control-directory"
             style={{ "padding-left": 8 + depth() * 14 + "px" }}
             onClick={() => props.toggle(node.path)}
           >
             <Icon name={props.collapsed(node.path) ? "chevron-right" : "chevron-down"} size="small" />
             <Icon name="folder" size="small" />
-            <span class="min-w-0 flex-1 truncate">{node.name}</span>
-            <span class="font-mono text-ui-xs">{fileCount(node)}</span>
+            <span data-slot="source-control-directory-name">{node.name}</span>
+            <span data-slot="source-control-directory-count">{fileCount(node)}</span>
           </button>
           <Show when={!props.collapsed(node.path)}>
             <ChangeTree
@@ -169,9 +176,10 @@ export function GitSourceControlPanel(props: { onOpenFile: (file: string) => voi
 
   const group = (title: string, items: Change[]) => (
     <Show when={items.length > 0}>
-      <div class="mb-2">
-        <div class="px-2 py-1 text-ui-xs font-medium text-foreground-subtle">
-          {title} <span class="font-mono">{items.length}</span>
+      <div data-slot="source-control-group">
+        <div data-slot="source-control-group-title">
+          <span>{title}</span>
+          <span>{items.length}</span>
         </div>
         <ChangeTree
           nodes={treeOf(items)}
@@ -187,7 +195,7 @@ export function GitSourceControlPanel(props: { onOpenFile: (file: string) => voi
 
   return (
     <div data-component="git-source-control" class="flex h-full min-h-0 flex-col bg-panel">
-      <div class="flex h-10 shrink-0 items-center justify-between border-b border-border px-2">
+      <div data-slot="source-control-header" class="flex shrink-0 items-center justify-between">
         <div class="flex min-w-0 items-center gap-1">
           <Show when={props.onBack}>
             <button
@@ -230,7 +238,7 @@ export function GitSourceControlPanel(props: { onOpenFile: (file: string) => voi
         >
           {(snapshot) => (
             <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <div class="shrink-0 border-b border-border px-3 py-2">
+              <div data-slot="source-control-branch" class="shrink-0">
                 <DropdownMenu>
                   <DropdownMenu.Trigger
                     as="button"
@@ -303,12 +311,13 @@ export function GitSourceControlPanel(props: { onOpenFile: (file: string) => voi
                   </div>
                 </div>
               </Show>
-              <div class="shrink-0 border-b border-border px-3 py-2">
+              <div data-slot="source-control-commit" class="shrink-0">
                 <textarea
+                  data-slot="source-control-message"
                   value={message()}
                   rows="2"
                   placeholder={language.t("git.commitPlaceholder")}
-                  class="w-full resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-ui-sm outline-none placeholder:text-foreground-subtle focus:border-interactive-focus"
+                  class="w-full resize-none text-ui-sm outline-none placeholder:text-foreground-subtle"
                   onInput={(event) => setMessage(event.currentTarget.value)}
                   onKeyDown={(event) => {
                     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -317,7 +326,7 @@ export function GitSourceControlPanel(props: { onOpenFile: (file: string) => voi
                     }
                   }}
                 />
-                <div class="mt-2 flex items-center justify-between">
+                <div data-slot="source-control-commit-actions" class="mt-2 flex items-center justify-between">
                   <span class="font-mono text-ui-xs tabular-nums">
                     <span class="text-success-base">+{add()}</span> <span class="text-critical-base">-{del()}</span>
                   </span>
@@ -327,27 +336,29 @@ export function GitSourceControlPanel(props: { onOpenFile: (file: string) => voi
                 </div>
               </div>
               <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <div class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-                  <span class="text-ui-sm font-medium">
-                    {language.t("git.changes")} <span class="text-foreground-subtle">{changes().length}</span>
-                  </span>
-                  <input
-                    value={query()}
-                    onInput={(event) => setQuery(event.currentTarget.value)}
-                    class="ml-auto min-w-0 max-w-[150px] rounded-md border border-border bg-background px-2 py-1 text-ui-xs outline-none placeholder:text-foreground-subtle focus:border-interactive-focus"
-                    placeholder={language.t("git.changes")}
-                    aria-label={language.t("git.changes")}
-                  />
-                  <button
-                    type="button"
-                    class="rounded-md px-2 py-1 text-ui-xs text-foreground-subtle hover:bg-hover"
-                    disabled={git.busy() || (!unstaged().length && !staged().length)}
-                    onClick={stageAll}
-                  >
-                    {unstaged().length ? language.t("git.stageAll") : language.t("git.unstageAll")}
-                  </button>
+                <div data-slot="source-control-changes-header">
+                  <div data-slot="source-control-changes-heading">
+                    <span>{language.t("git.changes")}</span>
+                    <span data-slot="source-control-change-count">{changes().length}</span>
+                    <button
+                      type="button"
+                      disabled={git.busy() || (!unstaged().length && !staged().length)}
+                      onClick={stageAll}
+                    >
+                      {unstaged().length ? language.t("git.stageAll") : language.t("git.unstageAll")}
+                    </button>
+                  </div>
+                  <label data-slot="source-control-search">
+                    <Icon name="magnifying-glass" size="small" />
+                    <input
+                      value={query()}
+                      onInput={(event) => setQuery(event.currentTarget.value)}
+                      placeholder={language.t("git.changes")}
+                      aria-label={language.t("git.changes")}
+                    />
+                  </label>
                 </div>
-                <div class="source-control-scroll min-h-0 flex-1 overflow-y-auto px-2 py-2">
+                <div data-slot="source-control-scroll" class="source-control-scroll min-h-0 flex-1 overflow-y-auto">
                   <Show
                     when={visibleChanges().length}
                     fallback={

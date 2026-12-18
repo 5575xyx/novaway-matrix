@@ -154,7 +154,9 @@ export async function loadSessionActivity(input: {
 }) {
   const guard = captureSessionStatusSnapshot(input.setStore)
   try {
-    const status = await retry(() => input.sdk.session.status(undefined, { signal: AbortSignal.timeout(15_000) }).then((x) => x.data ?? {}))
+    const status = await retry(() =>
+      input.sdk.session.status(undefined, { signal: AbortSignal.timeout(15_000) }).then((x) => x.data ?? {}),
+    )
     input.setStore("session_status", reconcile(guard.merge(input.store.session_status, status)))
   } finally {
     guard.dispose()

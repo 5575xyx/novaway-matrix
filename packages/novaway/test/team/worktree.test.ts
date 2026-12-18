@@ -3,7 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { affectedTests, changedFiles, commit, create, head, remove, slug } from "@/team/worktree"
+import { affectedTests, changedFiles, commit, create, head, remove, slug, verificationSnapshot } from "@/team/worktree"
 
 const git = (cwd: string, args: string[]) => spawnSync("git", args, { cwd, encoding: "utf8" })
 
@@ -83,6 +83,22 @@ describe("team worktree", () => {
 })
 
 describe("team worktree commit", () => {
+  test("makes a verification snapshot unavailable as soon as tracked or untracked files change", async () => {
+    const dir = await repo()
+    const before = await verificationSnapshot(dir)
+    expect(before).toBe(await head(dir))
+
+    await fs.writeFile(path.join(dir, "a.txt"), "edited after verification\n")
+    expect(await verificationSnapshot(dir)).toBeUndefined()
+
+    await fs.writeFile(path.join(dir, "new.txt"), "untracked after verification\n")
+    expect(await verificationSnapshot(dir)).toBeUndefined()
+
+    git(dir, ["add", "a.txt", "new.txt"])
+    git(dir, ["-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "-m", "edited artifact"])
+    expect(await verificationSnapshot(dir)).not.toBe(before)
+  })
+
   test("turns workspace edits into a commit the integration can merge", async () => {
     const base = await repo()
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "novaway-team-root-"))

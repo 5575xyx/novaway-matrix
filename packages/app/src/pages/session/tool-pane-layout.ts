@@ -1,5 +1,15 @@
 import { restoreChatPaneLayout, TOOL_PANE_GAP } from "./chat-pane-layout"
-import { balancePaneRun, nextPaneGroupID, createPaneLayout, updatePaneLayout, type PaneLayout, type PaneNode, type SplitDirection, type SplitEdge, splitAxis } from "./pane-layout"
+import {
+  balancePaneRun,
+  nextPaneGroupID,
+  createPaneLayout,
+  updatePaneLayout,
+  type PaneLayout,
+  type PaneNode,
+  type SplitDirection,
+  type SplitEdge,
+  splitAxis,
+} from "./pane-layout"
 
 const TOOL_GROUPS = ["primary", "secondary", "third", "fourth"] as const
 export type ToolGroup = string
@@ -97,16 +107,39 @@ export function mergeToolPanes(layout: PaneLayout, branch: PaneNode) {
   return focusedInside ? selected : updatePaneLayout(selected, { type: "focus", group: layout.focused })
 }
 
-export function splitToolPane(layout: PaneLayout, tab: string, target: ToolGroup, edge: SplitEdge, redistributeSpan?: number) {
+export function splitToolPane(
+  layout: PaneLayout,
+  tab: string,
+  target: ToolGroup,
+  edge: SplitEdge,
+  redistributeSpan?: number,
+) {
   const from = toolTabGroup(layout, tab)
   if (!from) return layout
   const group = layout.groups[from].tabs.length === 1 ? from : nextPaneGroupID(layout, TOOL_GROUPS, "tool-group-")
   const direction = splitAxis(edge)
-  const next = updatePaneLayout(layout, {
-    type: "split", tab, from, target, group, direction, before: edge === "left" || edge === "above",
-  }, Infinity)
+  const next = updatePaneLayout(
+    layout,
+    {
+      type: "split",
+      tab,
+      from,
+      target,
+      group,
+      direction,
+      before: edge === "left" || edge === "above",
+    },
+    Infinity,
+  )
   if (redistributeSpan === undefined || next === layout) return next
-  const root = balancePaneRun(next.root, group, direction, redistributeSpan, direction === "right" ? 240 : 160, TOOL_PANE_GAP)
+  const root = balancePaneRun(
+    next.root,
+    group,
+    direction,
+    redistributeSpan,
+    direction === "right" ? 240 : 160,
+    TOOL_PANE_GAP,
+  )
   return root ? { ...next, root } : layout
 }
 

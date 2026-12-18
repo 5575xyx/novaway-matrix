@@ -10,7 +10,14 @@ export type PaneNode =
   | { kind: "split"; direction: SplitDirection; ratio: number; first: PaneNode; second: PaneNode }
 
 /** Equalize a single-axis run without changing pane order or identities. */
-export function balancePaneRun(root: PaneNode, target: string, axis: SplitDirection, span: number, minimum: number, gap: number) {
+export function balancePaneRun(
+  root: PaneNode,
+  target: string,
+  axis: SplitDirection,
+  span: number,
+  minimum: number,
+  gap: number,
+) {
   const contains = (node: PaneNode): boolean =>
     node.kind === "group" ? node.id === target : contains(node.first) || contains(node.second)
   if (!contains(root)) return
@@ -30,12 +37,10 @@ export function balancePaneRun(root: PaneNode, target: string, axis: SplitDirect
   const visit = (node: PaneNode, available: number): PaneNode | undefined => {
     if (node.kind !== "split") return
     const panes = count(node)
-    if (available >= panes * minimum + (panes - 1) * gap)
-      return balance(node, (available - (panes - 1) * gap) / panes)
+    if (available >= panes * minimum + (panes - 1) * gap) return balance(node, (available - (panes - 1) * gap) / panes)
     const first = contains(node.first)
-    const branchSpan = node.direction === axis
-      ? Math.max(0, available - gap) * (first ? node.ratio : 1 - node.ratio)
-      : available
+    const branchSpan =
+      node.direction === axis ? Math.max(0, available - gap) * (first ? node.ratio : 1 - node.ratio) : available
     const branch = visit(first ? node.first : node.second, branchSpan)
     if (!branch) return
     return first ? { ...node, first: branch } : { ...node, second: branch }
@@ -51,7 +56,15 @@ export type PaneAction =
   | { type: "select" | "close"; group: string; tab: string }
   | { type: "focus"; group: string }
   | { type: "move"; tab: string; from: string; to: string; index: number }
-  | { type: "split"; tab: string; from: string; target: string; group: string; direction: SplitDirection; before?: boolean }
+  | {
+      type: "split"
+      tab: string
+      from: string
+      target: string
+      group: string
+      direction: SplitDirection
+      before?: boolean
+    }
   | { type: "resize"; path: ("first" | "second")[]; ratio: number }
 
 export function dockPaneTab(layout: PaneLayout, tab: string, target: string, allowNew = false): PaneAction | undefined {
@@ -75,7 +88,11 @@ export function createPaneLayout(id: string): PaneLayout {
   return { root: { kind: "group", id }, groups: { [id]: { tabs: [], active: undefined } }, focused: id }
 }
 
-function editGroup(node: PaneNode, id: string, replace: (leaf: PaneNode) => PaneNode | undefined): PaneNode | undefined {
+function editGroup(
+  node: PaneNode,
+  id: string,
+  replace: (leaf: PaneNode) => PaneNode | undefined,
+): PaneNode | undefined {
   if (node.kind === "group") return node.id === id ? replace(node) : node
   const first = editGroup(node.first, id, replace)
   const second = editGroup(node.second, id, replace)
@@ -120,8 +137,11 @@ export function updatePaneLayout(layout: PaneLayout, action: PaneAction, maxGrou
     const split = (target: PaneNode): PaneNode => {
       const moved = { kind: "group", id: action.group } as const
       return {
-        kind: "split", direction: action.direction, ratio: 0.5,
-        first: action.before ? moved : target, second: action.before ? target : moved,
+        kind: "split",
+        direction: action.direction,
+        ratio: 0.5,
+        first: action.before ? moved : target,
+        second: action.before ? target : moved,
       }
     }
     if (source?.tabs.length === 1 && source.tabs[0] === action.tab && action.group === action.from) {
@@ -137,13 +157,18 @@ export function updatePaneLayout(layout: PaneLayout, action: PaneAction, maxGrou
       Object.hasOwn(layout.groups, action.group) ||
       (action.from === action.target && source.tabs.length === 1) ||
       Object.keys(layout.groups).length + (source.tabs.length === 1 ? 0 : 1) > maxGroups
-    ) return layout
+    )
+      return layout
     const root = editGroup(layout.root, action.target, split) ?? layout.root
-    return removeTab({
-      root,
-      groups: { ...layout.groups, [action.group]: { tabs: [action.tab], active: action.tab } },
-      focused: action.group,
-    }, action.from, action.tab)
+    return removeTab(
+      {
+        root,
+        groups: { ...layout.groups, [action.group]: { tabs: [action.tab], active: action.tab } },
+        focused: action.group,
+      },
+      action.from,
+      action.tab,
+    )
   }
   if (action.type === "move") {
     if (!Object.hasOwn(layout.groups, action.from) || !Object.hasOwn(layout.groups, action.to)) return layout
@@ -151,20 +176,33 @@ export function updatePaneLayout(layout: PaneLayout, action: PaneAction, maxGrou
     const target = layout.groups[action.to]
     const tabs = target.tabs.filter((tab) => tab !== action.tab)
     tabs.splice(Math.max(0, Math.min(tabs.length, action.index)), 0, action.tab)
-    const moved = { ...layout, groups: { ...layout.groups, [action.to]: { tabs, active: action.tab } }, focused: action.to }
+    const moved = {
+      ...layout,
+      groups: { ...layout.groups, [action.to]: { tabs, active: action.tab } },
+      focused: action.to,
+    }
     return action.from === action.to ? moved : removeTab(moved, action.from, action.tab)
   }
   if (!Object.hasOwn(layout.groups, action.group)) return layout
   if (action.type === "focus") return { ...layout, focused: action.group }
   const group = layout.groups[action.group]
-  if (action.type === "close") return group.tabs.includes(action.tab) ? removeTab(layout, action.group, action.tab) : layout
+  if (action.type === "close")
+    return group.tabs.includes(action.tab) ? removeTab(layout, action.group, action.tab) : layout
   if (action.type === "select" && !group.tabs.includes(action.tab)) return layout
-  if (action.type === "open" && Object.values(layout.groups).some((item) => item !== group && item.tabs.includes(action.tab))) return layout
+  if (
+    action.type === "open" &&
+    Object.values(layout.groups).some((item) => item !== group && item.tabs.includes(action.tab))
+  )
+    return layout
   const index = action.type === "open" ? (action.index ?? group.tabs.length) : group.tabs.length
   if (!Number.isInteger(index)) return layout
   const position = Math.max(0, Math.min(group.tabs.length, index))
   const tabs = group.tabs.includes(action.tab)
     ? group.tabs
     : [...group.tabs.slice(0, position), action.tab, ...group.tabs.slice(position)]
-  return { ...layout, groups: { ...layout.groups, [action.group]: { tabs, active: action.tab } }, focused: action.group }
+  return {
+    ...layout,
+    groups: { ...layout.groups, [action.group]: { tabs, active: action.tab } },
+    focused: action.group,
+  }
 }

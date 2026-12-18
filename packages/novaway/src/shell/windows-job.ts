@@ -10,7 +10,9 @@ $ProgressPreference = 'SilentlyContinue'
 $shell = $env:NOVAWAY_JOB_SHELL
 $arguments = $env:NOVAWAY_JOB_ARGS
 $owner = [System.Diagnostics.Process]::GetProcessById([int]$env:NOVAWAY_JOB_OWNER)
-Remove-Item Env:NOVAWAY_JOB_SHELL, Env:NOVAWAY_JOB_ARGS, Env:NOVAWAY_JOB_OWNER
+$env:NOVAWAY_JOB_SHELL = $null
+$env:NOVAWAY_JOB_ARGS = $null
+$env:NOVAWAY_JOB_OWNER = $null
 # Pin the original process handle before starting work. Reject a recycled PID.
 $ownerHandle = $owner.Handle
 if ($owner.HasExited -or $owner.StartTime.ToUniversalTime() -gt [System.Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime()) {
@@ -57,31 +59,46 @@ $child.WaitForExit()
 exit $child.ExitCode
 `
 
-export function spawnWindowsVerification(command: string, cwd: string, shell: string, env = process.env) {
-  const name = path.win32.parse(shell).name.toLowerCase()
-  // CommandLineToArgvW quoting for a single -c argument, including trailing backslashes.
-  const quoted = command.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")
-  const args =
-    name === "cmd"
-      ? '/d /s /c "' + command + '"'
-      : name === "pwsh" || name === "powershell"
-        ? '-NoProfile -NonInteractive -Command "' + quoted + '"'
-        : '-c "' + quoted + '"'
-  const host = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe")
-  return spawn(
-    host,
-    [
+function job(shell: string, args: string) {
+  return {
+    command: path.join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"),
+    args: [
       "-NoLogo",
       "-NoProfile",
       "-NonInteractive",
       "-EncodedCommand",
       Buffer.from(supervisor, "utf16le").toString("base64"),
     ],
-    {
-      cwd,
-      env: { ...env, NOVAWAY_JOB_SHELL: shell, NOVAWAY_JOB_ARGS: args, NOVAWAY_JOB_OWNER: String(process.pid) },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    },
-  )
+    env: { NOVAWAY_JOB_SHELL: shell, NOVAWAY_JOB_ARGS: args, NOVAWAY_JOB_OWNER: String(process.pid) },
+  }
+}
+
+function escapeArgument(value: string) {
+  return value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")
+}
+
+export function windowsTerminalJob(file: string, args: string[]) {
+  const line = args
+    .map((value) => (value && !/[\s"]/.test(value) ? value : '"' + escapeArgument(value) + '"'))
+    .join(" ")
+  return job(file, line)
+}
+
+export function spawnWindowsVerification(command: string, cwd: string, shell: string, env = process.env) {
+  const name = path.win32.parse(shell).name.toLowerCase()
+  // CommandLineToArgvW quoting for a single -c argument, including trailing backslashes.
+  const quoted = escapeArgument(command)
+  const args =
+    name === "cmd"
+      ? '/d /s /c "' + command + '"'
+      : name === "pwsh" || name === "powershell"
+        ? '-NoProfile -NonInteractive -Command "' + quoted + '"'
+        : '-c "' + quoted + '"'
+  const host = job(shell, args)
+  return spawn(host.command, host.args, {
+    cwd,
+    env: { ...env, ...host.env },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  })
 }

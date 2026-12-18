@@ -837,7 +837,9 @@ export function OfficePlatformPanel() {
   const [guide, setGuide] = createStore({ appId: "", saving: false })
 
   let guideVersion = 0
-  onCleanup(() => { guideVersion++ })
+  onCleanup(() => {
+    guideVersion++
+  })
 
   async function openConnectorGuide(id: string) {
     const version = ++guideVersion
@@ -912,7 +914,9 @@ export function OfficePlatformPanel() {
                   <ConnectorHelpTip id="feishu" />
                 </span>
                 <input
-                  onFocus={(event) => { if (event.currentTarget.value === savedCredential) event.currentTarget.select() }}
+                  onFocus={(event) => {
+                    if (event.currentTarget.value === savedCredential) event.currentTarget.select()
+                  }}
                   type="password"
                   autocomplete="new-password"
                   value={feishuWebhookDraft()}
@@ -949,7 +953,9 @@ export function OfficePlatformPanel() {
                 </span>
                 <input
                   type="password"
-                  onFocus={(event) => { if (event.currentTarget.value === savedCredential) event.currentTarget.select() }}
+                  onFocus={(event) => {
+                    if (event.currentTarget.value === savedCredential) event.currentTarget.select()
+                  }}
                   autocomplete="new-password"
                   value={feishuAppSecretDraft()}
                   onInput={(event) => setFeishuAppSecretDraft(event.currentTarget.value)}

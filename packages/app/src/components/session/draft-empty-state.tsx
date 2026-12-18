@@ -100,18 +100,8 @@ export function DraftEmptyState(props: { class?: string }) {
     <div
       class={`relative flex w-full max-w-2xl flex-col items-center justify-center gap-6 text-foreground ${props.class ?? ""}`}
     >
-      <div
-        aria-hidden="true"
-        class="pointer-events-none absolute left-1/2 -top-[54px] h-8 w-10 -translate-x-1/2"
-      >
-        <Show
-          when={platform.platform === "desktop" && appIcon()}
-          fallback={
-            <Mark
-              class="h-full w-full"
-            />
-          }
-        >
+      <div aria-hidden="true" class="pointer-events-none absolute left-1/2 -top-[54px] h-8 w-10 -translate-x-1/2">
+        <Show when={platform.platform === "desktop" && appIcon()} fallback={<Mark class="h-full w-full" />}>
           {(src) => <img src={src()} alt="" class="h-full w-full object-contain" draggable={false} />}
         </Show>
       </div>

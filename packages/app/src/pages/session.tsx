@@ -431,7 +431,9 @@ export default function Page(props: { embedded?: boolean } = {}) {
   })
   const paneStyle = (id?: string) => {
     const box = id ? geometry()?.groups[id] : undefined
-    return box ? { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` } : undefined
+    return box
+      ? { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` }
+      : undefined
   }
   const topChatGroups = createMemo(() => groups().filter((id) => geometry()?.groups[id]?.y === 0))
   const [chatDrop, setChatDrop] = createSignal<{
@@ -460,7 +462,11 @@ export default function Page(props: { embedded?: boolean } = {}) {
     const title = sync.session.get(id)?.title
     for (const candidate of candidates) {
       const direction = candidate.edge
-      const redistributeSpan = candidate.fitsLocally ? undefined : splitAxis(direction) === "right" ? size.width : size.height
+      const redistributeSpan = candidate.fitsLocally
+        ? undefined
+        : splitAxis(direction) === "right"
+          ? size.width
+          : size.height
       const next = openSplitChat(current, id, direction, group, redistributeSpan)
       if (next === current) continue
       const destination = chatTabGroup(next, id)
@@ -468,7 +474,14 @@ export default function Page(props: { embedded?: boolean } = {}) {
       const box = measureChatPanes(next.root, size.width, size.height).groups[destination]
       return { group, direction, box, redistributeSpan, title, createsGroup: chatGroups(next).length > groups().length }
     }
-    if (candidates.length || event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return
+    if (
+      candidates.length ||
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    )
+      return
     if (!dockPaneTab(current, id, group, true)) return
     const box = measureChatPanes(current.root, size.width, size.height).groups[group]
     return { group, direction: "center" as const, box, title, createsGroup: false }
@@ -476,7 +489,8 @@ export default function Page(props: { embedded?: boolean } = {}) {
   const menuChatSplit = (id: string, group: string, direction: SplitEdge) => {
     const current = chatPanes()
     if (!current) return
-    const box = geometry()?.groups[group] ?? (current.root.kind === "group" && current.root.id === group ? chatSize() : undefined)
+    const box =
+      geometry()?.groups[group] ?? (current.root.kind === "group" && current.root.id === group ? chatSize() : undefined)
     if (!box?.width || !box.height) return
     const horizontal = splitAxis(direction) === "right"
     const local = horizontal ? box.width >= 640 : box.height >= 360
@@ -511,7 +525,9 @@ export default function Page(props: { embedded?: boolean } = {}) {
   onMount(() => {
     if (props.embedded) return
     // Drag payloads are readable during dragstart/drop, but hidden during native dragover.
-    makeEventListener(window, "dragstart", (event) => { draggedChat = readDraggedChat(event.dataTransfer) })
+    makeEventListener(window, "dragstart", (event) => {
+      draggedChat = readDraggedChat(event.dataTransfer)
+    })
     makeEventListener(window, "dragend", () => {
       draggedChat = undefined
       setChatDrop(undefined)
@@ -661,9 +677,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
   const messages = createMemo(() => (params.id ? (sync.data.message[params.id] ?? []) : []))
   const savedTurns = createMemo(
-    on([() => sdk.directory, () => params.id], ([directory, id]) =>
-      id ? createSavedTurns(directory, id) : undefined,
-    ),
+    on([() => sdk.directory, () => params.id], ([directory, id]) => (id ? createSavedTurns(directory, id) : undefined)),
   )
   const messagesReady = createMemo(() => {
     const id = params.id
@@ -1758,23 +1772,39 @@ export default function Page(props: { embedded?: boolean } = {}) {
     void revert({ sessionID, messageID })
   }
 
-  const [reading, setReading] = createSignal<{ id: string; message?: string; row?: string; top: number; offset: number; bottom: boolean }>()
+  const [reading, setReading] = createSignal<{
+    id: string
+    message?: string
+    row?: string
+    top: number
+    offset: number
+    bottom: boolean
+  }>()
   let restoreFrame = 0
   let cancelReadingRestore: (() => void) | undefined
-  createEffect(on(() => params.id, () => {
-    cancelReadingRestore?.()
-    setReading(undefined)
-  }))
+  createEffect(
+    on(
+      () => params.id,
+      () => {
+        cancelReadingRestore?.()
+        setReading(undefined)
+      },
+    ),
+  )
   onCleanup(() => cancelReadingRestore?.())
   const readingPosition = (id: string) => {
     const root = scroller
     if (!root) return
     const top = root.getBoundingClientRect().top
     const center = top + root.clientHeight / 2
-    const row = Array.from(root.querySelectorAll<HTMLElement>("[data-message-id]")).find((node) =>
-      node.getBoundingClientRect().bottom >= center)
+    const row = Array.from(root.querySelectorAll<HTMLElement>("[data-message-id]")).find(
+      (node) => node.getBoundingClientRect().bottom >= center,
+    )
     return {
-      id, message: row?.dataset.messageId, row: row?.dataset.timelineRow, top: root.scrollTop,
+      id,
+      message: row?.dataset.messageId,
+      row: row?.dataset.timelineRow,
+      top: root.scrollTop,
       offset: row ? row.getBoundingClientRect().top - top : root.scrollTop,
       bottom: root.scrollHeight - root.clientHeight - root.scrollTop < 4,
     }
@@ -1806,7 +1836,8 @@ export default function Page(props: { embedded?: boolean } = {}) {
     root.addEventListener("wheel", cancel, { passive: true })
     root.addEventListener("pointerdown", cancel)
     root.addEventListener("keydown", cancel)
-    const selector = '[data-message-id="' + CSS.escape(message.id) + '"][data-timeline-row="' + CSS.escape(prior.row ?? "") + '"]'
+    const selector =
+      '[data-message-id="' + CSS.escape(message.id) + '"][data-timeline-row="' + CSS.escape(prior.row ?? "") + '"]'
     let stable = 0
     const restore = (left: number) => {
       if (params.id !== prior.id || !left) return cancel()
@@ -2436,7 +2467,8 @@ export default function Page(props: { embedded?: boolean } = {}) {
     if (followupBusy(sessionID)) return Promise.resolve()
 
     setSendingBySession(sessionID, id)
-    return followupMutation.mutateAsync({ sessionID, id, manual: opts?.manual })
+    return followupMutation
+      .mutateAsync({ sessionID, id, manual: opts?.manual })
       .catch((error) => {
         setFollowup("failed", sessionID, id)
         fail(error)
@@ -2618,9 +2650,10 @@ export default function Page(props: { embedded?: boolean } = {}) {
         }
       >
         <div class="flex flex-col gap-3 p-4">
-          <Show when={blocked} fallback={
-            <p class="text-13-regular text-foreground-subtle">{language.t("dialog.revert.description")}</p>
-          }>
+          <Show
+            when={blocked}
+            fallback={<p class="text-13-regular text-foreground-subtle">{language.t("dialog.revert.description")}</p>}
+          >
             <p role="alert" class="text-13-regular text-critical-base">
               {language.t(unknown ? "dialog.revert.unavailable" : "dialog.revert.conflicts")}
             </p>
@@ -2854,12 +2887,10 @@ export default function Page(props: { embedded?: boolean } = {}) {
           }}
         >
           <Show when={!props.embedded}>
-            <WorkspaceTitlebar
-              ref={setTitlebar}
-              sidePaneAvailable={isDesktop()}
-              sidePaneOpen={sidePaneOpen()}
-            >
-              <Show when={!geometry() && groups()[0]}>{(group) => <ChatGroupStrip split={menuChatSplit} group={group()} />}</Show>
+            <WorkspaceTitlebar ref={setTitlebar} sidePaneAvailable={isDesktop()} sidePaneOpen={sidePaneOpen()}>
+              <Show when={!geometry() && groups()[0]}>
+                {(group) => <ChatGroupStrip split={menuChatSplit} group={group()} />}
+              </Show>
               <Show when={geometry()}>
                 <div class="pointer-events-none absolute inset-0 z-[2]">
                   <For each={topChatGroups()}>
@@ -2867,8 +2898,9 @@ export default function Page(props: { embedded?: boolean } = {}) {
                       const bounds = () => geometry()?.groups[group]
                       const start = () => {
                         const x = bounds()?.x ?? 0
-                        const divider = geometry()?.dividers.find((d) =>
-                          d.direction === "right" && d.y === 0 && Math.abs(d.x + d.width - x) < 0.01)
+                        const divider = geometry()?.dividers.find(
+                          (d) => d.direction === "right" && d.y === 0 && Math.abs(d.x + d.width - x) < 0.01,
+                        )
                         return divider ? divider.x + divider.width / 2 - 0.5 + tabOffset() : 0
                       }
                       return (
@@ -3088,7 +3120,8 @@ export default function Page(props: { embedded?: boolean } = {}) {
                                       // The output can be taller than the space below the command. Preserve the
                                       // reading position before the virtualizer measures the expanded row.
                                       requestAnimationFrame(() => {
-                                        if (!control.isConnected || control.getAttribute("aria-expanded") === "false") return
+                                        if (!control.isConnected || control.getAttribute("aria-expanded") === "false")
+                                          return
                                         autoScroll.pause()
                                         control.scrollIntoView({ block: "nearest", inline: "nearest" })
                                       })
@@ -3261,11 +3294,20 @@ export default function Page(props: { embedded?: boolean } = {}) {
                       aria-valuenow={Math.round(divider().ratio * 100)}
                       class="absolute touch-none rounded focus-visible:outline focus-visible:outline-interactive-base"
                       classList={{ "cursor-col-resize": vertical(), "cursor-row-resize": !vertical() }}
-                      style={{ left: `${divider().x}px`, top: `${divider().y}px`, width: `${divider().width}px`, height: `${divider().height}px` }}
+                      style={{
+                        left: `${divider().x}px`,
+                        top: `${divider().y}px`,
+                        width: `${divider().width}px`,
+                        height: `${divider().height}px`,
+                      }}
                       onPointerDown={(event) => {
                         if (event.button !== 0 || drag || divider().span <= 0) return
-                        drag = { pointer: event.pointerId, origin: vertical() ? event.clientX : event.clientY,
-                          ratio: divider().ratio, span: divider().span }
+                        drag = {
+                          pointer: event.pointerId,
+                          origin: vertical() ? event.clientX : event.clientY,
+                          ratio: divider().ratio,
+                          span: divider().span,
+                        }
                         event.currentTarget.setPointerCapture(event.pointerId)
                       }}
                       onPointerMove={move}
@@ -3282,7 +3324,11 @@ export default function Page(props: { embedded?: boolean } = {}) {
                         const decrease = vertical() ? "ArrowLeft" : "ArrowUp"
                         if (event.key !== increase && event.key !== decrease) return
                         event.preventDefault()
-                        layout.chatCompanion.update({ type: "resize", path: divider().path, ratio: divider().ratio + (event.key === increase ? 0.05 : -0.05) })
+                        layout.chatCompanion.update({
+                          type: "resize",
+                          path: divider().path,
+                          ratio: divider().ratio + (event.key === increase ? 0.05 : -0.05),
+                        })
                       }}
                     />
                   )
@@ -3290,7 +3336,13 @@ export default function Page(props: { embedded?: boolean } = {}) {
               </For>
               <Show when={chatDrop()}>
                 {(drop) => (
-                  <PaneDropPreview area="chat" edge={drop().direction} box={drop().box} title={drop().title} createsGroup={drop().createsGroup} />
+                  <PaneDropPreview
+                    area="chat"
+                    edge={drop().direction}
+                    box={drop().box}
+                    title={drop().title}
+                    createsGroup={drop().createsGroup}
+                  />
                 )}
               </Show>
             </div>

@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test"
-import { chatGroups, chatTabGroup, hasOpenChatTabs, measureChatPanes, openSplitChat, restoreChatPaneLayout, seedChatLayout } from "./chat-pane-layout"
+import {
+  chatGroups,
+  chatTabGroup,
+  hasOpenChatTabs,
+  measureChatPanes,
+  openSplitChat,
+  restoreChatPaneLayout,
+  seedChatLayout,
+} from "./chat-pane-layout"
 import { updatePaneLayout } from "./pane-layout"
 
 test("chat split migrates the old pair and preserves independent selected tabs", () => {
@@ -67,7 +75,6 @@ test("nested resize leaves the outer divider unchanged and keeps pane geometry a
   expect(geometry.dividers.map((divider) => divider.path)).toEqual([[], ["second"]])
 })
 
-
 test("a singleton chat can move as a whole group without changing the group count", () => {
   const first = openSplitChat(seedChatLayout("a"), "b", "right")
   const [a, b] = chatGroups(first)
@@ -97,7 +104,8 @@ test("a narrow column can accept a fourth chat by sharing the row width", () => 
   expect(chatTabGroup(five, "e")).toBe("chat-group-5")
   expect(restoreChatPaneLayout(five)).toEqual(five)
   const deep = Array.from({ length: 8 }, (_, index) => `extra-${index}`).reduce(
-    (layout, id) => openSplitChat(layout, id, "right"), five,
+    (layout, id) => openSplitChat(layout, id, "right"),
+    five,
   )
   expect(chatGroups(deep)).toHaveLength(13)
   expect(restoreChatPaneLayout(deep)).toEqual(deep)
@@ -106,7 +114,8 @@ test("a narrow column can accept a fourth chat by sharing the row width", () => 
   expect(openSplitChat(mixed, "d", "right", mixedTarget, 1100)).toBe(mixed)
   const expanded = openSplitChat(mixed, "d", "right", mixedTarget, 1200)
   expect(chatGroups(expanded)).toHaveLength(4)
-  if (mixed.root.kind !== "split" || expanded.root.kind !== "split") throw new Error("Expected both roots to stay split")
+  if (mixed.root.kind !== "split" || expanded.root.kind !== "split")
+    throw new Error("Expected both roots to stay split")
   expect(expanded.root.ratio).toBe(mixed.root.ratio)
   expect(expanded.root.first).toBe(mixed.root.first)
   const boxes = measureChatPanes(expanded.root, 1200, 800).groups

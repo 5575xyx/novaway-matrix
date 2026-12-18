@@ -144,7 +144,10 @@ async function openFixture(
         JSON.stringify({
           list: [{ type: "http", http: { url: mock } }],
           projects: {
-            local: [directory, ...(otherDirectory ? [otherDirectory] : [])].map((worktree) => ({ worktree, expanded: true })),
+            local: [directory, ...(otherDirectory ? [otherDirectory] : [])].map((worktree) => ({
+              worktree,
+              expanded: true,
+            })),
           },
         }),
       )
@@ -232,7 +235,13 @@ async function openFixture(
       case `/session/${nestedTask.id}/team`:
         return json({ members: [], tasks: [] })
       case "/path":
-        return json({ home: "/", config: "/", state: "/", worktree: scopedProject.worktree, directory: scopedProject.worktree })
+        return json({
+          home: "/",
+          config: "/",
+          state: "/",
+          worktree: scopedProject.worktree,
+          directory: scopedProject.worktree,
+        })
       case "/provider":
         return json(
           withCompanion
@@ -1397,7 +1406,8 @@ test("parallel chats keep drafts and stop requests scoped to their session", asy
   await expect.poll(() => scrollTop(companion)).toBeGreaterThan(100)
   await viewport(companion).hover()
   await page.mouse.wheel(0, -560)
-  const bottomGap = (pane: typeof main) => viewport(pane).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+  const bottomGap = (pane: typeof main) =>
+    viewport(pane).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
   await expect.poll(() => bottomGap(companion)).toBeGreaterThan(100)
   await expect.poll(() => bottomGap(main)).toBeLessThan(12)
   const editor = (pane: typeof main) => pane.locator('[contenteditable="true"]').first()
@@ -1542,11 +1552,17 @@ test("chat drag respects available space and can merge before a tab without navi
     const moved = (await parallel.boundingBox())!
     const route = (await main.boundingBox())!
     expect(edge === "left" ? moved.x < route.x : moved.y < route.y).toBe(true)
-    expect(await main.locator('[data-component="prompt-input"]').evaluate((element, previous) => element === previous, original)).toBe(true)
+    expect(
+      await main
+        .locator('[data-component="prompt-input"]')
+        .evaluate((element, previous) => element === previous, original),
+    ).toBe(true)
     const titlebar = page.locator('[data-component="workspace-titlebar"]')
     await expect(titlebar.getByRole("button", { name: companionTask.title, exact: true })).toBeVisible()
-    await strips.filter({ has: page.getByRole("button", { name: companionTask.title, exact: true }) })
-      .getByRole("button", { name: /Close tab|关闭标签/ }).click()
+    await strips
+      .filter({ has: page.getByRole("button", { name: companionTask.title, exact: true }) })
+      .getByRole("button", { name: /Close tab|关闭标签/ })
+      .click()
     await expect(strips).toHaveCount(1)
     await expect(main).toBeVisible()
     await original.dispose()
@@ -1577,7 +1593,7 @@ test("chat drag respects available space and can merge before a tab without navi
   const secondTab = strips.last().getByRole("button", { name: companionTask.title, exact: true })
   await secondTab.dragTo(firstTab, { targetPosition: { x: 4, y: 8 } })
   await expect(strips).toHaveCount(1)
-  const titles = strips.locator('button:not([aria-label])')
+  const titles = strips.locator("button:not([aria-label])")
   await expect(titles).toHaveText([companionTask.title, rootTask.title])
   await expect(parallel).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`/session/${sessionID}$`))
@@ -1605,15 +1621,21 @@ test("chat drag respects available space and can merge before a tab without navi
   const rightPane = (await parallel.boundingBox())!
   expect(rightPane.x - (leftPane.x + leftPane.width)).toBeCloseTo((await separator.boundingBox())!.width)
   await expect(separator).toHaveCSS("width", "4px")
-  await expect.poll(() => separator.evaluate((element) => getComputedStyle(element, "::before").borderLeftWidth)).toBe("1px")
-  await expect.poll(() => separator.evaluate((element) => getComputedStyle(element, "::after").borderRightWidth)).toBe("1px")
+  await expect
+    .poll(() => separator.evaluate((element) => getComputedStyle(element, "::before").borderLeftWidth))
+    .toBe("1px")
+  await expect
+    .poll(() => separator.evaluate((element) => getComputedStyle(element, "::after").borderRightWidth))
+    .toBe("1px")
   await expect(parallel).toBeVisible()
-  await expect.poll(async () => {
-    const left = (await topStrips.first().boundingBox())!
-    const right = (await topStrips.last().boundingBox())!
-    const body = (await parallel.boundingBox())!
-    return Math.max(Math.abs(left.y - right.y), Math.abs(right.x - body.x))
-  }).toBeLessThan(1)
+  await expect
+    .poll(async () => {
+      const left = (await topStrips.first().boundingBox())!
+      const right = (await topStrips.last().boundingBox())!
+      const body = (await parallel.boundingBox())!
+      return Math.max(Math.abs(left.y - right.y), Math.abs(right.x - body.x))
+    })
+    .toBeLessThan(1)
   const secondStrip = topStrips.last()
   await secondStrip.getByRole("button", { name: /Open Chat Split|打开会话分屏/ }).click()
   await page.getByRole("menuitem", { name: nestedTask.title }).click()
@@ -1672,9 +1694,12 @@ test("chat drag respects available space and can merge before a tab without navi
   await expect(merge).toHaveCount(0)
   await expect(strips).toHaveCount(2)
   await expect(strips.first().getByRole("button", { name: nestedTask.title, exact: true })).toBeVisible()
-  await strips.first().getByRole("button", { name: nestedTask.title, exact: true })
+  await strips
+    .first()
+    .getByRole("button", { name: nestedTask.title, exact: true })
     .locator("xpath=ancestor::*[.//button[@aria-label='Close tab']][1]")
-    .getByRole("button", { name: "Close tab" }).click()
+    .getByRole("button", { name: "Close tab" })
+    .click()
   await expect(strips).toHaveCount(2)
   await expect(nested).toHaveCount(0)
 })
@@ -1715,8 +1740,8 @@ test("tool split moves the browser without remounting and restores its group", a
   const originalFrame = await iframe.elementHandle()
   const original = await address.elementHandle()
   const tab = page.locator('[data-tool-tab="browser"]').getByRole("button", { name: /^(Browser|浏览器)$/ })
-  const titlebar = page.locator('[data-component="workspace-titlebar"]')
-  await expect(titlebar.locator('[data-component="side-pane-titlebar"] [data-tool-tab="browser"]')).toBeVisible()
+  const titlebar = frame.locator('[data-component="side-pane-titlebar"]')
+  await expect(titlebar.locator('[data-tool-tab="browser"]')).toBeVisible()
   await tab.press("Shift+F10")
   const earlier = page.getByRole("menuitem", { name: /Move Tab Earlier|标签前移/ })
   await expect(earlier).toBeVisible()
@@ -1725,21 +1750,17 @@ test("tool split moves the browser without remounting and restores its group", a
   await expect(earlier).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(titlebar.locator("[data-tool-tab]").first()).toHaveAttribute("data-tool-tab", "browser")
-  const searchBox = (await titlebar.getByRole("button", { name: /^(Search files|搜索文件)$/ }).boundingBox())!
+  const header = (await titlebar.boundingBox())!
   const tabBox = (await tab.boundingBox())!
-  expect(Math.abs(tabBox.y + tabBox.height / 2 - (searchBox.y + searchBox.height / 2))).toBeLessThan(1)
-  const toolHeader = titlebar.locator('[data-component="workspace-titlebar-right"]')
+  expect(Math.abs(tabBox.y + tabBox.height / 2 - (header.y + header.height / 2))).toBeLessThan(1)
   const expectToolHeaderAligned = async () => {
-    const radius = await frame.evaluate((element) => getComputedStyle(element).borderBottomLeftRadius)
-    await expect.poll(() => toolHeader.evaluate((element) => ({
-      right: getComputedStyle(element, "::before").borderTopLeftRadius,
-      left: getComputedStyle(element, "::after").borderTopRightRadius,
-    }))).toEqual({ right: radius, left: radius })
-    await expect.poll(async () => {
-      const headerBox = (await toolHeader.boundingBox())!
-      const frameBox = (await frame.boundingBox())!
-      return Math.abs(headerBox.x - frameBox.x)
-    }).toBeLessThan(1)
+    await expect
+      .poll(async () => {
+        const headerBox = (await titlebar.boundingBox())!
+        const frameBox = (await frame.boundingBox())!
+        return Math.abs(headerBox.x - frameBox.x - frameBox.width / 2 + headerBox.width / 2)
+      })
+      .toBeLessThan(1)
     expect((await tab.boundingBox())!.x).toBeGreaterThanOrEqual((await frame.boundingBox())!.x)
   }
   await expectToolHeaderAligned()
@@ -1752,7 +1773,10 @@ test("tool split moves the browser without remounting and restores its group", a
     const x = start.x + start.width / 2
     const y = start.y + start.height / 2
     expect(
-      await tab.evaluate((element, position) => element.contains(document.elementFromPoint(position.x, position.y)), { x, y }),
+      await tab.evaluate((element, position) => element.contains(document.elementFromPoint(position.x, position.y)), {
+        x,
+        y,
+      }),
     ).toBe(true)
     await page.mouse.move(x, y)
     await page.mouse.down()
@@ -1794,12 +1818,15 @@ test("tool split moves the browser without remounting and restores its group", a
   await dragToEdge("right")
   await expect(splitPreview).toBeVisible()
   await page.mouse.up()
-  await expect(frame.locator('[data-component="side-pane-split-divider"]')).toHaveAttribute("aria-orientation", "vertical")
+  await expect(frame.locator('[data-component="side-pane-split-divider"]')).toHaveAttribute(
+    "aria-orientation",
+    "vertical",
+  )
   const topToolStrip = titlebar.locator('[data-tool-group="secondary"]')
   await expect(topToolStrip).toContainText(/Browser|浏览器/)
   const topStripBox = (await topToolStrip.boundingBox())!
   const secondaryBox = (await browser.boundingBox())!
-  expect(Math.abs(topStripBox.y + topStripBox.height / 2 - (searchBox.y + searchBox.height / 2))).toBeLessThan(1)
+  expect(Math.abs(topStripBox.y + topStripBox.height / 2 - (header.y + header.height / 2))).toBeLessThan(1)
   expect(Math.abs(topStripBox.x - secondaryBox.x)).toBeLessThan(9)
   expect(secondaryBox.y).toBeCloseTo((await dropTarget.boundingBox())!.y)
   await tab.click({ button: "right" })
@@ -1880,6 +1907,11 @@ test("legacy file splits still work after dropping a file onto the right pane", 
   await body.dispatchEvent("drop", { dataTransfer: payload })
   await payload.dispose()
   await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("dropped.json")
+  const picker = primary.locator('[data-slot="file-switch"] select')
+  await picker.selectOption({ label: "first.json" })
+  await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("first.json")
+  await picker.selectOption({ label: "dropped.json" })
+  await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("dropped.json")
   const firstTab = frame.locator('[data-component="side-pane-file-tab"]').getByRole("button", { name: /first\.json/ })
   await firstTab.click()
   await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("first.json")
@@ -1892,7 +1924,10 @@ test("legacy file splits still work after dropping a file onto the right pane", 
   await expect(secondary).toHaveCount(0)
   await expect(primary.locator('[data-component="file-preview-header"]')).toContainText("dropped.json")
 
-  await page.locator('[data-tool-tab="preview"]').getByRole("button", { name: /Close tab|关闭标签/ }).click()
+  await page
+    .locator('[data-tool-tab="preview"]')
+    .getByRole("button", { name: /Close tab|关闭标签/ })
+    .click()
   await expect(frame.locator('[data-component="side-pane-launcher-workspace-tree"]')).toBeVisible()
 })
 
@@ -1912,7 +1947,10 @@ test("tool and chat groups stay scoped while switching workspace routes", async 
     .getByRole("button", { name: /Add panel tab|新增面板标签/ })
     .click()
   await page.getByRole("menuitem", { name: /^(Browser|浏览器)$/ }).click()
-  await page.locator('[data-tool-tab="browser"]').getByRole("button", { name: /^(Browser|浏览器)$/ }).press("Shift+F10")
+  await page
+    .locator('[data-tool-tab="browser"]')
+    .getByRole("button", { name: /^(Browser|浏览器)$/ })
+    .press("Shift+F10")
   const below = page.getByRole("menuitem", { name: /Open Below|在下方打开/ })
   await expect(below).toBeVisible()
   await expect(page.locator('[role="menu"]:focus, [role="menuitem"]:focus')).toHaveCount(1)
@@ -2081,7 +2119,10 @@ test("tool panes nest four groups beside an existing browser without replacing i
   await expect(restoredFrame.locator('[data-tool-group="fourth"] [data-tool-tab="terminal"]')).toBeVisible()
   const restoredDividers = restoredFrame.locator('[data-component="side-pane-split-divider"]')
   await expect(restoredDividers).toHaveCount(3)
-  await expect(restoredDividers.and(restoredFrame.locator('[aria-orientation="horizontal"]')).first()).toHaveAttribute("aria-valuenow", savedRatio!)
+  await expect(restoredDividers.and(restoredFrame.locator('[aria-orientation="horizontal"]')).first()).toHaveAttribute(
+    "aria-valuenow",
+    savedRatio!,
+  )
   await restored.close()
   await frame.locator('[data-tool-group="third"] [data-tool-tab="review"] button').first().click()
   await nested.dblclick()
@@ -2101,7 +2142,10 @@ test("tool panes nest four groups beside an existing browser without replacing i
   await expect(frame.locator('[data-tool-group="secondary"] [data-tool-tab="browser"]')).toBeVisible()
   await expect.poll(async () => Math.abs(((await browser.boundingBox())?.x ?? 0) - planned.x)).toBeLessThan(1)
   await expect.poll(async () => Math.abs(((await browser.boundingBox())?.y ?? 0) - planned.y - 36)).toBeLessThan(1)
-  await frame.locator('[data-tool-tab="browser"]').getByRole("button", { name: /^Browser$/ }).press("Shift+F10")
+  await frame
+    .locator('[data-tool-tab="browser"]')
+    .getByRole("button", { name: /^Browser$/ })
+    .press("Shift+F10")
   await page.getByRole("menuitem", { name: /Move to Other Group.*Terminal/ }).click()
   await expect(browser).toHaveAttribute("data-pane-slot", "fourth")
   await expect(divider).toHaveCount(1)
@@ -2126,12 +2170,15 @@ test("batch tasks pin, unpin, move to a custom group and undo archive", async ({
   const targets = [companionTask, nestedTask]
   const changes: (number | null)[] = []
   for (const item of targets) {
-    await page.route((url) => url.pathname === "/session/" + item.id, (route) => {
-      if (route.request().method() !== "PATCH") return route.fallback()
-      const { time } = route.request().postDataJSON()
-      changes.push(time.archived)
-      return route.fulfill({ json: { ...item, time: { ...item.time, archived: time.archived ?? undefined } } })
-    })
+    await page.route(
+      (url) => url.pathname === "/session/" + item.id,
+      (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback()
+        const { time } = route.request().postDataJSON()
+        changes.push(time.archived)
+        return route.fulfill({ json: { ...item, time: { ...item.time, archived: time.archived ?? undefined } } })
+      },
+    )
   }
   const select = async () => {
     await page.getByRole("button", { name: "View", exact: true }).first().click()
@@ -2193,4 +2240,183 @@ test("queued messages reorder without sending and remain editable", async ({ pag
   await rows.last().getByRole("button", { name: "Edit" }).click()
   await expect(draft).toContainText("Second note")
   await expect(rows).toHaveCount(1)
+})
+
+test("panel address history supports escape, back, forward and branching", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.route("http://localhost:4499/**", (route) => route.fulfill({ contentType: "text/html", body: "page" }))
+  await openFixture(page, true)
+  const frame = page.locator('[data-component="side-pane-frame"]')
+  await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await frame.getByRole("button", { name: /Add panel tab|新增面板标签/ }).first().click()
+  await page.getByRole("menuitem", { name: /^(Browser|浏览器)$/ }).click()
+  const bar = frame.locator('[data-slot="browser-address"]')
+  const address = bar.locator("input")
+  const visit = async (path: string) => {
+    await address.fill("http://localhost:4499/" + path)
+    await address.press("Enter")
+    await expect(frame.locator("#preview-panel iframe")).toHaveAttribute("src", "http://localhost:4499/" + path)
+  }
+  await visit("one")
+  await visit("two")
+  await address.fill("unfinished")
+  await address.press("Escape")
+  await expect(address).toHaveValue("http://localhost:4499/two")
+  const back = bar.getByRole("button", { name: /Navigate back|返回/ })
+  const forward = bar.getByRole("button", { name: /Navigate forward|前进/ })
+  await back.click()
+  await expect(address).toHaveValue("http://localhost:4499/one")
+  await forward.click()
+  await expect(address).toHaveValue("http://localhost:4499/two")
+  await back.click()
+  await visit("three")
+  await expect(forward).toBeDisabled()
+  await frame.screenshot({ path: test.info().outputPath("panel.png") })
+})
+
+test("file menu creates one visible terminal at the file directory", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 960 })
+  const starts: string[] = []
+  const id = "pty_file_fixture"
+  await page.routeWebSocket(mock.replace("http", "ws") + "/pty/" + id + "/connect*", (socket) => socket.send("ready"))
+  await openFixture(page, false, undefined, messages, { "notes.txt": async () => "hello" }, false, async (route) => {
+    const url = new URL(route.request().url())
+    if (!url.pathname.startsWith("/pty")) return false
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST, PUT, DELETE, GET, OPTIONS",
+      "access-control-allow-headers": route.request().headers()["access-control-request-headers"] ?? "*",
+    }
+    const method = route.request().method()
+    if (method === "POST" && url.pathname === "/pty") starts.push(route.request().postDataJSON().cwd)
+    const json = url.pathname.endsWith("/connect-token") ? { ticket: "fixture" } :
+      method === "GET" && url.pathname === "/pty" ? [] : { id, title: "File terminal", status: "running", cwd: directory }
+    await route.fulfill({ headers, json })
+    return true
+  })
+  const frame = page.locator('[data-component="side-pane-frame"]')
+  await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await frame.getByRole("treeitem", { name: "notes.txt", exact: true }).click()
+  await frame.locator('[data-component="side-pane-file-tab"]').click({button: "right"})
+  await page.getByRole("menuitem", {name: "Open in terminal"}).click()
+  await expect(frame.getByRole("tab", {name: "File terminal"})).toBeVisible()
+  expect(starts).toEqual([directory + "/"])
+})
+
+test("file search stays in the focused editor and saves the edited text", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  let disk = "needle"
+  await openFixture(page, false, undefined, messages, { "demo.txt": async () => disk }, false, async (route) => {
+    if (new URL(route.request().url()).pathname !== "/file/write") return false
+    if (route.request().method() === "POST") disk = route.request().postDataJSON().content
+    await route.fulfill({
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "POST, OPTIONS",
+        "access-control-allow-headers": route.request().headers()["access-control-request-headers"] ?? "*",
+      },
+      json: true,
+    })
+    return true
+  })
+  const frame = page.locator('[data-component="side-pane-frame"]')
+  await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await frame.getByRole("treeitem", { name: "demo.txt", exact: true }).click()
+  const content = frame.locator(".cm-content")
+  await expect(content).toHaveText("needle")
+  await content.click()
+  await page.keyboard.press("Control+a")
+  await page.keyboard.press("Control+f")
+  const query = frame.locator('[data-action="text-find-query"]')
+  await expect(query).toBeFocused()
+  await expect(query).toHaveValue("needle")
+  await expect(frame.locator(".cm-tooltip-autocomplete")).toBeHidden()
+  await expect(frame.locator('[data-component="side-pane-file-tab"]')).toHaveText("demo.txt")
+  const footer = frame.locator('[data-slot="editor-position"]')
+  await expect(footer).toBeVisible()
+  expect(await footer.evaluate((node) => node.clientHeight)).toBeLessThanOrEqual(24)
+  await frame.screenshot({ path: test.info().outputPath("editor.png") })
+  await query.press("Escape")
+  await expect(query).toHaveCount(0)
+  await page.keyboard.press("Control+End")
+  await page.keyboard.insertText(" saved")
+  await page.keyboard.press("Control+s")
+  await expect.poll(() => disk).toBe("needle saved")
+  const composer = page.locator('[data-component="prompt-input"]').first()
+  await composer.press("Control+f")
+  await expect(query).toHaveCount(0)
+})
+
+test("panel image zoom and reversible edits survive switching files without text writes", async ({ page }) => {
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 800
+    canvas.height = 400
+    const ctx = canvas.getContext("2d")!
+    ctx.fillStyle = "#236ada"
+    ctx.fillRect(0, 0, 800, 400)
+    ctx.fillStyle = "white"
+    ctx.font = "bold 60px sans-serif"
+    ctx.fillText("NovaWay", 60, 110)
+    return canvas.toDataURL().split(",")[1]
+  })
+  const writes: string[] = []
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/file/write") writes.push(request.url())
+  })
+  await page.setViewportSize({width:1440,height:900})
+  await openFixture(page,false,undefined,messages,{"sample.png":async()=>png,"notes.txt":async()=>"memo"})
+  const panel = page.locator("#side-pane")
+  await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await panel.getByRole("treeitem",{name:"sample.png",exact:true}).click()
+  const viewer = panel.locator('[data-component="pane-image-preview"]')
+  const img = viewer.locator("img")
+  await expect(viewer).toContainText("800 × 400")
+  const width = (await img.boundingBox())!.width
+  await viewer.locator('[data-action="pane-zoom-out"]').click()
+  expect((await img.boundingBox())!.width).toBeLessThan(width)
+  await viewer.locator('[data-action="pane-zoom-reset"]').click()
+  await expect.poll(async ()=>(await img.boundingBox())!.width).toBe(800)
+  await viewer.locator('[data-action="pane-zoom-fit"]').click()
+  await viewer.getByRole("button",{name:"顺时针旋转 90°",exact:true}).click()
+  await expect(viewer).toContainText("400 × 800")
+  await expect(viewer.locator("a[download]")).toHaveAttribute("download","sample-edited.png")
+  await panel.getByRole("treeitem",{name:"notes.txt",exact:true}).click()
+  await expect(panel.locator(".cm-content")).toHaveText("memo")
+  await panel.locator('[data-slot="file-switch"] select').selectOption({label:"sample.png"})
+  await expect(viewer).toContainText("400 × 800")
+  await viewer.getByRole("button",{name:"撤销上一步"}).click()
+  await expect(viewer).toContainText("800 × 400")
+  await viewer.getByRole("button",{name:"水平翻转"}).click()
+  await expect(viewer.locator("a[download]")).toBeVisible()
+  await panel.screenshot({path:test.info().outputPath("image-preview.png")})
+  await viewer.getByRole("button",{name:"还原"}).click()
+  await expect(viewer.locator("a[download]")).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test("panel PDF tools use bounded page numbers and percent zoom", async ({page})=>{
+  const { PDFDocument } = await import("pdf-lib")
+  const doc = await PDFDocument.create()
+  doc.addPage().drawText("First")
+  doc.addPage().drawText("Second")
+  const pdf = await doc.saveAsBase64()
+  await page.setViewportSize({width:1440,height:900})
+  await openFixture(page,false,undefined,messages,{"guide.pdf":async()=>pdf})
+  const panel=page.locator("#side-pane")
+  await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await panel.getByRole("treeitem",{name:"guide.pdf",exact:true}).click()
+  await panel.locator('[data-action="toggle-pdf-compat-tools"]').click()
+  const input=panel.locator('[data-slot="pane-pages"] input')
+  await expect(input).toBeEnabled()
+  await input.fill("99")
+  await input.press("Enter")
+  await expect(input).toHaveValue("2")
+  await expect(panel.locator('[data-slot="pane-pages"] button').last()).toBeDisabled()
+  await panel.locator('[data-action="pane-zoom-in"]').click()
+  await expect(panel.locator('iframe[title="guide.pdf"]').first()).toHaveAttribute("src",/#page=2&zoom=110$/)
+  await panel.locator('[data-slot="pane-pages"] button').first().click()
+  await expect(input).toHaveValue("1")
+  await panel.locator('[data-action="pane-zoom-fit"]').click()
+  await expect(panel.locator('iframe[title="guide.pdf"]').first()).toHaveAttribute("src",/#page=1&view=FitH$/)
 })

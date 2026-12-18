@@ -635,6 +635,8 @@ import type {
   SessionBackgroundCancelResponses,
   SessionBackgroundErrors,
   SessionBackgroundResponses,
+  SessionBackgroundRetryErrors,
+  SessionBackgroundRetryResponses,
   SessionChildrenErrors,
   SessionChildrenResponses,
   SessionClearMessagesErrors,
@@ -10906,6 +10908,49 @@ export class DocumentReview extends HeyApiClient {
 
 export class Background extends HeyApiClient {
   /**
+   * Retry a failed background watcher
+   */
+  public retry<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      jobID: string
+      directory?: string
+      workspace?: string
+      startedAt?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "path", key: "jobID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "startedAt" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      SessionBackgroundRetryResponses,
+      SessionBackgroundRetryErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/background/{jobID}/retry",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Cancel background job
    *
    * Stop a running background subagent or command that belongs to the session.
@@ -11163,7 +11208,7 @@ export class Session3 extends HeyApiClient {
         variant?: string
       }
       time?: {
-        archived?: number | null
+        archived?: number
       }
     },
     options?: Options<never, ThrowOnError>,
@@ -18720,6 +18765,7 @@ export class Acceptance extends HeyApiClient {
         kind: "command"
         run: string
         timeoutMs?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+        paths?: Array<string>
       }
     },
     options?: Options<never, ThrowOnError>,

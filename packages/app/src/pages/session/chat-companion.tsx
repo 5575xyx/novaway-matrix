@@ -14,6 +14,7 @@ import { TerminalProvider } from "@/context/terminal"
 import { PreviewInspectionProvider } from "@/context/preview-inspection"
 import type { SplitEdge } from "./pane-layout"
 import { CHAT_SESSION_DRAG } from "./chat-drop"
+import { bindTabStrip } from "./tab-strip"
 import { chatGroups, chatTabGroup } from "./chat-pane-layout"
 import { displaySessionTitle } from "@/utils/session-title"
 import { pathKey } from "@/utils/path-key"
@@ -63,7 +64,10 @@ function ChatCompanionPicker(props: { group: string }) {
   )
 }
 
-export function ChatGroupStrip(props: { group: string; split: (id: string, group: string, direction: SplitEdge) => (() => void) | undefined }) {
+export function ChatGroupStrip(props: {
+  group: string
+  split: (id: string, group: string, direction: SplitEdge) => (() => void) | undefined
+}) {
   const sdk = useSDK()
   const sync = useSync()
   const language = useLanguage()
@@ -75,7 +79,14 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
   const title = (id: string, index: number) => {
     const name = sync.session.get(id)?.title
     const fallback = language.t("workspace.header.untitled")
-    return displaySessionTitle(name === id ? undefined : name, tabs().length > 1 ? fallback + " " + (index + 1) : fallback)
+    return displaySessionTitle(
+      name === id ? undefined : name,
+      tabs().length > 1 ? fallback + " " + (index + 1) : fallback,
+    )
+  }
+  const splitAction = (direction: "right" | "below") => {
+    const id = active()
+    if (id && tabs().length > 1) return props.split(id, props.group, direction)
   }
   const others = () => {
     const current = pane()
@@ -123,11 +134,12 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
       onDragEnd={() => setInsertion(undefined)}
       onDrop={(event) => drop(event)}
     >
-      <div class="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
+      <div ref={bindTabStrip} class="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
         <For each={tabs()}>
           {(tab, index) => (
             <div
               data-slot="chat-tab"
+              data-insert-before={insertion() === tab ? "true" : undefined}
               draggable={true}
               onDragStart={(event) => {
                 if (!event.dataTransfer) return
@@ -142,10 +154,24 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
               onDragOver={(event) => allow(event, tab)}
               onDrop={(event) => drop(event, tab)}
             >
-              <button type="button" aria-current={active() === tab ? "page" : undefined} title={title(tab, index())} class="min-w-0 truncate px-2.5 text-ui-xs" onClick={() => layout.chatCompanion.update({ type: "select", group: props.group, tab })}>
+              <button
+                type="button"
+                aria-current={active() === tab ? "page" : undefined}
+                title={title(tab, index())}
+                class="min-w-0 truncate px-2.5 text-ui-xs"
+                onClick={() => layout.chatCompanion.update({ type: "select", group: props.group, tab })}
+              >
                 {title(tab, index())}
               </button>
-              <IconButton icon="close-small" variant="ghost" size="small" class="mr-0.5 size-5 shrink-0" aria-label={`${language.t("common.closeTab")}: ${title(tab, index())}`} title={language.t("common.closeTab")} onClick={() => layout.chatCompanion.update({ type: "close", group: props.group, tab })} />
+              <IconButton
+                icon="close-small"
+                variant="ghost"
+                size="small"
+                class="mr-0.5 size-5 shrink-0"
+                aria-label={`${language.t("common.closeTab")}: ${title(tab, index())}`}
+                title={language.t("common.closeTab")}
+                onClick={() => layout.chatCompanion.update({ type: "close", group: props.group, tab })}
+              />
             </div>
           )}
         </For>
@@ -154,7 +180,7 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
         <span data-slot="chat-tab-drop-marker" aria-hidden="true" class="h-5 w-0.5 shrink-0 bg-interactive-hover" />
       </Show>
       <ChatCompanionPicker group={props.group} />
-      <Show when={others().length > 0}>
+      <Show when={tabs().length > 1 || others().length > 0}>
         <DropdownMenu>
           <DropdownMenu.Trigger
             as={IconButton}
@@ -162,15 +188,29 @@ export function ChatGroupStrip(props: { group: string; split: (id: string, group
             variant="ghost"
             size="small"
             aria-label={language.t("session.split.direction")}
+            title={language.t("session.split.direction")}
           />
           <DropdownMenu.Portal>
             <DropdownMenu.Content>
-              <DropdownMenu.Item onSelect={() => layout.chatCompanion.orient("right", props.group)}>
-                {language.t("sidePane.tab.openRight")}
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => layout.chatCompanion.orient("below", props.group)}>
-                {language.t("sidePane.tab.openBelow")}
-              </DropdownMenu.Item>
+              <Show when={tabs().length > 1}>
+                <DropdownMenu.Item disabled={!splitAction("right")} onSelect={() => splitAction("right")?.()}>
+                  {language.t("sidePane.tab.openRight")}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item disabled={!splitAction("below")} onSelect={() => splitAction("below")?.()}>
+                  {language.t("sidePane.tab.openBelow")}
+                </DropdownMenu.Item>
+              </Show>
+              <Show when={others().length}>
+                <Show when={tabs().length > 1}>
+                  <DropdownMenu.Separator />
+                </Show>
+                <DropdownMenu.Item onSelect={() => layout.chatCompanion.orient("right", props.group)}>
+                  {language.t("session.split.columns")}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => layout.chatCompanion.orient("below", props.group)}>
+                  {language.t("session.split.rows")}
+                </DropdownMenu.Item>
+              </Show>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu>

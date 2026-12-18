@@ -299,8 +299,12 @@ test("Arena keeps the latest selection when an older response finishes last", as
       waiting.resolve()
       await pending.promise
     }
-    await route.fulfill({ json: { run: runs.find((run) => path.endsWith(`/${run.id}`)),
-      results: [1, 2, 3, 4].map((id) => ({ id: "model-" + id, status: "completed", text: "output ".repeat(200) })) } })
+    await route.fulfill({
+      json: {
+        run: runs.find((run) => path.endsWith(`/${run.id}`)),
+        results: [1, 2, 3, 4].map((id) => ({ id: "model-" + id, status: "completed", text: "output ".repeat(200) })),
+      },
+    })
   })
   await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
   await page.locator('[data-app-startup-screen="ready"]').waitFor()
@@ -324,7 +328,10 @@ test("Arena keeps the latest selection when an older response finishes last", as
   const grid = arena.locator('[data-wb="arena-results"]')
   const cards = grid.locator("section:visible")
   await expect(cards).toHaveCount(4)
-  await cards.nth(2).getByRole("button", { name: /Focus|聚焦/ }).click()
+  await cards
+    .nth(2)
+    .getByRole("button", { name: /Focus|聚焦/ })
+    .click()
   await expect(cards).toHaveCount(1)
   await expect(cards).toContainText("model-3")
   await cards.getByRole("button", { name: /Compare all|全部对比/ }).click()
@@ -1000,7 +1007,10 @@ test("chat focus restores panels and preserves drafts", async ({ page }) => {
   const focus = page.locator('[data-action="toggle-chat-focus"]').first()
   const input = page.locator('[data-component="prompt-input"]').first()
   const width = (name: string) =>
-    page.locator('[data-component="' + name + '"]').first().evaluate((el) => el.clientWidth)
+    page
+      .locator('[data-component="' + name + '"]')
+      .first()
+      .evaluate((el) => el.clientWidth)
   await expect(page.locator('[data-component="side-pane-empty"]').first()).toBeVisible()
   await input.fill("draft")
   await expect.poll(() => width("sidebar-panel-slot")).toBeGreaterThan(100)
@@ -1015,7 +1025,8 @@ test("chat focus restores panels and preserves drafts", async ({ page }) => {
   await expect(art).toHaveCSS("pointer-events", "none")
   await expect.poll(() => art.evaluate((el) => el.clientWidth)).toBeGreaterThan(160)
   await page.locator('[data-component="workspace-titlebar"]').screenshot({
-    path: test.info().outputPath("titlebar.png"), animations: "disabled",
+    path: test.info().outputPath("titlebar.png"),
+    animations: "disabled",
   })
   await page.keyboard.press("Control+Alt+z")
   await expect(focus).toHaveAttribute("aria-pressed", "false")
@@ -1047,15 +1058,28 @@ test("chat focus restores panels and preserves drafts", async ({ page }) => {
 test("connected models show capabilities and keep recent choices unique", async ({ page }) => {
   await prepareDock(page, "ses_model_picker")
   const long = "Vision " + "extended ".repeat(10) + "Pro"
-  const models = Object.fromEntries(["basic", "vision"].map((id) => [id, {
-    id, providerID: "test", name: id === "vision" ? long : "Basic",
-    api: { id, url: "", npm: "" },
-    capabilities: { reasoning: id === "vision", input: { text: true, image: id === "vision" }, output: { text: true } },
-    ...(id === "vision" ? { limit: { context: 128000, output: 4000 } } : {}),
-  }]))
+  const models = Object.fromEntries(
+    ["basic", "vision"].map((id) => [
+      id,
+      {
+        id,
+        providerID: "test",
+        name: id === "vision" ? long : "Basic",
+        api: { id, url: "", npm: "" },
+        capabilities: {
+          reasoning: id === "vision",
+          input: { text: true, image: id === "vision" },
+          output: { text: true },
+        },
+        ...(id === "vision" ? { limit: { context: 128000, output: 4000 } } : {}),
+      },
+    ]),
+  )
   const provider = { id: "test", name: "Test Provider", source: "config", env: [], options: {}, models }
-  await page.route((url) => url.pathname === "/provider", (route) =>
-    route.fulfill({ json: { all: [provider], connected: ["test"], default: { test: "basic" } } }))
+  await page.route(
+    (url) => url.pathname === "/provider",
+    (route) => route.fulfill({ json: { all: [provider], connected: ["test"], default: { test: "basic" } } }),
+  )
   await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
   const trigger = page.locator('[data-action="prompt-model"]').first()
   await expect(trigger).toContainText("Basic")
@@ -1080,7 +1104,11 @@ test("connected models show capabilities and keep recent choices unique", async 
   await expect(vision).toHaveCount(1)
   await expect(vision).toHaveAttribute("data-selected", "true")
   const summary = vision.locator('[data-component="model-summary"] > span:last-child')
-  await expect.poll(() => summary.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+  await expect
+    .poll(() =>
+      summary.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1),
+    )
+    .toBe(true)
   await picker.screenshot({ path: test.info().outputPath("connected-models.png"), animations: "disabled" })
   const capabilities = picker.locator('[data-action="model-capability"]')
   await capabilities.selectOption("reasoning")
@@ -1143,41 +1171,79 @@ test("split chat keeps answered questions, checklist and turn actions usable", a
   )
   const created = Date.now() - 3000
   const user = {
-    id: "msg_001", sessionID, role: "user", time: { created }, agent: "build",
+    id: "msg_001",
+    sessionID,
+    role: "user",
+    time: { created },
+    agent: "build",
     model: { providerID: "fixture", modelID: "fixture" },
   }
   const assistant = {
-    id: "msg_002", sessionID, role: "assistant", parentID: user.id,
-    modelID: "fixture", providerID: "fixture", mode: "build", agent: "build",
-    path: { cwd: directory, root: directory }, cost: 0, time: { created, completed: created + 2400 },
+    id: "msg_002",
+    sessionID,
+    role: "assistant",
+    parentID: user.id,
+    modelID: "fixture",
+    providerID: "fixture",
+    mode: "build",
+    agent: "build",
+    path: { cwd: directory, root: directory },
+    cost: 0,
+    time: { created, completed: created + 2400 },
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   }
   const todos = ["Check dependencies", "Build desktop", "Verify output"].map((content, i) => ({
-    id: String(i), content, status: "completed", priority: "medium",
+    id: String(i),
+    content,
+    status: "completed",
+    priority: "medium",
   }))
   const question = { header: "Scope", question: "Which target should I check?", options: [] }
   const text = "## Dependencies\n\nReady.\n\n## Build\n\nComplete.\n\n## Output\n\nVerified."
   const tool = (id: string, tool: string, input: object, metadata: object) => ({
-    id, sessionID, messageID: assistant.id, type: "tool", tool, callID: "call_" + id,
-    state: { status: "completed", input, metadata, title: tool, output: "", time: { start: created, end: created + 10 } },
+    id,
+    sessionID,
+    messageID: assistant.id,
+    type: "tool",
+    tool,
+    callID: "call_" + id,
+    state: {
+      status: "completed",
+      input,
+      metadata,
+      title: tool,
+      output: "",
+      time: { start: created, end: created + 10 },
+    },
   })
   await page.route(
     (url) => url.pathname === `/session/${sessionID}/message`,
-    (route) => route.fulfill({ json: [
-      {
-        info: user,
-        parts: [{ id: "prt_001", sessionID, messageID: user.id, type: "text", text: "Check the build and summarize the results" }],
-      },
-      {
-        info: assistant,
-        parts: [
-          tool("prt_002", "bash", { command: "bun run build", description: "Build desktop" }, {}),
-          tool("prt_003", "question", { questions: [question] }, { answers: [["Desktop"]] }),
-          tool("prt_004", "todowrite", { todos }, { todos }),
-          { id: "prt_005", sessionID, messageID: assistant.id, type: "text", text },
+    (route) =>
+      route.fulfill({
+        json: [
+          {
+            info: user,
+            parts: [
+              {
+                id: "prt_001",
+                sessionID,
+                messageID: user.id,
+                type: "text",
+                text: "Check the build and summarize the results",
+              },
+            ],
+          },
+          {
+            info: assistant,
+            parts: [
+              tool("prt_002", "bash", { command: "bun run build", description: "Build desktop" }, {}),
+              tool("prt_003", "question", { questions: [question] }, { answers: [["Desktop"]] }),
+              tool("prt_004", "todowrite", { todos }, { todos }),
+              { id: "prt_005", sessionID, messageID: assistant.id, type: "text", text },
+            ],
+          },
         ],
-      },
-    ] }),
+      }),
   )
   await page.goto(`/${workspaceSlug()}/session/${sessionID}`, { waitUntil: "commit" })
   const answers = page.locator('[data-component="question-answers"]')
@@ -1457,9 +1523,10 @@ test("editor expands and recovers unsent versions without losing attachments", a
   await draft.press("Escape")
   await draft.fill("")
   await draft.fill("Replacement")
-  await page.locator('input[type="file"][multiple][accept*="image"]').first().setInputFiles(
-    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") },
-  )
+  await page
+    .locator('input[type="file"][multiple][accept*="image"]')
+    .first()
+    .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") })
   const attachment = page.locator('[data-slot="prompt-attachment"]')
   await expect(attachment).toHaveCount(1)
   const history = page.locator('[data-component="draft-history"]')
@@ -1485,9 +1552,12 @@ test("attachments reorder by keyboard and drag without clearing the draft", asyn
   await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
   const draft = page.locator('[data-component="prompt-input"]').first()
   await draft.fill("Keep this draft")
-  await page.locator('input[type="file"][multiple][accept*="image"]').first().setInputFiles(
-    ["one.txt", "two.txt", "three.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) })),
-  )
+  await page
+    .locator('input[type="file"][multiple][accept*="image"]')
+    .first()
+    .setInputFiles(
+      ["one.txt", "two.txt", "three.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) })),
+    )
   const tray = page.locator('[data-component="prompt-attachments"]')
   const items = tray.locator('[data-slot="prompt-attachment"]')
   await expect(items).toHaveCount(3)
@@ -1503,59 +1573,94 @@ test("attachments reorder by keyboard and drag without clearing the draft", asyn
 test("archive pagination keeps the first page when retrying a failed cursor", async ({ page }) => {
   await prepareDock(page, "ses_archived_demo")
   await page.addInitScript((worktree) => {
-    localStorage.setItem("novaway.global.dat:server", JSON.stringify({
-      list: [], projects: { local: [{ worktree, expanded: true }] }, lastProject: { local: worktree },
-    }))
+    localStorage.setItem(
+      "novaway.global.dat:server",
+      JSON.stringify({
+        list: [],
+        projects: { local: [{ worktree, expanded: true }] },
+        lastProject: { local: worktree },
+      }),
+    )
   }, directory)
   let failed = false
-  await page.route((url) => url.pathname === "/experimental/session", (route) => {
-    const cursor = new URL(route.request().url()).searchParams.get("cursor")
-    if (cursor && !failed) {
-      failed = true
-      return route.fulfill({ status: 500, json: {} })
-    }
-    const id = cursor ? "ses_older" : "ses_recent"
-    const updated = cursor ? 1700000000000 : 1700000000100
-    return route.fulfill({
-      headers: { "access-control-expose-headers": "x-next-cursor", "x-next-cursor": cursor ? "" : String(updated) },
-      json: [{ id, slug: id, directory, projectID: "market-test", version: "test",
-        time: { created: updated, updated, archived: updated }, title: cursor ? "Older archive" : "Recent archive" }],
-    })
-  })
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor")
+      if (cursor && !failed) {
+        failed = true
+        return route.fulfill({ status: 500, json: {} })
+      }
+      const id = cursor ? "ses_older" : "ses_recent"
+      const updated = cursor ? 1700000000000 : 1700000000100
+      return route.fulfill({
+        headers: { "access-control-expose-headers": "x-next-cursor", "x-next-cursor": cursor ? "" : String(updated) },
+        json: [
+          {
+            id,
+            slug: id,
+            directory,
+            projectID: "market-test",
+            version: "test",
+            time: { created: updated, updated, archived: updated },
+            title: cursor ? "Older archive" : "Recent archive",
+          },
+        ],
+      })
+    },
+  )
   await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
-  const sidebar = page.locator('[data-component="sidebar-panel-slot"]')
-  await sidebar.locator('[data-filter="archived"]').click()
-  await expect(sidebar.getByText("Recent archive").first()).toBeVisible()
-  await sidebar.getByRole("button", { name: "Load more" }).click()
-  await expect(sidebar.getByText("Recent archive").first()).toBeVisible()
-  await sidebar.getByRole("button", { name: "Retry" }).click()
-  await expect(sidebar.getByText("Older archive").first()).toBeVisible()
-  await expect(sidebar.getByText("Recent archive").first()).toBeVisible()
+  await page.locator('[data-action="sidebar-archive-records"]').first().click()
+  const archive = page.locator("main.archive-page")
+  await expect(archive.getByText("Recent archive")).toBeVisible()
+  await archive.getByRole("button", { name: /Load more archived|加载更多归档/ }).click()
+  const retry = archive.getByRole("button", { name: /Retry|重试/ })
+  await expect(retry).toBeVisible()
+  await expect(archive.getByText("Recent archive")).toBeVisible()
+  await retry.click()
+  await expect(archive.getByText("Older archive")).toBeVisible()
+  await expect(archive.getByText("Recent archive")).toBeVisible()
 })
 
 test("conversation search loads older pages and reveals a rendered match", async ({ page }) => {
   const sessionID = "ses_archive_search"
   await prepareDock(page, sessionID)
   const visited: string[] = []
-  await page.route((url) => url.pathname === "/session/" + sessionID + "/message", (route) => {
-    const cursor = new URL(route.request().url()).searchParams.get("before") ?? ""
-    visited.push(cursor)
-    const next = cursor === "" ? "previous" : cursor === "previous" ? "earliest" : ""
-    const offset = cursor === "" ? 100 : cursor === "previous" ? 50 : 0
-    return route.fulfill({
-      headers: { "access-control-expose-headers": "x-next-cursor", "x-next-cursor": next },
-      json: Array.from({ length: 35 }, (_, index) => {
-        const number = index + offset
-        const id = "msg_" + String(number).padStart(4, "0")
-        return {
-          info: { id, sessionID, role: "user", time: { created: 1700000000000 + number },
-            agent: "build", model: { providerID: "fixture", modelID: "fixture" } },
-          parts: [{ id: "prt_" + id, sessionID, messageID: id, type: "text",
-            text: number === 0 ? "Earliest EVERGREEN then evergreen marker" : "Timeline note " + number }],
-        }
-      }),
-    })
-  })
+  await page.route(
+    (url) => url.pathname === "/session/" + sessionID + "/message",
+    (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get("before") ?? ""
+      visited.push(cursor)
+      const next = cursor === "" ? "previous" : cursor === "previous" ? "earliest" : ""
+      const offset = cursor === "" ? 100 : cursor === "previous" ? 50 : 0
+      return route.fulfill({
+        headers: { "access-control-expose-headers": "x-next-cursor", "x-next-cursor": next },
+        json: Array.from({ length: 35 }, (_, index) => {
+          const number = index + offset
+          const id = "msg_" + String(number).padStart(4, "0")
+          return {
+            info: {
+              id,
+              sessionID,
+              role: "user",
+              time: { created: 1700000000000 + number },
+              agent: "build",
+              model: { providerID: "fixture", modelID: "fixture" },
+            },
+            parts: [
+              {
+                id: "prt_" + id,
+                sessionID,
+                messageID: id,
+                type: "text",
+                text: number === 0 ? "Earliest EVERGREEN then evergreen marker" : "Timeline note " + number,
+              },
+            ],
+          }
+        }),
+      })
+    },
+  )
   await page.goto("/" + workspaceSlug() + "/session/" + sessionID, { waitUntil: "commit" })
   const origin = page.getByText("Timeline note 134", { exact: true }).first()
   await expect(origin).toBeInViewport()
@@ -1564,15 +1669,20 @@ test("conversation search loads older pages and reveals a rendered match", async
   const anchor = page.getByText("Timeline note 131", { exact: true }).first()
   await expect(anchor).toBeInViewport()
   // Wait for the wheel gesture and virtualizer measurements to settle before recording the position.
-  await expect.poll(async () => {
-    const y = (await anchor.boundingBox())?.y
-    await page.evaluate(() => new Promise<void>((resolve) => {
-      let frames = 10
-      const next = () => --frames ? requestAnimationFrame(next) : resolve()
-      requestAnimationFrame(next)
-    }))
-    return y !== undefined && y === (await anchor.boundingBox())?.y
-  }).toBe(true)
+  await expect
+    .poll(async () => {
+      const y = (await anchor.boundingBox())?.y
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            let frames = 10
+            const next = () => (--frames ? requestAnimationFrame(next) : resolve())
+            requestAnimationFrame(next)
+          }),
+      )
+      return y !== undefined && y === (await anchor.boundingBox())?.y
+    })
+    .toBe(true)
   const start = (await anchor.boundingBox())!.y
   await expect(anchor).toBeInViewport()
   // Playwright locator.click scrolls the sticky header into view before dispatching pointerdown.
@@ -1608,10 +1718,14 @@ test("conversation search loads older pages and reveals a rendered match", async
   })
   await input.press("Enter")
   await expect(search).toBeHidden()
-  await expect.poll(() => page.evaluate(() => Array.from(CSS.highlights.get("conversation-match") ?? [])[0]?.toString())).toBe("evergreen")
+  await expect
+    .poll(() => page.evaluate(() => Array.from(CSS.highlights.get("conversation-match") ?? [])[0]?.toString()))
+    .toBe("evergreen")
   await expect(page.getByText("Earliest EVERGREEN then evergreen marker", { exact: true }).first()).toBeInViewport()
   await page.locator('[data-action="return-to-reading"]').click()
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  )
   await expect(anchor).toBeInViewport()
   await expect.poll(async () => Math.abs(((await anchor.boundingBox())?.y ?? -1) - start)).toBeLessThan(12)
   await expect(page.locator('[data-action="return-to-reading"]')).toHaveCount(0)
@@ -1626,41 +1740,70 @@ test("scaled draft keeps shortcuts and submit reachable across desktop sizes", a
   const hero = page.locator('[data-component="session-new-hero"]').first()
   const submit = hero.locator('[data-action="prompt-submit"]')
   await expect(hero).toBeVisible()
-  for (const [width, height] of [[3840, 2160], [2560, 1440], [1920, 1080], [1366, 768], [1280, 720]]) {
+  for (const [width, height] of [
+    [3840, 2160],
+    [2560, 1440],
+    [1920, 1080],
+    [1366, 768],
+    [1280, 720],
+  ]) {
     const mode = width === 2560 || width === 1366 ? "light" : "dark"
     await page.emulateMedia({ reducedMotion: "reduce", colorScheme: mode })
     await expect(page.locator("html")).toHaveAttribute("data-color-scheme", mode)
     for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
       await page.setViewportSize({ width: Math.round(width / scale), height: Math.round(height / scale) })
-      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      await page.evaluate(
+        () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+      )
       await expect(submit).toBeVisible()
       await submit.scrollIntoViewIfNeeded()
       await expect(submit).toBeInViewport()
       const toolbar = hero.locator('[data-component="composer-toolbar"]')
-      await expect.poll(() => toolbar.evaluate((node) => {
-        const controls = Array.from(node.querySelectorAll("button")).filter((button) => button.getClientRects().length)
-        return controls.some((button, i) => {
-          const a = button.getBoundingClientRect()
-          return controls.slice(i + 1).some((other) => {
-            if (button.contains(other) || other.contains(button)) return false
-            const b = other.getBoundingClientRect()
-            return Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 &&
-              Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1
-          })
-        })
-      })).toBe(false)
-      await expect.poll(() => hero.evaluate((el) => {
-        const bounds = el.getBoundingClientRect()
-        return Math.max(...Array.from(el.querySelectorAll("button, [role=textbox], a")).filter((node) => node.getClientRects().length).map((node) => {
-          const rect = node.getBoundingClientRect()
-          return Math.max(bounds.left - rect.left, rect.right - bounds.right)
-        }))
-      })).toBeLessThanOrEqual(1)
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
+      await expect
+        .poll(() =>
+          toolbar.evaluate((node) => {
+            const controls = Array.from(node.querySelectorAll("button")).filter(
+              (button) => button.getClientRects().length,
+            )
+            return controls.some((button, i) => {
+              const a = button.getBoundingClientRect()
+              return controls.slice(i + 1).some((other) => {
+                if (button.contains(other) || other.contains(button)) return false
+                const b = other.getBoundingClientRect()
+                return (
+                  Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 &&
+                  Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1
+                )
+              })
+            })
+          }),
+        )
+        .toBe(false)
+      await expect
+        .poll(() =>
+          hero.evaluate((el) => {
+            const bounds = el.getBoundingClientRect()
+            return Math.max(
+              ...Array.from(el.querySelectorAll("button, [role=textbox], a"))
+                .filter((node) => node.getClientRects().length)
+                .map((node) => {
+                  const rect = node.getBoundingClientRect()
+                  return Math.max(bounds.left - rect.left, rect.right - bounds.right)
+                }),
+            )
+          }),
+        )
+        .toBeLessThanOrEqual(1)
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+        .toBeLessThanOrEqual(1)
       if (scale === 1.5) await page.screenshot({ path: test.info().outputPath("draft-" + width + "-" + mode + ".png") })
     }
   }
-  await hero.locator('[data-component="draft-shortcuts"]').getByRole("button", { name: /Knowledge|知识库/ }).click()
+  await hero
+    .locator('[data-component="draft-shortcuts"]')
+    .getByRole("button", { name: /Knowledge|知识库/ })
+    .click()
   await expect(page.locator('[data-workbench="knowledge"]')).toBeVisible()
 })
 
@@ -1678,7 +1821,10 @@ test("global search opens from the sidebar and keyboard without querying project
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/find/file") requests.push(request.url())
   })
-  await page.locator('[data-component="sidebar-actions"]:visible').getByRole("button", { name: /^(Search|搜索)$/ }).click()
+  await page
+    .locator('[data-component="sidebar-actions"]:visible')
+    .getByRole("button", { name: /^(Search|搜索)$/ })
+    .click()
   const search = page.getByPlaceholder(/Search commands and recent tasks|搜索命令和最近任务/)
   await expect(search).toBeFocused()
   await expect(page.locator('[data-key="command:project.open"]')).toBeVisible()
@@ -1699,14 +1845,22 @@ test("palette shows files before slow workspaces and retries failed searches", a
   await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
   await page.locator('[data-component="session-new-hero"]').first().waitFor()
   let release!: () => void
-  const delay = new Promise<void>((resolve) => { release = resolve })
-  let fail = true
-  await page.route((url) => url.pathname === "/session" && url.searchParams.has("roots"), async (route) => {
-    await delay
-    if (fail) return route.fulfill({ status: 503, json: {} })
-    return route.fulfill({ json: [] })
+  const delay = new Promise<void>((resolve) => {
+    release = resolve
   })
-  await page.route((url) => url.pathname === "/find/file", (route) => route.fulfill({ json: ["needle.ts"] }))
+  let fail = true
+  await page.route(
+    (url) => url.pathname === "/session" && url.searchParams.has("roots"),
+    async (route) => {
+      await delay
+      if (fail) return route.fulfill({ status: 503, json: {} })
+      return route.fulfill({ json: [] })
+    },
+  )
+  await page.route(
+    (url) => url.pathname === "/find/file",
+    (route) => route.fulfill({ json: ["needle.ts"] }),
+  )
   await page.keyboard.press("Control+Shift+p")
   const dialog = page.getByRole("dialog")
   await page.getByPlaceholder(/Search files, commands|Search files and commands/).fill("needle")
@@ -1738,10 +1892,20 @@ test("command palette opens knowledge from the keyboard", async ({ page }) => {
 test("branch picker filters long names and keeps creation separate", async ({ page }) => {
   await prepareDock(page, "ses_branch_demo")
   const long = "feature/" + "nested-".repeat(15) + "SearchTarget"
-  await page.route((url) => url.pathname === "/git", (route) => route.fulfill({ json: {
-    changes: [], log: [], branches: [{ name: "main" }, { name: long }],
-    branch: { branch: "main", ahead: 0, behind: 0 }, remotes: [], stashes: [],
-  } }))
+  await page.route(
+    (url) => url.pathname === "/git",
+    (route) =>
+      route.fulfill({
+        json: {
+          changes: [],
+          log: [],
+          branches: [{ name: "main" }, { name: long }],
+          branch: { branch: "main", ahead: 0, behind: 0 },
+          remotes: [],
+          stashes: [],
+        },
+      }),
+  )
   await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
   const context = page.locator('[data-component="composer-context"]').first()
   const trigger = context.getByRole("button", { name: "main" })
@@ -1767,7 +1931,7 @@ test("branch picker filters long names and keeps creation separate", async ({ pa
 test("home shortcuts persist custom order, visibility and pins", async ({ page }) => {
   await prepareDock(page, "ses_prefs")
   await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
-  const shortcuts = page.locator('[data-shortcut]')
+  const shortcuts = page.locator("[data-shortcut]")
   const customize = page.locator('[data-action="customize-shortcuts"]')
   const panel = page.locator('[data-component="shortcut-editor"]')
   const rows = panel.locator('[draggable="true"]')
@@ -1943,13 +2107,30 @@ test("background retry targets only the failed watcher and keeps its session", a
   const id = "ses_retry_fixture"
   await prepareDock(page, id)
   const job = {
-    id: "job_monitor", type: "monitor", title: "Watch build", status: "error", started_at: 20000,
+    id: "job_monitor",
+    type: "monitor",
+    title: "Watch build",
+    status: "error",
+    started_at: 20000,
     metadata: { sessionID: id, sessionId: id, command: "echo ready", timeout: 30, resumable: true },
   }
   let attempts = 0
-  await page.route((url) => url.pathname === "/session/" + id + "/background", (route) =>
-    route.fulfill({ json: [job, { ...job, id: "job_sub", type: "subscribe", title: "Watch changes",
-      metadata: { ...job.metadata, url: "https://example.invalid", every: 10, auth: true } }] }))
+  await page.route(
+    (url) => url.pathname === "/session/" + id + "/background",
+    (route) =>
+      route.fulfill({
+        json: [
+          job,
+          {
+            ...job,
+            id: "job_sub",
+            type: "subscribe",
+            title: "Watch changes",
+            metadata: { ...job.metadata, url: "https://example.invalid", every: 10, auth: true },
+          },
+        ],
+      }),
+  )
   await page.route("**/background/job_monitor/retry**", (route) => {
     expect(route.request().method()).toBe("POST")
     expect(route.request().postDataJSON()).toEqual({ startedAt: 20000 })
@@ -1957,7 +2138,10 @@ test("background retry targets only the failed watcher and keeps its session", a
     return route.fulfill({ json: { ...job, status: "running", started_at: Date.now() } })
   })
   await page.goto("/" + workspaceSlug() + "/session/" + id, { waitUntil: "commit" })
-  const open = page.getByRole("navigation").first().getByRole("button", { name: /Background tasks/ })
+  const open = page
+    .getByRole("navigation")
+    .first()
+    .getByRole("button", { name: /Background tasks/ })
   await page.locator('[data-component="workspace-titlebar"]').first().waitFor()
   await open.click()
   const center = page.locator('[data-component="background-task-center"]')
@@ -1975,11 +2159,14 @@ test("background retry targets only the failed watcher and keeps its session", a
 test("settings save distinguishes a rejected write from a successful retry", async ({ page }) => {
   await prepareDock(page, "ses_settings_save")
   let refused = false
-  await page.route((url) => url.pathname === "/global/config", (route) => {
-    if (route.request().method() !== "PATCH" || refused) return route.fallback()
-    refused = true
-    return route.fulfill({ status: 400, json: { message: "Rejected fixture" } })
-  })
+  await page.route(
+    (url) => url.pathname === "/global/config",
+    (route) => {
+      if (route.request().method() !== "PATCH" || refused) return route.fallback()
+      refused = true
+      return route.fulfill({ status: 400, json: { message: "Rejected fixture" } })
+    },
+  )
   await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
   await page.locator('[data-app-startup-screen="ready"]').waitFor()
   await page.locator('[data-action="rail-menu-trigger"]').click()
@@ -2006,17 +2193,28 @@ test("settings save distinguishes a rejected write from a successful retry", asy
 test("provider model check recovers after a failed discovery request", async ({ page }) => {
   await prepareDock(page, "ses_provider_check")
   const provider = { id: "demo", name: "Demo provider", source: "api", env: [], options: {}, models: {} }
-  await page.route((url) => url.pathname === "/provider", (route) =>
-    route.fulfill({ json: { all: [provider], connected: ["demo"], default: {} } }))
-  await page.route((url) => url.pathname === "/global/config", (route) =>
-    route.fulfill({ json: { provider: { demo: { options: { baseURL: "https://example.invalid/v1" } } } } }))
-  await page.route((url) => url.pathname === "/auth/demo", (route) =>
-    route.fulfill({ json: [{ type: "api", key: "fixture-demo-only" }] }))
+  await page.route(
+    (url) => url.pathname === "/provider",
+    (route) => route.fulfill({ json: { all: [provider], connected: ["demo"], default: {} } }),
+  )
+  await page.route(
+    (url) => url.pathname === "/global/config",
+    (route) => route.fulfill({ json: { provider: { demo: { options: { baseURL: "https://example.invalid/v1" } } } } }),
+  )
+  await page.route(
+    (url) => url.pathname === "/auth/demo",
+    (route) => route.fulfill({ json: [{ type: "api", key: "fixture-demo-only" }] }),
+  )
   let attempts = 0
-  await page.route((url) => url.pathname === "/provider/models", (route) =>
-    ++attempts === 1 ? route.fulfill({ status: 400, json: { data: { status: 401, message: "fixture-demo-only" } } }) :
-      attempts === 2 ? route.fulfill({ status: 429, json: {} }) :
-      route.fulfill({ json: { models: [{ id: "demo", name: "Demo" }] } }))
+  await page.route(
+    (url) => url.pathname === "/provider/models",
+    (route) =>
+      ++attempts === 1
+        ? route.fulfill({ status: 400, json: { data: { status: 401, message: "fixture-demo-only" } } })
+        : attempts === 2
+          ? route.fulfill({ status: 429, json: {} })
+          : route.fulfill({ json: { models: [{ id: "demo", name: "Demo" }] } }),
+  )
   await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
   await page.locator('[data-app-startup-screen="ready"]').waitFor()
   await page.locator('[data-action="rail-menu-trigger"]').click()
@@ -2078,7 +2276,11 @@ test("background output bounds long logs and resumes following on demand", async
   const panel = page.locator('[data-component="status-panel"]')
   const mini = panel.locator('[data-component="status-panel-mini"]')
   await expect(mini.locator('[data-component="status-panel-ticker"]')).toBeVisible()
-  await page.getByRole("navigation").first().getByRole("button", { name: /Background tasks|后台任务/ }).click()
+  await page
+    .getByRole("navigation")
+    .first()
+    .getByRole("button", { name: /Background tasks|后台任务/ })
+    .click()
   const center = page.locator('[data-component="background-task-center"]')
   await expect(center).toContainText("Desktop build")
   await expect(center.getByRole("button").first()).toContainText("Desktop build")
@@ -2117,7 +2319,9 @@ test("background output bounds long logs and resumes following on demand", async
   await expect(follow).toBeVisible()
   await pane.evaluate((el) => el.style.removeProperty("height"))
   await pane.locator('[data-action="copy-background-output"]').click()
-  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("log-copy"))).toBe(output.split("\n").slice(-500).join("\n"))
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("log-copy")))
+    .toBe(output.split("\n").slice(-500).join("\n"))
   await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0)
   await pane.screenshot({ path: test.info().outputPath("output.png"), animations: "disabled" })
   await follow.click()
@@ -2179,7 +2383,9 @@ test("interruption recovery stays single-flight and permits retry on error", asy
                 state: {
                   status: "completed",
                   input: { command: "bun run build", description: "Build desktop" },
-                  output: [...Array.from({ length: 60 }, (_, i) => `Compiled module ${i + 1}`), "Build complete"].join("\n"),
+                  output: [...Array.from({ length: 60 }, (_, i) => `Compiled module ${i + 1}`), "Build complete"].join(
+                    "\n",
+                  ),
                   title: "Build desktop",
                   metadata: {},
                   time: { start: created, end: created + 1 },
@@ -2249,19 +2455,23 @@ test("interruption recovery stays single-flight and permits retry on error", asy
   await start.scrollIntoViewIfNeeded()
   await start.click({ trial: true })
   const toolbarVisible = () =>
-    output.locator('[data-slot="bash-copy"] button').evaluateAll((buttons) =>
-      buttons.length === 3 && buttons.every((button) => {
-        const box = button.getBoundingClientRect()
-        return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-      }),
+    output.locator('[data-slot="bash-copy"] button').evaluateAll(
+      (buttons) =>
+        buttons.length === 3 &&
+        buttons.every((button) => {
+          const box = button.getBoundingClientRect()
+          return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+        }),
     )
-  await expect.poll(async () => {
-    if (await toolbarVisible()) return true
-    await output.locator('[data-slot="bash-copy"]').evaluate((el) =>
-      el.scrollIntoView({ block: "center", behavior: "instant" }),
-    )
-    return toolbarVisible()
-  }).toBe(true)
+  await expect
+    .poll(async () => {
+      if (await toolbarVisible()) return true
+      await output
+        .locator('[data-slot="bash-copy"]')
+        .evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }))
+      return toolbarVisible()
+    })
+    .toBe(true)
   await output.screenshot({ path: test.info().outputPath("terminal.png"), animations: "disabled" })
   await start.click()
   await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0)
@@ -2274,13 +2484,27 @@ test("turn changes preview on hover without expanding the timeline", async ({ pa
   await prepareDock(page, id)
   const diffs = Array.from({ length: 5 }, (_, i) => {
     const file = `src/lib/version${i}.ts`
-    return { file, additions: 1, deletions: 1, status: "modified",
-      patch: `--- a/${file}\n+++ b/${file}\n@@ -42 +42 @@\n-const oldValue = 1\n+const newValue = 2\n` }
+    return {
+      file,
+      additions: 1,
+      deletions: 1,
+      status: "modified",
+      patch: `--- a/${file}\n+++ b/${file}\n@@ -42 +42 @@\n-const oldValue = 1\n+const newValue = 2\n`,
+    }
   })
-  const info = { id: "msg_001", sessionID: id, role: "user", time: { created: Date.now() },
-    agent: "build", model: { providerID: "fixture", modelID: "fixture" }, summary: { diffs } }
-  await page.route((url) => url.pathname === `/session/${id}/message`,
-    (route) => route.fulfill({ json: [{ info, parts: [] }] }))
+  const info = {
+    id: "msg_001",
+    sessionID: id,
+    role: "user",
+    time: { created: Date.now() },
+    agent: "build",
+    model: { providerID: "fixture", modelID: "fixture" },
+    summary: { diffs },
+  }
+  await page.route(
+    (url) => url.pathname === `/session/${id}/message`,
+    (route) => route.fulfill({ json: [{ info, parts: [] }] }),
+  )
   await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
   const rows = page.locator('[data-slot="session-turn-diff-trigger"]')
   const preview = page.locator('[data-component="turn-diff-preview"]')
@@ -2321,7 +2545,17 @@ test("review keeps the full path accessible for nested files", async ({ page }) 
     time: { created: Date.now() },
     agent: "build",
     model: { providerID: "fixture", modelID: "fixture" },
-    summary: { diffs: [diff, { ...diff, additions: 2, file: "src/mobile/connection-state.ts", patch: diff.patch.replaceAll(file, "src/mobile/connection-state.ts") }] },
+    summary: {
+      diffs: [
+        diff,
+        {
+          ...diff,
+          additions: 2,
+          file: "src/mobile/connection-state.ts",
+          patch: diff.patch.replaceAll(file, "src/mobile/connection-state.ts"),
+        },
+      ],
+    },
   }
   await page.route(
     (url) => url.pathname === `/session/${id}/message`,
@@ -2341,17 +2575,20 @@ test("review keeps the full path accessible for nested files", async ({ page }) 
   await expect(navigator.locator("summary").first()).toBeVisible()
   await navigator.getByRole("checkbox").first().check()
   await expect(navigator.getByText("Remaining 1 / 2")).toBeVisible()
-  await navigator.getByText("Flat list").click()
+  await navigator.getByRole("button", { name: "Flat list" }).click()
   await expect(navigator.locator("summary")).toHaveCount(0)
   await expect(navigator.getByRole("checkbox").first()).toBeChecked()
   await navigator.getByText("Remaining 1 / 2").click()
   const diffView = page.locator('[data-slot="session-review-diff-wrapper"]').first()
   await expect(diffView).toBeVisible()
   await expect(diffView.getByText("const version = 2", { exact: false }).first()).toBeVisible()
-  await page.locator('[data-component="session-review"]').first().screenshot({
-    path: test.info().outputPath("review.png"),
-    animations: "disabled",
-  })
+  await page
+    .locator('[data-component="session-review"]')
+    .first()
+    .screenshot({
+      path: test.info().outputPath("review.png"),
+      animations: "disabled",
+    })
   const review = page.locator('[data-component="session-review"]').first()
   await review.evaluate((el) => (el.style.width = "340px"))
   await expect(toggle.locator("span[data-slot=session-review-expand-all-label]")).toBeHidden()
@@ -2402,15 +2639,38 @@ test("review keeps the full path accessible for nested files", async ({ page }) 
 
 test("clean git history exposes review progress and directory navigation", async ({ page }) => {
   await prepareDock(page, "ses_git_history")
-  const commit = { hash: "a".repeat(40), subject: "Review navigation", author: "Editor", date: "2026-01-01", parents: [], refs: [] }
-  await page.route((url) => url.pathname === "/git", (route) => route.fulfill({ json: {
-    changes: [], log: [commit], branches: [{ name: "main" }],
-    branch: { branch: "main", ahead: 0, behind: 0 }, remotes: [], stashes: [],
-  } }))
-  await page.route("**/git/commit/**", (route) => route.fulfill({ json: {
-    ...commit, body: "", authorEmail: "test@example.invalid",
-    files: ["src/app.ts", "src/ui/panel.ts"].map((file) => ({ file, additions: 1, deletions: 0, binary: false })),
-  } }))
+  const commit = {
+    hash: "a".repeat(40),
+    subject: "Review navigation",
+    author: "Editor",
+    date: "2026-01-01",
+    parents: [],
+    refs: [],
+  }
+  await page.route(
+    (url) => url.pathname === "/git",
+    (route) =>
+      route.fulfill({
+        json: {
+          changes: [],
+          log: [commit],
+          branches: [{ name: "main" }],
+          branch: { branch: "main", ahead: 0, behind: 0 },
+          remotes: [],
+          stashes: [],
+        },
+      }),
+  )
+  await page.route("**/git/commit/**", (route) =>
+    route.fulfill({
+      json: {
+        ...commit,
+        body: "",
+        authorEmail: "test@example.invalid",
+        files: ["src/app.ts", "src/ui/panel.ts"].map((file) => ({ file, additions: 1, deletions: 0, binary: false })),
+      },
+    }),
+  )
   await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
   await page.locator('[data-component="composer-context"]').first().getByRole("button", { name: "main" }).click()
   await page.locator('[data-action="prompt-git-graph"]').click()
@@ -2418,7 +2678,12 @@ test("clean git history exposes review progress and directory navigation", async
   await dialog.getByText("Review navigation").first().click()
   const review = dialog.locator('[data-component="review-navigator"]')
   await review.getByText("Remaining 2 / 2").click()
-  await review.getByRole("checkbox").first().check()
+  const pending = review.locator('[data-slot="review-pending"]')
+  await pending.click()
+  await review.getByRole("checkbox").first().click()
+  await expect(review.getByRole("checkbox")).toHaveCount(1)
+  await pending.click()
+  await expect(review.getByRole("checkbox")).toHaveCount(2)
   await expect(review.getByText("Remaining 1 / 2")).toBeVisible()
   await review.getByText("panel.ts", { exact: true }).click()
   await expect(dialog.locator(".bg-selected").filter({ hasText: "src/ui/panel.ts" })).toBeVisible()
@@ -2445,17 +2710,34 @@ test("large conversation search skips excluded turns and limits rendered matches
       return matchAll.call(this, pattern)
     }
   })
-  await page.route((url) => url.pathname === "/session/" + id + "/message", (route) => route.fulfill({
-    json: Array.from({ length: 400 }, (_, i) => {
-      const messageID = "msg_" + String(i).padStart(4, "0")
-      return {
-        info: { id: messageID, sessionID: id, role: "user", time: { created: 1700000000000 + i },
-          agent: "build", model: { providerID: "fixture", modelID: "fixture" } },
-        parts: [{ id: "prt_" + messageID, sessionID: id, messageID, type: "text",
-          text: "archive-probe " + i + " " + "sample ".repeat(100) + (i % 4 === 0 ? " rare-text" : "") }],
-      }
-    }),
-  }))
+  await page.route(
+    (url) => url.pathname === "/session/" + id + "/message",
+    (route) =>
+      route.fulfill({
+        json: Array.from({ length: 400 }, (_, i) => {
+          const messageID = "msg_" + String(i).padStart(4, "0")
+          return {
+            info: {
+              id: messageID,
+              sessionID: id,
+              role: "user",
+              time: { created: 1700000000000 + i },
+              agent: "build",
+              model: { providerID: "fixture", modelID: "fixture" },
+            },
+            parts: [
+              {
+                id: "prt_" + messageID,
+                sessionID: id,
+                messageID,
+                type: "text",
+                text: "archive-probe " + i + " " + "sample ".repeat(100) + (i % 4 === 0 ? " rare-text" : ""),
+              },
+            ],
+          }
+        }),
+      }),
+  )
   await page.goto("/" + workspaceSlug() + "/session/" + id, { waitUntil: "commit" })
   await page.locator('[data-action="find-conversation"]').first().click()
   const search = page.locator('[data-component="conversation-search"]')
@@ -2466,7 +2748,7 @@ test("large conversation search skips excluded turns and limits rendered matches
   const before = await scans()
   await input.fill("rare-text")
   await expect(search.locator("mark").first()).toHaveText("rare-text")
-  expect(await scans() - before).toBe(100)
+  expect((await scans()) - before).toBe(100)
   await input.fill("sample")
   await expect(search.getByText("1 / 40000")).toBeVisible()
   await expect(search.locator("[data-slot=conversation-hit]")).toHaveCount(40)
@@ -2503,28 +2785,37 @@ test("desktop wallpaper preserves detail and adjustable blur across reloads", as
   const blur = controls.getByRole("slider").last()
   await expect(blur).toHaveValue("2")
   await blur.press("Home")
-  expect(await page.evaluate(async () => {
-    const img = new Image()
-    img.src = document.documentElement.style.getPropertyValue("--desktop-wallpaper").split('"')[1]
-    await img.decode()
-    const ctx = document.createElement("canvas").getContext("2d")!
-    ctx.drawImage(img, -580, 0)
-    return img.width === 1200 && img.height === 600 && ctx.getImageData(20, 10, 1, 1).data[0] < 20
-      && ctx.getImageData(2, 10, 1, 1).data[0] > 235
-  })).toBe(true)
+  expect(
+    await page.evaluate(async () => {
+      const img = new Image()
+      img.src = document.documentElement.style.getPropertyValue("--desktop-wallpaper").split('"')[1]
+      await img.decode()
+      const ctx = document.createElement("canvas").getContext("2d")!
+      ctx.drawImage(img, -580, 0)
+      return (
+        img.width === 1200 &&
+        img.height === 600 &&
+        ctx.getImageData(20, 10, 1, 1).data[0] < 20 &&
+        ctx.getImageData(2, 10, 1, 1).data[0] > 235
+      )
+    }),
+  ).toBe(true)
   await picker.setInputFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("bad") })
   await expect(controls.getByRole("alert")).toBeVisible({ timeout: 5000 })
   await page.reload()
   const frame = page.locator('[data-component="conv-frame"]').first()
-  const wallpaper = () => page.evaluate(() => {
-    const layer = getComputedStyle(document.body, "::after")
-    return [layer.position, layer.width, layer.height, layer.opacity, layer.pointerEvents]
-  })
+  const wallpaper = () =>
+    page.evaluate(() => {
+      const layer = getComputedStyle(document.body, "::after")
+      return [layer.position, layer.width, layer.height, layer.opacity, layer.pointerEvents]
+    })
   await expect.poll(wallpaper).toEqual(["fixed", "1680px", "900px", "0.17", "none"])
   await page.setViewportSize({ width: 2200, height: 900 })
   await expect.poll(wallpaper).toEqual(["fixed", "2200px", "900px", "0.17", "none"])
   const shores = frame.locator('[data-slot="chat-shores"]')
-  await expect.poll(() => shores.evaluate((node) => parseFloat(getComputedStyle(node, "::before").width))).toBeGreaterThan(0)
+  await expect
+    .poll(() => shores.evaluate((node) => parseFloat(getComputedStyle(node, "::before").width)))
+    .toBeGreaterThan(0)
   await page.setViewportSize({ width: 1680, height: 900 })
   await open()
   await expect(blur).toHaveValue("0")
@@ -2555,4 +2846,703 @@ test("desktop wallpaper preserves detail and adjustable blur across reloads", as
   await controls.getByRole("button", { name: /Remove|移除/ }).click()
   await expect(range).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--desktop-wallpaper"))).toBe("")
+})
+
+test("materials library adds historical files to the active draft without sending", async ({ page }) => {
+  await prepareDock(page, "ses_current")
+  const id = "ses_history"
+  const parts = ["summary.md", "tasks.csv"].map((filename, i) => ({
+    id: "prt_" + i,
+    sessionID: id,
+    messageID: "msg_files",
+    type: "file",
+    filename,
+    mime: "text/plain",
+    url: "data:text/plain;base64,aGVsbG8=",
+  }))
+  const message = { info: { id: "msg_files", sessionID: id, role: "user", time: { created: Date.now() } }, parts }
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("archived")
+          ? []
+          : [{ id, directory, title: "Earlier chat" }],
+      }),
+  )
+  await page.route(
+    (url) => url.pathname === "/session/" + id + "/message",
+    (route) => route.fulfill({ json: [message] }),
+  )
+  await page.route(
+    (url) => url.pathname === "/session/" + id + "/message/msg_files",
+    (route) => route.fulfill({ json: message }),
+  )
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  const draft = page.locator('[data-component="prompt-input"]').first()
+  await draft.fill("Compare both files")
+  await page.locator('[data-action="prompt-add"]').first().click()
+  await page.locator('[data-action="prompt-materials"]').click()
+  const library = page.locator("main.library")
+  await expect(library.locator("article")).toHaveCount(2)
+  await library
+    .locator("article")
+    .first()
+    .getByRole("button", { name: /Favorite file|收藏文件/ })
+    .click()
+  const favorites = library.getByRole("button", { name: /^Favorites$|我的收藏/ })
+  await favorites.click()
+  await expect(library.locator("article")).toHaveCount(1)
+  await library.getByRole("button", { name: /Grid view|网格视图/ }).click()
+  await expect(library.locator('[data-mode="grid"] article')).toHaveCount(1)
+  await favorites.click()
+  await expect(library.locator("article")).toHaveCount(2)
+  await library.getByRole("button", { name: /Spreadsheets|电子表格/ }).click()
+  await expect(library.locator("article")).toHaveCount(1)
+  await expect(library.locator("article")).toContainText("tasks.csv")
+  await library
+    .getByRole("button", { name: /^(All|全部)$/ })
+    .first()
+    .click()
+  await library.locator("article input").first().check()
+  await library.locator("article input").last().check()
+  await library.getByRole("button", { name: /Add 2 to chat|添加所选 2/ }).click()
+  await expect(library).toBeHidden()
+  await expect(page.locator('[data-slot="prompt-attachment"]')).toHaveCount(2)
+  await expect(draft).toHaveText("Compare both files")
+})
+
+test("materials library keeps a saved copy after the source disappears and reloads", async ({ page }) => {
+  await prepareDock(page, "ses_current")
+  let removed = false
+  const id = "ses_source"
+  const message = {
+    info: { id: "msg_source", sessionID: id, role: "user", time: { created: Date.now() } },
+    parts: [
+      {
+        id: "prt_source",
+        sessionID: id,
+        messageID: "msg_source",
+        type: "file",
+        filename: "saved.txt",
+        mime: "text/plain",
+        url: "data:text/plain;base64,aGVsbG8=",
+      },
+    ],
+  }
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: removed ? [] : [{ id, directory, title: "Source" }] }),
+  )
+  await page.route(
+    (url) => url.pathname === "/session/" + id + "/message",
+    (route) => route.fulfill({ json: removed ? [] : [message] }),
+  )
+  await page.route(
+    (url) => url.pathname === "/session/" + id + "/message/msg_source",
+    (route) => (removed ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: message })),
+  )
+  const open = async () => {
+    await page.locator('[data-app-startup-screen="ready"]').waitFor()
+    await page.locator('[data-action="prompt-add"]').first().click()
+    await page.locator('[data-action="prompt-materials"]').click()
+  }
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await open()
+  const library = page.locator("main.library")
+  const dialog = library.locator("dialog")
+  await library.getByText("saved.txt", { exact: true }).click()
+  await expect(dialog.locator("pre")).toHaveText("hello")
+  await dialog.getByRole("button", { name: /Save local copy|保存本机副本/ }).click()
+  const copies = library.getByRole("button", { name: /Local copies|本机副本/ })
+  await expect(copies).toHaveAttribute("aria-pressed", "true")
+  removed = true
+  await page.reload({ waitUntil: "commit" })
+  await open()
+  await copies.click()
+  await library.getByText("saved.txt", { exact: true }).click()
+  await expect(dialog.locator("pre")).toHaveText("hello")
+  const download = page.waitForEvent("download")
+  await dialog.locator("a[download]").click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe("saved.txt")
+  expect(await (await import("node:fs/promises")).readFile(await file.path(), "utf8")).toBe("hello")
+  await page.keyboard.press("Escape")
+  await library
+    .locator("article")
+    .getByRole("button", { name: /Add to chat|添加到对话/i })
+    .click()
+  await expect(page.locator('[data-slot="prompt-attachment"]')).toHaveCount(1)
+  await expect(library).toBeHidden()
+  await open()
+  await copies.click()
+  await library.getByText("saved.txt", { exact: true }).click()
+  page.once("dialog", (d) => d.accept())
+  await dialog.getByRole("button", { name: /Delete local copy|删除本机副本/ }).click()
+  await expect(library.locator("article")).toHaveCount(0)
+  await library.getByRole("button", { name: /Chat files|会话文件/ }).click()
+  await expect(library.locator("article")).toHaveCount(1)
+})
+
+test("materials library imports and previews a local image without sending it", async ({ page }) => {
+  await prepareDock(page, "ses_image")
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [] }),
+  )
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="prompt-add"]').first().click()
+  await page.locator('[data-action="prompt-materials"]').click()
+  const library = page.locator("main.library")
+  await library
+    .locator("[data-library-import]")
+    .setInputFiles({
+      name: "pixel.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    })
+  await library.getByText("pixel.png", { exact: true }).click()
+  await expect(library.locator("dialog img")).toHaveJSProperty("naturalWidth", 1)
+  await expect(page.locator('[data-slot="prompt-attachment"]')).toHaveCount(0)
+})
+
+test("materials library renders local Office and PDF documents read-only", async ({ page }) => {
+  await prepareDock(page, "ses_docs")
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [] }),
+  )
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="prompt-add"]').first().click()
+  await page.locator('[data-action="prompt-materials"]').click()
+  const library = page.locator("main.library")
+  for (const extension of ["docx", "xlsx", "pptx", "pdf"]) {
+    const real = extension === "xlsx" || extension === "pptx" ? "-real" : ""
+    const name = "office-panel-22856" + real + "." + extension
+    await library.locator("[data-library-import]").setInputFiles(resolve("e2e/fixtures", name))
+    await library.getByText(name, { exact: true }).click()
+    const preview = library.locator('[data-office-preview="' + extension + '"]')
+    if (extension === "pdf") {
+      await expect
+        .poll(() =>
+          preview.locator("canvas").evaluateAll((nodes) => {
+            const canvas = nodes[0] as HTMLCanvasElement | undefined
+            if (!canvas) return false
+            const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data
+            return pixels.some((value, index) => index % 4 === 0 && value < 220 && pixels[index + 3] === 255)
+          }),
+        )
+        .toBe(true)
+    } else {
+      await expect(preview.getByText(extension === "docx" ? "初始段落" : "初始内容").first()).toBeVisible()
+    }
+    await page.keyboard.press("Escape")
+    await expect(library.locator("dialog")).toHaveCount(0)
+  }
+  await library.getByRole("button", { name: /Grid view|网格视图/ }).click()
+  for (const format of ["docx", "xlsx", "pptx", "pdf"]) {
+    const cover = library
+      .locator("article")
+      .filter({ hasText: "." + format })
+      .locator(".lib-thumbnail")
+    await cover.scrollIntoViewIfNeeded()
+    if (format === "pdf") await expect(cover.locator("canvas")).toBeVisible()
+    else await expect(cover.getByText(format === "docx" ? "初始段落" : "初始内容").first()).toBeVisible()
+  }
+  await expect(page.locator('[data-slot="prompt-attachment"]')).toHaveCount(0)
+})
+
+test("materials library switches sheets from a chat attachment and keeps broken files downloadable", async ({
+  page,
+}) => {
+  await prepareDock(page, "ses_current")
+  const xlsx = await import("xlsx")
+  const book = xlsx.utils.book_new()
+  for (const name of ["Sales", "Totals"])
+    xlsx.utils.book_append_sheet(book, xlsx.utils.aoa_to_sheet([[name + " data"]]), name)
+  const id = "ses_sheets"
+  const message = {
+    info: { id: "msg_workbook", sessionID: id, role: "user", time: { created: Date.now() } },
+    parts: [
+      {
+        id: "prt_book",
+        sessionID: id,
+        messageID: "msg_workbook",
+        type: "file",
+        filename: "sales.xlsx",
+        mime: "application/octet-stream",
+        url: "data:application/octet-stream;base64," + xlsx.write(book, { type: "base64", bookType: "xlsx" }),
+      },
+    ],
+  }
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [{ id, directory, title: "Sales report" }] }),
+  )
+  await page.route(
+    (url) => url.pathname === "/session/" + id + "/message",
+    (route) => route.fulfill({ json: [message] }),
+  )
+  await page.route(
+    (url) => url.pathname === "/session/" + id + "/message/msg_workbook",
+    (route) => route.fulfill({ json: message }),
+  )
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="prompt-add"]').first().click()
+  await page.locator('[data-action="prompt-materials"]').click()
+  const library = page.locator("main.library")
+  await library.getByText("sales.xlsx", { exact: true }).click()
+  const dialog = library.locator("dialog")
+  await expect(dialog.locator("table")).toContainText("Sales data")
+  await dialog.getByRole("button", { name: /Next page|下一页/ }).click()
+  await expect(dialog.locator("table")).toContainText("Totals data")
+  await dialog.getByRole("button", { name: /Previous page|上一页/ }).click()
+  await expect(dialog.locator("table")).toContainText("Sales data")
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await library
+    .locator("[data-library-import]")
+    .setInputFiles({ name: "broken.pdf", mimeType: "application/pdf", buffer: Buffer.from("bad file") })
+  await library.getByText("broken.pdf", { exact: true }).click()
+  await expect(dialog.getByText(/Preview unavailable|暂不支持预览/)).toBeVisible()
+  await expect(dialog.locator("a[download]")).toHaveAttribute("download", "broken.pdf")
+})
+
+test("materials library remembers explicit previews and exports duplicate names", async ({ page }) => {
+  await prepareDock(page, "ses_zip")
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [] }),
+  )
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  const library = page.locator("main.library")
+  const open = async () => {
+    await page.locator('[data-app-startup-screen="ready"]').waitFor()
+    await page.locator('[data-action="prompt-add"]').first().click()
+    await page.locator('[data-action="prompt-materials"]').click()
+  }
+  await open()
+  for (const [i, value] of ["first", "second"].entries()) {
+    await library
+      .locator("[data-library-import]")
+      .setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from(value) })
+    await expect(library.locator("article")).toHaveCount(i + 1)
+  }
+  await library.getByRole("button", { name: /Grid view|网格视图/ }).click()
+  await expect(library.locator(".lib-thumbnail pre")).toHaveCount(2)
+  await library.locator(".lib-thumbnail").filter({ hasText: "first" }).click()
+  await expect(library.locator("dialog pre")).toHaveText("first")
+  await page.keyboard.press("Escape")
+  await page.reload({ waitUntil: "commit" })
+  await open()
+  await library.getByRole("button", { name: /Local copies|本机副本/ }).click()
+  const recent = library.getByRole("button", { name: /Recently used|最近使用/ })
+  await recent.click()
+  await expect(library.locator("article")).toHaveCount(1)
+  await recent.click()
+  await library.getByRole("checkbox", { name: /Select visible|选择当前结果/ }).check()
+  const downloading = page.waitForEvent("download")
+  await library.getByRole("button", { name: /Download ZIP|下载 ZIP/ }).click()
+  const file = await downloading
+  const zip = await (
+    await import("jszip")
+  ).default.loadAsync(await (await import("node:fs/promises")).readFile(await file.path()))
+  const values = await Promise.all(["notes.txt", "notes (2).txt"].map((name) => zip.file(name)!.async("string")))
+  expect(values.sort()).toEqual(["first", "second"])
+})
+
+test("materials library combines local folder and tag filters after reload", async ({ page }) => {
+  await prepareDock(page, "ses_organize")
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [] }),
+  )
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  const library = page.locator("main.library")
+  const open = async () => {
+    await page.locator('[data-app-startup-screen="ready"]').waitFor()
+    await page.locator('[data-action="prompt-add"]').first().click()
+    await page.locator('[data-action="prompt-materials"]').click()
+  }
+  await open()
+  for (const name of ["first.txt", "second.txt"]) {
+    await library.locator("[data-library-import]").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(name) })
+    await expect(library.getByText(name, { exact: true })).toBeVisible()
+  }
+  await library.getByRole("checkbox", { name: /Select visible|选择当前结果/ }).check()
+  const organize = library.getByRole("button", { name: /Organize files|整理资料/ })
+  await organize.click()
+  const form = library.locator("dialog form")
+  await form.locator("input[list]").fill("Research")
+  await form.getByLabel(/Tags|标签/).first().fill("Shared, Draft")
+  await form.locator('[type="submit"]').click()
+  await expect(library.locator("article").filter({ hasText: "#Shared" })).toHaveCount(2)
+  await library.locator("article").filter({ hasText: "second.txt" }).getByRole("checkbox").check()
+  await organize.click()
+  await form.getByLabel(/Tags|标签/).first().fill("Final")
+  await form.locator('[type="submit"]').click()
+  await expect(library.getByText(/#Final/)).toBeVisible()
+  await page.reload({ waitUntil: "commit" })
+  await open()
+  await library.getByRole("button", { name: /Local copies|本机副本/ }).click()
+  await library.getByLabel(/All folders|全部文件夹/).selectOption("Research")
+  await library.getByLabel(/All tags|全部标签/).selectOption("Shared")
+  await expect(library.locator("article")).toHaveCount(1)
+  await expect(library.locator("article")).toContainText("first.txt")
+})
+
+test("materials library preserves a renamed favorite across reload, download and chat reuse", async ({ page }) => {
+  await prepareDock(page, "ses_rename")
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [] }),
+  )
+  const library = page.locator("main.library")
+  const open = async () => {
+    await page.locator('[data-app-startup-screen="ready"]').waitFor()
+    await page.locator('[data-action="prompt-add"]').first().click()
+    await page.locator('[data-action="prompt-materials"]').click()
+  }
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await open()
+  await library.locator("[data-library-import]").setInputFiles([
+    { name: "part10.txt", mimeType: "text/plain", buffer: Buffer.from("hello") },
+    { name: "part2.txt", mimeType: "text/plain", buffer: Buffer.from("ok") },
+  ])
+  await expect(library.locator("article")).toHaveCount(2)
+  await expect(library.getByRole("status")).toContainText("7 B")
+  const sort = library.getByLabel(/Sort by|排序方式/)
+  await sort.selectOption("byName")
+  await expect(library.locator("article").first()).toContainText("part2.txt")
+  await sort.selectOption("largest")
+  const row = library.locator("article").first()
+  await expect(row).toContainText("part10.txt")
+  await row.getByRole("button", { name: /Favorite file|收藏文件/ }).click()
+  await row.getByRole("button", { name: /Rename copy|重命名副本/ }).click()
+  const dialog = library.locator("dialog")
+  await dialog.locator("input").fill("renamed.pdf")
+  await expect(dialog.locator('[type="submit"]')).toBeDisabled()
+  await dialog.locator("input").fill("renamed.txt")
+  await dialog.locator('[type="submit"]').click()
+  await expect(row).toContainText("renamed.txt")
+  await page.reload({ waitUntil: "commit" })
+  await open()
+  await library.getByRole("button", { name: /Local copies|本机副本/ }).click()
+  await library.getByRole("button", { name: /^Favorites$|我的收藏/ }).click()
+  await expect(library.locator("article")).toHaveCount(1)
+  await row.getByText("renamed.txt", { exact: true }).click()
+  await expect(dialog.locator("pre")).toHaveText("hello")
+  const downloading = page.waitForEvent("download")
+  await dialog.locator("a[download]").click()
+  expect((await downloading).suggestedFilename()).toBe("renamed.txt")
+  await page.keyboard.press("Escape")
+  await row.getByRole("button", { name: /Add to chat|添加到对话/ }).click()
+  await expect(page.locator('[data-slot="prompt-attachment"]')).toContainText("renamed.txt")
+})
+
+test("materials library saves a batch, retries only missing files and opens the preserved copy", async ({ page }) => {
+  await prepareDock(page, "ses_current")
+  const id = "ses_batch"
+  const message = (name: string, files: string[]) => ({
+    info: { id: name, role: "user", sessionID: id, time: { created: 458 } },
+    parts: files.map((filename) => ({
+      type: "file",
+      filename,
+      id: "prt_" + filename,
+      sessionID: id,
+      messageID: name,
+      mime: "text/plain",
+      url: "data:text/plain;base64," + Buffer.from("data " + filename).toString("base64"),
+    })),
+  })
+  const pair = message("msg_pair", ["a.txt", "b.txt"])
+  const other = message("msg_other", ["c.txt"])
+  let pairReads = 0
+  let otherReads = 0
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [{ id, directory, title: "History" }] }),
+  )
+  const path = "/session/" + id + "/message"
+  await page.route(
+    (url) => url.pathname === path,
+    (route) => route.fulfill({ json: [pair, other] }),
+  )
+  await page.route(
+    (url) => url.pathname === path + "/msg_pair",
+    (route) => {
+      pairReads++
+      return route.fulfill({ json: pair })
+    },
+  )
+  await page.route(
+    (url) => url.pathname === path + "/msg_other",
+    (route) => {
+      otherReads++
+      return otherReads === 1 ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: other })
+    },
+  )
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="prompt-add"]').first().click()
+  await page.locator('[data-action="prompt-materials"]').click()
+  const library = page.locator("main.library")
+  await expect(library.locator("article")).toHaveCount(3)
+  const select = library.getByRole("checkbox", { name: /Select visible|选择当前结果/ })
+  const save = library.getByRole("button", { name: /Save selected locally|保存所选到本机/ })
+  await select.check()
+  await save.click()
+  const dialog = library.locator("dialog")
+  await expect(dialog.getByText("c.txt", { exact: true })).toBeVisible()
+  await expect(dialog.getByRole("status")).toContainText(/Failed 1|失败 1/)
+  await dialog.getByRole("button", { name: /Retry|重试/ }).click()
+  await expect(dialog.getByRole("status")).toContainText(/Saved 3|已保存 3/)
+  await dialog.getByRole("button", { name: /Close|关闭/ }).click()
+  const unsaved = library.getByRole("button", { name: /Not saved locally|未保存到本机/ })
+  await unsaved.click()
+  await expect(library.locator("article")).toHaveCount(0)
+  await unsaved.click()
+  await select.check()
+  await save.click()
+  await expect(dialog.getByRole("status")).toContainText(/Already saved 3|跳过已有副本 3/)
+  await dialog.getByRole("button", { name: /Close|关闭/ }).click()
+  await library
+    .locator("article")
+    .filter({ hasText: "a.txt" })
+    .getByRole("button", { name: /Open copy|打开副本/ })
+    .click()
+  await expect(dialog.locator("pre")).toHaveText("data a.txt")
+  await dialog.getByRole("button", { name: /Add to chat|添加到对话/ }).click()
+  await expect(page.locator('[data-slot="prompt-attachment"]')).toContainText("a.txt")
+  expect(pairReads).toBe(1)
+  expect(otherReads).toBe(2)
+})
+
+test("materials library drawer, tag search and dragging selected files work in compact layout", async ({ page }) => {
+  await prepareDock(page, "ses_details")
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [] }),
+  )
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="prompt-add"]').first().click()
+  await page.locator('[data-action="prompt-materials"]').click()
+  const library = page.locator("main.library")
+  const names = ["brief.txt", "budget.txt", "summary.txt"]
+  await library
+    .locator("[data-library-import]")
+    .setInputFiles(names.map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from("sample") })))
+  const row = (name: string) => library.locator("article").filter({ hasText: name })
+  const details = (name: string) => row(name).getByRole("button", { name: /File details|文件详情/ })
+  const drawer = library.locator("dialog.lib-details")
+  const form = library.locator("dialog form")
+  await expect(library.locator("article")).toHaveCount(3)
+  await library.getByRole("button", { name: /Chat uploads|对话附件/ }).click()
+  await expect(library.locator("article")).toHaveCount(0)
+  await library.getByRole("button", { name: /^(Local import|本机导入)$/ }).click()
+  await expect(library.locator("article")).toHaveCount(3)
+  await details("brief.txt").click()
+  await expect(drawer).toContainText("6 B")
+  await drawer.getByRole("button", { name: /Organize files|整理资料/ }).click()
+  await form.locator("input[list]").fill("Research")
+  await form
+    .getByLabel(/Tags|标签/)
+    .first()
+    .fill("Plan")
+  await form.locator('[type="submit"]').click()
+  await expect(form).toHaveCount(0)
+  const search = library.getByRole("searchbox")
+  await search.fill("research #plan brief")
+  await expect(library.locator("article")).toHaveCount(1)
+  await search.fill("")
+  await row("budget.txt").getByRole("checkbox").check()
+  await row("summary.txt").getByRole("checkbox").check()
+  await row("budget.txt").dragTo(library.locator('[data-lib-folder="Research"]'))
+  await expect(library.locator("article").filter({ hasText: "Research" })).toHaveCount(3)
+  await page.screenshot({ path: test.info().outputPath("library.png") })
+  await page.setViewportSize({ width: 850, height: 700 })
+  await details("brief.txt").click()
+  await expect(drawer).toBeInViewport()
+  await expect(drawer.getByText("Research")).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath("details.png") })
+  await drawer.getByRole("button", { name: "#Plan" }).click()
+  await expect(library.locator("article")).toHaveCount(1)
+  await expect(library.locator("article")).toContainText("brief.txt")
+  expect(await library.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+  await details("brief.txt").click()
+  await drawer.getByRole("button", { name: /Preview and download|预览与下载/ }).click()
+  await expect(library.locator("dialog pre")).toHaveText("sample")
+})
+
+test("archive records keep filters through scoped file reuse and retry only failed restores", async ({ page }) => {
+  await prepareDock(page, "ses_current")
+  const now = Date.now()
+  const records = ["Alpha brief", "Beta brief", "Older notes"].map((title, i) => ({
+    id: "ses_arc" + i,
+    slug: "arc" + i,
+    scope: "project",
+    title,
+    projectID: "market-test",
+    version: "test",
+    directory: i === 2 ? "E:/other" : directory,
+    time: { created: 1, updated: 100 + i, archived: i === 2 ? 0 : now - i * 60000 },
+  }))
+  const reads: string[] = []
+  const writes: string[] = []
+  let retry = false
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor")
+      if (cursor && !retry) {
+        retry = true
+        return route.fulfill({ status: 500, json: {} })
+      }
+      return route.fulfill({
+        headers: { "access-control-expose-headers": "x-next-cursor", "x-next-cursor": cursor ? "" : "100" },
+        json: cursor ? [records[2]] : records.slice(0, 2),
+      })
+    },
+  )
+  for (const row of records) {
+    await page.route(
+      (url) => url.pathname === "/session/" + row.id + "/message",
+      (route) => {
+        reads.push(row.id)
+        return route.fulfill({
+          json: [
+            {
+              info: { id: "msg_" + row.id, sessionID: row.id, role: "user", time: { created: now - 600000 } },
+              parts: [
+                {
+                  id: "prt_" + row.id,
+                  type: "file",
+                  mime: "text/plain",
+                  filename: row.title + ".txt",
+                  url: "data:text/plain;base64,dGVzdA==",
+                },
+              ],
+            },
+          ],
+        })
+      },
+    )
+    await page.route(
+      (url) => url.pathname === "/session/" + row.id,
+      (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback()
+        writes.push(row.id)
+        if (row.id === "ses_arc1" && writes.filter((id) => id === row.id).length === 1)
+          return route.fulfill({ status: 500, json: {} })
+        return route.fulfill({ json: { ...row, time: { created: 1, updated: now } } })
+      },
+    )
+  }
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  await page.locator('[data-action="sidebar-archive-records"]').first().click()
+  const archive = page.locator("main.archive-page")
+  const rows = archive.locator("article")
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText("Alpha")
+  await archive.getByRole("button", { name: /Load more archived|加载更多归档/ }).click()
+  const again = archive.getByRole("button", { name: /Retry|重试/ })
+  await expect(again).toBeVisible()
+  await expect(rows).toHaveCount(2)
+  await again.click()
+  await expect(rows).toHaveCount(3)
+  await expect(rows.last()).toContainText(/Unknown date|归档时间未知/)
+  await page.screenshot({ path: test.info().outputPath("archive.png") })
+  await archive.getByRole("combobox").first().selectOption("E:/other")
+  await expect(rows).toHaveCount(1)
+  await archive.getByRole("combobox").first().selectOption("")
+  await archive.getByRole("button", { name: /Last 7 days|最近 7 天/ }).click()
+  await expect(rows).toHaveCount(2)
+  await archive.getByRole("searchbox").fill("brief alpha")
+  await expect(rows).toHaveCount(1)
+  await rows.first().getByRole("checkbox").check()
+  await rows
+    .first()
+    .getByRole("button", { name: /View files|查看资料/ })
+    .click()
+  const library = page.locator("main.library")
+  await expect(library.locator("article")).toHaveCount(1)
+  await expect(library.locator("article")).toContainText("Alpha brief.txt")
+  await expect(library.locator(".lib-templates")).toHaveCount(0)
+  await library.getByRole("button", { name: /Back to archive|返回归档记录/ }).click()
+  await expect(archive.getByRole("searchbox")).toHaveValue("brief alpha")
+  await expect(rows.first().getByRole("checkbox")).toBeChecked()
+  expect(writes).toEqual([])
+  expect(reads).toEqual(["ses_arc0"])
+  await archive.getByRole("searchbox").fill("brief")
+  await archive.locator(".archive-selection input").check()
+  await archive
+    .locator(".archive-selection")
+    .getByRole("button", { name: /View files|查看资料/ })
+    .click()
+  await expect(library.locator("article")).toHaveCount(2)
+  await page.screenshot({ path: test.info().outputPath("archive-files.png") })
+  await library.getByLabel(/All source conversations|全部来源会话/).selectOption("ses_arc1")
+  await expect(library.locator("article")).toHaveCount(1)
+  await expect(library.locator("article")).toContainText("Beta brief.txt")
+  await library.getByRole("button", { name: /Back to archive|返回归档记录/ }).click()
+  await archive
+    .locator(".archive-selection")
+    .getByRole("button", { name: /Restore 2|恢复 2/ })
+    .click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText("Beta")
+  await expect(rows.first().getByRole("checkbox")).toBeChecked()
+  await again.click()
+  await expect(rows).toHaveCount(0)
+  expect(writes.sort()).toEqual(["ses_arc0", "ses_arc1", "ses_arc1"])
+})
+
+test("archive records search older pages and attach a file without restoring its conversation", async ({ page }) => {
+  await prepareDock(page, "ses_active")
+  const cursors: string[] = []
+  const updated = Date.now()
+  const id = "ses_last"
+  await page.route((url) => url.pathname === "/experimental/session", (route) => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.get("limit") !== "100") return route.fulfill({ json: [] })
+    const cursor = query.get("cursor") ?? ""
+    cursors.push(cursor)
+    const next = !cursor ? "200" : cursor === "200" ? "100" : ""
+    return route.fulfill({
+      headers: { "access-control-expose-headers": "x-next-cursor", "x-next-cursor": next },
+      json: [{ id: next || id, title: next || "Historical notes", directory, time: { created: updated, updated, archived: updated } }],
+    })
+  })
+  const message = {
+    info: { id: "msg_file", role: "user", sessionID: id, time: { created: updated } },
+    parts: [{ id: "prt_file", type: "file", filename: "history.txt", mime: "text/plain", url: "data:text/plain;base64,aGk=" }],
+  }
+  await page.route((url) => url.pathname === "/session/" + id + "/message", (route) => route.fulfill({ json: [message] }))
+  await page.route((url) => url.pathname === "/session/" + id + "/message/msg_file", (route) => route.fulfill({ json: message }))
+  await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+  await page.locator('[data-app-startup-screen="ready"]').waitFor()
+  const draft = page.locator('[data-component="prompt-input"]').first()
+  await draft.fill("Continue the review")
+  await page.locator('[data-action="sidebar-archive-records"]').first().click()
+  const archive = page.locator("main.archive-page")
+  await archive.getByRole("searchbox").fill("historical")
+  await archive.getByRole("button", { name: /Load all archived|加载全部归档/ }).click()
+  await expect(archive.locator("article")).toHaveCount(1)
+  expect(cursors).toEqual(["", "200", "100"])
+  await page.setViewportSize({ width: 850, height: 700 })
+  await expect(archive.locator("article")).toBeInViewport()
+  expect(await archive.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+  await archive.locator("article").getByRole("button", { name: /View files|查看资料/ }).click()
+  await page.locator("main.library article").getByRole("button", { name: /Add to chat|添加到对话/ }).click()
+  await expect(page.locator('[data-slot="prompt-attachment"]')).toContainText("history.txt")
+  await expect(draft).toHaveText("Continue the review")
 })

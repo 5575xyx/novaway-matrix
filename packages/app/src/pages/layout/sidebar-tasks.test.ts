@@ -61,9 +61,9 @@ describe("sidebar project entry points", () => {
   // 侧栏顶部改成两个整宽入口后，第一个是「新建任务」，不再有把图标挤在一起的 plus 工具条。
   // 「打开项目」入口保留在：项目列表为空时的空态按钮、以及 command（mod+o）。
   test("the header new-task entry creates a task, the project entry lives in the empty state", () => {
-    const header = layoutSource.slice(layoutSource.indexOf('aria-label={language.t("sidebar.newTask")}'))
+    const header = layoutSource.slice(layoutSource.indexOf('data-component="sidebar-actions"'))
     // 入口现在复用 startNewTask（图标条收起时也用同一个函数），跳转逻辑在它里面。
-    expect(header.slice(0, 260)).toContain("onClick={startNewTask}")
+    expect(header.slice(0, 700)).toContain("onClick={startNewTask}")
     const start = layoutSource.slice(layoutSource.indexOf("function startNewTask"))
     expect(start.slice(0, 400)).toContain("navigateWithSidebarReset")
     const emptyState = layoutSource.slice(layoutSource.indexOf('language.t("sidebar.empty.title")'))
@@ -74,6 +74,21 @@ describe("sidebar project entry points", () => {
     expect(layoutSource).toContain('aria-label={language.t("sidebar.newTask")}')
     expect(layoutSource).toContain("opacity-0 group-hover:opacity-100 focus-visible:opacity-100")
     expect(layoutSource).toContain("navigateWithSidebarReset(`/${base64Encode(directory)}/session`)")
+  })
+})
+
+describe("archive management entry", () => {
+  const archiveSource = readFileSync(join(import.meta.dir, "..", "archive-management.tsx"), "utf8")
+  test("opens the dedicated archive page with search and restore actions instead of filtering the task list", () => {
+    expect(layoutSource).toContain('data-action="sidebar-archive-records"')
+    expect(layoutSource).toContain("openArchivePage()")
+    expect(layoutSource).toContain("<ArchiveManagementPage")
+    expect(archiveSource).toContain('language.t("sidebar.archiveSearch")')
+    expect(archiveSource).toContain('language.t("session.archive.restore")')
+    expect(archiveSource).toContain('language.t("sidebar.archiveLoadMore")')
+    expect(archiveSource).toContain('language.t("sidebar.archiveSelectAll")')
+    expect(archiveSource).toContain('language.t("sidebar.archiveRestoreSelected"')
+    expect(layoutSource).toContain("onRestoreMany={(sessions) => restoreTasks(sessions, true)}")
   })
 })
 

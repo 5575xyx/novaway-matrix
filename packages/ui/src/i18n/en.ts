@@ -6,6 +6,8 @@ export const dict: Record<string, string> = {
   "ui.sessionReview.size": "Most changes",
   "ui.sessionReview.path": "File path",
   "ui.sessionReview.extension": "File type",
+  "ui.sessionReview.pendingOnly": "Show only unreviewed files in the list",
+  "ui.sessionReview.allReviewed": "All matching files reviewed",
   "ui.sessionReview.remaining": "Remaining",
   "ui.sessionReview.reviewed": "Reviewed",
   "ui.sessionReview.flat": "Flat list",

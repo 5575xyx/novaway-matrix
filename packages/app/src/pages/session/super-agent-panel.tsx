@@ -290,8 +290,10 @@ export function SuperAgentPanel() {
                           <div class="min-w-0">
                             <div class="break-words text-foreground">{criterion.text}</div>
                             <div class="text-foreground-subtle">
-                              {criterion.id}: {verifications().filter((item) => item.acceptanceID === criterion.id).at(-1)
-                                ?.outcome ?? language.t("superAgent.reverify.pending")}
+                              {criterion.id}:{" "}
+                              {verifications()
+                                .filter((item) => item.acceptanceID === criterion.id)
+                                .at(-1)?.outcome ?? language.t("superAgent.reverify.pending")}
                             </div>
                           </div>
                           <button
@@ -311,7 +313,8 @@ export function SuperAgentPanel() {
                   <For each={verifications()}>
                     {(verification) => (
                       <div class="text-foreground">
-                        {verification.acceptanceID}: {verification.outcome}{verification.reason ? ` · ${verification.reason}` : ""}
+                        {verification.acceptanceID}: {verification.outcome}
+                        {verification.reason ? ` · ${verification.reason}` : ""}
                       </div>
                     )}
                   </For>

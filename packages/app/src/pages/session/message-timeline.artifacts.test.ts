@@ -32,9 +32,7 @@ const serverPart = (messageID: string, status: "running" | "completed", url: str
       status,
       input: {},
       time: { start: 3, ...(status === "completed" ? { end: 4 } : {}) },
-      ...(status === "completed"
-        ? { output: `ready at ${url}`, metadata: { background: true, jobID: "job_1" } }
-        : {}),
+      ...(status === "completed" ? { output: `ready at ${url}`, metadata: { background: true, jobID: "job_1" } } : {}),
     },
   }) as Part
 
@@ -43,7 +41,9 @@ describe("previewCandidatesForTurn", () => {
     const running = assistant("asst_running")
     const parts = new Map([[running.id, [serverPart(running.id, "running", "http://localhost:4444")]]])
 
-    expect(previewCandidatesForTurn(user, [running], "E:/workspace", (id) => parts.get(id) ?? [], new Set(["job_1"]))).toBeUndefined()
+    expect(
+      previewCandidatesForTurn(user, [running], "E:/workspace", (id) => parts.get(id) ?? [], new Set(["job_1"])),
+    ).toBeUndefined()
   })
 
   test("keeps a server card only while the background job started in this turn is running", () => {
@@ -54,10 +54,17 @@ describe("previewCandidatesForTurn", () => {
       previewCandidatesForTurn(user, [completed], "E:/workspace", (id) => parts.get(id) ?? [], new Set(["job_1"]))
         ?.candidates,
     ).toMatchObject([{ kind: "server", url: "http://localhost:4444" }])
-    expect(previewCandidatesForTurn(user, [completed], "E:/workspace", (id) => parts.get(id) ?? [], new Set()))
-      .toBeUndefined()
     expect(
-      previewCandidatesForTurn(user, [completed], "E:/workspace", (id) => parts.get(id) ?? [], new Set(["another-job"])),
+      previewCandidatesForTurn(user, [completed], "E:/workspace", (id) => parts.get(id) ?? [], new Set()),
+    ).toBeUndefined()
+    expect(
+      previewCandidatesForTurn(
+        user,
+        [completed],
+        "E:/workspace",
+        (id) => parts.get(id) ?? [],
+        new Set(["another-job"]),
+      ),
     ).toBeUndefined()
   })
 

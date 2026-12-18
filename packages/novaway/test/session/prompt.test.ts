@@ -75,6 +75,8 @@ import { defaultLayer as CronDefaultLayer } from "@/cron/service"
 import { defaultLayer as DatabaseDefaultLayer } from "@/database/service"
 import { defaultLayer as TruncateDefaultLayer } from "@/tool/truncate"
 import * as WorkflowPolicy from "@/workflow/policy"
+import { SessionWorkflowPolicyTable } from "@/workflow/policy.sql"
+import { goalCriteria, requestCriteria } from "@/session/goal-criteria"
 
 void Log.init({ print: false })
 
@@ -443,7 +445,7 @@ workflow.instance(
       expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
       expect(yield* Effect.promise(() => Bun.file(path.join(directory, "shell-marker.txt")).exists())).toBe(false)
       expect(yield* sessions.children(session.id)).toHaveLength(0)
-      for (const text of ["继续", "请继续吧！"]) {
+      for (const text of ["继续", "再把右侧面板的布局也分析一下", "全部做完再告诉我", "请继续吧！"]) {
         yield* llm.tool("write", { filePath, content: "Still not allowed" })
         yield* llm.text("Continued inspection.")
         const reply = yield* prompt.prompt({
@@ -503,6 +505,342 @@ workflow.instance(
   60_000,
 )
 
+const compactConversation = Effect.fn("test.compactConversation")(function* (original: MessageV2.User) {
+  const sessions = yield* Session.Service
+  const { directory } = yield* TestInstance
+  const compacted = yield* sessions.updateMessage({ ...original, id: MessageID.ascending(), time: { created: Date.now() } })
+  yield* sessions.updatePart({
+    id: PartID.ascending(),
+    messageID: compacted.id,
+    sessionID: original.sessionID,
+    type: "compaction",
+    auto: true,
+  })
+  const summary = yield* sessions.updateMessage({
+    id: MessageID.ascending(),
+    sessionID: original.sessionID,
+    role: "assistant",
+    parentID: compacted.id,
+    ...ref,
+    mode: "build",
+    agent: "build",
+    path: { cwd: directory, root: directory },
+    time: { created: Date.now(), completed: Date.now() },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    summary: true,
+    finish: "stop",
+  })
+  yield* sessions.updatePart({
+    id: PartID.ascending(),
+    messageID: summary.id,
+    sessionID: original.sessionID,
+    type: "text",
+    text: "Resume the task.",
+  })
+  const continuation = yield* sessions.updateMessage({ ...original, id: MessageID.ascending(), time: { created: Date.now() } })
+  yield* sessions.updatePart({
+    id: PartID.ascending(),
+    messageID: continuation.id,
+    sessionID: original.sessionID,
+    type: "text",
+    text: "Continue the task",
+    synthetic: true,
+  })
+  const visible = yield* MessageV2.filterCompactedEffect(original.sessionID)
+  expect(visible.some((message) => message.info.id === original.id)).toBe(false)
+})
+
+workflow.instance(
+  "checklist review continues a premature finish and ignores cancelled items and unrelated goals",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Review checklist", permissionMode: "bypassPermissions" })
+      const instance = yield* TestInstance
+      const filePath = path.join(instance.directory, "note.txt")
+      yield* Effect.promise(() => Bun.write(filePath, "checklist-evidence"))
+      yield* server.llm.tool("todowrite", { todos: [
+        { content: "Out of scope", status: "cancelled", priority: "medium" },
+        { content: "Inspect the note", status: "pending", priority: "high" },
+        { content: "Unrelated", status: "pending", priority: "medium", goalId: "goal_other" },
+      ] })
+      yield* server.llm.text("Done.")
+      yield* server.llm.tool("read", { filePath })
+      yield* server.llm.tool("todoedit", { action: "complete", position: 1 })
+      yield* server.llm.text("Checked the note.")
+      yield* user(session.id, "Inspect the note")
+      yield* prompt.loop({ sessionID: session.id })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(5)
+      expect(JSON.stringify(hits[3].body)).toContain("checklist-evidence")
+      const messages = yield* sessions.messages({ sessionID: session.id })
+      const reviews = messages.flatMap((message) => message.parts.flatMap((part) =>
+        part.type === "text" && part.synthetic && part.text.startsWith("<checklist-review>") ? [part.text] : [],
+      ))
+      expect(reviews).toHaveLength(1)
+      expect(reviews[0]).toContain('"position":1')
+      expect(reviews[0]).toContain("Inspect the note")
+      expect(reviews[0]).not.toContain("Unrelated")
+      expect(reviews[0]).not.toContain("Out of scope")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "checklist exhaustion blocks delivery and a bare continuation resumes the unfinished item",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const todo = yield* Todo.Service
+      const session = yield* sessions.create({ title: "Resume checklist", permissionMode: "bypassPermissions" })
+      const original = yield* user(session.id, "Review this file")
+      yield* server.llm.tool("todoedit", { action: "add", content: "Check formatting" })
+      for (let i = 0; i < 3; i++) yield* server.llm.text("Done.")
+      const result = yield* prompt.loop({ sessionID: session.id })
+      expect(result.info).toMatchObject({ finish: "error" })
+      expect(yield* server.llm.calls).toBe(4)
+      const state = Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
+        .where(eq(SessionWorkflowPolicyTable.session_id, session.id)).get())
+      expect(state?.delivery_status).toBe("blocked")
+      const next = yield* user(session.id, "继续")
+      yield* server.llm.text("Resuming.")
+      yield* server.llm.tool("todoedit", { position: 0, action: "complete" })
+      yield* server.llm.text("Checked.")
+      yield* prompt.loop({ sessionID: session.id })
+      expect(yield* server.llm.calls).toBe(7)
+      expect(yield* todo.get(session.id, next.id)).toEqual([])
+      expect((yield* todo.get(session.id, original.id))[0]?.status).toBe("pending")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "a checklist-only request can leave planned work pending without triggering execution",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const todo = yield* Todo.Service
+      const session = yield* sessions.create({ title: "Checklist only", permissionMode: "bypassPermissions" })
+      const task = yield* user(session.id, "只列出待办清单，先不要执行")
+      yield* server.llm.tool("todoedit", { action: "add", content: "Update configuration" })
+      yield* server.llm.text("清单已列出。")
+      yield* prompt.loop({ sessionID: session.id })
+      expect(yield* server.llm.calls).toBe(2)
+      expect(yield* todo.get(session.id, task.id)).toMatchObject([{ status: "pending" }])
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "a refinement keeps outstanding work while a separate task starts clean",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const todo = yield* Todo.Service
+      const session = yield* sessions.create({ title: "Checklist scope", permissionMode: "bypassPermissions" })
+      const initial = yield* user(session.id, "Check the layout")
+      yield* todo.add({ sessionID: session.id, turnID: initial.id, content: "Inspect sidebar" })
+      const revised = yield* user(session.id, "另外还要检查主面板")
+      yield* server.llm.text("Checked main panel.")
+      yield* server.llm.tool("todoedit", { action: "complete", position: 0 })
+      yield* server.llm.text("Checked sidebar too.")
+      yield* prompt.loop({ sessionID: session.id })
+      expect(yield* server.llm.calls).toBe(3)
+      expect(JSON.stringify((yield* server.llm.hits)[1].body)).toContain("Inspect sidebar")
+      yield* todo.add({ sessionID: session.id, turnID: revised.id, content: "Previous work" })
+      const other = yield* user(session.id, "New task: explain the settings screen")
+      yield* server.llm.text("Settings explained.")
+      yield* prompt.loop({ sessionID: session.id })
+      expect(yield* todo.get(session.id, other.id)).toEqual([])
+      expect(yield* server.llm.calls).toBe(4)
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "repeated file errors redirect the next step and allow corrected arguments",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Recover failed reads", permissionMode: "bypassPermissions" })
+      const filePath = path.join(instance.directory, "correct.txt")
+      yield* Effect.promise(() => Bun.write(filePath, "recovered-content"))
+      const missing = { filePath: path.join(instance.directory, "missing.txt") }
+      yield* server.llm.tool("read", missing)
+      yield* server.llm.tool("read", missing)
+      yield* server.llm.tool("read", missing)
+      yield* server.llm.tool("read", { filePath })
+      yield* server.llm.text("Recovered.")
+      yield* user(session.id, "Read the project note")
+      yield* prompt.loop({ sessionID: session.id })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(5)
+      expect(JSON.stringify(hits[1].body)).not.toContain("failed twice with identical results")
+      expect(JSON.stringify(hits[2].body)).toContain("failed twice with identical results")
+      expect(JSON.stringify(hits[3].body)).toContain("[repeated-tool-failure]")
+      expect(JSON.stringify(hits[4].body)).toContain("recovered-content")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "repeated tool refusals stop a stuck model without marking delivery complete",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Stuck reads", permissionMode: "bypassPermissions" })
+      const filePath = path.join(instance.directory, "missing.txt")
+      for (let i = 0; i < 4; i++) {
+        yield* server.llm.tool("read", { filePath })
+      }
+      yield* server.llm.tool("read", { filePath })
+      yield* server.llm.text("Recovered after the file became available.")
+      yield* user(session.id, "Look up the project note")
+      const reply = yield* prompt.loop({ sessionID: session.id })
+      expect(reply.info).toMatchObject({ role: "assistant", finish: "error", error: { name: "UnknownError" } })
+      expect(yield* server.llm.calls).toBe(4)
+      const parts = (yield* sessions.messages({ sessionID: session.id })).flatMap((message) => message.parts)
+      expect(parts.filter((part) => part.type === "tool" && part.state.status === "error" &&
+        part.state.error.includes("[repeated-tool-failure]"))).toHaveLength(2)
+      const state = Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
+        .where(eq(SessionWorkflowPolicyTable.session_id, session.id)).get())
+      expect(state).toMatchObject({ phase: "blocked", delivery_status: "blocked", verification_status: "failed" })
+      yield* Effect.promise(() => Bun.write(filePath, "now-available"))
+      yield* user(session.id, "The file now exists. Read it again.")
+      yield* prompt.loop({ sessionID: session.id })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(6)
+      expect(JSON.stringify(hits[5].body)).toContain("now-available")
+    }),
+  { git: true },
+  60_000,
+)
+
+for (const scenario of [
+  {
+    name: "an explicit acceptance list requires review even after a single ordinary file edit",
+    text: "Update the welcome message.\n验收标准：\n- 标题可见\n- 包含欢迎语",
+    file: "welcome.txt",
+  },
+  {
+    name: "explicit screenshot review blocks a single page edit without an image",
+    text: "更新欢迎页面，请截图验收 390x844、1280x900，无横向溢出",
+    file: "welcome.html",
+  },
+]) workflow.instance(
+  scenario.name,
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Request criteria", permissionMode: "bypassPermissions" })
+      const request = yield* user(session.id, scenario.text)
+      const criteria = requestCriteria(request.id, scenario.text)
+      yield* server.llm.tool("write", { filePath: path.join(instance.directory, scenario.file), content: "Welcome" })
+      for (const answer of ["Done.", "Checking.", "No verifier available."]) yield* server.llm.text(answer)
+      yield* prompt.loop({ sessionID: session.id })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(4)
+      for (const item of criteria) expect(JSON.stringify(hits[2].body)).toContain(item.id)
+      if (scenario.file === "welcome.html") {
+        expect(JSON.stringify(hits[2].body)).toContain("required CSS viewport: 390x844, 1280x900")
+        expect(JSON.stringify(hits[2].body)).toContain("Confirm measured overflowX=0px")
+      }
+      const state = Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
+        .where(eq(SessionWorkflowPolicyTable.session_id, session.id)).get())
+      expect(state).toMatchObject({ delivery_status: "blocked", verification_status: "unverified" })
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "a failed independent review blocks delivery of a single ordinary edit",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Small edit", permissionMode: "bypassPermissions" })
+      yield* user(session.id, "Update the welcome message")
+      yield* seedFailedReview(session.id, "PARTIAL")
+      yield* server.llm.tool("write", { filePath: path.join(instance.directory, "welcome.txt"), content: "Hello" })
+      for (const answer of ["Done.", "Checking.", "Still failing."]) yield* server.llm.text(answer)
+      yield* prompt.loop({ sessionID: session.id })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(4)
+      expect(JSON.stringify(hits[2].body)).toContain("verification subagent reported FAIL")
+      expect(JSON.stringify(hits[2].body)).toContain("greeting missing: FAIL")
+      const state = Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
+        .where(eq(SessionWorkflowPolicyTable.session_id, session.id)).get())
+      expect(state).toMatchObject({ delivery_status: "blocked", verification_status: "failed" })
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "verification retry limits survive a new loop and reset only on a revised request",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Verification retries", permissionMode: "bypassPermissions" })
+      const original = yield* user(session.id, "Update the package manifest")
+      yield* server.llm.tool("write", { filePath: path.join(instance.directory, "package.json"), content: "{}" })
+      for (const text of ["Edited.", "Checking.", "Checks unavailable.", "Still unavailable.", "Retry.", "Checking.", "Blocked."]) {
+        yield* server.llm.text(text)
+      }
+      const attempts = () => Array.from(MessageV2.stream(session.id)).flatMap((message) =>
+        message.parts.flatMap((part) =>
+          part.type === "text" && part.synthetic && part.text.startsWith("<verification-gate>")
+            ? [part.metadata?.verificationRevision]
+            : [],
+        ),
+      )
+      yield* prompt.loop({ sessionID: session.id })
+      expect(attempts()).toEqual([original.id, original.id])
+      yield* compactConversation(original)
+      const visible = yield* MessageV2.filterCompactedEffect(session.id)
+      expect(visible.flatMap((message) => message.parts).some((part) => part.type === "text" && part.metadata?.verificationRevision)).toBe(false)
+      yield* user(session.id, "继续")
+      yield* prompt.loop({ sessionID: session.id })
+      expect(attempts()).toEqual([original.id, original.id])
+      expect(yield* server.llm.hits).toHaveLength(5)
+      const revised = yield* user(session.id, "请重新验证")
+      yield* prompt.loop({ sessionID: session.id })
+      expect(attempts()).toEqual([revised.id, revised.id, original.id, original.id])
+      expect(yield* server.llm.hits).toHaveLength(8)
+    }),
+  { git: true },
+  60_000,
+)
+
 workflow.instance(
   "explicit read-only scope survives a compaction that hides the original user turn",
   () =>
@@ -511,50 +849,10 @@ workflow.instance(
       const { llm } = yield* useServerConfig(providerCfg)
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
-      const session = yield* sessions.create({ permissionMode: "bypassPermissions" })
+      const session = yield* sessions.create({ title: "Read-only compaction", permissionMode: "bypassPermissions" })
       const original = yield* user(session.id, "先分析，不要修改文件")
       yield* user(session.id, "不能写死，要适配其他协议")
-      const compacted = yield* sessions.updateMessage({ ...original, id: MessageID.ascending() })
-      yield* sessions.updatePart({
-        id: PartID.ascending(),
-        messageID: compacted.id,
-        sessionID: session.id,
-        type: "compaction",
-        auto: true,
-      })
-      const summary = yield* sessions.updateMessage({
-        id: MessageID.ascending(),
-        sessionID: session.id,
-        role: "assistant",
-        parentID: compacted.id,
-        ...ref,
-        mode: "build",
-        agent: "build",
-        path: { cwd: directory, root: directory },
-        time: { created: Date.now(), completed: Date.now() },
-        cost: 0,
-        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-        summary: true,
-        finish: "stop",
-      })
-      yield* sessions.updatePart({
-        id: PartID.ascending(),
-        messageID: summary.id,
-        sessionID: session.id,
-        type: "text",
-        text: "Resume the task.",
-      })
-      const continuation = yield* sessions.updateMessage({ ...original, id: MessageID.ascending() })
-      yield* sessions.updatePart({
-        id: PartID.ascending(),
-        messageID: continuation.id,
-        sessionID: session.id,
-        type: "text",
-        text: "Continue the task",
-        synthetic: true,
-      })
-      const visible = yield* MessageV2.filterCompactedEffect(session.id)
-      expect(visible.some((message) => message.info.id === original.id)).toBe(false)
+      yield* compactConversation(original)
       const target = path.join(directory, "still-read-only.txt")
       yield* llm.tool("write", { filePath: target, content: "Not allowed" })
       yield* llm.text("Inspection done.")
@@ -709,6 +1007,25 @@ const seed = Effect.fn("test.seed")(function* (sessionID: SessionID, opts?: { fi
   return { user: msg, assistant }
 })
 
+const seedFailedReview = Effect.fn("test.seedFailedReview")(function* (parentID: SessionID, verdict: "PARTIAL" | "FAIL") {
+  const sessions = yield* Session.Service
+  // Simulate a verifier finishing after the worker writes its file.
+  const child = yield* sessions.create({ parentID, agent: "verification", title: "Check welcome message" })
+  const review = yield* seed(child.id, { finish: "stop" })
+  yield* sessions.updateMessage({
+    ...review.assistant,
+    agent: "verification",
+    time: { ...review.assistant.time, completed: Date.now() + 60_000 },
+  })
+  yield* sessions.updatePart({
+    id: PartID.ascending(),
+    sessionID: child.id,
+    messageID: review.assistant.id,
+    type: "text",
+    text: "### Check: greeting missing\nResult: FAIL\nVERDICT: " + verdict,
+  })
+})
+
 const addSubtask = (sessionID: SessionID, messageID: MessageID, model = ref) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
@@ -840,7 +1157,8 @@ it.instance(
 
       expect(yield* llm.calls).toBe(2)
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("completed")
-      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable).get())?.owner).toBeNull()
+      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable)
+        .where(eq(GoalTable.id, created.id)).get())?.owner).toBeNull()
     }),
   { git: true },
   30_000,
@@ -1062,7 +1380,8 @@ it.instance(
 
       expect(yield* llm.calls).toBe(rounds * 2 + 2)
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("paused")
-      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable).get()?.owner)).toBeNull()
+      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable)
+        .where(eq(GoalTable.id, created.id)).get()?.owner)).toBeNull()
 
       const userMessages = (yield* sessions.messages({ sessionID: chat.id })).filter(
         (message) => message.info.role === "user",
@@ -1133,6 +1452,9 @@ it.instance(
       yield* prompt.prompt({ sessionID: chat.id, goalExecution, parts: [{ type: "text", text: "Check export" }] })
       expect(yield* llm.calls).toBe(12)
       expect(yield* goal.get(key)).toMatchObject({ status: "blocked", stop: { reason: "blocked", detail: "offline" } })
+      const work = (yield* llm.hits).filter((hit) => hit.body.response_format === undefined)
+      expect(work.map((hit) => JSON.stringify(hit.body).includes("The same obstacle was reported twice.")))
+        .toEqual([false, false, true, false, false, true])
       expect((yield* goal.get(key))?.usage).toMatchObject({ turns: 5, maxTokens: 100000 })
       yield* prompt.prompt({ sessionID: chat.id, goalExecution, goalResumeOnly: true, parts: [] })
       expect((yield* goal.get(key))?.status).toBe("completed")
@@ -1644,7 +1966,8 @@ it.instance(
       expect(
         (yield* sessions.messages({ sessionID: chat.id })).filter((message) => message.info.role === "user"),
       ).toHaveLength(1)
-      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable).get()?.owner)).toBeNull()
+      expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable)
+        .where(eq(GoalTable.id, created.id)).get()?.owner)).toBeNull()
     }),
   { git: true },
   90_000,
@@ -1860,6 +2183,94 @@ it.instance(
 )
 
 it.instance(
+  "a multi-criterion judge cannot finish with missing or invented evidence",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Criterion coverage", permissionMode: "bypassPermissions" })
+      const created = yield* goal.create({
+        sessionId: chat.id,
+        title: "Review settings",
+        status: "in_progress",
+        successCriteria: ["Confirm editor language", "Confirm font size"],
+      })
+      const criteria = goalCriteria(created)
+      const filePath = path.join(server.dir, "settings.txt")
+      yield* Effect.promise(() => Bun.write(filePath, "language=zh\nfontSize=14"))
+      yield* server.llm.tool("read", { filePath })
+      const language = { criterion: criteria[0].id, quote: "language=zh" }
+      const size = { criterion: criteria[1].id, quote: "fontSize=14" }
+      for (const checks of [[language], [language, { ...size, quote: "fontSize=99" }], [language, size]]) {
+        yield* server.llm.textMatch((hit) => hit.body.response_format === undefined,
+          checks.includes(size) ? "Confirmed language=zh and fontSize=14." : "Checked. fontSize=99")
+        yield* server.llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+          id: "chatcmpl-criteria",
+          object: "chat.completion",
+          created: Math.floor(Date.now() / 1000),
+          model: "test-model",
+          choices: [{
+            index: 0,
+            message: { role: "assistant", content: JSON.stringify({
+              goalMet: true, reasoning: "All checked", completedGoalIds: [created.id], checks,
+            }) },
+            finish_reason: "stop",
+          }],
+        })
+      }
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        goalExecution: { goalId: created.id, maxIterations: 3, verifier: "judge" },
+        parts: [{ type: "text", text: "Read and verify settings" }],
+      })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(7)
+      for (const i of [3, 5]) {
+        expect(JSON.stringify(hits[i].body)).toContain(criteria[1].id + " needs a distinct observed result")
+      }
+      expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("completed")
+    }),
+  { git: true },
+  60_000,
+)
+
+it.instance(
+  "goal execution cannot judge away a failed review of one ordinary file",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        goal: { enabled: true, max_iterations: 1, verifier: "judge" },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const goal = yield* Goal.Service
+      const chat = yield* sessions.create({ title: "Review before judge", permissionMode: "bypassPermissions" })
+      const created = yield* goal.create({ sessionId: chat.id, title: "Update greeting", status: "in_progress" })
+      yield* seedFailedReview(chat.id, "FAIL")
+      yield* server.llm.tool("write", { filePath: path.join(server.dir, "welcome.txt"), content: "Hello" })
+      for (let i = 0; i < 6; i++) yield* server.llm.text("Done.")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        goalExecution: { goalId: created.id, maxIterations: 1, verifier: "judge" },
+        parts: [{ type: "text", text: "Update greeting" }],
+      })
+      const hits = yield* server.llm.hits
+      expect(hits.every((hit) => hit.body.response_format === undefined)).toBe(true)
+      expect(hits.some((hit) => JSON.stringify(hit.body).includes("greeting missing: FAIL"))).toBe(true)
+      const saved = yield* goal.get({ goalId: created.id, sessionId: chat.id })
+      expect(saved?.status).toBe("paused")
+      expect(saved?.stop?.reason).toBe("iteration_limit")
+    }),
+  { git: true },
+  60_000,
+)
+
+it.instance(
   "goal execution completes on an independent verification PASS",
   () =>
     Effect.gen(function* () {
@@ -1890,6 +2301,7 @@ it.instance(
       const probe = "bun -e \"require('assert').throws(() => JSON.parse('{')); console.log('invalid JSON rejected')\""
       const report = [
         "### Check: package.json parses",
+        "Criterion: " + goalCriteria(created)[0].id,
         "Command run: " + check,
         "Output observed: valid JSON",
         "Result: PASS",
@@ -2032,6 +2444,7 @@ it.instance(
         .filter((part): part is MessageV2.TextPart => part.type === "text" && part.text.includes("Stop hook feedback:"))
       // Three bounded continuations, then the loop gives up instead of spinning.
       expect(feedback).toHaveLength(3)
+      expect(result.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
       expect(feedback[0]!.text).toContain("lint failed")
 
       const hits = yield* llm.hits
@@ -2261,6 +2674,7 @@ teamRunLookupInterrupt.instance(
   () =>
     Effect.gen(function* () {
       const ready = yield* Deferred.make<void>()
+      const server = yield* useServerConfig(providerCfg)
       teamRunLookupStarted.push(() => succeedVoid(ready))
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
@@ -2276,7 +2690,7 @@ teamRunLookupInterrupt.instance(
         noReply: true,
         parts: [{ type: "text", text: "first request" }],
       })
-      yield* useServerConfig(providerCfg).pipe(Effect.flatMap(({ llm }) => llm.text("First response.")))
+      yield* server.llm.text("First response.")
       yield* prompt.loop({ sessionID: chat.id })
       yield* prompt.prompt({
         sessionID: chat.id,
@@ -2287,6 +2701,9 @@ teamRunLookupInterrupt.instance(
 
       const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
       yield* awaitWithTimeout(Deferred.await(ready), "team run lookup did not start", "10 seconds")
+      // The runner owns the lookup in its own scope. Interrupting a waiter alone
+      // must not cancel work shared by other callers.
+      yield* prompt.cancel(chat.id)
       yield* Fiber.interrupt(fiber)
 
       const messages = yield* MessageV2.filterCompactedEffect(chat.id)

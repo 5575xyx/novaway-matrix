@@ -20,7 +20,7 @@ import { Sandbox } from "@/sandbox/sandbox"
  *    带签名的 URL、调试日志）。这里只数行数，原文既不返回也不落库。
  */
 
-export type CommandSpec = { kind: "command"; run: string; timeoutMs: number }
+export type CommandSpec = { kind: "command"; run: string; timeoutMs: number; paths?: string[] }
 
 /** 缺省超时：够跑一次常规测试，又不至于让看板长时间没有结论。 */
 export const DEFAULT_TIMEOUT_MS = 120_000
@@ -45,7 +45,20 @@ export function normalize(value: unknown): CommandSpec | undefined {
     typeof raw === "number" && Number.isFinite(raw) && raw > 0
       ? Math.min(Math.floor(raw), MAX_TIMEOUT_MS)
       : DEFAULT_TIMEOUT_MS
-  return { kind: "command", run: run.trim(), timeoutMs }
+  const rawPaths: unknown = Reflect.get(value, "paths")
+  const paths =
+    Array.isArray(rawPaths) &&
+    rawPaths.every(
+      (item) =>
+        typeof item === "string" &&
+        item.length > 0 &&
+        !item.startsWith("/") &&
+        !item.includes("\\") &&
+        !item.split("/").includes(".."),
+    )
+      ? rawPaths
+      : undefined
+  return { kind: "command", run: run.trim(), timeoutMs, ...(paths ? { paths } : {}) }
 }
 
 export type Result = {

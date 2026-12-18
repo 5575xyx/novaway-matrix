@@ -419,17 +419,24 @@ async function openShapeTemplate(template: OfficePptTemplateChoice, templateByte
 
 // Each open editor owns one archive. Concurrent page changes share the download
 // and relationship index, but a failed download can be retried on the next page.
-export function createSlideShapeReader(template: OfficePptTemplateChoice, templateBytes?: Uint8Array, signal?: AbortSignal) {
+export function createSlideShapeReader(
+  template: OfficePptTemplateChoice,
+  templateBytes?: Uint8Array,
+  signal?: AbortSignal,
+) {
   let archive: ReturnType<typeof openShapeTemplate> | undefined
   return async (role: string, options?: { pageIndex?: number; totalPages?: number }, pageSignal?: AbortSignal) => {
     if (signal?.aborted || pageSignal?.aborted) return []
-    archive ??= openShapeTemplate(template, templateBytes, signal).then((result) => {
-      if (!result) archive = undefined
-      return result
-    }, (error) => {
-      archive = undefined
-      throw error
-    })
+    archive ??= openShapeTemplate(template, templateBytes, signal).then(
+      (result) => {
+        if (!result) archive = undefined
+        return result
+      },
+      (error) => {
+        archive = undefined
+        throw error
+      },
+    )
     const source = await archive
     if (!source || signal?.aborted || pageSignal?.aborted) return []
     const sourceSlides = source.sourceSlides

@@ -8,11 +8,13 @@ import { useLayout } from "@/context/layout"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 
-export function WorkspaceTitlebar(props: ParentProps<{
-  sidePaneAvailable: boolean
-  sidePaneOpen: boolean
-  ref?: (element: HTMLDivElement) => void
-}>) {
+export function WorkspaceTitlebar(
+  props: ParentProps<{
+    sidePaneAvailable: boolean
+    sidePaneOpen: boolean
+    ref?: (element: HTMLDivElement) => void
+  }>,
+) {
   const command = useCommand()
   const language = useLanguage()
   const layout = useLayout()
@@ -60,7 +62,12 @@ export function WorkspaceTitlebar(props: ParentProps<{
         />
       </div>
       <div data-slot="titlebar-landscape" class="pointer-events-none absolute inset-0" aria-hidden="true" />
-      <div ref={props.ref} data-slot="titlebar-chat-tabs" class="relative z-[1] flex h-full min-w-0 flex-1 items-center overflow-hidden" data-window-interactive>
+      <div
+        ref={props.ref}
+        data-slot="titlebar-chat-tabs"
+        class="relative z-[1] flex h-full min-w-0 flex-1 items-center overflow-hidden"
+        data-window-interactive
+      >
         {props.children}
       </div>
       <div

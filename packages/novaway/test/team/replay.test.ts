@@ -96,6 +96,26 @@ describe("decision chain replay", () => {
     expect(result.conclusion.notes.join("\n")).toContain("快照与当前代码不一致")
   })
 
+  it("does not publish completion when an older pass arrives after a newer failed attempt", () => {
+    const result = replay({
+      state: "done",
+      events: [
+        event(1, "verification.recorded", { acceptanceID: "acc_1", attempt: 2, outcome: "fail" }),
+        event(2, "verification.recorded", { acceptanceID: "acc_1", attempt: 1, outcome: "pass" }),
+      ],
+      acceptances: [acceptance("acc_1")],
+      verifications: [
+        verification({ acceptanceID: "acc_1", outcome: "fail", attempt: 2, at: 20 }),
+        verification({ acceptanceID: "acc_1", outcome: "pass", attempt: 1, at: 30 }),
+      ],
+      currentSnapshot: "snap_1",
+    })
+
+    expect(result.conclusion.lines[0]).toMatchObject({ outcome: "fail", attempt: 2 })
+    expect(result.conclusion.verdict).toBe("failed")
+    expect(result.conclusion.deliverable).toBe(false)
+  })
+
   it("says whether the conclusion is backed by events, not just the verification table", () => {
     const events = [event(1, "verification.recorded", { acceptanceID: "acc_1", attempt: 1, outcome: "pass" })]
     const acceptances = [acceptance("acc_1")]

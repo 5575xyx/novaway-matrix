@@ -24,85 +24,102 @@ export const PromptImageAttachments: Component<PromptImageAttachmentsProps> = (p
   const language = useLanguage()
   let drag: { id: string; x: number; y: number; pointer: number } | undefined
   let suppressClick = false
-  const targetAt = (event: PointerEvent) => document.elementFromPoint(event.clientX, event.clientY)
-    ?.closest<HTMLElement>("[data-attachment-id]")?.dataset.attachmentId ?? ""
+  const targetAt = (event: PointerEvent) =>
+    document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-attachment-id]")?.dataset
+      .attachmentId ?? ""
   const [over, setOver] = createSignal("")
   return (
     <Show when={props.attachments.length > 0}>
       <div data-component="prompt-attachments" class="max-h-[min(25vh,180px)] overflow-y-auto px-3 pb-1">
         <Show when={props.attachments.length > 1}>
           <div class="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-1 bg-background py-1 text-12-regular text-foreground-subtle">
-            <span>{props.attachments.length} · {language.t("prompt.attachment.sort")}</span>
+            <span>
+              {props.attachments.length} · {language.t("prompt.attachment.sort")}
+            </span>
             <button type="button" class="rounded-md px-2 py-1 hover:bg-hover" onClick={props.onClear}>
               {language.t("prompt.attachment.clear")}
             </button>
           </div>
         </Show>
         <div class="flex flex-wrap gap-3 pt-2">
-        <For each={props.attachments}>
-          {(attachment, index) => (
-            <Tooltip value={attachment.filename} placement="top" contentClass="break-all">
-              <div class="relative group shrink-0 rounded-md" data-slot="prompt-attachment"
-                classList={{ "ring-2 ring-interactive-base": over() === attachment.id }}
-                data-attachment-id={attachment.id}
-                style={{ "touch-action": "pan-y", "user-select": "none" }}
-                onPointerDown={(event) => {
-                  suppressClick = false
-                  if (!event.isPrimary || event.button !== 0 || props.attachments.length < 2) return
-                  drag = { id: attachment.id, x: event.clientX, y: event.clientY, pointer: event.pointerId }
-                  ;(event.target as Element).setPointerCapture(event.pointerId)
-                }}
-                onPointerMove={(event) => {
-                  if (!drag || drag.pointer !== event.pointerId) return
-                  if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5 && !suppressClick) return
-                  suppressClick = true
-                  setOver(targetAt(event))
-                }}
-                onPointerUp={(event) => {
-                  if (!drag || drag.pointer !== event.pointerId) return
-                  const source = drag.id
-                  drag = undefined
-                  setOver("")
-                  if (suppressClick) props.onMove(source, targetAt(event))
-                }}
-                onLostPointerCapture={() => { drag = undefined; setOver("") }}
-                onKeyDown={(event) => {
-                  if (!event.altKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return
-                  event.preventDefault()
-                  event.stopPropagation()
-                  const target = props.attachments[index() + (event.key === "ArrowLeft" ? -1 : 1)]
-                  if (!target) return
-                  const el = event.target as HTMLElement
-                  props.onMove(attachment.id, target.id)
-                  el.focus()
-                }}>
-                <Show
-                  when={attachment.mime.startsWith("image/")}
-                  fallback={
-                    <div class={fallbackClass}>
-                      <Icon name="folder" class="size-6 text-foreground-subtle" />
-                    </div>
-                  }
+          <For each={props.attachments}>
+            {(attachment, index) => (
+              <Tooltip value={attachment.filename} placement="top" contentClass="break-all">
+                <div
+                  class="relative group shrink-0 rounded-md"
+                  data-slot="prompt-attachment"
+                  classList={{ "ring-2 ring-interactive-base": over() === attachment.id }}
+                  data-attachment-id={attachment.id}
+                  style={{ "touch-action": "pan-y", "user-select": "none" }}
+                  onPointerDown={(event) => {
+                    suppressClick = false
+                    if (!event.isPrimary || event.button !== 0 || props.attachments.length < 2) return
+                    drag = { id: attachment.id, x: event.clientX, y: event.clientY, pointer: event.pointerId }
+                    ;(event.target as Element).setPointerCapture(event.pointerId)
+                  }}
+                  onPointerMove={(event) => {
+                    if (!drag || drag.pointer !== event.pointerId) return
+                    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5 && !suppressClick) return
+                    suppressClick = true
+                    setOver(targetAt(event))
+                  }}
+                  onPointerUp={(event) => {
+                    if (!drag || drag.pointer !== event.pointerId) return
+                    const source = drag.id
+                    drag = undefined
+                    setOver("")
+                    if (suppressClick) props.onMove(source, targetAt(event))
+                  }}
+                  onLostPointerCapture={() => {
+                    drag = undefined
+                    setOver("")
+                  }}
+                  onKeyDown={(event) => {
+                    if (!event.altKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    const target = props.attachments[index() + (event.key === "ArrowLeft" ? -1 : 1)]
+                    if (!target) return
+                    const el = event.target as HTMLElement
+                    props.onMove(attachment.id, target.id)
+                    el.focus()
+                  }}
                 >
-                  <button type="button" class="block rounded-md" onClick={(event) => { if (!suppressClick || !event.detail) props.onOpen(attachment) }}>
-                    <img draggable={false} src={attachment.dataUrl} alt={attachment.filename} class={imageClass} />
+                  <Show
+                    when={attachment.mime.startsWith("image/")}
+                    fallback={
+                      <div class={fallbackClass}>
+                        <Icon name="folder" class="size-6 text-foreground-subtle" />
+                      </div>
+                    }
+                  >
+                    <button
+                      type="button"
+                      class="block rounded-md"
+                      onClick={(event) => {
+                        if (!suppressClick || !event.detail) props.onOpen(attachment)
+                      }}
+                    >
+                      <img draggable={false} src={attachment.dataUrl} alt={attachment.filename} class={imageClass} />
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      if (!suppressClick || !event.detail) props.onRemove(attachment.id)
+                    }}
+                    class={removeClass}
+                    aria-label={props.removeLabel + " " + attachment.filename}
+                  >
+                    <Icon name="close" class="size-3 text-foreground-subtle" />
                   </button>
-                </Show>
-                <button
-                  type="button"
-                  onClick={(event) => { if (!suppressClick || !event.detail) props.onRemove(attachment.id) }}
-                  class={removeClass}
-                  aria-label={props.removeLabel + " " + attachment.filename}
-                >
-                  <Icon name="close" class="size-3 text-foreground-subtle" />
-                </button>
-                <div class={nameClass}>
-                  <span class="text-10-regular text-foreground truncate block">{attachment.filename}</span>
+                  <div class={nameClass}>
+                    <span class="text-10-regular text-foreground truncate block">{attachment.filename}</span>
+                  </div>
                 </div>
-              </div>
-            </Tooltip>
-          )}
-        </For>
+              </Tooltip>
+            )}
+          </For>
         </div>
       </div>
     </Show>

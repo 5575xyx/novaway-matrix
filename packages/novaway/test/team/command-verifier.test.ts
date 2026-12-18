@@ -33,6 +33,15 @@ describe("command verifier: config", () => {
     // 再长就不是验收而是挂死：上限写死，不让配置把看板拖住。
     expect(normalize({ kind: "command", run: "x", timeoutMs: MAX_TIMEOUT_MS * 10 })?.timeoutMs).toBe(MAX_TIMEOUT_MS)
   })
+
+  it("preserves only safe, repository-relative invalidation paths", () => {
+    expect(normalize({ kind: "command", run: "x", paths: ["src/a.ts", "test/a.test.ts"] })?.paths).toEqual([
+      "src/a.ts",
+      "test/a.test.ts",
+    ])
+    expect(normalize({ kind: "command", run: "x", paths: ["../outside.txt"] })?.paths).toBeUndefined()
+    expect(normalize({ kind: "command", run: "x", paths: ["C:\\outside.txt"] })?.paths).toBeUndefined()
+  })
 })
 
 describe("command verifier: interpretation", () => {

@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import type { Interface as SuperAgentStoreInterface, StoredSuperAgentRun } from "./store"
 import { VerifierRegistry } from "./verification"
-import { verificationOutcomeAt } from "./validity"
+import { currentVerificationEnvironment, verificationOutcomeAt } from "./validity"
 import { canCompleteRun } from "./state"
 import type { Verification } from "./types"
 
@@ -23,8 +23,11 @@ function taskIDsSettledByEvidence(
   const taskIDs = new Set<string>()
   for (const item of evidence) {
     if (!item.taskID || !item.acceptanceIDs?.length) continue
-    const verified = verifications.some((check) =>
-      check.outcome === "pass" && check.evidenceIDs?.includes(item.id) && item.acceptanceIDs?.includes(check.acceptanceID),
+    const verified = verifications.some(
+      (check) =>
+        check.outcome === "pass" &&
+        check.evidenceIDs?.includes(item.id) &&
+        item.acceptanceIDs?.includes(check.acceptanceID),
     )
     if (verified) taskIDs.add(item.taskID)
   }
@@ -77,16 +80,18 @@ export class SuperAgentVerificationCoordinator {
       const existing = yield* store.verifications(run.id)
       const verifications: Verification[] = []
       for (const criterion of required) {
-        const previous = existing.filter((item) => item.acceptanceID === criterion.id)
+        const previous = existing
+          .filter((item) => item.acceptanceID === criterion.id)
           .sort((a, b) => b.createdAt - a.createdAt || Number(a.outcome === "pass") - Number(b.outcome === "pass"))[0]
         const selected = input.acceptanceID === criterion.id
         const untouched = input.acceptanceID !== undefined && !selected
         if (untouched) {
           if (!previous) continue
           const version = verifiers.resolve(previous.verifierID)?.version
-          const validity = version === previous.verifierVersion
-            ? verificationOutcomeAt(previous, evidence)
-            : { outcome: "stale" as const, reason: "Verifier version changed" }
+          const validity =
+            version === previous.verifierVersion
+              ? verificationOutcomeAt(previous, evidence)
+              : { outcome: "stale" as const, reason: "Verifier version changed" }
           verifications.push({ ...previous, ...validity })
           continue
         }
@@ -100,14 +105,21 @@ export class SuperAgentVerificationCoordinator {
           // Failed/unverified/stale results must be re-evaluated after repair.
           // Even a previous pass is not reusable once newer criterion-scoped
           // evidence exists.
-          if (!selected && previous.verifierID === verifier.id && previous.verifierVersion === verifier.version &&
-            validity.outcome === "pass" && !newerEvidence) {
+          if (
+            !selected &&
+            previous.verifierID === verifier.id &&
+            previous.verifierVersion === verifier.version &&
+            validity.outcome === "pass" &&
+            !newerEvidence
+          ) {
             verifications.push(previous)
             continue
           }
         }
         const scoped = selected ? evidence.filter((item) => item.acceptanceIDs?.includes(criterion.id)) : evidence
-        const result = yield* Effect.tryPromise(() => verifier.verify({ runID: run.id, criterion, evidence: scoped })).pipe(
+        const result = yield* Effect.tryPromise(() =>
+          verifier.verify({ runID: run.id, criterion, evidence: scoped }),
+        ).pipe(
           Effect.orElseSucceed(() => ({
             outcome: "unverified" as const,
             evidenceIDs: [],
@@ -123,6 +135,7 @@ export class SuperAgentVerificationCoordinator {
           acceptanceID: criterion.id,
           verifierID: verifier.id,
           verifierVersion: verifier.version,
+          environmentID: currentVerificationEnvironment(),
           outcome: result.outcome,
           evidenceIDs: result.evidenceIDs,
           reason: result.reason,
@@ -139,11 +152,18 @@ export class SuperAgentVerificationCoordinator {
           runID: run.id,
           type: "verification_recorded",
           at: verification.createdAt,
-          payload: { verificationID: verification.id, acceptanceID: criterion.id, outcome: verification.outcome },
+          payload: {
+            verificationID: verification.id,
+            acceptanceID: criterion.id,
+            outcome: verification.outcome,
+            environmentID: verification.environmentID,
+          },
         })
         verifications.push(verification)
       }
-      const passed = required.length > 0 && verifications.length === required.length &&
+      const passed =
+        required.length > 0 &&
+        verifications.length === required.length &&
         verifications.every((item) => item.outcome === "pass")
       let verificationRun = verifying.run
       if (passed) {

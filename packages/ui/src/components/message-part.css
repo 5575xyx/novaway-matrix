@@ -1344,15 +1344,19 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    gap: 20px;
+    gap: 10px;
   }
 
   [data-slot="apply-patch-file-info"] {
     flex-grow: 1;
     display: flex;
     align-items: center;
-    gap: 20px;
+    gap: 8px;
     min-width: 0;
+    > [data-component="file-icon"] {
+      width: 15px;
+      height: 15px;
+    }
   }
 
   [data-slot="apply-patch-file-name-container"] {
@@ -1382,9 +1386,21 @@
   [data-slot="apply-patch-trigger-actions"] {
     flex-shrink: 0;
     display: flex;
-    gap: 16px;
+    gap: 10px;
     align-items: center;
     justify-content: flex-end;
+    > [data-component="icon"] {
+      color: var(--foreground-subtlest);
+      opacity: 0.55;
+      transition:
+        opacity 120ms ease,
+        color 120ms ease;
+    }
+  }
+
+  [data-slot="accordion-trigger"]:hover [data-slot="apply-patch-trigger-actions"] > [data-component="icon"] {
+    color: var(--foreground-subtle);
+    opacity: 1;
   }
 
   [data-slot="apply-patch-change"] {

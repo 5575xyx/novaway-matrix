@@ -24,6 +24,7 @@ import {
   changedFiles,
   commit as commitWorktree,
   head as worktreeHead,
+  verificationSnapshot as worktreeVerificationSnapshot,
   remove as removeWorktree,
 } from "@/team/worktree"
 import { attachMission, prepareWorktree } from "@/team/setup"
@@ -367,7 +368,54 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
             if (task.ownerSessionID) yield* ownerOf(team, task.ownerSessionID)
           }
         }
-        const summary = yield* verification.summary({ runID })
+        const mergedIntegration = events.filter((event) => event.kind === "integration.merged").at(-1)
+        const integrationDirectory =
+          typeof mergedIntegration?.payload?.directory === "string" ? mergedIntegration.payload.directory : undefined
+        const latestVerification = new Map<string, (typeof verifications)[number]>()
+        for (const item of verifications) {
+          const previous = latestVerification.get(item.acceptanceID)
+          if (
+            !previous ||
+            item.attempt > previous.attempt ||
+            (item.attempt === previous.attempt && item.at > previous.at)
+          )
+            latestVerification.set(item.acceptanceID, item)
+        }
+        const currentSnapshot = (acceptance: Acceptance, directory: string) =>
+          Effect.promise(async () => {
+            const prior = latestVerification.get(acceptance.id)
+            const declared = acceptance.verifier?.paths
+            const paths =
+              Array.isArray(declared) && declared.every((item) => typeof item === "string")
+                ? (declared as string[])
+                : undefined
+            if (!prior || !paths?.length) return worktreeVerificationSnapshot(directory)
+            const changed = await changedFiles({ directory, baseSHA: prior.snapshotID })
+            if (!changed) return undefined
+            if (changed.length === 0) return prior.snapshotID
+            if (changed.some((file) => paths.includes(file.replace(/\\/g, "/")))) return undefined
+            return prior.snapshotID
+          })
+        const currentSnapshots = Object.fromEntries(
+          yield* Effect.forEach(
+            acceptances,
+            (acceptance) =>
+              Effect.gen(function* () {
+                if (mergedIntegration) {
+                  return [
+                    acceptance.id,
+                    integrationDirectory ? yield* currentSnapshot(acceptance, integrationDirectory) : undefined,
+                  ] as const
+                }
+                const team = teams.find((item) => item.id === acceptance.owner)
+                const teamDirectory = team?.worktree
+                if (teamDirectory) return [acceptance.id, yield* currentSnapshot(acceptance, teamDirectory)] as const
+                return [acceptance.id, yield* snapshot.track()] as const
+              }),
+            { concurrency: 1 },
+          ),
+        )
+        const summary = yield* verification.summary({ runID, currentSnapshot: currentSnapshots })
         return {
           run: toRun(run),
           // 阻塞与拒绝要出现在看板上，而不是只躺在事件日志里等人去翻（§11.2）。

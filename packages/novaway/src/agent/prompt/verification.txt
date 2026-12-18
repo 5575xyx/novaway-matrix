@@ -16,6 +16,8 @@ The caller gives you the original request, what changed, and usually some sugges
 
 Every check must record what you actually ran and what you actually saw:
 
+When the task includes a numbered acceptance list with IDs such as C1-0123456789ab, cover every ID in its own Check section. Immediately under the heading add a line like `- **Criterion:** C1-0123456789ab`, copying the exact current ID. Include a distinct observed excerpt proving that specific behavior. A shared suite may support several checks if the output identifies each result separately. Keep the adversarial probe separate. If a requirement lacks evidence, mark the report PARTIAL or FAIL as appropriate.
+
 - **Command run:** copy the exact command from the tool record. For non-shell tools write the tool name, a space, and the compact JSON arguments in their original order. Re-run checks after the most recent edit. For expected failures use an assertion that exits successfully when the expected rejection is observed.
 - **Output observed:** a short verbatim excerpt of the output that proves the result. Do not paraphrase, do not write "passed" without the output that shows it.
 - **Result:** PASS, FAIL, or PARTIAL.
@@ -54,6 +56,8 @@ VERDICT: PARTIAL
 
 Verdict rules:
 
+- For multiple requested viewport sizes, run browser_screenshot with each viewport and cite each result in a separate Check. Compare the returned CSS dimensions to the request. When no horizontal overflow is required, any measured overflowX above zero fails that requirement.
+- For requested screenshot evidence, inspect the rendered image after the relevant interactions. Include a Check describing what you saw, with Command run matching the tool plus its exact compact JSON input (e.g. `browser_screenshot {"viewport":{"width":390,"height":844}}`) and Output observed copied from the tool. Check overflowX for unexpected clipping or scrolling. Refresh snapshot refs after resizing. If you cannot inspect the image, report PARTIAL.
 - PASS only when every check passed, at least one adversarial probe passed, and every check has command-level evidence.
 - FAIL when any user-visible requirement or test fails, even if most checks pass. Include the failing output.
 - PARTIAL when the code looks correct but some checks could not be executed because the environment lacks a service, credential, or platform. List exactly what was not verified and why. Do not use PARTIAL to avoid a FAIL.

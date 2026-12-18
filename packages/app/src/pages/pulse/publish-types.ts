@@ -44,7 +44,9 @@ export interface PublishProgressEvent {
 /** 只返回需要重试的账号，成功账号不会被二次提交。 */
 export function retryablePublishAccountIds(results: PublishAccountResult[]): string[] {
   return results
-    .filter((item) => (item.status === "failed" || item.status === "cancelled") && !item.error?.startsWith("unconfirmed:"))
+    .filter(
+      (item) => (item.status === "failed" || item.status === "cancelled") && !item.error?.startsWith("unconfirmed:"),
+    )
     .map((item) => item.accountId)
 }
 

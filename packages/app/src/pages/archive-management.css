@@ -1,0 +1,198 @@
+.archive-page {
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  min-height: 0;
+  flex: 1;
+  padding: clamp(16px, 3vw, 48px);
+  container-type: inline-size;
+}
+.archive-page:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.archive-page
+  :is(
+    header,
+    .archive-filters,
+    .archive-selection,
+    .archive-feedback,
+    article,
+    .archive-actions,
+    .archive-open,
+    .archive-search,
+    label
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.archive-page :is(header, .archive-filters, .archive-selection, .archive-feedback) {
+  flex-wrap: wrap;
+}
+.archive-page h1 {
+  font-weight: 600;
+  font-size: 24px;
+  line-height: 1.4;
+}
+.archive-count,
+.archive-symbol,
+.archive-filters button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border-radius: 99px;
+}
+.archive-count {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.archive-page .archive-search {
+  margin-left: auto;
+  width: min(100%, 380px);
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 24px;
+}
+.archive-page .archive-search,
+.archive-page select {
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+.archive-page .archive-search:focus-within {
+  border-color: currentColor;
+}
+.archive-search input {
+  min-width: 0;
+  flex: 1;
+  outline: none;
+  background: transparent;
+}
+.archive-page .archive-filters {
+  gap: 6px;
+  margin: 22px 0 16px;
+}
+.archive-filters button {
+  padding: 7px 12px;
+  opacity: 0.75;
+  border-radius: 18px;
+}
+.archive-filters button[aria-pressed="true"] {
+  font-weight: 600;
+  opacity: 1;
+}
+.archive-page select {
+  min-width: 0;
+  max-width: min(270px, 100%);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--background-base);
+  font-size: 12px;
+}
+.archive-page button:not(:disabled),
+.archive-page input[type="checkbox"] {
+  cursor: pointer;
+}
+.archive-page article,
+.archive-selection {
+  padding: 14px 10px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 11%, transparent);
+}
+.archive-selection {
+  border-top: 1px solid color-mix(in srgb, currentColor 11%, transparent);
+  font-size: 12px;
+}
+.archive-page article:hover,
+.archive-filters button:hover {
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+.archive-page article[data-selected="true"] {
+  background: color-mix(in srgb, #4287eb 9%, transparent);
+  box-shadow: inset 3px 0 #4287eb;
+}
+.archive-list {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.archive-open {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.archive-open strong {
+  font-weight: 550;
+  margin-bottom: 4px;
+}
+.archive-symbol {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 10px;
+}
+.archive-page .archive-actions {
+  gap: 4px;
+}
+.archive-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 10vh 0;
+}
+.archive-feedback:not(:empty) {
+  padding: 10px;
+  font-size: 13px;
+}
+@container (max-width:760px) {
+  .archive-page article {
+    flex-wrap: wrap;
+  }
+  .archive-page .archive-actions {
+    margin-left: auto;
+  }
+  .archive-page .archive-open {
+    flex: 1 1 calc(100% - 40px);
+  }
+  .archive-page .archive-search {
+    order: 2;
+    margin: 0;
+    width: 100%;
+  }
+  .archive-page .archive-filters span {
+    display: none;
+  }
+  .archive-page .archive-filters {
+    margin: 12px 0;
+  }
+  .archive-page .archive-selection {
+    gap: 6px;
+  }
+  .archive-page .archive-symbol {
+    display: none;
+  }
+}
+@media (max-height: 520px) {
+  .archive-list {
+    flex: none;
+  }
+  .archive-page {
+    overflow: auto;
+  }
+}
+
+.archive-page .archive-actions {
+  min-width: 200px;
+  justify-content: flex-end;
+}
+.archive-date-label {
+  margin-right: 212px;
+}
+@container (max-width:760px) {
+  .archive-date-label {
+    margin-right: 0;
+  }
+  .archive-page .archive-actions {
+    min-width: 0;
+  }
+}

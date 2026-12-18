@@ -10,7 +10,10 @@ const draft = {
 }
 
 test("changing a keyword never sends stored credentials or the recipient", () => {
-  expect(JSON.parse(JSON.stringify(feishuUpdate(draft).payload))).toEqual({ feishuAppId: "app-a", feishuKeyword: "office" })
+  expect(JSON.parse(JSON.stringify(feishuUpdate(draft).payload))).toEqual({
+    feishuAppId: "app-a",
+    feishuKeyword: "office",
+  })
 })
 
 test("an application switch requires a new secret, not the existing mask", () => {

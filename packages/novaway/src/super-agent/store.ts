@@ -512,6 +512,26 @@ export const defaultLayer = Layer.effect(
               })),
           ),
         )
+        const verificationEnvironments = yield* Effect.sync(() =>
+          Database.use((db) =>
+            db
+              .select({ payload: SuperAgentEventTable.payload_json })
+              .from(SuperAgentEventTable)
+              .where(
+                and(eq(SuperAgentEventTable.run_id, runID), eq(SuperAgentEventTable.type, "verification_recorded")),
+              )
+              .all()
+              .flatMap((row) => {
+                if (typeof row.payload !== "object" || row.payload === null) return []
+                const verificationID: unknown = Reflect.get(row.payload, "verificationID")
+                const environmentID: unknown = Reflect.get(row.payload, "environmentID")
+                return typeof verificationID === "string" && typeof environmentID === "string"
+                  ? [[verificationID, environmentID] as const]
+                  : []
+              }),
+          ),
+        )
+        const environmentByVerification = new Map(verificationEnvironments)
         return verifications.map((verification) => {
           const evidenceIDs = verification.evidenceIDs as string[]
           const validity = verificationOutcomeAt(
@@ -521,6 +541,7 @@ export const defaultLayer = Layer.effect(
               acceptanceID: verification.acceptanceID,
               verifierID: "persisted",
               verifierVersion: "1",
+              environmentID: environmentByVerification.get(verification.id),
               outcome: verification.outcome as Verification["outcome"],
               evidenceIDs,
               reason: "persisted verification",
@@ -529,8 +550,10 @@ export const defaultLayer = Layer.effect(
             evidence,
           )
           return {
+            verificationID: verification.id,
             acceptanceID: verification.acceptanceID,
             outcome: validity.outcome,
+            environmentID: environmentByVerification.get(verification.id),
             evidenceIDs,
             createdAt: verification.createdAt,
           }
@@ -1688,6 +1711,7 @@ export const defaultLayer = Layer.effect(
               .all(),
           ),
         )
+        const effective = new Map((yield* completionVerifications(runID)).map((item) => [item.verificationID, item]))
         return rows.map((row) => ({
           id: row.id,
           runID: row.run_id,
@@ -1695,7 +1719,8 @@ export const defaultLayer = Layer.effect(
           acceptanceID: row.acceptance_id,
           verifierID: row.verifier_id,
           verifierVersion: row.verifier_version,
-          outcome: row.outcome as Verification["outcome"],
+          ...(effective.get(row.id)?.environmentID ? { environmentID: effective.get(row.id)?.environmentID } : {}),
+          outcome: effective.get(row.id)?.outcome ?? (row.outcome as Verification["outcome"]),
           ...(row.measured ? { measured: row.measured } : {}),
           evidenceIDs: row.evidence_json as string[],
           reason: row.reason,

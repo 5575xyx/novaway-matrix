@@ -10,17 +10,40 @@ const startup = process.env.PANE_ELECTRON_STARTUP ? JSON.parse(process.env.PANE_
 const directory = "/pane-electron-workspace"
 const time = { created: Date.now(), updated: Date.now() }
 const project = { id: "pane-electron", worktree: directory, sandboxes: [], time }
-const task = { id: "ses_pane_electron", title: "Pane Electron fixture", directory, projectID: project.id, scope: "project", slug: "ses_pane_electron", version: "test", time }
+const task = {
+  id: "ses_pane_electron",
+  title: "Pane Electron fixture",
+  directory,
+  projectID: project.id,
+  scope: "project",
+  slug: "ses_pane_electron",
+  version: "test",
+  time,
+}
 const api = new Map([
   ["/global/health", { healthy: true, version: "test" }],
-  ["/project", [project]], ["/project/current", project],
-  ["/session", [task]], [`/session/${task.id}`, task],
+  ["/project", [project]],
+  ["/project/current", project],
+  ["/session", [task]],
+  [`/session/${task.id}`, task],
   ["/path", { home: "/", config: "/", state: "/", worktree: directory, directory }],
   ["/provider", { all: [], connected: [], default: {} }],
-  ["/config", {}], ["/global/config", {}], ["/session/status", {}],
-  ["/api/fs/find", { data: [] }], ["/vcs", {}], [`/session/${task.id}/team`, { members: [], tasks: [] }],
+  ["/config", {}],
+  ["/global/config", {}],
+  ["/session/status", {}],
+  ["/api/fs/find", { data: [] }],
+  ["/vcs", {}],
+  [`/session/${task.id}/team`, { members: [], tasks: [] }],
 ])
-const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2", ".wasm": "application/wasm" }
+const mime = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".woff2": "font/woff2",
+  ".wasm": "application/wasm",
+}
 
 app.whenReady().then(async () => {
   const streams = new Set()
@@ -67,7 +90,7 @@ app.whenReady().then(async () => {
       return
     }
     res.writeHead(path === "/git" ? 404 : 200, { "Content-Type": "application/json" })
-    res.end(JSON.stringify(path === "/git" ? { message: "Not a git repository" } : api.get(path) ?? []))
+    res.end(JSON.stringify(path === "/git" ? { message: "Not a git repository" } : (api.get(path) ?? [])))
   })
   await new Promise((ready) => server.listen(0, "127.0.0.1", ready))
   const url = `http://127.0.0.1:${server.address().port}`
@@ -84,10 +107,17 @@ app.whenReady().then(async () => {
   ])
   for (const [key, value] of Object.entries(startup?.storage ?? {})) store.set(key, JSON.stringify(value))
   const win = new BrowserWindow({
-    width: 1600, height: 950, show: false, frame: false, titleBarStyle: "hidden",
+    width: 1600,
+    height: 950,
+    show: false,
+    frame: false,
+    titleBarStyle: "hidden",
     webPreferences: {
-      preload: startup?.preload ?? resolve(root, "preload.cjs"), contextIsolation: true, nodeIntegration: false,
-      webviewTag: true, backgroundThrottling: false,
+      preload: startup?.preload ?? resolve(root, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+      backgroundThrottling: false,
     },
   })
   if (process.env.PANE_ELECTRON_PERMISSION_HANDLER) {
@@ -102,32 +132,53 @@ app.whenReady().then(async () => {
     ipcMain.handle("set-keep-awake", (event, value) => awake.set(event.sender, value))
   }
   const zoom = process.env.PANE_ZOOM_HANDLER
-    ? require(process.env.PANE_ZOOM_HANDLER).createWindowZoom(() => 1, () => {}, () => {})
+    ? require(process.env.PANE_ZOOM_HANDLER).createWindowZoom(
+        () => 1,
+        () => {},
+        () => {},
+      )
     : undefined
   zoom?.attach(win)
   const handlers = {
     "get-zoom-factor": () => zoom?.current() ?? win.webContents.getZoomFactor(),
-    "set-zoom-factor": (value) => zoom ? zoom.set(value) : win.webContents.setZoomFactor(value),
+    "set-zoom-factor": (value) => (zoom ? zoom.set(value) : win.webContents.setZoomFactor(value)),
     "await-initialization": () => ({ url: startup?.server ?? url }),
-    "consume-initial-deep-links": () => startup?.links ?? [], "consume-initial-open-files": () => [],
-    "get-default-server-url": () => null, "get-wsl-config": () => ({ enabled: false }),
-    "get-display-backend": () => null, "get-window-config": () => ({}),
-    "app-appearance:get": () => ({}), "app-appearance:set-mode": () => undefined,
-    "set-titlebar": () => undefined, "set-background-color": () => undefined,
-    "update:auto-enabled": () => undefined, "check-app-exists": () => false,
+    "consume-initial-deep-links": () => startup?.links ?? [],
+    "consume-initial-open-files": () => [],
+    "get-default-server-url": () => null,
+    "get-wsl-config": () => ({ enabled: false }),
+    "get-display-backend": () => null,
+    "get-window-config": () => ({}),
+    "app-appearance:get": () => ({}),
+    "app-appearance:set-mode": () => undefined,
+    "set-titlebar": () => undefined,
+    "set-background-color": () => undefined,
+    "update:auto-enabled": () => undefined,
+    "check-app-exists": () => false,
     "android-emulator:status": () => ({ enabled: false }),
     "store-get": (name, key) => store.get(`${name}:${key}`) ?? null,
-    "store-set": (name, key, value) => { store.set(`${name}:${key}`, value) },
-    "store-delete": (name, key) => { store.delete(`${name}:${key}`) },
+    "store-set": (name, key, value) => {
+      store.set(`${name}:${key}`, value)
+    },
+    "store-delete": (name, key) => {
+      store.delete(`${name}:${key}`)
+    },
     "window:is-maximized": () => win.isMaximized(),
-    "window:toggle-maximize": () => win.isMaximized() ? win.unmaximize() : win.maximize(),
-    "window:minimize": () => win.minimize(), "window:close": () => win.close(),
+    "window:toggle-maximize": () => (win.isMaximized() ? win.unmaximize() : win.maximize()),
+    "window:minimize": () => win.minimize(),
+    "window:close": () => win.close(),
   }
   if (process.env.PANE_ELECTRON_COOKIE_HANDLER) {
-    ipcMain.handle("platform:create-webview", require(process.env.PANE_ELECTRON_COOKIE_HANDLER).restorePlatformWebviewCookies)
+    ipcMain.handle(
+      "platform:create-webview",
+      require(process.env.PANE_ELECTRON_COOKIE_HANDLER).restorePlatformWebviewCookies,
+    )
   }
   if (process.env.PANE_ELECTRON_CLAIM_HANDLER) {
-    ipcMain.handle("platform:claim-webview-request", require(process.env.PANE_ELECTRON_CLAIM_HANDLER).claimPlatformWebviewRequest)
+    ipcMain.handle(
+      "platform:claim-webview-request",
+      require(process.env.PANE_ELECTRON_CLAIM_HANDLER).claimPlatformWebviewRequest,
+    )
   }
   for (const [channel, handler] of Object.entries(handlers)) ipcMain.handle(channel, (_, ...args) => handler(...args))
   for (const event of ["maximize", "unmaximize"])

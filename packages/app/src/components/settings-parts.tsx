@@ -99,9 +99,7 @@ export const SettingsPage: Component<{
                 fallback={
                   <Show
                     when={props.icon === "chart"}
-                    fallback={
-                      <rect data-wb="setting-wave" width="152" height="56" />
-                    }
+                    fallback={<rect data-wb="setting-wave" width="152" height="56" />}
                   >
                     <path d="M8 44 44 26 74 35 106 12 142 21V52H8Z" opacity=".1" />
                     <path d="M8 44 44 26 74 35 106 12 142 21" stroke="currentColor" stroke-width="2" fill="none" />
@@ -130,7 +128,11 @@ export const SettingsPage: Component<{
               <div data-wb="section-links">
                 <For each={Object.keys(sections())}>
                   {(key) => (
-                    <button type="button" aria-current={current() === key ? "location" : undefined} onClick={() => jump(key)}>
+                    <button
+                      type="button"
+                      aria-current={current() === key ? "location" : undefined}
+                      onClick={() => jump(key)}
+                    >
                       {sections()[key]}
                     </button>
                   )}

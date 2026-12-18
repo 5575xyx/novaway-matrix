@@ -623,7 +623,8 @@ test("Chromium drives failed verification through repair and completion", async 
   await expect(page.getByText(new RegExp(`#v\\d+ .* → succeeded`)).last()).toBeVisible()
 
   const reverifyResponse = page.waitForResponse(
-    (response) => response.url().includes(`/super-agent/runs/${run.id}/verify-finish`) && response.request().method() === "POST",
+    (response) =>
+      response.url().includes(`/super-agent/runs/${run.id}/verify-finish`) && response.request().method() === "POST",
   )
   await page.getByRole("button", { name: "Recheck evidence", exact: true }).click()
   expect((await reverifyResponse).status()).toBe(200)

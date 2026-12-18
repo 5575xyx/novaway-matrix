@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Schema } from "effect"
-import { and, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm"
+import { and, eq, gt, inArray, isNull, lte, ne, notExists, or, sql } from "drizzle-orm"
 import { Database } from "@/storage/db"
 import { GoalBudgetTable, GoalTable, type GoalProgress, type GoalStop } from "./goal.sql"
 import { TodoTable as GoalTodoTable } from "./session.sql"
@@ -46,6 +46,8 @@ function parseExecutionConfig(raw: unknown): GoalExecutionConfig | null {
     return null
   }
 }
+
+type RunGuard = { owner?: string; reviewed?: Pick<Goal, "title" | "description" | "successCriteria"> }
 
 export interface Goal {
   readonly id: string
@@ -98,7 +100,7 @@ export interface Interface {
     deadline?: Date
     tags?: string[]
     executionConfig?: GoalExecutionConfig
-    runGuard?: { owner?: string }
+    runGuard?: RunGuard
   }) => Effect.Effect<Goal, NotFoundError>
 
   readonly delete: (input: { goalId: string; sessionId: SessionID }) => Effect.Effect<void, NotFoundError>
@@ -295,7 +297,7 @@ export const layer = Layer.effect(
             .leftJoin(GoalBudgetTable, eq(GoalBudgetTable.goal_id, GoalTable.id))
             .leftJoin(
               GoalTodoTable,
-              and(eq(GoalTodoTable.goal_id, GoalTable.id), eq(GoalTodoTable.session_id, sessionId)),
+              and(eq(GoalTodoTable.goal_id, GoalTable.id), eq(GoalTodoTable.session_id, sessionId), ne(GoalTodoTable.status, "cancelled")),
             )
             .where(eq(GoalTable.session_id, sessionId))
             .groupBy(GoalTable.id)
@@ -341,10 +343,11 @@ export const layer = Layer.effect(
       deadline?: Date
       tags?: string[]
       executionConfig?: GoalExecutionConfig
-      runGuard?: { owner?: string }
+      runGuard?: RunGuard
     }) {
       const now = new Date()
       const executionConfig = input.executionConfig ? decodeExecutionConfig(input.executionConfig) : undefined
+      const reviewed = input.status === "completed" ? input.runGuard?.reviewed : undefined
       const rowsUpdated = yield* Effect.sync(() =>
         Database.use((db) =>
           db
@@ -385,6 +388,21 @@ export const layer = Layer.effect(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
                 input.status && inArray(GoalTable.status, ["pending", "in_progress", "paused", "blocked"]),
+                reviewed ? and(
+                  eq(GoalTable.title, reviewed.title),
+                  reviewed.description === null ? isNull(GoalTable.description) : eq(GoalTable.description, reviewed.description),
+                  reviewed.successCriteria === null ? isNull(GoalTable.success_criteria)
+                    : eq(GoalTable.success_criteria, JSON.stringify(reviewed.successCriteria)),
+                ) : undefined,
+                // A checklist may change while the judge is running. Guard the
+                // automated completion write itself without changing manual updates.
+                input.runGuard && input.status === "completed"
+                  ? notExists(db.select({ position: GoalTodoTable.position }).from(GoalTodoTable).where(and(
+                      eq(GoalTodoTable.session_id, input.sessionId),
+                      eq(GoalTodoTable.goal_id, input.goalId),
+                      inArray(GoalTodoTable.status, ["pending", "in_progress"]),
+                    )))
+                  : undefined,
                 input.runGuard
                   ? and(
                       input.status === "in_progress"
@@ -461,7 +479,7 @@ export const layer = Layer.effect(
           db
             .select()
             .from(GoalTodoTable)
-            .where(and(eq(GoalTodoTable.goal_id, input.goalId), eq(GoalTodoTable.session_id, input.sessionId)))
+            .where(and(eq(GoalTodoTable.goal_id, input.goalId), eq(GoalTodoTable.session_id, input.sessionId), ne(GoalTodoTable.status, "cancelled")))
             .all(),
         ),
       )

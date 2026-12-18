@@ -35,7 +35,7 @@ const goalScope = (goalID: string) => "goal:" + goalID
 export interface Interface {
   readonly update: (input: { sessionID: SessionID; turnID?: string; todos: Info[] }) => Effect.Effect<void>
   readonly get: (sessionID: SessionID, turnID?: string) => Effect.Effect<Info[]>
-  readonly activate: (input: { sessionID: SessionID; turnID: string }) => Effect.Effect<void>
+  readonly activate: (input: { sessionID: SessionID; turnID: string; resumeFrom?: string }) => Effect.Effect<void>
   readonly add: (input: {
     sessionID: SessionID
     turnID?: string
@@ -106,7 +106,27 @@ export const layer = Layer.effect(
         })
       })
 
-    const activate = Effect.fn("Todo.activate")(function* (input: { sessionID: SessionID; turnID: string }) {
+    const activate = Effect.fn("Todo.activate")(function* (input: Parameters<Interface["activate"]>[0]) {
+      const previous = input.resumeFrom
+      if (previous && previous !== input.turnID) {
+        Database.transaction((db) => {
+          const scope = (id: string) =>
+            and(eq(TodoTable.session_id, input.sessionID), eq(TodoTable.scope_id, turnScope(id)))
+          if (db.select().from(TodoTable).where(scope(input.turnID)).get()) return
+          // Goal rows are already visible. Keep original positions and closed siblings
+          // so the model's existing todoedit references remain valid.
+          const source = db.select().from(TodoTable).where(scope(previous)).all()
+          if (!source.some((row) => row.status === "pending" || row.status === "in_progress")) return
+          db.insert(TodoTable).values(source.map((row) => ({
+            session_id: input.sessionID,
+            scope_id: turnScope(input.turnID),
+            position: row.position,
+            content: row.content,
+            priority: row.priority,
+            status: row.status,
+          }))).run()
+        }, { behavior: "immediate" })
+      }
       yield* publishUpdated(input.sessionID, input.turnID, true)
     })
 

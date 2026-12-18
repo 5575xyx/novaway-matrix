@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import * as Runs from "../../src/super-agent/store"
 import { Goal } from "../../src/session/goal"
 import { allowGoalContinuation } from "../../src/session/goal-budget"
@@ -8,7 +8,7 @@ import { GoalBudgetTable, GoalTable } from "../../src/session/goal.sql"
 import { ProjectID } from "../../src/project/schema"
 import { ProjectTable } from "../../src/project/project.sql"
 import { SessionID } from "../../src/session/schema"
-import { SessionTable } from "../../src/session/session.sql"
+import { SessionTable, TodoTable } from "../../src/session/session.sql"
 import { SessionUsage } from "../../src/session/usage"
 import { Database } from "../../src/storage/db"
 
@@ -48,6 +48,68 @@ function seedGoal(sessionId: SessionID, id: string, status: "in_progress" | "pau
 }
 
 describe("GoalService", () => {
+  test("a changed goal definition invalidates completion during review without losing its lease", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5X5T")
+    const key = { sessionId, goalId: "goal-review-definition" }
+    seedGoal(sessionId, key.goalId, "in_progress")
+    await runGoal(Effect.gen(function* () {
+      const goal = yield* Goal.Service
+      const owner = "criterion-review"
+      expect(yield* goal.claimRun({ ...key, owner })).toBe(true)
+      for (const change of [
+        { successCriteria: ["Compile", "Run tests"] },
+        { successCriteria: ["Compile", "Check the actual UI"] },
+        { title: "Updated task" },
+        { description: "Also test offline" },
+      ]) {
+        const reviewed = yield* goal.get(key)
+        if (!reviewed) throw new Error("goal disappeared")
+        yield* goal.update({ ...key, ...change })
+        expect((yield* goal.update({ ...key, status: "completed", runGuard: { owner, reviewed } })).status)
+          .toBe("in_progress")
+      }
+      const reviewed = yield* goal.get(key)
+      if (!reviewed) throw new Error("goal disappeared")
+      expect((yield* goal.update({ ...key, status: "completed", runGuard: { owner, reviewed } })).status)
+        .toBe("completed")
+      yield* goal.releaseRun({ ...key, owner })
+    }))
+  })
+  test("automatic completion rechecks open goal items and excludes cancelled work from progress", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5X4F")
+    const goalId = "goal-checklist-race"
+    seedGoal(sessionId, goalId, "in_progress")
+    const key = { sessionId, goalId }
+    await runGoal(Effect.gen(function* () {
+      const goal = yield* Goal.Service
+      const finish = { ...key, status: "completed" as const, runGuard: { owner: "reviewer" } }
+      expect(yield* goal.claimRun({ ...key, owner: "reviewer" })).toBe(true)
+      Database.use((db) => db.insert(TodoTable).values(
+        ["completed", "pending", "in_progress", "cancelled", "pending"].map((status, position) => ({
+          session_id: sessionId,
+          goal_id: position === 4 ? "goal-unrelated" : goalId,
+          content: "step " + position,
+          position,
+          status,
+          priority: "medium",
+        })),
+      ).run())
+      expect((yield* goal.update(finish)).status).toBe("in_progress")
+      expect(yield* goal.getProgress(key)).toMatchObject({ total: 3, completed: 1 })
+      const item = (position: number) => and(
+        eq(TodoTable.session_id, sessionId),
+        eq(TodoTable.goal_id, goalId),
+        eq(TodoTable.position, position),
+      )
+      Database.use((db) => db.update(TodoTable).set({ status: "completed" }).where(item(2)).run())
+      expect((yield* goal.update(finish)).status).toBe("in_progress")
+      Database.use((db) => db.update(TodoTable).set({ status: "cancelled" }).where(item(1)).run())
+      expect(yield* goal.getProgress(key)).toEqual({ total: 2, completed: 2, percentage: 100 })
+      expect((yield* goal.list(sessionId))[0].progress).toBe(100)
+      expect((yield* goal.update(finish)).status).toBe("completed")
+      yield* goal.releaseRun({ ...key, owner: "reviewer" })
+    }))
+  })
   test("durable goals exclude time spent paused and waiting for approval after reload", async () => {
     const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2Z")
     const key = { sessionId, goalId: "goal-durable-clock" }

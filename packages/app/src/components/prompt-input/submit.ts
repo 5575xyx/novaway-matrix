@@ -25,6 +25,8 @@ import { createStopConfirmation, type StopPhase } from "./stop-confirmation"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { markSessionFresh } from "@/pages/session/fresh-session"
+import { collectMaterialsAssets } from "@/pages/materials-space-model"
+import { indexMaterialsAssets } from "@/pages/materials-space-store"
 
 type PendingPrompt = {
   abort: AbortController
@@ -228,6 +230,15 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       variant: input.draft.variant,
       ...(goalExecution ? { goalExecution } : {}),
     })
+    indexMaterialsAssets(collectMaterialsAssets({
+      directory: input.draft.sessionDirectory,
+      sessionID: input.draft.sessionID,
+      sessionTitle: "",
+      messageID,
+      createdAt: message.time.created,
+      role: "user",
+      parts: optimisticParts,
+    }))
     return true
   } catch (err) {
     await pauseGoalIfPromptDidNotStart(err)
@@ -696,9 +707,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         .catch((err) => {
           const message = errorMessage(err)
           const data = err && typeof err === "object" && "data" in err ? err.data : undefined
-          const isolation = data && typeof data === "object" && "kind" in data
-            ? data.kind === "sandbox_unavailable"
-            : /UnsupportedBackendError|Sandbox backend .+ (?:is not available|could not be resolved)|Sandbox allow_paths/.test(message)
+          const isolation =
+            data && typeof data === "object" && "kind" in data
+              ? data.kind === "sandbox_unavailable"
+              : /UnsupportedBackendError|Sandbox backend .+ (?:is not available|could not be resolved)|Sandbox allow_paths/.test(
+                  message,
+                )
           recover(
             language.t("prompt.toast.shellSendFailed.title"),
             isolation ? language.t("prompt.toast.isolationUnavailable") : message,

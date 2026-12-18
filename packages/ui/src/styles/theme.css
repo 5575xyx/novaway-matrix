@@ -483,10 +483,10 @@
     --text-mix-blend-mode: plus-lighter;
 
     /* NovaWay Classic fallback variables (dark) - WCAG 2.1 AA 标准优化配色 */
-    --background-base: #2d2d35;
-    --background-weak: #383842;
-    --background-strong: #32323a;
-    --background-stronger: #35353f;
+    --background-base: #34343d;
+    --background-weak: #40404a;
+    --background-strong: #393943;
+    --background-stronger: #3d3d47;
     --surface-base: rgba(255, 255, 255, 0.06);
     --surface-highlight-base: #b7b1b1;
     --surface-presentation-stage: #000000;

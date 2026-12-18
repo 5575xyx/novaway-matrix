@@ -48,12 +48,16 @@ export function DeliveryCard(props: {
         if (!controller.signal.aborted) setState("failed", true)
       })
   })
-  const blocked = () => state.label !== "delivery.completed" && state.label !== "delivery.verified"
+  const blocked = () => ["delivery.blocked", "delivery.failed", "delivery.unverified"].includes(state.label ?? "")
   return (
     <Show when={state.label && (blocked() || state.label === "delivery.verified" || props.files.length > 0)}>
-      <section data-component="delivery-card" class="my-2 rounded-lg border border-border px-3 py-2 text-ui-caption">
+      <section
+        data-component="delivery-card"
+        data-blocked={blocked() ? "true" : undefined}
+        class="my-2 rounded-lg border border-border px-3 py-2 text-ui-caption"
+      >
         <div class="flex flex-wrap items-center gap-2">
-          <strong classList={{ "text-warning": blocked() }}>{language.t(state.label!)}</strong>
+          <strong class="text-foreground">{language.t(state.label!)}</strong>
           <Show when={props.files.length && props.review}>
             <button
               type="button"
@@ -64,7 +68,11 @@ export function DeliveryCard(props: {
             </button>
           </Show>
           <Show when={props.files.length && props.previewRevert}>
-            <button type="button" class="text-foreground-subtle hover:underline" onClick={() => props.previewRevert?.(props.turnID)}>
+            <button
+              type="button"
+              class="text-foreground-subtle hover:underline"
+              onClick={() => props.previewRevert?.(props.turnID)}
+            >
               {language.t("delivery.previewRevert")}
             </button>
           </Show>
@@ -79,6 +87,9 @@ export function DeliveryCard(props: {
         </div>
         <Show when={blocked()}>
           <p class="mt-1 text-foreground-subtle">{language.t("delivery.next")}</p>
+        </Show>
+        <Show when={state.label === "delivery.pending"}>
+          <p class="mt-1 text-foreground-subtle">{language.t("delivery.pendingHint")}</p>
         </Show>
         <Show when={state.expanded}>
           <ol class="mt-2 max-h-48 overflow-auto border-t border-border pt-1">

@@ -49,7 +49,11 @@ export interface Interface {
   readonly click: (ref: string) => Effect.Effect<void, BrowserError>
   readonly fill: (ref: string, value: string) => Effect.Effect<void, BrowserError>
   readonly press: (key: string, ref?: string) => Effect.Effect<void, BrowserError>
-  readonly screenshot: (fullPage: boolean) => Effect.Effect<{ path: string; dataURL: string }, BrowserError>
+  readonly screenshot: (fullPage: boolean, viewport?: { width: number; height: number }) => Effect.Effect<{
+    path: string
+    dataURL: string
+    layout: { width: number; height: number; scale: number; overflowX: number }
+  }, BrowserError>
   readonly printToPdf: (input: {
     target: string
     html?: string
@@ -80,7 +84,7 @@ function browserError(code: string, message: string) {
  * 元素用 `data-nv-ref` 标在 DOM 上而不是留句柄：一次导航/刷新后旧句柄就失效了，
  * 而属性会随页面一起消失，天然不会指错元素。
  */
-const SNAPSHOT_SCRIPT = `(() => {
+export const SNAPSHOT_SCRIPT = `(() => {
   const snapshotToken = "s" + Date.now().toString(36) + Math.random().toString(36).slice(2)
   document.querySelectorAll("[data-nv-ref]").forEach((el) => {
     el.removeAttribute("data-nv-ref")
@@ -97,7 +101,7 @@ const SNAPSHOT_SCRIPT = `(() => {
     const ref = "e" + ++index
     el.setAttribute("data-nv-ref", ref)
     el.setAttribute("data-nv-snapshot", snapshotToken)
-    const disabled = el.matches(":disabled,[aria-disabled=\"true\"]")
+    const disabled = el.matches(':disabled,[aria-disabled="true"]')
     const name = (
       el.getAttribute("aria-label") ||
       el.getAttribute("placeholder") ||
@@ -126,7 +130,7 @@ const SNAPSHOT_SCRIPT = `(() => {
   return {
     snapshotToken,
     text: (document.body ? document.body.innerText : "").slice(0, 2000000),
-    overflow: document.documentElement.scrollWidth > window.innerWidth,
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     focusVisible,
     refs,
   }
@@ -387,9 +391,9 @@ export const layer = Layer.effect(
       click: (ref) => usePage((page) => page.clickRef(ref), "Browser 点击失败"),
       fill: (ref, value) => usePage((page) => page.fillRef(ref, value), "Browser 填写失败"),
       press: (key, ref) => usePage((page) => page.press(key, ref), "Browser 按键失败"),
-      screenshot: (fullPage) =>
+      screenshot: (fullPage, viewport) =>
         Effect.gen(function* () {
-          const bytes = yield* usePage((page) => page.screenshot(fullPage), "Browser 截图失败")
+          const capture = yield* usePage((page) => page.captureLayout(fullPage, viewport), "Browser 截图失败")
           const ctx = yield* InstanceState.context
           const directory = path.join(ctx.worktree, ".novaway", "browser", "evidence")
           const file = path.join(directory, randomUUID() + ".png")
@@ -397,11 +401,11 @@ export const layer = Layer.effect(
             .makeDirectory(directory, { recursive: true })
             .pipe(Effect.mapError((cause) => browserError("BROWSER_ACTION_FAILED", cause.message)))
           yield* fs
-            .writeFile(file, bytes)
+            .writeFile(file, capture.bytes)
             .pipe(Effect.mapError((cause) => browserError("BROWSER_ACTION_FAILED", cause.message)))
           // 同时给出 data URL：界面直接用它在消息流里展示"验证结果截图"，
           // 不依赖渲染进程能否读本地文件。
-          return { path: file, dataURL: "data:image/png;base64," + Buffer.from(bytes).toString("base64") }
+          return { path: file, layout: capture.layout, dataURL: "data:image/png;base64," + capture.bytes.toString("base64") }
         }),
       console: () => InstanceState.get(state).pipe(Effect.map((value) => [...value.console])),
       network: () => InstanceState.get(state).pipe(Effect.map((value) => value.network.map((entry) => ({ ...entry })))),

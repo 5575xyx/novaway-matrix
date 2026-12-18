@@ -1,4 +1,14 @@
-import { mergeToolPanes, nearestToolSplit, orientToolSplit, restoreToolPanes, seedToolPanes, splitToolPane, syncToolPanes, toolTabGroup, type ToolGroup } from "@/pages/session/tool-pane-layout"
+import {
+  mergeToolPanes,
+  nearestToolSplit,
+  orientToolSplit,
+  restoreToolPanes,
+  seedToolPanes,
+  splitToolPane,
+  syncToolPanes,
+  toolTabGroup,
+  type ToolGroup,
+} from "@/pages/session/tool-pane-layout"
 import {
   chatGroups,
   orientChatSplit,
@@ -656,14 +666,25 @@ function retainSecondary(secondary: SidePaneSecondary | undefined, previous: Sid
 
 /** Side Pane 状态模型的唯一写入口：容器展开/收起与 tab 集合的操作语义都在这里裁决。 */
 export function sidePaneTools(state: SidePaneState) {
-  return restoreToolPanes(state.toolPanes, state.tabs, state.activeTab) ?? seedToolPanes(
-    state.tabs, state.activeTab, sidePaneGroupTabs(state.secondary, state.tabs), state.secondary, state.focusedGroup,
+  return (
+    restoreToolPanes(state.toolPanes, state.tabs, state.activeTab) ??
+    seedToolPanes(
+      state.tabs,
+      state.activeTab,
+      sidePaneGroupTabs(state.secondary, state.tabs),
+      state.secondary,
+      state.focusedGroup,
+    )
   )
 }
 
 export function applyToolPanes(state: SidePaneState, toolPanes: PaneLayout): SidePaneState {
-  return { ...state, toolPanes, secondary: undefined,
-    activeTab: (toolPanes.groups[toolPanes.focused].active ?? null) as SidePaneTab | null }
+  return {
+    ...state,
+    toolPanes,
+    secondary: undefined,
+    activeTab: (toolPanes.groups[toolPanes.focused].active ?? null) as SidePaneTab | null,
+  }
 }
 
 export function reduceSidePane(state: SidePaneState, action: SidePaneAction): SidePaneState {
@@ -673,19 +694,27 @@ export function reduceSidePane(state: SidePaneState, action: SidePaneAction): Si
     const branch = nearestToolSplit(panes.root, panes.focused)
     return branch ? applyToolPanes(state, mergeToolPanes(panes, branch)) : state
   }
-  if (action.type === "openSecondary" && (state.tabs.includes(action.tab) || (SIDE_PANE_TABS as readonly string[]).includes(action.tab))) {
+  if (
+    action.type === "openSecondary" &&
+    (state.tabs.includes(action.tab) || (SIDE_PANE_TABS as readonly string[]).includes(action.tab))
+  ) {
     if (state.secondary) return state
     const group = toolTabGroup(panes, action.tab)
     const opened = group ? panes : updatePaneLayout(panes, { type: "open", group: panes.focused, tab: action.tab })
     const next = splitToolPane(opened, action.tab, group ?? (panes.focused as ToolGroup), action.axis)
-    if (next !== opened) return applyToolPanes({ ...state, opened: true,
-      tabs: group ? state.tabs : [...state.tabs, action.tab] }, next)
+    if (next !== opened)
+      return applyToolPanes({ ...state, opened: true, tabs: group ? state.tabs : [...state.tabs, action.tab] }, next)
     const branch = group ? nearestToolSplit(panes.root, group) : undefined
     return branch ? applyToolPanes(state, orientToolSplit(panes, branch, action.axis)) : state
   }
   const legacy = reduceLegacySidePane(state, action)
   const group = action.type === "add" || action.type === "addSession" ? action.group : undefined
-  const tab = action.type === "addSession" ? action.tab.id : action.type === "add" || action.type === "setActive" ? action.tab : undefined
+  const tab =
+    action.type === "addSession"
+      ? action.tab.id
+      : action.type === "add" || action.type === "setActive"
+        ? action.tab
+        : undefined
   const synced = syncToolPanes(panes, legacy.tabs, tab ?? legacy.activeTab, group)
   const owner = tab && toolTabGroup(synced, tab)
   const next = owner && tab ? updatePaneLayout(synced, { type: "select", group: owner, tab }) : synced
@@ -845,8 +874,7 @@ function reduceLegacySidePane(state: SidePaneState, action: SidePaneAction): Sid
   delete dynamic[action.tab]
   // 关掉的正是次要窗格里的标签：分屏一起收起，内容区回到单栏。
   const secondary = retainSecondary(state.secondary, state.tabs, tabs)
-  if (tabs.length === 0)
-    return { ...state, tabs, activeTab: null, dynamic, secondary: undefined, ...treeState }
+  if (tabs.length === 0) return { ...state, tabs, activeTab: null, dynamic, secondary: undefined, ...treeState }
   if (state.activeTab !== action.tab) return { ...state, tabs, dynamic, secondary, ...treeState }
   const remaining = tabs.filter((tab) => !sidePaneGroupTabs(secondary, tabs).includes(tab))
   return {
@@ -1477,7 +1505,9 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       setLastVisit,
       lastFileTab: (key: string) => {
         const tabs = store.sessionTabs[key]
-        return tabs?.active?.startsWith("file://") ? tabs.active : tabs?.all.findLast((tab) => tab.startsWith("file://"))
+        return tabs?.active?.startsWith("file://")
+          ? tabs.active
+          : tabs?.all.findLast((tab) => tab.startsWith("file://"))
       },
       chatFocus,
       canFocusChat,
@@ -1777,7 +1807,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         set(id: string, direction: SplitEdge, group?: string, redistributeSpan?: number) {
           const key = workspacePaneKey()
           const current = key ? store.chatPanesV2[key] : undefined
-          if (key && current && id) setStore("chatPanesV2", key, reconcile(openSplitChat(current, id, direction, group, redistributeSpan)))
+          if (key && current && id)
+            setStore("chatPanesV2", key, reconcile(openSplitChat(current, id, direction, group, redistributeSpan)))
         },
         orient(direction: SidePaneSplitAxis, group: string) {
           const key = workspacePaneKey()

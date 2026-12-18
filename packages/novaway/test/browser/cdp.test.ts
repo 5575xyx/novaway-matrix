@@ -4,11 +4,51 @@ import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { connect } from "../../src/browser/cdp"
+import { SNAPSHOT_SCRIPT } from "../../src/browser/browser"
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 /** 起一次真实的 headless 浏览器：这条链路就是"浏览器不可用"的修复点，值得端到端验。 */
 describe.serial("cdp", () => {
+  test("captures responsive layout evidence and refreshes controls after resizing", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "novaway-layout-"))
+    const file = path.join(dir, "index.html")
+    await fs.writeFile(file, `<!doctype html><style>body{margin:0}#panel{width:640px}</style>
+      <div id="panel">Panel</div><button onclick="document.querySelector('#panel').style.width='100%';this.textContent='Done'">Fit</button>
+      <button aria-disabled="true">Disabled</button>`)
+    const session = await connect()
+    type Snapshot = { refs: { ref: string; disabled: boolean; name: string }[]; overflow: boolean }
+    try {
+      const page = session.page
+      await page.navigate(pathToFileURL(file).href)
+      await page.setViewport(900, 600, 1)
+      const before = await page.snapshot<Snapshot>(SNAPSHOT_SCRIPT)
+      expect(before.overflow).toBe(false)
+      expect(before.refs[1].disabled).toBe(true)
+      const small = await page.captureLayout(false, { width: 390, height: 844 })
+      expect(small.layout).toEqual({ width: 390, height: 844, scale: 1, overflowX: 250 })
+      expect(small.bytes.readUInt32BE(16)).toBe(390)
+      expect(small.bytes.readUInt32BE(20)).toBe(844)
+      expect(await page.evaluate<number[]>("[innerWidth,innerHeight,devicePixelRatio]")).toEqual([900, 600, 1])
+      const stale = await page.clickRef(before.refs[0].ref).catch((error: unknown) => error)
+      expect(stale).toBeInstanceOf(Error)
+      expect(String(stale)).toContain("browser_snapshot")
+      const current = await page.snapshot<Snapshot>(SNAPSHOT_SCRIPT)
+      await page.clickRef(current.refs[0].ref)
+      expect((await page.snapshot<Snapshot>(SNAPSHOT_SCRIPT)).refs[0].name).toBe("Done")
+      const [fixed, tablet, desktop] = await Promise.all([
+        page.captureLayout(false, { width: 390, height: 844 }),
+        page.captureLayout(false, { width: 768, height: 1024 }),
+        page.captureLayout(false),
+      ])
+      expect([fixed, tablet, desktop].map((shot) => shot.bytes.readUInt32BE(16))).toEqual([390, 768, 900])
+      expect(fixed.layout.overflowX).toBe(0)
+    } finally {
+      await session.close()
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   test("navigates and captures a PNG screenshot", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "novaway-cdp-"))
     const file = path.join(dir, "index.html")

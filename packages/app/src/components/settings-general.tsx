@@ -1,6 +1,17 @@
 import { Persist, persisted } from "@/utils/persist"
 import { createStore } from "solid-js/store"
-import { Component, createEffect, on, For, Show, createMemo, createResource, createSignal, onMount, type JSX } from "solid-js"
+import {
+  Component,
+  createEffect,
+  on,
+  For,
+  Show,
+  createMemo,
+  createResource,
+  createSignal,
+  onMount,
+  type JSX,
+} from "solid-js"
 import { Button } from "@novaway/ui/button"
 import { AiFixButton } from "./ai-fix-button"
 import { Icon } from "@novaway/ui/icon"
@@ -137,7 +148,6 @@ const playDemoSound = (id: string | undefined) => {
 /** 是否显示「音效」设置。当前没有可用音效资源，默认关闭。 */
 const SHOW_SOUND_SETTINGS = false
 
-
 // Preserve the composition. Fit and blur at display time as the window changes.
 async function wallpaperThumbnail(file: File) {
   if (file.size > 20 * 1024 * 1024 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
@@ -171,35 +181,136 @@ export const SettingsGeneral: Component = () => {
   const [history, setHistory] = persisted(Persist.global("general-recent-keys"), createStore({ ids: [] as string[] }))
   const [modifiedOnly, setModifiedOnly] = createSignal(true)
   const preferences = [
-    { id: "autoSave", label: () => language.t("settings.general.row.autoSave.title"), read: () => settings.general.autoSave(), initial: settings.defaults.general.autoSave, reset: () => settings.general.setAutoSave(settings.defaults.general.autoSave) },
-    { id: "releaseNotes", label: () => language.t("settings.general.row.releaseNotes.title"), read: () => settings.general.releaseNotes(), initial: settings.defaults.general.releaseNotes, reset: () => settings.general.setReleaseNotes(settings.defaults.general.releaseNotes) },
-    { id: "followup", label: () => language.t("settings.general.row.followup.title"), read: () => settings.general.followup(), initial: settings.defaults.general.followup, reset: () => settings.general.setFollowup(settings.defaults.general.followup) },
-    { id: "showNavigation", label: () => language.t("settings.general.row.showNavigation.title"), read: () => settings.general.showNavigation(), initial: settings.defaults.general.showNavigation, reset: () => settings.general.setShowNavigation(settings.defaults.general.showNavigation) },
-    { id: "showSearch", label: () => language.t("settings.general.row.showSearch.title"), read: () => settings.general.showSearch(), initial: settings.defaults.general.showSearch, reset: () => settings.general.setShowSearch(settings.defaults.general.showSearch) },
-    { id: "showTerminal", label: () => language.t("settings.general.row.showTerminal.title"), read: () => settings.general.showTerminal(), initial: settings.defaults.general.showTerminal, reset: () => settings.general.setShowTerminal(settings.defaults.general.showTerminal) },
-    { id: "showDatabase", label: () => language.t("settings.general.row.showDatabase.title"), read: () => settings.general.showDatabase(), initial: settings.defaults.general.showDatabase, reset: () => settings.general.setShowDatabase(settings.defaults.general.showDatabase) },
-    { id: "liveFileFollow", label: () => language.t("settings.general.row.liveFileFollow.title"), read: () => settings.general.liveFileFollow(), initial: settings.defaults.general.liveFileFollow, reset: () => settings.general.setLiveFileFollow(settings.defaults.general.liveFileFollow) },
-    { id: "startup", label: () => language.t("settings.updates.row.startup.title"), read: () => settings.updates.startup(), initial: settings.defaults.updates.startup, reset: () => settings.updates.setStartup(settings.defaults.updates.startup) },
-    { id: "density", label: () => language.t("settings.density.title"), read: () => settings.appearance.density(), initial: settings.defaults.appearance.density, reset: () => settings.appearance.setDensity(settings.defaults.appearance.density!) },
-    { id: "showRecent", label: () => language.t("settings.recent.title"), read: () => settings.appearance.showRecent(), initial: settings.defaults.appearance.showRecent, reset: () => settings.appearance.setShowRecent(settings.defaults.appearance.showRecent!) },
-    { id: "toolDetails", label: () => language.t("settings.toolDetails.title"), read: () => settings.appearance.toolDetails(), initial: settings.defaults.appearance.toolDetails, reset: () => settings.appearance.setToolDetails(settings.defaults.appearance.toolDetails!) },
-    { id: "fontSize", label: () => language.t("settings.general.appearance.fontSize.title"), read: () => settings.appearance.fontSize(), initial: settings.defaults.appearance.fontSize, reset: () => settings.appearance.setFontSize(settings.defaults.appearance.fontSize) },
-    { id: "fontStyle", label: () => language.t("settings.general.appearance.fontStyle.title"), read: () => settings.appearance.fontStyle(), initial: settings.defaults.appearance.fontStyle, reset: () => settings.appearance.setFontStyle(settings.defaults.appearance.fontStyle) },
-    { id: "contentWidth", label: () => language.t("settings.general.appearance.contentWidth.title"), read: () => settings.appearance.contentWidthPx() ?? settings.appearance.contentWidth(), initial: settings.defaults.appearance.contentWidth, reset: () => { settings.appearance.setContentWidthPx(undefined); settings.appearance.setContentWidth(settings.defaults.appearance.contentWidth) } },
+    {
+      id: "autoSave",
+      label: () => language.t("settings.general.row.autoSave.title"),
+      read: () => settings.general.autoSave(),
+      initial: settings.defaults.general.autoSave,
+      reset: () => settings.general.setAutoSave(settings.defaults.general.autoSave),
+    },
+    {
+      id: "releaseNotes",
+      label: () => language.t("settings.general.row.releaseNotes.title"),
+      read: () => settings.general.releaseNotes(),
+      initial: settings.defaults.general.releaseNotes,
+      reset: () => settings.general.setReleaseNotes(settings.defaults.general.releaseNotes),
+    },
+    {
+      id: "followup",
+      label: () => language.t("settings.general.row.followup.title"),
+      read: () => settings.general.followup(),
+      initial: settings.defaults.general.followup,
+      reset: () => settings.general.setFollowup(settings.defaults.general.followup),
+    },
+    {
+      id: "showNavigation",
+      label: () => language.t("settings.general.row.showNavigation.title"),
+      read: () => settings.general.showNavigation(),
+      initial: settings.defaults.general.showNavigation,
+      reset: () => settings.general.setShowNavigation(settings.defaults.general.showNavigation),
+    },
+    {
+      id: "showSearch",
+      label: () => language.t("settings.general.row.showSearch.title"),
+      read: () => settings.general.showSearch(),
+      initial: settings.defaults.general.showSearch,
+      reset: () => settings.general.setShowSearch(settings.defaults.general.showSearch),
+    },
+    {
+      id: "showTerminal",
+      label: () => language.t("settings.general.row.showTerminal.title"),
+      read: () => settings.general.showTerminal(),
+      initial: settings.defaults.general.showTerminal,
+      reset: () => settings.general.setShowTerminal(settings.defaults.general.showTerminal),
+    },
+    {
+      id: "showDatabase",
+      label: () => language.t("settings.general.row.showDatabase.title"),
+      read: () => settings.general.showDatabase(),
+      initial: settings.defaults.general.showDatabase,
+      reset: () => settings.general.setShowDatabase(settings.defaults.general.showDatabase),
+    },
+    {
+      id: "liveFileFollow",
+      label: () => language.t("settings.general.row.liveFileFollow.title"),
+      read: () => settings.general.liveFileFollow(),
+      initial: settings.defaults.general.liveFileFollow,
+      reset: () => settings.general.setLiveFileFollow(settings.defaults.general.liveFileFollow),
+    },
+    {
+      id: "startup",
+      label: () => language.t("settings.updates.row.startup.title"),
+      read: () => settings.updates.startup(),
+      initial: settings.defaults.updates.startup,
+      reset: () => settings.updates.setStartup(settings.defaults.updates.startup),
+    },
+    {
+      id: "density",
+      label: () => language.t("settings.density.title"),
+      read: () => settings.appearance.density(),
+      initial: settings.defaults.appearance.density,
+      reset: () => settings.appearance.setDensity(settings.defaults.appearance.density!),
+    },
+    {
+      id: "showRecent",
+      label: () => language.t("settings.recent.title"),
+      read: () => settings.appearance.showRecent(),
+      initial: settings.defaults.appearance.showRecent,
+      reset: () => settings.appearance.setShowRecent(settings.defaults.appearance.showRecent!),
+    },
+    {
+      id: "toolDetails",
+      label: () => language.t("settings.toolDetails.title"),
+      read: () => settings.appearance.toolDetails(),
+      initial: settings.defaults.appearance.toolDetails,
+      reset: () => settings.appearance.setToolDetails(settings.defaults.appearance.toolDetails!),
+    },
+    {
+      id: "fontSize",
+      label: () => language.t("settings.general.appearance.fontSize.title"),
+      read: () => settings.appearance.fontSize(),
+      initial: settings.defaults.appearance.fontSize,
+      reset: () => settings.appearance.setFontSize(settings.defaults.appearance.fontSize),
+    },
+    {
+      id: "fontStyle",
+      label: () => language.t("settings.general.appearance.fontStyle.title"),
+      read: () => settings.appearance.fontStyle(),
+      initial: settings.defaults.appearance.fontStyle,
+      reset: () => settings.appearance.setFontStyle(settings.defaults.appearance.fontStyle),
+    },
+    {
+      id: "contentWidth",
+      label: () => language.t("settings.general.appearance.contentWidth.title"),
+      read: () => settings.appearance.contentWidthPx() ?? settings.appearance.contentWidth(),
+      initial: settings.defaults.appearance.contentWidth,
+      reset: () => {
+        settings.appearance.setContentWidthPx(undefined)
+        settings.appearance.setContentWidth(settings.defaults.appearance.contentWidth)
+      },
+    },
   ]
   for (const field of preferences) {
-    createEffect(on(() => field.read(), () => {
-      if (!settings.ready()) return
-      setHistory("ids", (ids) => [field.id, ...ids.filter((id) => id !== field.id)].slice(0, 10))
-    }, { defer: true }))
+    createEffect(
+      on(
+        () => field.read(),
+        () => {
+          if (!settings.ready()) return
+          setHistory("ids", (ids) => [field.id, ...ids.filter((id) => id !== field.id)].slice(0, 10))
+        },
+        { defer: true },
+      ),
+    )
   }
   const modified = createMemo(() => preferences.filter((field) => field.read() !== field.initial))
-  const shownPreferences = createMemo(() => modifiedOnly() ? modified() :
-    history.ids.flatMap((id) => preferences.filter((field) => field.id === id)))
+  const shownPreferences = createMemo(() =>
+    modifiedOnly() ? modified() : history.ids.flatMap((id) => preferences.filter((field) => field.id === id)),
+  )
   const revealPreference = (button: HTMLElement, label: string) => {
     const panel = button.closest('[role="tabpanel"]')
-    const row = Array.from(panel?.querySelectorAll<HTMLElement>("[data-setting-label]") ?? [])
-      .find((node) => node.dataset.settingLabel === label)
+    const row = Array.from(panel?.querySelectorAll<HTMLElement>("[data-setting-label]") ?? []).find(
+      (node) => node.dataset.settingLabel === label,
+    )
     if (!row) return
     row.scrollIntoView({ block: "center" })
     row.querySelector<HTMLElement>("button, input, select")?.focus({ preventScroll: true })
@@ -630,7 +741,11 @@ export const SettingsGeneral: Component = () => {
       <h3 class="text-14-medium text-foreground pb-2">{language.t("settings.general.section.appearance")}</h3>
 
       <SettingsGroup>
-        <div data-setting-label={language.t("settings.general.row.colorScheme.title")} data-setting-keywords="theme dark light 主题 深色 浅色" class="border-t border-border/80 px-4 py-4 first:border-t-0">
+        <div
+          data-setting-label={language.t("settings.general.row.colorScheme.title")}
+          data-setting-keywords="theme dark light 主题 深色 浅色"
+          class="border-t border-border/80 px-4 py-4 first:border-t-0"
+        >
           <div class="grid grid-cols-1 items-center gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div class="flex min-w-0 flex-col gap-0.5">
               <span class="text-13-medium text-foreground">{language.t("settings.general.row.colorScheme.title")}</span>
@@ -651,10 +766,7 @@ export const SettingsGeneral: Component = () => {
               triggerStyle={{ "min-width": "180px" }}
             />
           </div>
-          <div
-            data-action="settings-color-theme"
-            class="relative mt-4 grid w-full gap-3"
-          >
+          <div data-action="settings-color-theme" class="relative mt-4 grid w-full gap-3">
             <For each={colorThemeOptions()}>
               {(option) => (
                 <button
@@ -671,8 +783,18 @@ export const SettingsGeneral: Component = () => {
                   onClick={() => theme.setTheme(option.value)}
                 >
                   <span class="wb-theme-preview" aria-hidden="true">
-                    <span class="wb-theme-nav"><i /><i /><i /><i /></span>
-                    <span class="wb-theme-canvas"><i /><i /><i /><i /></span>
+                    <span class="wb-theme-nav">
+                      <i />
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    <span class="wb-theme-canvas">
+                      <i />
+                      <i />
+                      <i />
+                      <i />
+                    </span>
                   </span>
                   <span class="wb-theme-caption">
                     <span class="truncate">{option.label}</span>
@@ -696,10 +818,16 @@ export const SettingsGeneral: Component = () => {
               style={{ "--theme-swatch": customThemeSwatch() }}
               onClick={openCustomColorPicker}
             >
-              <span class="wb-color-preview" aria-hidden="true"><span /></span>
+              <span class="wb-color-preview" aria-hidden="true">
+                <span />
+              </span>
               <span class="wb-theme-caption">
-                <span class="truncate">{theme.customInteractive() ?? language.t("settings.general.appearance.theme.custom")}</span>
-                <Show when={theme.customInteractive() !== null}><Icon name="circle-check" size="small" /></Show>
+                <span class="truncate">
+                  {theme.customInteractive() ?? language.t("settings.general.appearance.theme.custom")}
+                </span>
+                <Show when={theme.customInteractive() !== null}>
+                  <Icon name="circle-check" size="small" />
+                </Show>
               </span>
               {/* 隐藏的 color input 放在卡片内部、盖住色块：原生取色器会锚定到
                   input 所在位置，放在这里弹窗才会贴着「自定义颜色」卡片出现。 */}
@@ -719,102 +847,173 @@ export const SettingsGeneral: Component = () => {
           </div>
         </div>
 
-        <SettingsRow title={language.t("settings.wallpaper.title")} description={language.t(
-          settings.wallpaperMode() === "none" ? "settings.wallpaper.noneHint"
-            : settings.wallpaperMode() === "personal" ? "settings.wallpaper.personalHint" : "settings.wallpaper.description"
-        )}>
+        <SettingsRow
+          title={language.t("settings.wallpaper.title")}
+          description={language.t(
+            settings.wallpaperMode() === "none"
+              ? "settings.wallpaper.noneHint"
+              : settings.wallpaperMode() === "personal"
+                ? "settings.wallpaper.personalHint"
+                : "settings.wallpaper.description",
+          )}
+        >
           <div data-action="wallpaper" class="flex flex-col items-end gap-2">
             <Show when={settings.hasWallpaperOptions()}>
-              <div data-wb="segments" data-action="theme-background" role="group" aria-label={language.t("settings.wallpaper.title")}>
+              <div
+                data-wb="segments"
+                data-action="theme-background"
+                role="group"
+                aria-label={language.t("settings.wallpaper.title")}
+              >
                 <For each={["none", "shared", "personal"] as const}>
                   {(mode) => (
-                    <button type="button" data-background-mode={mode} aria-pressed={settings.wallpaperMode() === mode}
+                    <button
+                      type="button"
+                      data-background-mode={mode}
+                      aria-pressed={settings.wallpaperMode() === mode}
                       disabled={!settings.wallpaperReady() || picture.busy}
                       onClick={() => {
                         setPicture("error", false)
                         settings.setWallpaperMode(mode)
-                      }}>
-                      {language.t((`settings.wallpaper.${mode}` as const))}
+                      }}
+                    >
+                      {language.t(`settings.wallpaper.${mode}` as const)}
                     </button>
                   )}
                 </For>
               </div>
             </Show>
             <Show when={settings.wallpaperMode() !== "none"}>
-            <input hidden type="file" ref={picker} accept="image/png,image/jpeg,image/webp"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0]
-                event.currentTarget.value = ""
-                if (!file) return
-                setPicture({ busy: true, error: false })
-                void wallpaperThumbnail(file)
-                  .then(settings.wallpaperTarget())
-                  .catch(() => setPicture("error", true))
-                  .finally(() => setPicture("busy", false))
-              }}
-            />
-            <div class="flex flex-wrap items-center justify-end gap-1">
+              <input
+                hidden
+                type="file"
+                ref={picker}
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0]
+                  event.currentTarget.value = ""
+                  if (!file) return
+                  setPicture({ busy: true, error: false })
+                  void wallpaperThumbnail(file)
+                    .then(settings.wallpaperTarget())
+                    .catch(() => setPicture("error", true))
+                    .finally(() => setPicture("busy", false))
+                }}
+              />
+              <div class="flex flex-wrap items-center justify-end gap-1">
+                <Show when={settings.wallpaper().image}>
+                  <span aria-hidden="true" data-slot="wallpaper-preview" />
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    disabled={picture.busy}
+                    onClick={() => {
+                      settings.wallpaperTarget()("")
+                      setPicture("error", false)
+                    }}
+                  >
+                    {language.t("settings.wallpaper.remove")}
+                  </Button>
+                </Show>
+                <Button
+                  size="small"
+                  variant="secondary"
+                  disabled={picture.busy || !settings.wallpaperReady()}
+                  onClick={() => picker.click()}
+                >
+                  {language.t(settings.wallpaper().image ? "settings.wallpaper.replace" : "settings.wallpaper.choose")}
+                </Button>
+              </div>
               <Show when={settings.wallpaper().image}>
-                <span aria-hidden="true" data-slot="wallpaper-preview" />
-                <Button size="small" variant="ghost" disabled={picture.busy} onClick={() => {
-                  settings.wallpaperTarget()("")
-                  setPicture("error", false)
-                }}>{language.t("settings.wallpaper.remove")}</Button>
-              </Show>
-              <Button size="small" variant="secondary" disabled={picture.busy || !settings.wallpaperReady()} onClick={() => picker.click()}>
-                {language.t(settings.wallpaper().image ? "settings.wallpaper.replace" : "settings.wallpaper.choose")}
-              </Button>
-            </div>
-            <Show when={settings.wallpaper().image}>
-              <label class="flex items-center gap-2 text-12-regular text-foreground-subtle">
-                {language.t("settings.wallpaper.strength")}
-                <input type="range" min="4" max="32" class="w-20" style={{ "accent-color": "var(--nw-ink)" }}
-                  value={settings.wallpaper().strength}
-                  onInput={(e) => settings.updateWallpaper("strength", e.currentTarget.valueAsNumber)} />
-                <span class="w-9 tabular-nums">{settings.wallpaper().strength}%</span>
-              </label>
-              <Show when={!settings.wallpaper().image.startsWith("data:image/png;")}
-                fallback={<span class="max-w-52 text-12-regular text-foreground-subtle">{language.t("settings.wallpaper.legacy")}</span>}>
                 <label class="flex items-center gap-2 text-12-regular text-foreground-subtle">
-                  {language.t("settings.wallpaper.blur")}
-                  <input type="range" min="0" max="16" class="w-20" style={{ "accent-color": "var(--nw-ink)" }}
-                    value={settings.wallpaper().blur ?? 2}
-                    onInput={(e) => settings.updateWallpaper("blur", e.currentTarget.valueAsNumber)} />
-                  <span class="w-9 tabular-nums">{settings.wallpaper().blur ?? 2}px</span>
+                  {language.t("settings.wallpaper.strength")}
+                  <input
+                    type="range"
+                    min="4"
+                    max="32"
+                    class="w-20"
+                    style={{ "accent-color": "var(--nw-ink)" }}
+                    value={settings.wallpaper().strength}
+                    onInput={(e) => settings.updateWallpaper("strength", e.currentTarget.valueAsNumber)}
+                  />
+                  <span class="w-9 tabular-nums">{settings.wallpaper().strength}%</span>
                 </label>
+                <Show
+                  when={!settings.wallpaper().image.startsWith("data:image/png;")}
+                  fallback={
+                    <span class="max-w-52 text-12-regular text-foreground-subtle">
+                      {language.t("settings.wallpaper.legacy")}
+                    </span>
+                  }
+                >
+                  <label class="flex items-center gap-2 text-12-regular text-foreground-subtle">
+                    {language.t("settings.wallpaper.blur")}
+                    <input
+                      type="range"
+                      min="0"
+                      max="16"
+                      class="w-20"
+                      style={{ "accent-color": "var(--nw-ink)" }}
+                      value={settings.wallpaper().blur ?? 2}
+                      onInput={(e) => settings.updateWallpaper("blur", e.currentTarget.valueAsNumber)}
+                    />
+                    <span class="w-9 tabular-nums">{settings.wallpaper().blur ?? 2}px</span>
+                  </label>
+                </Show>
               </Show>
-            </Show>
-            <Show when={picture.error}><span role="alert" class="max-w-48 text-12-regular">{language.t("settings.wallpaper.error")}</span></Show>
+              <Show when={picture.error}>
+                <span role="alert" class="max-w-48 text-12-regular">
+                  {language.t("settings.wallpaper.error")}
+                </span>
+              </Show>
             </Show>
           </div>
         </SettingsRow>
-        <SettingsRow title={language.t("settings.density.title")} description={language.t("settings.density.description")}>
+        <SettingsRow
+          title={language.t("settings.density.title")}
+          description={language.t("settings.density.description")}
+        >
           <div data-wb="segments" data-action="settings-density">
             <For each={["compact", "standard", "comfortable"] as const}>
               {(value) => (
-                <button type="button" aria-pressed={settings.appearance.density() === value}
-                  onClick={() => settings.appearance.setDensity(value)}>
+                <button
+                  type="button"
+                  aria-pressed={settings.appearance.density() === value}
+                  onClick={() => settings.appearance.setDensity(value)}
+                >
                   {language.t(("settings.density." + value) as `settings.density.${typeof value}`)}
                 </button>
               )}
             </For>
           </div>
         </SettingsRow>
-        <SettingsRow title={language.t("settings.toolDetails.title")} description={language.t("settings.toolDetails.description")}>
+        <SettingsRow
+          title={language.t("settings.toolDetails.title")}
+          description={language.t("settings.toolDetails.description")}
+        >
           <div data-wb="segments" class="flex-wrap" data-action="settings-tool-details">
             <For each={["compact", "auto", "expanded"] as const}>
               {(value) => (
-                <button type="button" aria-pressed={settings.appearance.toolDetails() === value}
-                  onClick={() => settings.appearance.setToolDetails(value)}>
+                <button
+                  type="button"
+                  aria-pressed={settings.appearance.toolDetails() === value}
+                  onClick={() => settings.appearance.setToolDetails(value)}
+                >
                   {language.t(("settings.toolDetails." + value) as `settings.toolDetails.${typeof value}`)}
                 </button>
               )}
             </For>
           </div>
         </SettingsRow>
-        <SettingsRow title={language.t("settings.recent.title")} description={language.t("settings.recent.description")}>
-          <Switch checked={settings.appearance.showRecent()} onChange={settings.appearance.setShowRecent}
-            aria-label={language.t("settings.recent.title")} />
+        <SettingsRow
+          title={language.t("settings.recent.title")}
+          description={language.t("settings.recent.description")}
+        >
+          <Switch
+            checked={settings.appearance.showRecent()}
+            onChange={settings.appearance.setShowRecent}
+            aria-label={language.t("settings.recent.title")}
+          />
         </SettingsRow>
         <SettingsRow
           title={language.t("settings.general.appearance.fontStyle.title")}
@@ -870,7 +1069,11 @@ export const SettingsGeneral: Component = () => {
           title={language.t("settings.general.appearance.fontSize.title")}
           description={language.t("settings.general.appearance.fontSize.description")}
         >
-          <div class="flex items-center gap-3" data-setting-keywords="字体大小 字号 font size" data-action="settings-font-size">
+          <div
+            class="flex items-center gap-3"
+            data-setting-keywords="字体大小 字号 font size"
+            data-action="settings-font-size"
+          >
             <input
               type="range"
               aria-label={language.t("settings.general.appearance.fontSize.title")}
@@ -884,6 +1087,34 @@ export const SettingsGeneral: Component = () => {
             <span class="text-13-medium text-foreground-subtle tabular-nums w-9 text-right">
               {settings.appearance.fontSize()}
             </span>
+          </div>
+        </SettingsRow>
+        <SettingsRow
+          title={language.t("settings.general.appearance.textContrast.title")}
+          description={language.t("settings.general.appearance.textContrast.description")}
+        >
+          <div
+            class="flex items-center gap-1 rounded-lg border border-border p-1"
+            role="group"
+            aria-label={language.t("settings.general.appearance.textContrast.title")}
+          >
+            <For each={["standard", "high"] as const}>
+              {(value) => (
+                <button
+                  type="button"
+                  data-text-contrast-option={value}
+                  aria-pressed={settings.appearance.textContrast() === value}
+                  class="rounded-md px-3 py-1.5 text-12-medium transition-colors"
+                  classList={{
+                    "bg-surface-interactive-weak text-foreground": settings.appearance.textContrast() === value,
+                    "text-foreground-subtle hover:bg-surface-base-hover": settings.appearance.textContrast() !== value,
+                  }}
+                  onClick={() => settings.appearance.setTextContrast(value)}
+                >
+                  {language.t(`settings.general.appearance.textContrast.${value}` as never)}
+                </button>
+              )}
+            </For>
           </div>
         </SettingsRow>
       </SettingsGroup>
@@ -1006,24 +1237,57 @@ export const SettingsGeneral: Component = () => {
   )
 
   return (
-    <SettingsPage icon="sliders" sections={{basic:language.t("settings.tab.general"),context:language.t("settings.general.section.context"),advanced:language.t("settings.general.section.advanced"),appearance:language.t("settings.general.section.appearance"),updates:language.t("settings.general.section.updates")}} title={language.t("settings.tab.general")}>
+    <SettingsPage
+      icon="sliders"
+      sections={{
+        basic: language.t("settings.tab.general"),
+        context: language.t("settings.general.section.context"),
+        advanced: language.t("settings.general.section.advanced"),
+        appearance: language.t("settings.general.section.appearance"),
+        updates: language.t("settings.general.section.updates"),
+      }}
+      title={language.t("settings.tab.general")}
+    >
       <details data-component="preference-history" class="rounded-xl border border-border px-3 py-2 text-13-regular">
-        <summary class="cursor-pointer text-foreground-subtle">{language.t("settings.changes.title")} · {modified().length}</summary>
+        <summary class="cursor-pointer text-foreground-subtle">
+          {language.t("settings.changes.title")} · {modified().length}
+        </summary>
         <div class="mt-2 flex flex-wrap gap-2">
-          <For each={[true, false]}>{(mode) => (
-            <button type="button" aria-pressed={modifiedOnly() === mode} onClick={() => setModifiedOnly(mode)}
-              class="rounded-md px-2 py-1 hover:bg-hover" classList={{ "bg-selected": modifiedOnly() === mode }}>
-              {language.t(mode ? "settings.changes.modified" : "settings.changes.recent")}
-            </button>
-          )}</For>
+          <For each={[true, false]}>
+            {(mode) => (
+              <button
+                type="button"
+                aria-pressed={modifiedOnly() === mode}
+                onClick={() => setModifiedOnly(mode)}
+                class="rounded-md px-2 py-1 hover:bg-hover"
+                classList={{ "bg-selected": modifiedOnly() === mode }}
+              >
+                {language.t(mode ? "settings.changes.modified" : "settings.changes.recent")}
+              </button>
+            )}
+          </For>
         </div>
-        <For each={shownPreferences()} fallback={<p class="py-2 text-foreground-subtle">{language.t("settings.changes.empty")}</p>}>
+        <For
+          each={shownPreferences()}
+          fallback={<p class="py-2 text-foreground-subtle">{language.t("settings.changes.empty")}</p>}
+        >
           {(field) => (
             <div class="flex items-center gap-2 border-t border-border py-1">
-              <button type="button" class="flex-1 rounded px-2 py-1 text-left hover:bg-hover"
-                onClick={(event) => revealPreference(event.currentTarget, field.label())}>{field.label()}</button>
-              <button type="button" disabled={field.read() === field.initial} onClick={field.reset}
-                class="rounded-md px-2 py-1 text-interactive-base hover:bg-hover disabled:opacity-40">{language.t("common.reset")}</button>
+              <button
+                type="button"
+                class="flex-1 rounded px-2 py-1 text-left hover:bg-hover"
+                onClick={(event) => revealPreference(event.currentTarget, field.label())}
+              >
+                {field.label()}
+              </button>
+              <button
+                type="button"
+                disabled={field.read() === field.initial}
+                onClick={field.reset}
+                class="rounded-md px-2 py-1 text-interactive-base hover:bg-hover disabled:opacity-40"
+              >
+                {language.t("common.reset")}
+              </button>
             </div>
           )}
         </For>

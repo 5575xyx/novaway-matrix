@@ -39,7 +39,8 @@ export function FilePreviewBinaryContent(props: {
   officePreviewProps: Omit<OfficeFilePreviewProps, "path" | "base64">
   editing: () => boolean
   loadingLabel: string
-  onSaveImage: NonNullable<OfficeFilePreviewProps["onSaveImage"]>
+  imageKey?: object
+  onSaveImage?: OfficeFilePreviewProps["onSaveImage"]
 }) {
   const language = useLanguage()
   const showOffice = () => props.loaded() && !!props.path() && isOfficePreviewPath(props.path())
@@ -51,7 +52,12 @@ export function FilePreviewBinaryContent(props: {
     <Switch>
       <Match when={showImage() && props.imageBase64()}>
         <Suspense fallback={<OfficePreviewLoading label={props.loadingLabel} />}>
-          <OfficeFilePreview path={props.path()!} base64={props.imageBase64()!} onSaveImage={props.onSaveImage} />
+          <OfficeFilePreview
+            path={props.path()!}
+            base64={props.imageBase64()!}
+            imageKey={props.imageKey}
+            onSaveImage={props.onSaveImage}
+          />
         </Suspense>
       </Match>
       <Match when={props.loaded() && media()}>

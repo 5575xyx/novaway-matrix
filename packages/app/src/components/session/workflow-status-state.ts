@@ -79,6 +79,7 @@ export function deliveryKey(state?: WorkflowState) {
   if (normalized.phase === "blocked" || normalized.deliveryStatus === "blocked") {
     if (normalized.verificationStatus === "failed") return "delivery.failed"
     if (normalized.verificationStatus === "unverified") return "delivery.unverified"
+    if (normalized.verificationStatus === "pending") return "delivery.pending"
     return "delivery.blocked"
   }
   if (normalized.phase === "completed")

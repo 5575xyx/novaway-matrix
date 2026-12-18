@@ -10,6 +10,7 @@ import { DragDropProvider, DragDropSensors, DragOverlay, SortableProvider, close
 import type { DragEvent } from "@thisbeyond/solid-dnd"
 import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 
+import { bindTabStrip } from "./tab-strip"
 import { SortableTerminalTab } from "@/components/session"
 import { Terminal } from "@/components/terminal"
 import { useCommand } from "@/context/command"
@@ -276,11 +277,11 @@ export function TerminalPanel(props: { variant?: "frame" | "pane" }) {
                 onChange={(id) => terminal.open(id)}
                 class="!h-auto !flex-none"
               >
-                <Tabs.List class="h-10 border-b border-border">
+                <Tabs.List ref={bindTabStrip} class="h-10 border-b border-border">
                   <SortableProvider ids={ids()}>
                     <For each={all()}>{(pty) => <SortableTerminalTab terminal={pty} onClose={close} />}</For>
                   </SortableProvider>
-                  <div class="h-full flex items-center justify-center">
+                  <div data-slot="terminal-new" class="h-full flex items-center justify-center">
                     <TooltipKeybind
                       title={language.t("command.terminal.new")}
                       keybind={command.keybind("terminal.new")}
@@ -299,8 +300,13 @@ export function TerminalPanel(props: { variant?: "frame" | "pane" }) {
               </Tabs>
               <div class="flex-1 min-h-0 relative">
                 <Show when={all().length === 0 && terminal.createError()}>
-                  <div data-component="terminal-connect-error" class="absolute inset-0 flex flex-col items-center gap-2 p-4 text-center">
-                    <div role="alert" class="text-ui-base font-medium text-foreground">{language.t("terminal.connectError.title")}</div>
+                  <div
+                    data-component="terminal-connect-error"
+                    class="absolute inset-0 flex flex-col items-center gap-2 p-4 text-center"
+                  >
+                    <div role="alert" class="text-ui-base font-medium text-foreground">
+                      {language.t("terminal.connectError.title")}
+                    </div>
                     <div class="text-ui-caption text-foreground-subtle">
                       {language.t("terminal.connectError.description")}
                     </div>

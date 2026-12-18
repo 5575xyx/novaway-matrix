@@ -1,4 +1,14 @@
-import { balancePaneRun, nextPaneGroupID, createPaneLayout, updatePaneLayout, type PaneLayout, type PaneNode, type SplitDirection, type SplitEdge, splitAxis } from "./pane-layout"
+import {
+  balancePaneRun,
+  nextPaneGroupID,
+  createPaneLayout,
+  updatePaneLayout,
+  type PaneLayout,
+  type PaneNode,
+  type SplitDirection,
+  type SplitEdge,
+  splitAxis,
+} from "./pane-layout"
 
 export const CHAT_FIRST_GROUP = "chat-first"
 export const CHAT_SECOND_GROUP = "chat-second"
@@ -28,23 +38,55 @@ export function hasOpenChatTabs(layout: PaneLayout) {
 }
 
 export function seedChatLayout(routeID: string, legacy?: { id: string; direction: SplitDirection; ratio: number }) {
-  const layout = updatePaneLayout(createPaneLayout(CHAT_FIRST_GROUP), { type: "open", group: CHAT_FIRST_GROUP, tab: routeID })
+  const layout = updatePaneLayout(createPaneLayout(CHAT_FIRST_GROUP), {
+    type: "open",
+    group: CHAT_FIRST_GROUP,
+    tab: routeID,
+  })
   if (!legacy || legacy.id === routeID) return layout
-  return updatePaneLayout(openSplitChat(layout, legacy.id, legacy.direction), { type: "resize", path: [], ratio: 1 - legacy.ratio })
+  return updatePaneLayout(openSplitChat(layout, legacy.id, legacy.direction), {
+    type: "resize",
+    path: [],
+    ratio: 1 - legacy.ratio,
+  })
 }
 
-export function openSplitChat(layout: PaneLayout, id: string, edge: SplitEdge, target = layout.focused, redistributeSpan?: number) {
+export function openSplitChat(
+  layout: PaneLayout,
+  id: string,
+  edge: SplitEdge,
+  target = layout.focused,
+  redistributeSpan?: number,
+) {
   if (!Object.hasOwn(layout.groups, target)) return layout
   const from = chatTabGroup(layout, id)
   const single = from && layout.groups[from].tabs.length === 1
   if (single && from === target) return layout
   const group = single ? from : nextPaneGroupID(layout, groupIDs, "chat-group-")
   const opened = from ? layout : updatePaneLayout(layout, { type: "open", group: target, tab: id })
-  const next = updatePaneLayout(opened, { type: "split", from: from ?? target, target, tab: id, group, direction: splitAxis(edge), before: edge === "left" || edge === "above" }, Infinity)
+  const next = updatePaneLayout(
+    opened,
+    {
+      type: "split",
+      from: from ?? target,
+      target,
+      tab: id,
+      group,
+      direction: splitAxis(edge),
+      before: edge === "left" || edge === "above",
+    },
+    Infinity,
+  )
   if (redistributeSpan === undefined || next === opened) return next
   const axis = splitAxis(edge)
-  const root = balancePaneRun(next.root, group, axis, redistributeSpan,
-    axis === "right" ? COMPACT_COLUMN_WIDTH : COMPACT_ROW_HEIGHT, axis === "right" ? COLUMN_GAP : ROW_GAP)
+  const root = balancePaneRun(
+    next.root,
+    group,
+    axis,
+    redistributeSpan,
+    axis === "right" ? COMPACT_COLUMN_WIDTH : COMPACT_ROW_HEIGHT,
+    axis === "right" ? COLUMN_GAP : ROW_GAP,
+  )
   return root ? { ...next, root } : layout
 }
 
@@ -75,19 +117,31 @@ export function measureChatPanes(root: PaneNode, width: number, height: number, 
     const first = span * node.ratio
     const second = span - first
     dividers.push({
-      x: box.x + (right ? first : 0), y: box.y + (right ? 0 : first + (compact ? 0 : 4)),
-      width: right ? (compact ? TOOL_PANE_GAP : COLUMN_GAP) : box.width, height: right ? box.height : compact ? TOOL_PANE_GAP : 4,
-      direction: node.direction, ratio: node.ratio, path, span,
+      x: box.x + (right ? first : 0),
+      y: box.y + (right ? 0 : first + (compact ? 0 : 4)),
+      width: right ? (compact ? TOOL_PANE_GAP : COLUMN_GAP) : box.width,
+      height: right ? box.height : compact ? TOOL_PANE_GAP : 4,
+      direction: node.direction,
+      ratio: node.ratio,
+      path,
+      span,
     })
     visit(node.first, { ...box, ...(right ? { width: first } : { height: first }) }, [...path, "first"])
-    visit(node.second, right ? { ...box, x: box.x + first + gap, width: second }
-      : { ...box, y: box.y + first + gap, height: second }, [...path, "second"])
+    visit(
+      node.second,
+      right ? { ...box, x: box.x + first + gap, width: second } : { ...box, y: box.y + first + gap, height: second },
+      [...path, "second"],
+    )
   }
   visit(root, { x: 0, y: 0, width, height }, [])
   return { groups, dividers }
 }
 
-export function restoreChatPaneLayout(raw: unknown, ids: readonly string[] = groupIDs, dynamicID = /^chat-group-[1-9]\d*$/): PaneLayout | undefined {
+export function restoreChatPaneLayout(
+  raw: unknown,
+  ids: readonly string[] = groupIDs,
+  dynamicID = /^chat-group-[1-9]\d*$/,
+): PaneLayout | undefined {
   if (typeof raw !== "object" || !raw || !("root" in raw) || !("groups" in raw)) return
   const data = raw as Partial<PaneLayout>
   if (!data.groups || typeof data.groups !== "object") return
@@ -98,7 +152,12 @@ export function restoreChatPaneLayout(raw: unknown, ids: readonly string[] = gro
     if (!node || typeof node !== "object" || visited.has(node)) return
     visited.add(node)
     if (node.kind === "group") {
-      if (typeof node.id !== "string" || (!ids.includes(node.id) && !dynamicID.test(node.id)) || Object.hasOwn(groups, node.id)) return
+      if (
+        typeof node.id !== "string" ||
+        (!ids.includes(node.id) && !dynamicID.test(node.id)) ||
+        Object.hasOwn(groups, node.id)
+      )
+        return
       const group = data.groups?.[node.id]
       const tabs = (Array.isArray(group?.tabs) ? group.tabs : []).filter((tab) => {
         if (typeof tab !== "string" || !tab || seen.has(tab)) return false
@@ -113,8 +172,13 @@ export function restoreChatPaneLayout(raw: unknown, ids: readonly string[] = gro
     const first = visit(node.first)
     const second = visit(node.second)
     if (!first || !second) return first ?? second
-    return { kind: "split", first, second, direction: node.direction === "below" ? "below" : "right",
-      ratio: Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1 ? node.ratio : 0.5 }
+    return {
+      kind: "split",
+      first,
+      second,
+      direction: node.direction === "below" ? "below" : "right",
+      ratio: Number.isFinite(node.ratio) && node.ratio > 0 && node.ratio < 1 ? node.ratio : 0.5,
+    }
   }
   const root = visit(data.root)
   if (!root) return

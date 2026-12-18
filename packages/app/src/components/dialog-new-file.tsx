@@ -38,7 +38,9 @@ export function DialogNewFile(props: {
     if (!term) return groups
     return groups.flatMap((group) => {
       const items = group.items.filter((item) =>
-        [item.id, item.extension, item.label, labels[item.id] ?? "", group.label].some((label) => label.toLowerCase().includes(term)),
+        [item.id, item.extension, item.label, labels[item.id] ?? "", group.label].some((label) =>
+          label.toLowerCase().includes(term),
+        ),
       )
       return items.length ? [{ ...group, items }] : []
     })
@@ -247,10 +249,22 @@ export function DialogNewFile(props: {
         </div>
         <label class="wb-search">
           <Icon name="magnifying-glass" size="small" />
-          <input type="search" aria-label="筛选文件格式" placeholder="搜索格式或扩展名" value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)} />
+          <input
+            type="search"
+            aria-label="筛选文件格式"
+            placeholder="搜索格式或扩展名"
+            value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+          />
         </label>
-        <For each={choices()} fallback={<p role="status" class="text-13-regular text-foreground-subtle">没有匹配的文件格式</p>}>
+        <For
+          each={choices()}
+          fallback={
+            <p role="status" class="text-13-regular text-foreground-subtle">
+              没有匹配的文件格式
+            </p>
+          }
+        >
           {(group) => (
             <fieldset>
               <legend>{group.label}</legend>

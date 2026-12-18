@@ -210,6 +210,12 @@ export const SessionReview = (props: SessionReviewProps) => {
   })
   const diffStyle = () => props.diffStyle ?? (props.split ? "split" : "unified")
   const hasDiffs = () => files().length > 0
+  const [wide, setWide] = createSignal(false)
+  const observeWidth = (el: HTMLDivElement) => {
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 720))
+    observer.observe(el)
+    onCleanup(() => observer.disconnect())
+  }
 
   const syncVisible = () => {
     frame = undefined
@@ -399,7 +405,12 @@ export const SessionReview = (props: SessionReviewProps) => {
   })
 
   return (
-    <div data-component="session-review" class={props.class} classList={props.classList}>
+    <div
+      data-component="session-review"
+      data-review-workspace={wide() && files().length > 1 ? "split" : "stacked"}
+      class={props.class}
+      classList={props.classList}
+    >
       <div data-slot="session-review-header" class={props.classes?.header}>
         <div data-slot="session-review-title">
           {props.title === undefined ? i18n.t("ui.sessionReview.title") : props.title}
@@ -448,7 +459,28 @@ export const SessionReview = (props: SessionReviewProps) => {
           queue()
         }}
       />
-      <ReviewNavigator scope={props.reviewScope} files={items()} matches={matches()} select={(file) => navigate(1, file)} />
+      <div data-slot="review-workspace" ref={observeWidth}>
+      <ReviewNavigator
+        scope={props.reviewScope}
+        files={items()}
+        matches={matches()}
+        query={store.query}
+        onQuery={(query) => {
+          setCursor(undefined)
+          setStore("query", query)
+          if (scroll) scroll.scrollTop = 0
+          queue()
+        }}
+        order={changeOrder()}
+        onOrder={(order) => {
+          setCursor(undefined)
+          setChangeOrder(order)
+        }}
+        navigate={navigate}
+        select={(file) => navigate(1, file)}
+        docked={wide() && files().length > 1}
+        current={cursor() ?? props.focusedFile}
+      />
       <ScrollView
         data-slot="session-review-scroll"
         viewportRef={(el) => {
@@ -727,6 +759,7 @@ export const SessionReview = (props: SessionReviewProps) => {
           </Show>
         </div>
       </ScrollView>
+      </div>
     </div>
   )
 }

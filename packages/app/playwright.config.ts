@@ -53,17 +53,17 @@ export default defineConfig({
         ...(interactionFixturesOnly || marketFixturesOnly
           ? []
           : [
-                {
-                  command: `bun run --cwd ../novaway --conditions=browser ./src/index.ts serve --hostname ${serverHost} --port ${serverPort}`,
-                  url: `http://${serverHost}:${serverPort}/global/health`,
-                  reuseExistingServer: reuse,
-                  timeout: 120_000,
-                  env: {
-                    NOVAWAY_DB: ":memory:",
-                    NOVAWAY_TEST_HOME: testHome,
-                  },
+              {
+                command: `bun run --cwd ../novaway --conditions=browser ./src/index.ts serve --hostname ${serverHost} --port ${serverPort}`,
+                url: `http://${serverHost}:${serverPort}/global/health`,
+                reuseExistingServer: reuse,
+                timeout: 120_000,
+                env: {
+                  NOVAWAY_DB: ":memory:",
+                  NOVAWAY_TEST_HOME: testHome,
                 },
-              ]),
+              },
+            ]),
         {
           command,
           url: baseURL,

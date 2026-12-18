@@ -379,7 +379,9 @@ export function DialogSelectDirectory(props: DialogSelectDirectoryProps) {
                   <span class="text-foreground-subtle whitespace-nowrap overflow-hidden overflow-ellipsis truncate min-w-0">
                     {getDirectory(path)}
                   </span>
-                  <span class="max-w-[75%] shrink-0 truncate font-medium text-foreground" title={item.absolute}>{getFilename(path)}</span>
+                  <span class="max-w-[75%] shrink-0 truncate font-medium text-foreground" title={item.absolute}>
+                    {getFilename(path)}
+                  </span>
                   <span class="text-foreground-subtle whitespace-nowrap">/</span>
                 </div>
               </div>

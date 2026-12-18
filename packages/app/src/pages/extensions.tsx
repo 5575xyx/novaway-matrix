@@ -55,7 +55,9 @@ export const ExtensionsPage: Component<{
             <Icon name="arrow-left" size="small" />
             {language.t("common.goBack")}
           </Button>
-          <span data-wb="page-icon"><Icon name="dot-grid" /></span>
+          <span data-wb="page-icon">
+            <Icon name="dot-grid" />
+          </span>
           <h1>{language.t("settings.extensions.title")}</h1>
         </div>
         <nav data-wb="segments" class="flex gap-1" aria-label={language.t("settings.extensions.navigation")}>

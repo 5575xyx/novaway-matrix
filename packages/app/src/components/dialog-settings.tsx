@@ -233,18 +233,35 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
   createEffect(() => {
     if (!searching()) return
     const observer = new MutationObserver((changes) => {
-      if (changes.some((change) => change.type === "attributes" ||
-        [...change.addedNodes, ...change.removedNodes].some((node) =>
-          node instanceof Element && (node.matches("[data-setting-label]") || node.querySelector("[data-setting-label]")))))
+      if (
+        changes.some(
+          (change) =>
+            change.type === "attributes" ||
+            [...change.addedNodes, ...change.removedNodes].some(
+              (node) =>
+                node instanceof Element &&
+                (node.matches("[data-setting-label]") || node.querySelector("[data-setting-label]")),
+            ),
+        )
+      )
         setRevision((n) => n + 1)
     })
-    observer.observe(root, { childList: true, subtree: true, attributeFilter: ["data-setting-label", "data-setting-keywords"] })
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["data-setting-label", "data-setting-keywords"],
+    })
     onCleanup(() => observer.disconnect())
   })
   const catalog = createMemo(() => {
     if (!searching()) return []
     revision()
-    const fields: { category: typeof entries[keyof typeof entries]; label: string; keywords: string; row?: HTMLElement }[] = Object.entries(settingsFields).flatMap(([id, labels]) => {
+    const fields: {
+      category: (typeof entries)[keyof typeof entries]
+      label: string
+      keywords: string
+      row?: HTMLElement
+    }[] = Object.entries(settingsFields).flatMap(([id, labels]) => {
       const category = entries[id as keyof typeof settingsFields]
       if (visited[id]) return []
       return labels.map((key) => ({
@@ -259,7 +276,10 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
       const category = Object.values(entries).find((item) => item.id === id)
       const label = row.dataset.settingLabel
       if (!category || !label) continue
-      const keywords = row.dataset.settingKeywords ?? row.querySelector<HTMLElement>("[data-setting-keywords]")?.dataset.settingKeywords ?? ""
+      const keywords =
+        row.dataset.settingKeywords ??
+        row.querySelector<HTMLElement>("[data-setting-keywords]")?.dataset.settingKeywords ??
+        ""
       fields.push({ category, label, keywords, row })
     }
     return fields
@@ -302,19 +322,22 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
     highlighted?.removeAttribute("data-search-hit")
     highlighted = undefined
     const label = item.title()
-    if (item.category) queueMicrotask(() => {
-      if (tab() !== item.id) return
-      const row = item.row ?? Array.from(root.querySelectorAll<HTMLElement>(
-        '[data-category="' + item.id + '"] [data-setting-label]',
-      )).find((node) => node.dataset.settingLabel === label)
-      if (!row) return
-      highlighted = row
-      row.setAttribute("data-search-hit", "")
-      requestAnimationFrame(() => {
-        if (row.isConnected && highlighted === row) row.scrollIntoView({ block: "center" })
+    if (item.category)
+      queueMicrotask(() => {
+        if (tab() !== item.id) return
+        const row =
+          item.row ??
+          Array.from(root.querySelectorAll<HTMLElement>('[data-category="' + item.id + '"] [data-setting-label]')).find(
+            (node) => node.dataset.settingLabel === label,
+          )
+        if (!row) return
+        highlighted = row
+        row.setAttribute("data-search-hit", "")
+        requestAnimationFrame(() => {
+          if (row.isConnected && highlighted === row) row.scrollIntoView({ block: "center" })
+        })
+        timer = window.setTimeout(() => row.removeAttribute("data-search-hit"), 2400)
       })
-      timer = window.setTimeout(() => row.removeAttribute("data-search-hit"), 2400)
-    })
     setFilter("")
     searchInput?.focus({ preventScroll: true })
     queueMicrotask(() =>
@@ -367,11 +390,18 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
                     ? language.t("settings.save.saving")
                     : saveState() === "saved"
                       ? language.t("settings.save.saved")
-                      : saveState() === "failed" ? language.t("settings.save.failed") : ""}
+                      : saveState() === "failed"
+                        ? language.t("settings.save.failed")
+                        : ""}
                 </span>
                 <Show when={saveState() === "failed"}>
-                  <button type="button" class="shrink-0 rounded px-1 text-interactive-base hover:bg-hover"
-                    onClick={() => void globalSync.retryConfig()}>{language.t("run.action.retry")}</button>
+                  <button
+                    type="button"
+                    class="shrink-0 rounded px-1 text-interactive-base hover:bg-hover"
+                    onClick={() => void globalSync.retryConfig()}
+                  >
+                    {language.t("run.action.retry")}
+                  </button>
                 </Show>
               </div>
             </div>
@@ -442,7 +472,9 @@ export const DialogSettings: Component<{ initialTab?: SettingsTab; directory?: s
                     </span>
                     <span class="flex min-w-0 flex-col">
                       <span class="truncate">{item.title()}</span>
-                      <Show when={item.category}><span class="truncate text-12-regular text-foreground-subtle">{item.category}</span></Show>
+                      <Show when={item.category}>
+                        <span class="truncate text-12-regular text-foreground-subtle">{item.category}</span>
+                      </Show>
                     </span>
                   </button>
                 )}

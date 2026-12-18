@@ -28,7 +28,12 @@ export function revealConversationMatch(root: HTMLElement, id: string, query: st
         const offsets: number[] = []
         let text = ""
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          if (!(node instanceof Text) || !node.length || node.parentElement?.closest('button, [data-slot="reply-outline"]')) continue
+          if (
+            !(node instanceof Text) ||
+            !node.length ||
+            node.parentElement?.closest('button, [data-slot="reply-outline"]')
+          )
+            continue
           offsets.push(text.length)
           nodes.push(node)
           text += node.data
@@ -48,8 +53,10 @@ export function revealConversationMatch(root: HTMLElement, id: string, query: st
           const range = new Range()
           range.setStart(node, match.index - offsets[first])
           range.setEnd(nodes[last], end - offsets[last])
-          node.parentElement?.closest('[data-component="markdown-code"]')
-            ?.querySelector<HTMLButtonElement>('[data-slot="markdown-fold-button"][aria-expanded="false"]')?.click()
+          node.parentElement
+            ?.closest('[data-component="markdown-code"]')
+            ?.querySelector<HTMLButtonElement>('[data-slot="markdown-fold-button"][aria-expanded="false"]')
+            ?.click()
           const rect = range.getBoundingClientRect()
           if (!rect.height) continue
           const box = root.getBoundingClientRect()
@@ -68,6 +75,8 @@ export function revealConversationMatch(root: HTMLElement, id: string, query: st
   }
   root.addEventListener("wheel", clear, { passive: true })
   root.addEventListener("pointerdown", clear)
-  frame = requestAnimationFrame(() => { frame = requestAnimationFrame(seek) })
+  frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(seek)
+  })
   return clear
 }

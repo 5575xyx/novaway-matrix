@@ -64,13 +64,20 @@ export function SessionErrorCard(props: { kind: ErrorKind; detail: string }) {
       <div data-slot="error-heading">
         <span class="text-ui-base font-medium">{text("title")}</span>
         <Show when={props.detail.trim()}>
-          <button type="button" aria-controls={id} aria-expanded={state.open} onClick={() => setState("open", (v) => !v)}>
+          <button
+            type="button"
+            aria-controls={id}
+            aria-expanded={state.open}
+            onClick={() => setState("open", (v) => !v)}
+          >
             {language.t("session.error.details")}
             <Icon name="chevron-down" size="small" />
           </button>
         </Show>
       </div>
-      <div data-slot="error-hint" class="text-ui-caption text-foreground-subtle">{text("hint")}</div>
+      <div data-slot="error-hint" class="text-ui-caption text-foreground-subtle">
+        {text("hint")}
+      </div>
       <Show when={state.open && props.detail.trim()}>
         <div data-slot="error-details" id={id}>
           <button type="button" onClick={copy} data-copied={state.result}>

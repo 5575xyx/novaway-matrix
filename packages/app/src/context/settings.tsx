@@ -59,6 +59,7 @@ export interface Settings {
     showRecent?: boolean
     toolDetails?: "auto" | "compact" | "expanded"
     fontSize: number
+    textContrast?: "standard" | "high"
     fontStyle: "sans" | "serif" | "kai" | "fangsong" | "yuan" | "xingkai" | "lishu"
     /** 内容宽度的连续取值（px）；未设置时回退到 contentWidth 档位。 */
     contentWidthPx?: number
@@ -234,7 +235,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
   name: "Settings",
   init: () => {
     // 保持同一个 key（v3，带迁移版本号字段）：换 key 会连用户自定义的快捷键一起丢掉。
-    const [store, setStore, _, ready] = persisted("settings.v3", createStore<Settings>(structuredClone(defaultSettings)))
+    const [store, setStore, _, ready] = persisted(
+      "settings.v3",
+      createStore<Settings>(structuredClone(defaultSettings)),
+    )
 
     /**
      * 一次性默认值迁移（见 `Settings.defaultsVersion` 的注释）。
@@ -277,20 +281,28 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
     })
 
     const theme = useTheme()
-    const shared = persisted(
-      "desktop-wallpaper.v1",
-      createStore({ image: "", strength: 16, blur: 2 }),
-    )
+    const shared = persisted("desktop-wallpaper.v1", createStore({ image: "", strength: 16, blur: 2 }))
     // Keep image payloads separate so adjusting one theme never rewrites the others.
-    const backgrounds = new Map([...COLOR_THEME_IDS, "custom"].map((id) => [
-      id,
-      persisted("desktop-wallpaper.theme." + id, createStore({
-        mode: "shared" as BackgroundMode, image: "", strength: 16, blur: 2,
-      })),
-    ] as const))
+    const backgrounds = new Map(
+      [...COLOR_THEME_IDS, "custom"].map(
+        (id) =>
+          [
+            id,
+            persisted(
+              "desktop-wallpaper.theme." + id,
+              createStore({
+                mode: "shared" as BackgroundMode,
+                image: "",
+                strength: 16,
+                blur: 2,
+              }),
+            ),
+          ] as const,
+      ),
+    )
     const current = () => backgrounds.get(theme.customInteractive() ? "custom" : theme.themeId())
     const wallpaperMode = () => current()?.[0].mode ?? "shared"
-    const wallpaper = () => wallpaperMode() === "shared" ? shared[0] : current()![0]
+    const wallpaper = () => (wallpaperMode() === "shared" ? shared[0] : current()![0])
     const wallpaperReady = () => shared[3]() && (current()?.[3]() ?? true)
     const wallpaperTarget = () => {
       const local = current()
@@ -305,7 +317,11 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
     createEffect(() => {
       if (typeof document === "undefined") return
       const root = document.documentElement
-      if (!wallpaperReady() || wallpaperMode() === "none" || !/^data:image\/(png|webp);base64,/.test(wallpaper().image)) {
+      if (
+        !wallpaperReady() ||
+        wallpaperMode() === "none" ||
+        !/^data:image\/(png|webp);base64,/.test(wallpaper().image)
+      ) {
         root.removeAttribute("data-wallpaper")
         root.style.removeProperty("--desktop-wallpaper")
         return
@@ -328,6 +344,11 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
     createEffect(() => {
       if (typeof document === "undefined") return
       document.documentElement.style.setProperty("--ui-font-size", `${fontSize()}px`)
+    })
+    const textContrast = withFallback(() => store.appearance?.textContrast, "standard" as const)
+    createEffect(() => {
+      if (typeof document === "undefined") return
+      document.documentElement.dataset.textContrast = textContrast()
     })
 
     return {
@@ -445,6 +466,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
           setStore("appearance", "showRecent", value)
         },
         fontSize: withFallback(() => store.appearance?.fontSize, defaultSettings.appearance.fontSize),
+        textContrast,
+        setTextContrast(value: "standard" | "high") {
+          setStore("appearance", "textContrast", value)
+        },
         fontStyle: withFallback(() => store.appearance?.fontStyle, defaultSettings.appearance.fontStyle),
         setFontStyle(value: "sans" | "serif" | "kai" | "fangsong" | "yuan" | "xingkai" | "lishu") {
           setStore("appearance", "fontStyle", value)

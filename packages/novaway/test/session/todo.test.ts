@@ -221,6 +221,28 @@ describe("Todo service", () => {
     }),
   )
 
+  it.instance("copies an unfinished checklist once without duplicating goal rows or changing the source", () =>
+    Effect.gen(function* () {
+      const sessionID = freshSession()
+      const svc = yield* Todo.Service
+      const todos = [
+        { content: "checked", status: "completed", priority: "high" },
+        { content: "other goal", status: "pending", priority: "medium", goalId: "goal_other" },
+        { content: "continue this", status: "in_progress", priority: "high" },
+      ]
+      yield* svc.update({ sessionID, turnID: "a", todos })
+      const next = { sessionID, turnID: "b", resumeFrom: "a" }
+      yield* svc.activate(next)
+      expect(yield* svc.get(sessionID, "b")).toEqual(todos)
+      yield* svc.updateSingle({ ...next, position: 2, status: "completed" })
+      yield* svc.activate(next)
+      expect((yield* svc.get(sessionID, "b"))[2].status).toBe("completed")
+      expect((yield* svc.get(sessionID, "a"))[2].status).toBe("in_progress")
+      yield* svc.activate({ sessionID, turnID: "c", resumeFrom: "b" })
+      expect(yield* svc.get(sessionID, "c")).toEqual([todos[1]])
+    }),
+  )
+
   it.instance("isolates ordinary todos by turn and preserves earlier turn records", () =>
     Effect.gen(function* () {
       const sessionID = freshSession()

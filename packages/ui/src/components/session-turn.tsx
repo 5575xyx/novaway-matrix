@@ -18,6 +18,7 @@ import { Card } from "./card"
 import { Accordion } from "./accordion"
 import { StickyAccordionHeader } from "./sticky-accordion-header"
 import { DiffChanges } from "./diff-changes"
+import { FileIcon } from "./file-icon"
 import { Icon } from "./icon"
 import { TextShimmer } from "./text-shimmer"
 import { SessionRetry } from "./session-retry"
@@ -487,6 +488,7 @@ export function SessionTurn(
                               <StickyAccordionHeader>
                                 <Accordion.Trigger>
                                   <div data-slot="session-turn-diff-trigger">
+                                    <FileIcon node={{ path: diff.file, type: "file" }} class="size-4 shrink-0" />
                                     <span data-slot="session-turn-diff-path">
                                       <Show when={diff.file.includes("/")}>
                                         <span data-slot="session-turn-diff-directory">

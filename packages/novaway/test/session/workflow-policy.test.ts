@@ -28,6 +28,18 @@ describe("workflow policy classifier", () => {
     expect(classify("perform a security audit for the production incident")).toEqual({ route: "l4", questionBudget: 8 })
   })
 
+  test.each([
+    ["修改权限模型", "l4"],
+    ["修改权限模型配置", "l4"],
+    ["调整生产数据库迁移配置", "l4"],
+  ] as const)("keeps high-risk configuration work on the risk-review route: %s", (text, route) => {
+    expect(classify(text).route).toBe(route)
+  })
+
+  test("keeps harmless configuration-page styling lightweight", () => {
+    expect(classify("修改配置页标题颜色")).toEqual({ route: "l0", questionBudget: 1 })
+  })
+
   test("keeps non-coding requests out of the coding ladder", () => {
     expect(classify("写一份产品 PRD 和运营方案")).toEqual({ route: "non-coding", questionBudget: 8 })
   })
@@ -51,8 +63,21 @@ describe("direct implementation intent", () => {
     expect(requestsDirectImplementation(text)).toBe(true)
   })
 
-  test.each(["先别开始写代码", "可以开始写代码吗？", "讨论完再开始写代码", "引用：开始写代码"])("rejects %s", (text) =>
+  test.each([
+    "先别开始写代码",
+    "可以开始写代码吗？",
+    "可以开始了吗",
+    "讨论完再开始写代码",
+    "引用：开始写代码",
+    "引用：直接开始实施",
+    "“开始写代码”",
+  ])("rejects %s", (text) =>
     expect(requestsDirectImplementation(text)).toBe(false),
+  )
+
+  test.each(["继续", "请继续吧", "继续完善登录页", "下一步做登录页", "如果有空就修改配置"])(
+    "does not treat continuation or conditional text as approval: %s",
+    (text) => expect(requestsDirectImplementation(text)).toBe(false),
   )
 })
 
@@ -79,5 +104,24 @@ describe("clarification handoff", () => {
   test.each(["行，按刚才说的，先别把登录页改了", "如果要做，把登录页改了吧", "“把登录页改了吧”", "更新之前怎么验证"])(
     "does not promote on %s",
     (text) => expect(canStartDirectImplementation({ phase: "grill-me", newUserTurn: true, text })).toBe(false),
+  )
+
+  test.each(["继续", "请继续吧", "继续完善登录页", "下一步做登录页"])(
+    "does not promote continuation into implementation: %s",
+    (text) => expect(canStartDirectImplementation({ phase: "grill-me", newUserTurn: true, text })).toBe(false),
+  )
+
+  test.each(["直接开始实施", "需求确认了，开始写代码", "行，按刚才说的，把登录页改了吧"])(
+    "allows explicit approval only on a new user turn: %s",
+    (text) => {
+      expect(canStartDirectImplementation({ phase: "grill-me", newUserTurn: true, text })).toBe(true)
+      expect(canStartDirectImplementation({ phase: "grill-me", newUserTurn: false, text })).toBe(false)
+    },
+  )
+
+  test.each(["design", "plan", "verification"] as const)(
+    "does not let explicit execution wording bypass the %s phase gate",
+    (phase) =>
+      expect(canStartDirectImplementation({ phase, newUserTurn: true, text: "直接开始实施" })).toBe(false),
   )
 })

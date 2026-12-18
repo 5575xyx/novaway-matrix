@@ -37,12 +37,18 @@ export const ModelSummary: Component<{ model: ModelInfo }> = (props) => {
       (item.capabilities?.reasoning ?? item.reasoning) && language.t("model.summary.reasoning"),
       (item.capabilities?.input?.image ?? item.modalities?.input?.includes("image")) && language.t("model.input.image"),
       (item.capabilities?.input?.pdf ?? item.modalities?.input?.includes("pdf")) && "PDF",
-    ].filter(Boolean).join(" · ")
+    ]
+      .filter(Boolean)
+      .join(" · ")
   }
   return (
     <span data-component="model-summary" class="flex min-w-0 flex-1 flex-col gap-0.5 text-start">
-      <span class="truncate text-13-medium text-foreground" title={props.model.name}>{props.model.name}</span>
-      <span class="whitespace-normal break-words text-12-regular text-foreground-subtle" title={details()}>{details()}</span>
+      <span class="truncate text-13-medium text-foreground" title={props.model.name}>
+        {props.model.name}
+      </span>
+      <span class="whitespace-normal break-words text-12-regular text-foreground-subtle" title={details()}>
+        {details()}
+      </span>
     </span>
   )
 }

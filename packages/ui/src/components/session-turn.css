@@ -154,12 +154,16 @@
   }
 
   [data-slot="session-turn-diff-trigger"] {
-    display: flex;
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
     width: 100%;
     min-width: 0;
+    > [data-component="file-icon"] {
+      width: 15px;
+      height: 15px;
+    }
   }
 
   [data-slot="session-turn-diff-path"] {

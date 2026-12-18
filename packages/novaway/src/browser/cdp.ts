@@ -115,6 +115,7 @@ class Connection {
 export class CdpPage {
   private subs: Array<() => void> = []
   private snapshotToken?: string
+  private captureQueue = Promise.resolve()
 
   constructor(
     private connection: Connection,
@@ -185,6 +186,39 @@ export class CdpPage {
 
   async currentUrl() {
     return (await this.evaluate<string>("location.href")) ?? ""
+  }
+
+  captureLayout(fullPage: boolean, viewport?: { width: number; height: number }) {
+    // Emulation overrides apply to the entire page until restored, including default-size captures.
+    const result = this.captureQueue.then(() => this.captureAtViewport(fullPage, viewport))
+    this.captureQueue = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  private async captureAtViewport(fullPage: boolean, viewport?: { width: number; height: number }) {
+    const measure = () => this.evaluate<{ width: number; height: number; scale: number; overflowX: number }>(
+      `(() => {
+        const root = document.documentElement
+        return {width: innerWidth, height: innerHeight, scale: devicePixelRatio,
+          overflowX: Math.max(0, root.scrollWidth - root.clientWidth)}
+      })()`,
+    )
+    const original = await measure()
+    const resized = viewport && (viewport.width !== original.width || viewport.height !== original.height)
+    try {
+      if (resized) {
+        this.snapshotToken = undefined
+        await this.setViewport(viewport.width, viewport.height, original.scale)
+        await this.evaluate(`new Promise(resolve => {
+          const timeout = setTimeout(() => resolve(false), 1000)
+          requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timeout); resolve(true) }))
+        })`)
+      }
+      const layout = resized ? await measure() : original
+      return { layout, bytes: await this.screenshot(fullPage) }
+    } finally {
+      if (resized) await this.setViewport(original.width, original.height, original.scale)
+    }
   }
 
   async screenshot(fullPage: boolean) {

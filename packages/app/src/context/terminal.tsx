@@ -281,11 +281,11 @@ function createWorkspaceTerminalSession(
         setStore("all", [])
       })
     },
-    new() {
+    new(cwd?: string) {
       const nextNumber = pickNextTerminalNumber()
 
-      sdk.client.pty
-        .create({ title: defaultTitle(nextNumber) })
+      return sdk.client.pty
+        .create({ title: defaultTitle(nextNumber), cwd })
         .then((pty: { data?: { id?: string; title?: string } }) => {
           const id = pty.data?.id
           if (!id) {
@@ -300,6 +300,7 @@ function createWorkspaceTerminalSession(
           }
           setStore("all", store.all.length, newTerminal)
           setStore("active", id)
+          return id
         })
         .catch((error: unknown) => {
           console.error("Failed to create terminal", error)

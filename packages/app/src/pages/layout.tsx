@@ -108,10 +108,11 @@ import { ProjectMenu, type ProjectSidebarContext } from "./layout/sidebar-projec
 import { ModeSwitchButton } from "@/components/mode-switch"
 import { ThemeSchemeToggle } from "@/components/theme-scheme-toggle"
 import { SettingsRailMenu } from "@/components/settings-rail-menu"
+import { OPEN_MATERIALS_EVENT, type MaterialsTarget } from "./materials-space-events"
+import type { MaterialsAsset } from "./materials-space-model"
 
 import {
   ProjectTaskList,
-  TaskFilterBar,
   useArchivedSessions,
   useProjectTaskList,
   useTaskCounts,
@@ -133,6 +134,11 @@ const TeamPage = lazy(() => import("./team").then((module) => ({ default: module
 const ArenaPage = lazy(() => import("./arena").then((module) => ({ default: module.ArenaPage })))
 const AutomationPage = lazy(() => import("./automation").then((module) => ({ default: module.AutomationPage })))
 const KnowledgePage = lazy(() => import("./knowledge").then((module) => ({ default: module.KnowledgePage })))
+const ArchiveManagementPage = lazy(() =>
+  import("./archive-management").then((module) => ({ default: module.ArchiveManagementPage })),
+)
+
+const MaterialsSpacePage = lazy(() => import("./materials-space").then((module) => ({ default: module.MaterialsSpacePage })))
 const SidebarFiles = lazy(() => import("./layout/sidebar-files").then((module) => ({ default: module.SidebarFiles })))
 const ProjectGitInit = lazy(() =>
   import("./layout/sidebar-project-git").then((module) => ({ default: module.ProjectGitInit })),
@@ -169,7 +175,10 @@ function TaskGroupsDialog() {
 }
 
 const FramePageFallback = (props: { label: string }) => (
-  <div role="status" class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background">
+  <div
+    role="status"
+    class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+  >
     <div class="flex shrink-0 items-center gap-2 border-b border-border px-6 py-4 text-12-regular text-foreground-subtle sm:px-10">
       <Icon name="refresh" size="small" class="animate-spin text-icon-interactive-base" />
       <span>{props.label}</span>
@@ -488,6 +497,8 @@ export default function Layout(props: ParentProps) {
     knowledgePage: {
       open: false,
     },
+    archivePage: { open: false },
+    materialsPage: { open: false, target: undefined as MaterialsTarget | undefined },
     teamPage: {
       open: false,
     },
@@ -508,6 +519,8 @@ export default function Layout(props: ParentProps) {
     "extensionsPage",
     "automationPage",
     "knowledgePage",
+    "archivePage",
+    "materialsPage",
     "teamPage",
     "arenaPage",
   ] as const
@@ -553,6 +566,8 @@ export default function Layout(props: ParentProps) {
       state.extensionsPage.open ||
       state.automationPage.open ||
       state.knowledgePage.open ||
+      state.archivePage.open ||
+      state.materialsPage.open ||
       state.teamPage.open ||
       state.arenaPage.open
     ) {
@@ -562,6 +577,8 @@ export default function Layout(props: ParentProps) {
   })
   const automationTransition = createMountTransition(() => state.automationPage.open)
   const knowledgeTransition = createMountTransition(() => state.knowledgePage.open)
+  const archiveTransition = createMountTransition(() => state.archivePage.open)
+  const materialsTransition = createMountTransition(() => state.materialsPage.open)
 
   // 这里**刻意不做**路由级的入场重放。
   //
@@ -614,6 +631,7 @@ export default function Layout(props: ParentProps) {
     makeEventListener(window, "pointercancel", stop)
     makeEventListener(window, "blur", stop)
     // 点当前会话时路由不变，靠这个事件主动收起整帧页面。
+    makeEventListener(window, OPEN_MATERIALS_EVENT, (event) => openMaterialsPage((event as CustomEvent<MaterialsTarget>).detail))
     makeEventListener(window, CLOSE_FRAME_PAGES_EVENT, () => closeFramePages())
   })
 
@@ -1605,24 +1623,35 @@ export default function Layout(props: ParentProps) {
     }
   }
 
-  async function restoreTasks(tasks: Session[]) {
-    const results = await Promise.allSettled(tasks.map(async (session) => {
-      const { data } = await globalSDK.createClient({ directory: session.directory, throwOnError: true })
-        .session.update({ sessionID: session.id, time: { archived: null } })
-      if (!data || data.id !== session.id || data.time.archived != null) throw new Error("Restore failed")
-      const [, setStore] = globalSync.child(session.directory)
-      setStore(produce((draft) => {
-        const match = Binary.search(draft.session, data.id, (item) => item.id)
-        if (match.found) draft.session[match.index] = data
-        else draft.session.splice(match.index, 0, data)
-      }))
-    }))
+  async function restoreTasks(tasks: Session[], inline = false) {
+    const failed: Session[] = []
+    for (let offset = 0; offset < tasks.length; offset += 6) {
+      const group = tasks.slice(offset, offset + 6)
+      const results = await Promise.allSettled(
+        group.map(async (session) => {
+          const { data } = await globalSDK
+            .createClient({ directory: session.directory, throwOnError: true })
+            .session.update({ sessionID: session.id, time: { archived: null } })
+          if (!data || data.id !== session.id || data.time.archived != null) throw new Error("Restore failed")
+          const [, setStore] = globalSync.child(session.directory)
+          setStore(
+            produce((draft) => {
+              const match = Binary.search(draft.session, data.id, (item) => item.id)
+              if (match.found) draft.session[match.index] = data
+              else draft.session.splice(match.index, 0, data)
+            }),
+          )
+        }),
+      )
+      failed.push(...group.filter((_, index) => results[index].status === "rejected"))
+    }
     loadArchived()
-    const failed = tasks.filter((_, index) => results[index].status === "rejected")
-    if (failed.length) showToast({
-      title: language.t("session.archive.restoreFailed", { count: failed.length }),
-      actions: [{ label: language.t("run.action.retry"), onClick: () => void restoreTasks(failed) }],
-    })
+    if (failed.length && !inline)
+      showToast({
+        title: language.t("session.archive.restoreFailed", { count: failed.length }),
+        actions: [{ label: language.t("run.action.retry"), onClick: () => void restoreTasks(failed) }],
+      })
+    return failed
   }
 
   function offerRestore(tasks: Session[]) {
@@ -2094,8 +2123,14 @@ export default function Layout(props: ParentProps) {
     if (retryingJobs[job.id] || job.status !== "error") return
     setRetryingJobs(job.id, true)
     const startedAt = job.started_at
-    const url = new URL(globalSDK.url.replace(/\/+$/, "") + "/session/" + encodeURIComponent(sessionID) +
-      "/background/" + encodeURIComponent(job.id) + "/retry")
+    const url = new URL(
+      globalSDK.url.replace(/\/+$/, "") +
+        "/session/" +
+        encodeURIComponent(sessionID) +
+        "/background/" +
+        encodeURIComponent(job.id) +
+        "/retry",
+    )
     url.searchParams.set("directory", directory)
     try {
       const response = await globalSDK.request(url, {
@@ -2132,13 +2167,18 @@ export default function Layout(props: ParentProps) {
       const visible = createMemo(() => {
         const query = filter.query.trim().toLocaleLowerCase()
         return backgroundTasks()
-          .filter((item) =>
-            (filter.status === "all" || filter.status === item.job.status) &&
-            (!query || [item.job.title, item.job.id, item.job.error, item.directory, item.sessionTitle, item.sessionID].some((value) => value?.toLocaleLowerCase().includes(query))),
+          .filter(
+            (item) =>
+              (filter.status === "all" || filter.status === item.job.status) &&
+              (!query ||
+                [item.job.title, item.job.id, item.job.error, item.directory, item.sessionTitle, item.sessionID].some(
+                  (value) => value?.toLocaleLowerCase().includes(query),
+                )),
           )
-          .sort((a, b) =>
-            Number(b.job.status === "running") - Number(a.job.status === "running") ||
-            Number(b.job.started_at) - Number(a.job.started_at),
+          .sort(
+            (a, b) =>
+              Number(b.job.status === "running") - Number(a.job.status === "running") ||
+              Number(b.job.started_at) - Number(a.job.started_at),
           )
       })
       createEffect(() => {
@@ -2153,81 +2193,128 @@ export default function Layout(props: ParentProps) {
             <div class="flex shrink-0 flex-wrap gap-2">
               <label class="wb-search flex-1 basis-44">
                 <Icon name="magnifying-glass" size="small" />
-                <input type="search" autofocus aria-label={language.t("sidebar.backgroundTasks.search")}
+                <input
+                  type="search"
+                  autofocus
+                  aria-label={language.t("sidebar.backgroundTasks.search")}
                   placeholder={language.t("sidebar.backgroundTasks.search")}
-                  onInput={(event) => setFilter("query", event.currentTarget.value)} />
+                  onInput={(event) => setFilter("query", event.currentTarget.value)}
+                />
               </label>
-              <select class="h-9 rounded-lg border border-border bg-background px-2 text-13-regular"
+              <select
+                class="h-9 rounded-lg border border-border bg-background px-2 text-13-regular"
                 aria-label={language.t("sidebar.backgroundTasks.status")}
-                onChange={(event) => setFilter("status", event.currentTarget.value)}>
+                onChange={(event) => setFilter("status", event.currentTarget.value)}
+              >
                 <For each={Object.entries(labels)}>{([value, label]) => <option value={value}>{label}</option>}</For>
               </select>
             </div>
             <div class="flex min-h-0 flex-col gap-2 overflow-y-auto">
-              <For each={visible()} fallback={
-                <p role="status" data-slot="job-empty" data-filtered={backgroundTasks().length > 0}>
-                  <Show when={backgroundTasks().length > 0}>
-                    <Icon name="magnifying-glass" />
-                  </Show>
-                  {language.t(backgroundTasks().length ? "sidebar.filter.empty" : "sidebar.backgroundTasks.empty")}
-                </p>
-              }>
+              <For
+                each={visible()}
+                fallback={
+                  <p role="status" data-slot="job-empty" data-filtered={backgroundTasks().length > 0}>
+                    <Show when={backgroundTasks().length > 0}>
+                      <Icon name="magnifying-glass" />
+                    </Show>
+                    {language.t(backgroundTasks().length ? "sidebar.filter.empty" : "sidebar.backgroundTasks.empty")}
+                  </p>
+                }
+              >
                 {(item) => (
                   <div class="flex min-w-0 shrink-0 flex-col gap-1">
-                  <button type="button" data-state={item.job.status}
-                    class="flex min-w-0 shrink-0 items-center gap-3 rounded-lg border border-border p-3 text-start hover:bg-hover"
-                    onClick={() => {
-                      dialog.close()
-                      const slug = item.directory === "global-chat" ? item.directory : base64Encode(item.directory)
-                      navigateWithSidebarReset("/" + slug + "/session/" + item.sessionID)
-                    }}>
-                    <Icon name={jobIcon(item.job)} size="small" class="shrink-0" />
-                    <span class="min-w-0 flex-1">
-                      <span class="block truncate text-13-medium text-foreground" title={item.job.title || item.job.id}>
-                        {item.job.title || item.job.id}
+                    <button
+                      type="button"
+                      data-state={item.job.status}
+                      class="flex min-w-0 shrink-0 items-center gap-3 rounded-lg border border-border p-3 text-start hover:bg-hover"
+                      onClick={() => {
+                        dialog.close()
+                        const slug = item.directory === "global-chat" ? item.directory : base64Encode(item.directory)
+                        navigateWithSidebarReset("/" + slug + "/session/" + item.sessionID)
+                      }}
+                    >
+                      <Icon name={jobIcon(item.job)} size="small" class="shrink-0" />
+                      <span class="min-w-0 flex-1">
+                        <span
+                          class="block truncate text-13-medium text-foreground"
+                          title={item.job.title || item.job.id}
+                        >
+                          {item.job.title || item.job.id}
+                        </span>
+                        <span
+                          class="block truncate text-12-regular text-foreground-subtle"
+                          title={item.sessionTitle + " · " + item.directory}
+                        >
+                          {item.sessionTitle} · {item.directory}
+                        </span>
+                        <Show when={item.job.status === "error" && item.job.error}>
+                          <span
+                            class="line-clamp-2 break-all text-12-regular text-critical-base"
+                            title={item.job.error}
+                          >
+                            {item.job.error}
+                          </span>
+                        </Show>
                       </span>
-                      <span class="block truncate text-12-regular text-foreground-subtle" title={item.sessionTitle + " · " + item.directory}>
-                        {item.sessionTitle} · {item.directory}
+                      <span class="flex shrink-0 flex-col items-end gap-1 text-12-regular text-foreground-subtle">
+                        <span data-slot="job-state">{labels[item.job.status]}</span>
+                        <Show when={Number.isFinite(Number(item.job.started_at))}>
+                          <time title={new Date(Number(item.job.started_at)).toLocaleString()} class="tabular-nums">
+                            {new Date(Number(item.job.started_at)).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </time>
+                        </Show>
+                        <Show when={item.job.started_at && (item.job.status === "running" || item.job.completed_at)}>
+                          <span class="tabular-nums">
+                            {formatElapsed(item.job.started_at, item.job.completed_at, now())}
+                          </span>
+                        </Show>
                       </span>
-                      <Show when={item.job.status === "error" && item.job.error}>
-                        <span class="line-clamp-2 break-all text-12-regular text-critical-base" title={item.job.error}>{item.job.error}</span>
+                    </button>
+                    <Show
+                      when={
+                        item.job.status === "error" &&
+                        item.job.metadata?.resumable === true &&
+                        item.job.metadata.sessionID === item.sessionID &&
+                        Number(item.job.metadata.timeout) > 0 &&
+                        ((item.job.type === "monitor" && !!item.job.metadata.command) ||
+                          (item.job.type === "subscribe" &&
+                            !!item.job.metadata.url &&
+                            Number(item.job.metadata.every) >= 1))
+                      }
+                    >
+                      <Show
+                        when={!item.job.metadata?.auth && !item.job.metadata?.headers}
+                        fallback={
+                          <span class="px-2 text-12-regular text-warning-base">
+                            {language.t("statusPanel.background.resumeSkippedHint")}
+                          </span>
+                        }
+                      >
+                        <div class="flex min-w-0 items-center gap-2 px-2">
+                          <code class="max-h-20 min-w-0 flex-1 overflow-auto break-all whitespace-pre-wrap text-12-regular">
+                            {String(
+                              item.job.type === "subscribe" ? item.job.metadata?.url : item.job.metadata?.command,
+                            )}
+                          </code>
+                          <Button
+                            variant="ghost"
+                            size="small"
+                            disabled={retryingJobs[item.job.id]}
+                            onClick={() => {
+                              dialog.close()
+                              const slug = base64Encode(item.directory)
+                              navigateWithSidebarReset("/" + slug + "/session/" + item.sessionID)
+                              void retryWatcher(item)
+                            }}
+                          >
+                            {language.t(retryingJobs[item.job.id] ? "common.loading" : "run.action.retry")}
+                          </Button>
+                        </div>
                       </Show>
-                    </span>
-                    <span class="flex shrink-0 flex-col items-end gap-1 text-12-regular text-foreground-subtle">
-                      <span data-slot="job-state">{labels[item.job.status]}</span>
-                      <Show when={Number.isFinite(Number(item.job.started_at))}>
-                        <time title={new Date(Number(item.job.started_at)).toLocaleString()} class="tabular-nums">
-                          {new Date(Number(item.job.started_at)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                        </time>
-                      </Show>
-                      <Show when={item.job.started_at && (item.job.status === "running" || item.job.completed_at)}>
-                        <span class="tabular-nums">{formatElapsed(item.job.started_at, item.job.completed_at, now())}</span>
-                      </Show>
-                    </span>
-                  </button>
-                  <Show when={item.job.status === "error" && item.job.metadata?.resumable === true &&
-                    item.job.metadata.sessionID === item.sessionID && Number(item.job.metadata.timeout) > 0 &&
-                    ((item.job.type === "monitor" && !!item.job.metadata.command) ||
-                      (item.job.type === "subscribe" && !!item.job.metadata.url && Number(item.job.metadata.every) >= 1))}>
-                    <Show when={!item.job.metadata?.auth && !item.job.metadata?.headers} fallback={
-                      <span class="px-2 text-12-regular text-warning-base">{language.t("statusPanel.background.resumeSkippedHint")}</span>
-                    }>
-                      <div class="flex min-w-0 items-center gap-2 px-2">
-                        <code class="max-h-20 min-w-0 flex-1 overflow-auto break-all whitespace-pre-wrap text-12-regular">
-                          {String(item.job.type === "subscribe" ? item.job.metadata?.url : item.job.metadata?.command)}
-                        </code>
-                        <Button variant="ghost" size="small" disabled={retryingJobs[item.job.id]}
-                          onClick={() => {
-                            dialog.close()
-                            const slug = base64Encode(item.directory)
-                            navigateWithSidebarReset("/" + slug + "/session/" + item.sessionID)
-                            void retryWatcher(item)
-                          }}>
-                          {language.t(retryingJobs[item.job.id] ? "common.loading" : "run.action.retry")}
-                        </Button>
-                      </div>
                     </Show>
-                  </Show>
                   </div>
                 )}
               </For>
@@ -2245,6 +2332,27 @@ export default function Layout(props: ParentProps) {
 
   function closeKnowledgePage() {
     setState("knowledgePage", "open", false)
+    window.dispatchEvent(new CustomEvent("novaway:overlay-closed"))
+  }
+
+  function openArchivePage() {
+    closeFramePages("archivePage")
+    setState("archivePage", "open", true)
+  }
+
+  function closeArchivePage() {
+    setState("archivePage", "open", false)
+    window.dispatchEvent(new CustomEvent("novaway:overlay-closed"))
+  }
+
+  function openMaterialsPage(target?: MaterialsTarget) {
+    setState('materialsPage', 'target', target)
+    closeFramePages("materialsPage")
+    setState("materialsPage", "open", true)
+  }
+
+  function closeMaterialsPage() {
+    setState("materialsPage", "open", false)
     window.dispatchEvent(new CustomEvent("novaway:overlay-closed"))
   }
 
@@ -2305,7 +2413,9 @@ export default function Layout(props: ParentProps) {
 
   createEffect(() => {
     const directory = currentDir()
-    const visit = directory ? store.lastProjectSession[activeProjectRoot(directory)] ?? store.lastProjectSession[directory] : undefined
+    const visit = directory
+      ? (store.lastProjectSession[activeProjectRoot(directory)] ?? store.lastProjectSession[directory])
+      : undefined
     layout.setLastVisit(visit && visit.directory === directory ? { directory, id: visit.id } : undefined)
   })
 
@@ -2433,6 +2543,8 @@ export default function Layout(props: ParentProps) {
    * 面板展开时是顶部那颗整宽按钮，面板收起后在图标条里（同一个动作两个位置）。
    */
   function startNewTask() {
+    layout.sidebarView.set("tasks")
+    if (taskFilter() === "archived") setTaskFilter("all")
     // When the workspace-free inbox is active, the primary action starts another
     // workspace-free conversation instead of unexpectedly jumping into a project.
     if (isGlobalChatRoute()) {
@@ -3238,7 +3350,8 @@ export default function Layout(props: ParentProps) {
   const toggleBucket = (key: string) => setBucketCollapsed(key, (value) => !value)
   const removeTask = useDeleteSession()
   const [taskBatch, setTaskBatch] = createStore({ active: false, pending: false, selected: [] as Session[] })
-  const batchPinned = () => taskBatch.selected.length > 0 && taskBatch.selected.every((item) => layout.pinned.session(item.id))
+  const batchPinned = () =>
+    taskBatch.selected.length > 0 && taskBatch.selected.every((item) => layout.pinned.session(item.id))
   const closeTaskBatch = () => setTaskBatch({ active: false, selected: [] })
   const moveTaskBatch = () => {
     const targets = taskBatch.selected.slice()
@@ -3254,20 +3367,37 @@ export default function Layout(props: ParentProps) {
       <Dialog title={language.t("sidebar.task.group.move")}>
         <div class="flex max-h-[60vh] flex-col gap-1 overflow-auto px-4 pb-4" data-component="batch-move">
           <For each={layout.taskList.groups()}>
-            {(group) => <button class="rounded-md p-2 text-left break-all hover:bg-hover" type="button" onClick={() => move(group.id)}>{group.name}</button>}
+            {(group) => (
+              <button
+                class="rounded-md p-2 text-left break-all hover:bg-hover"
+                type="button"
+                onClick={() => move(group.id)}
+              >
+                {group.name}
+              </button>
+            )}
           </For>
           <button type="button" class="rounded-md p-2 text-left hover:bg-hover" onClick={() => move(null)}>
             {language.t("sidebar.task.group.unassigned")}
           </button>
-          <form class="flex gap-2" onSubmit={(event) => {
-            event.preventDefault()
-            const name = String(new FormData(event.currentTarget).get("group") ?? "").trim()
-            if (!name) return
-            const existing = layout.taskList.groups().find((item) => item.name === name)
-            move(existing?.id ?? layout.taskList.createGroup(name))
-          }}>
-            <input name="group" required maxlength={64} class="min-w-0 flex-1 rounded-md border border-border px-2"
-              aria-label={language.t("sidebar.task.group.name")} placeholder={language.t("sidebar.task.group.name")} />
+          <form
+            class="flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const name = String(new FormData(event.currentTarget).get("group") ?? "").trim()
+              if (!name) return
+              const existing = layout.taskList.groups().find((item) => item.name === name)
+              move(existing?.id ?? layout.taskList.createGroup(name))
+            }}
+          >
+            <input
+              name="group"
+              required
+              maxlength={64}
+              class="min-w-0 flex-1 rounded-md border border-border px-2"
+              aria-label={language.t("sidebar.task.group.name")}
+              placeholder={language.t("sidebar.task.group.name")}
+            />
             <Button type="submit">{language.t("sidebar.task.group.create")}</Button>
           </form>
         </div>
@@ -3304,7 +3434,9 @@ export default function Layout(props: ParentProps) {
     ))
   }
   const [labelFilter, setLabelFilter] = createSignal("")
-  const labelNames = createMemo(() => [...new Set(Object.values(layout.taskList.labels()).map((item) => item.name))].sort())
+  const labelNames = createMemo(() =>
+    [...new Set(Object.values(layout.taskList.labels()).map((item) => item.name))].sort(),
+  )
   const labelMatches = (id: string) => !labelFilter() || layout.taskList.label(id)?.name === labelFilter()
   createEffect(() => {
     if (labelFilter() && !labelNames().includes(labelFilter())) setLabelFilter("")
@@ -3319,21 +3451,41 @@ export default function Layout(props: ParentProps) {
     }
     dialog.show(() => (
       <Dialog title={language.t("session.label.edit")}>
-        <form class="flex flex-col gap-3 px-4 pb-4" onSubmit={(event) => {
-          event.preventDefault()
-          const form = new FormData(event.currentTarget)
-          const name = String(form.get("label") ?? "").trim()
-          if (name) apply({ name, color: String(form.get("color")) })
-        }}>
+        <form
+          class="flex flex-col gap-3 px-4 pb-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            const name = String(form.get("label") ?? "").trim()
+            if (name) apply({ name, color: String(form.get("color")) })
+          }}
+        >
           <div class="flex items-center gap-2">
-            <input name="color" type="color" aria-label={language.t("session.label.color")} value={current?.color ?? "#5478df"} />
-            <input name="label" list="task-label-options" autofocus required maxlength={24}
-              class="min-w-0 flex-1 rounded-lg border border-border p-2" value={current?.name ?? ""}
-              placeholder={language.t("session.label.name")} aria-label={language.t("session.label.name")} />
-            <datalist id="task-label-options"><For each={labelNames()}>{(name) => <option value={name} />}</For></datalist>
+            <input
+              name="color"
+              type="color"
+              aria-label={language.t("session.label.color")}
+              value={current?.color ?? "#5478df"}
+            />
+            <input
+              name="label"
+              list="task-label-options"
+              autofocus
+              required
+              maxlength={24}
+              class="min-w-0 flex-1 rounded-lg border border-border p-2"
+              value={current?.name ?? ""}
+              placeholder={language.t("session.label.name")}
+              aria-label={language.t("session.label.name")}
+            />
+            <datalist id="task-label-options">
+              <For each={labelNames()}>{(name) => <option value={name} />}</For>
+            </datalist>
           </div>
           <div class="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={() => apply()}>{language.t("session.label.remove")}</Button>
+            <Button type="button" variant="ghost" onClick={() => apply()}>
+              {language.t("session.label.remove")}
+            </Button>
             <Button type="submit">{language.t("common.save")}</Button>
           </div>
         </form>
@@ -3392,8 +3544,12 @@ export default function Layout(props: ParentProps) {
     )
     // A metadata refresh should update the group, not remount its session rows.
     const groupedDirectories = createMemo(() => [...groupedProjects().keys()])
-    const pinnedProjectDirectories = createMemo(() => taskFilter() === "pinned" ? [] : groupedDirectories().filter(layout.pinned.project))
-    const regularProjectDirectories = createMemo(() => groupedDirectories().filter((dir) => !layout.pinned.project(dir)))
+    const pinnedProjectDirectories = createMemo(() =>
+      taskFilter() === "pinned" ? [] : groupedDirectories().filter(layout.pinned.project),
+    )
+    const regularProjectDirectories = createMemo(() =>
+      groupedDirectories().filter((dir) => !layout.pinned.project(dir)),
+    )
     const mergedProject = createMemo<LocalProject>(() => {
       const head = visibleProjects()[0]
       const dirs = visibleProjects().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
@@ -3407,7 +3563,9 @@ export default function Layout(props: ParentProps) {
       [mergedProject().worktree, ...(mergedProject().sandboxes ?? [])].flatMap((dir) => archived()[dir] ?? []),
     )
     const mergedModel = useProjectTaskList({
-      get project() { return mergedProject() },
+      get project() {
+        return mergedProject()
+      },
       filter: taskFilter,
       archived: mergedArchived,
       sortNow,
@@ -3531,8 +3689,9 @@ export default function Layout(props: ParentProps) {
         })
       }
       return (
-        <div class="mt-1">
+        <div data-component="sidebar-project-group" class="mt-1">
           <div
+            data-slot="sidebar-project-row"
             classList={{
               "group flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors hover:bg-hover": true,
               "bg-selected": pathKey(directory) === treeKey(),
@@ -3540,11 +3699,7 @@ export default function Layout(props: ParentProps) {
             onPointerEnter={warmProject}
           >
             <button
-              aria-label={
-                isExpanded()
-                  ? language.t("sidebar.project.collapse")
-                  : language.t("sidebar.project.expand")
-              }
+              aria-label={isExpanded() ? language.t("sidebar.project.collapse") : language.t("sidebar.project.expand")}
               onClick={toggleExpand}
             >
               <Icon name={isExpanded() ? "chevron-down" : "chevron-right"} size="small" />
@@ -3573,9 +3728,7 @@ export default function Layout(props: ParentProps) {
               <Show when={layout.pinned.project(directory)}>
                 <Icon name="pin" size="small" class="shrink-0 text-foreground-subtlest" />
               </Show>
-              <span class="text-ui-caption text-foreground font-medium truncate min-w-0">
-                {projectName()}
-              </span>
+              <span class="text-ui-caption text-foreground font-medium truncate min-w-0">{projectName()}</span>
               {/* 项目有多少任务：分组头右侧的圆角计数
                   （只用缩进不写数字的话，收起时完全看不出里面有东西）。 */}
               <Show when={projectTaskCount() > 0}>
@@ -3675,6 +3828,7 @@ export default function Layout(props: ParentProps) {
 
     return (
       <div
+        data-component="sidebar-panel"
         classList={{
           "flex flex-col min-h-0 min-w-0 box-border overflow-hidden": true,
           "flex-1 min-w-0 max-w-full": panelProps.mobile,
@@ -3855,6 +4009,14 @@ export default function Layout(props: ParentProps) {
               {(key) => <Keybind class="shrink-0 text-ui-xs text-foreground-subtlest">{key()}</Keybind>}
             </Show>
           </Button>
+          <div class="flex flex-col gap-1">
+            <Button variant="ghost" size="large" class="w-full justify-start gap-2 text-foreground" data-action="sidebar-archive-records" onClick={() => { closeTaskBatch(); openArchivePage() }}>
+              <Icon name="archive" size="small" /><span class="truncate">{language.t("sidebar.archiveRecords")}</span>
+            </Button>
+            <Button variant="ghost" size="large" class="w-full justify-start gap-2 text-foreground" data-action="sidebar-materials" onClick={() => { closeTaskBatch(); openMaterialsPage() }}>
+              <Icon name="folder" size="small" /><span class="truncate">{language.t("sidebar.materials")}</span>
+            </Button>
+          </div>
           {/* 命令面板开关（设置 → 通用 → 高级 → 命令面板）：关掉后这条入口整条消失。 */}
           <Show when={settings.general.showSearch()}>
             <Button
@@ -3874,7 +4036,7 @@ export default function Layout(props: ParentProps) {
           {/* 「工作区」标签单独占一行，右侧跟视图/新建入口；
               任务/文件的分段切换放在它下面一行，不再和标签挤在同一行。 */}
           <div class="flex flex-col gap-1.5 pt-1">
-            <div class="flex items-center gap-1">
+            <div data-slot="sidebar-workspace-title" class="flex items-center gap-1">
               <span class="min-w-0 truncate px-1 text-ui-caption font-medium text-foreground-subtle">
                 {language.t("sidebar.workspaces.title")}
               </span>
@@ -4087,7 +4249,10 @@ export default function Layout(props: ParentProps) {
               </div>
             </div>
             {/* 任务 / 文件分段切换：紧跟「工作区」行下方，用滑动指示器而不是两个各自变色的按钮。 */}
-            <div class="relative flex h-7 shrink-0 items-center self-start rounded-full bg-surface p-0.5">
+            <div
+              data-component="sidebar-view-switch"
+              class="relative flex h-7 shrink-0 items-center self-start rounded-full bg-surface p-0.5"
+            >
               <span
                 aria-hidden="true"
                 class="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-background transition-transform duration-200 ease-out"
@@ -4131,25 +4296,16 @@ export default function Layout(props: ParentProps) {
             classList={{ "-translate-x-full pointer-events-none": treeOpen() }}
             aria-hidden={treeOpen()}
           >
-            <TaskFilterBar
-              filter={taskFilter()}
-              variant="text"
-              counts={taskCounts}
-              onChange={(id) => {
-                if (id !== "projects") {
-                  if (id !== taskFilter()) setTaskBatch("selected", [])
-                  setTaskFilter(id)
-                  if (id === "archived") loadArchived()
-                }
-              }}
-            />
-
             <Show when={labelNames().length}>
-              <select class="mx-2 mb-1 rounded-md border border-border bg-background px-2 py-1 text-12-regular"
-                aria-label={language.t("session.label.all")} value={labelFilter()} onChange={(event) => {
+              <select
+                class="mx-2 mb-1 rounded-md border border-border bg-background px-2 py-1 text-12-regular"
+                aria-label={language.t("session.label.all")}
+                value={labelFilter()}
+                onChange={(event) => {
                   setTaskBatch("selected", [])
                   setLabelFilter(event.currentTarget.value)
-                }}>
+                }}
+              >
                 <option value="">{language.t("session.label.all")}</option>
                 <For each={labelNames()}>{(name) => <option value={name}>{name}</option>}</For>
               </select>
@@ -4157,10 +4313,14 @@ export default function Layout(props: ParentProps) {
             <Show when={taskFilter() === "archived" && (loadingArchives() || moreArchives() || archiveError())}>
               <div class="flex shrink-0 flex-wrap items-center justify-center gap-1 px-2 py-1 text-12-regular">
                 <Show when={archiveError()}>
-                  <span role="alert" class="text-critical-base">{language.t("palette.sessionError")}</span>
+                  <span role="alert" class="text-critical-base">
+                    {language.t("palette.sessionError")}
+                  </span>
                 </Show>
                 <Button size="small" variant="ghost" disabled={loadingArchives()} onClick={() => loadArchived("more")}>
-                  {language.t(loadingArchives() ? "common.loading" : archiveError() ? "run.action.retry" : "common.loadMore")}
+                  {language.t(
+                    loadingArchives() ? "common.loading" : archiveError() ? "run.action.retry" : "common.loadMore",
+                  )}
                 </Button>
               </div>
             </Show>
@@ -4171,22 +4331,47 @@ export default function Layout(props: ParentProps) {
                   {language.t("session.batch.count", { count: taskBatch.selected.length })}
                 </span>
                 <Show when={taskFilter() === "archived"}>
-                  <Button size="small" variant="ghost" disabled={taskBatch.pending || !taskBatch.selected.length}
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    disabled={taskBatch.pending || !taskBatch.selected.length}
                     onClick={() => {
                       void restoreTasks(taskBatch.selected.slice())
                       closeTaskBatch()
-                    }}>{language.t("session.archive.restore")}</Button>
+                    }}
+                  >
+                    {language.t("session.archive.restore")}
+                  </Button>
                 </Show>
                 <Show when={taskFilter() !== "archived"}>
-                  <Button size="small" variant="ghost" disabled={taskBatch.pending || !taskBatch.selected.length}
-                    onClick={() => editLabel(taskBatch.selected)}>{language.t("session.label.edit")}</Button>
-                  <Button size="small" variant="ghost" disabled={taskBatch.pending || !taskBatch.selected.length}
-                    onClick={moveTaskBatch}>{language.t("sidebar.task.group.move")}</Button>
-                  <Button size="small" variant="ghost" disabled={taskBatch.pending || !taskBatch.selected.length}
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    disabled={taskBatch.pending || !taskBatch.selected.length}
+                    onClick={() => editLabel(taskBatch.selected)}
+                  >
+                    {language.t("session.label.edit")}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    disabled={taskBatch.pending || !taskBatch.selected.length}
+                    onClick={moveTaskBatch}
+                  >
+                    {language.t("sidebar.task.group.move")}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="ghost"
+                    disabled={taskBatch.pending || !taskBatch.selected.length}
                     onClick={() => {
-                      layout.pinned.setSessions(taskBatch.selected.map((item) => item.id), !batchPinned())
+                      layout.pinned.setSessions(
+                        taskBatch.selected.map((item) => item.id),
+                        !batchPinned(),
+                      )
                       closeTaskBatch()
-                    }}>
+                    }}
+                  >
                     {language.t(batchPinned() ? "common.unpin" : "common.pin")}
                   </Button>
                   <Button
@@ -4214,7 +4399,10 @@ export default function Layout(props: ParentProps) {
 
             {/* 工作区任务与「最近任务」共用同一个滚动容器：最近任务跟在已打开工作区
                 的任务下面随列表滚动，而不是钉在底部另起一块。 */}
-            <div class="flex-1 min-h-0 overflow-y-auto no-scrollbar px-2 pb-3 [overflow-anchor:none]">
+            <div
+              data-slot="sidebar-task-scroll"
+              class="flex-1 min-h-0 overflow-y-auto no-scrollbar px-2 pb-3 [overflow-anchor:none]"
+            >
               <Show
                 when={visibleProjects().length > 0}
                 fallback={
@@ -4224,7 +4412,9 @@ export default function Layout(props: ParentProps) {
                       fallback={
                         <div data-slot="open-project">
                           <div class="text-13-medium text-foreground">{language.t("sidebar.empty.title")}</div>
-                          <div class="text-12-regular text-foreground-subtle">{language.t("sidebar.empty.description")}</div>
+                          <div class="text-12-regular text-foreground-subtle">
+                            {language.t("sidebar.empty.description")}
+                          </div>
                           <Button size="small" variant="ghost" icon="folder-add-left" onClick={chooseProject}>
                             {language.t("command.project.open")}
                           </Button>
@@ -4234,7 +4424,9 @@ export default function Layout(props: ParentProps) {
                       {/* 项目其实开着，只是被「视图 → 工作区」筛走了。
                           不给一句说明的话这里看起来像侧栏坏了。 */}
                       <div class="flex flex-col items-center gap-3 text-center">
-                        <div class="text-12-regular text-foreground-subtle">{language.t("sidebar.view.workspaceEmpty")}</div>
+                        <div class="text-12-regular text-foreground-subtle">
+                          {language.t("sidebar.view.workspaceEmpty")}
+                        </div>
                         <Button
                           size="large"
                           variant="ghost"
@@ -4250,8 +4442,12 @@ export default function Layout(props: ParentProps) {
               >
                 <Show when={pinnedSectionCount() > 0}>
                   <section data-sidebar-section="pinned" class="sidebar-session-section">
-                    <button type="button" data-action="sidebar-section-toggle" aria-expanded={pinnedProjectExpanded()}
-                      onClick={() => toggleSection("__sidebar_pinned__")}>
+                    <button
+                      type="button"
+                      data-action="sidebar-section-toggle"
+                      aria-expanded={pinnedProjectExpanded()}
+                      onClick={() => toggleSection("__sidebar_pinned__")}
+                    >
                       <Icon name={pinnedProjectExpanded() ? "chevron-down" : "chevron-right"} size="small" />
                       <span>{language.t("sidebar.section.pinned")}</span>
                       <span data-slot="sidebar-section-count">{pinnedSectionCount()}</span>
@@ -4265,15 +4461,21 @@ export default function Layout(props: ParentProps) {
                   </section>
                 </Show>
                 <Show when={taskFilter() === "pinned" && !pinnedSessions().length}>
-                  <div class="px-2 py-2 text-ui-caption text-foreground-subtle">{language.t("sidebar.filter.empty")}</div>
+                  <div class="px-2 py-2 text-ui-caption text-foreground-subtle">
+                    {language.t("sidebar.filter.empty")}
+                  </div>
                 </Show>
                 <Show when={!isGrouped() && layout.taskList.groupBy() !== "none"}>
                   <MergedTaskLists />
                 </Show>
                 <Show when={regularProjectDirectories().length > 0 && taskFilter() !== "pinned"}>
                   <section data-sidebar-section="projects" class="sidebar-session-section">
-                    <button type="button" data-action="sidebar-section-toggle" aria-expanded={projectsExpanded()}
-                      onClick={() => toggleSection("__sidebar_projects__")}>
+                    <button
+                      type="button"
+                      data-action="sidebar-section-toggle"
+                      aria-expanded={projectsExpanded()}
+                      onClick={() => toggleSection("__sidebar_projects__")}
+                    >
                       <Icon name={projectsExpanded() ? "chevron-down" : "chevron-right"} size="small" />
                       <span>{language.t("sidebar.section.projects")}</span>
                       <span data-slot="sidebar-section-count">{regularProjectDirectories().length}</span>
@@ -4285,8 +4487,12 @@ export default function Layout(props: ParentProps) {
                 </Show>
                 <Show when={layout.taskList.groupBy() === "none" && taskFilter() !== "pinned"}>
                   <section data-sidebar-section="recent" class="sidebar-session-section">
-                    <button type="button" data-action="sidebar-section-toggle" aria-expanded={recentExpanded()}
-                      onClick={() => toggleSection("__sidebar_recent__")}>
+                    <button
+                      type="button"
+                      data-action="sidebar-section-toggle"
+                      aria-expanded={recentExpanded()}
+                      onClick={() => toggleSection("__sidebar_recent__")}
+                    >
                       <Icon name={recentExpanded() ? "chevron-down" : "chevron-right"} size="small" />
                       <span>{language.t("sidebar.section.recent")}</span>
                       <span data-slot="sidebar-section-count">{recentProjectSessions().length}</span>
@@ -4407,6 +4613,29 @@ export default function Layout(props: ParentProps) {
       </div>
     )
   }
+
+  const renderMaterials = (onBack: () => void, archive?: { sessions: Session[]; back: () => void }) => (
+    <MaterialsSpacePage
+      archive={archive}
+      onBack={onBack}
+      target={
+        (archive ? undefined : state.materialsPage.target) ?? {
+          targetSessionID: params.id,
+          targetDirectory: currentDir(),
+        }
+      }
+      onOpenFile={(asset: MaterialsAsset) => {
+        if (!asset.path) return
+        onBack()
+        queueOpenFiles([asset.path])
+        void openProject(asset.directory)
+      }}
+      onOpenSession={(asset: MaterialsAsset) => {
+        onBack()
+        navigateWithSidebarReset(`/${base64Encode(asset.directory)}/session/${asset.sessionID}`)
+      }}
+    />
+  )
 
   const projects = () => layout.projects.list()
   // 所有工作模式共用同一套外壳（侧栏 + 图标条 + 会话区）：模式只决定 agent / 技能 /
@@ -4884,6 +5113,21 @@ export default function Layout(props: ParentProps) {
                         {(_directory) => <KnowledgePage onBack={closeKnowledgePage} />}
                       </Show>
                     </div>
+                  </section>
+                </Show>
+                <Show when={archiveTransition.mounted()}>
+                  <section data-panel-transition data-state={archiveTransition.closing() ? "closed" : "open"} class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background" aria-label={language.t("sidebar.archiveRecords")} aria-hidden={archiveTransition.closing()} inert={archiveTransition.closing()}>
+                    <ArchiveManagementPage
+                      onBack={closeArchivePage}
+                      onRestoreMany={(sessions) => restoreTasks(sessions, true)}
+                      onOpen={(session)=>{closeArchivePage();navigateToSession(session)}}
+                      files={(sessions,back)=>renderMaterials(closeArchivePage,{sessions,back})}
+                    />
+                  </section>
+                </Show>
+                <Show when={materialsTransition.mounted()}>
+                  <section data-panel-transition data-state={materialsTransition.closing() ? "closed" : "open"} class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background" aria-label={language.t("sidebar.materials")} aria-hidden={materialsTransition.closing()} inert={materialsTransition.closing()}>
+                    {renderMaterials(closeMaterialsPage)}
                   </section>
                 </Show>
                 <Show when={automationTransition.mounted()}>

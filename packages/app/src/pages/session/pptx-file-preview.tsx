@@ -45,7 +45,7 @@ import {
   INSPECTOR_INPUT,
   PaneInspector,
 } from "@/pages/session/pane-inspector"
-import { PaneStatusBar } from "@/pages/session/pane-status-bar"
+import { PanePages, PaneStatusBar } from "@/pages/session/pane-status-bar"
 import { PptxFormatBar, PptxShapeFrame, PptxTextEditor } from "@/pages/session/pptx-canvas-editor"
 import {
   childIdentity,
@@ -1405,36 +1405,19 @@ export const PptxFilePreview: Component<{
             zoom={{
               value: () => Math.round(displayScale() * 100),
               onStep: (zoomIn) =>
-                setZoom((x) => Math.min(4, Math.max(0.25, Math.round(x * 10 * (zoomIn ? 1.1 : 0.9)) / 10))),
+                setZoom((x) => Math.min(4, Math.max(0.25, Math.round(x * 100 * (zoomIn ? 1.1 : 1 / 1.1)) / 100))),
               onReset: () => setZoom(1),
               fitLabel: "适应",
               onFit: () => setZoom(1),
               fitted: () => zoom() === 1,
             }}
             info={
-              <div class="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  class="grid size-6 place-items-center rounded text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground disabled:opacity-40"
-                  disabled={page() <= 0}
-                  aria-label={language.t("session.filePreview.prevPage")}
-                  onClick={() => setPage((x) => Math.max(0, x - 1))}
-                >
-                  ‹
-                </button>
-                <span class="min-w-16 text-center text-ui-xs tabular-nums text-foreground-subtle">
-                  {language.t("session.filePreview.pageOf", { page: page() + 1, total: pageCount() })}
-                </span>
-                <button
-                  type="button"
-                  class="grid size-6 place-items-center rounded text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground disabled:opacity-40"
-                  disabled={page() >= pageCount() - 1}
-                  aria-label={language.t("session.filePreview.nextPage")}
-                  onClick={() => setPage((x) => Math.min(pageCount() - 1, x + 1))}
-                >
-                  ›
-                </button>
-              </div>
+              <PanePages
+                page={page() + 1}
+                total={pageCount()}
+                select={(value) => setPage(value - 1)}
+                disabled={slideBusy()}
+              />
             }
             extra={
               <button

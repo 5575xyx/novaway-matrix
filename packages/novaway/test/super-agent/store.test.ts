@@ -15,6 +15,7 @@ import {
 import type { Goal } from "../../src/super-agent"
 import { SuperAgentVerificationCoordinator } from "../../src/super-agent/verification-coordinator"
 import { VerifierRegistry } from "../../src/super-agent/verification"
+import { currentVerificationEnvironment } from "../../src/super-agent/validity"
 
 const goal: Goal = {
   text: "persist a super-agent run",
@@ -90,10 +91,22 @@ describe("SuperAgentStore", () => {
             acceptanceID: "persisted",
             verifierID: "test",
             verifierVersion: "1",
+            environmentID: currentVerificationEnvironment(),
             outcome: "pass",
             evidenceIDs: [`${created.id}:evidence-1`],
             reason: "store test",
             createdAt: 3,
+          })
+          yield* store.appendEvent({
+            runID: created.id,
+            type: "verification_recorded",
+            at: 3,
+            payload: {
+              verificationID: `${created.id}:verification`,
+              acceptanceID: "persisted",
+              outcome: "pass",
+              environmentID: currentVerificationEnvironment(),
+            },
           })
           return created
         }),
@@ -105,11 +118,11 @@ describe("SuperAgentStore", () => {
     expect(loaded?.goal.acceptanceCriteria[0]?.id).toBe("persisted")
 
     const events = await run(SuperAgentStore.use((store) => store.events(created.id)))
-    expect(events.map((event) => event.sequence)).toEqual([1, 2])
-    expect(events.map((event) => event.type)).toEqual(["run_created", "plan_created"])
+    expect(events.map((event) => event.sequence)).toEqual([1, 2, 3])
+    expect(events.map((event) => event.type)).toEqual(["run_created", "plan_created", "verification_recorded"])
 
     const pendingOutbox = await run(SuperAgentStore.use((store) => store.outbox(created.id)))
-    expect(pendingOutbox).toHaveLength(2)
+    expect(pendingOutbox).toHaveLength(3)
     expect(pendingOutbox.every((event) => event.status === "pending")).toBe(true)
     const acknowledged = await run(SuperAgentStore.use((store) => store.ackOutbox(pendingOutbox[0]!.eventID)))
     expect(acknowledged?.status).toBe("acked")
@@ -117,12 +130,13 @@ describe("SuperAgentStore", () => {
     const duplicateAck = await run(SuperAgentStore.use((store) => store.ackOutbox(pendingOutbox[0]!.eventID)))
     expect(duplicateAck?.attempts).toBe(1)
     expect((await run(SuperAgentStore.use((store) => store.outbox(created.id)))).map((event) => event.eventID)).toEqual(
-      [pendingOutbox[1]!.eventID],
+      [pendingOutbox[1]!.eventID, pendingOutbox[2]!.eventID],
     )
 
     const verifications = await run(SuperAgentStore.use((store) => store.verifications(created.id)))
     expect(verifications).toHaveLength(1)
     expect(verifications[0]?.outcome).toBe("pass")
+    expect(verifications[0]?.environmentID).toBe(currentVerificationEnvironment())
   })
 
   test("projects the durable TaskNode graph into the task board", async () => {
@@ -357,10 +371,26 @@ describe("SuperAgentStore", () => {
           acceptanceID: "persisted",
           verifierID: "test",
           verifierVersion: "1",
+          environmentID: currentVerificationEnvironment(),
           outcome: "pass",
           evidenceIDs: [`${created.id}:evidence:1`],
           reason: "test passed",
           createdAt: Date.now(),
+        }),
+      ),
+    )
+    await run(
+      SuperAgentStore.use((store) =>
+        store.appendEvent({
+          runID: created.id,
+          type: "verification_recorded",
+          at: Date.now(),
+          payload: {
+            verificationID: `${created.id}:verification:1`,
+            acceptanceID: "persisted",
+            outcome: "pass",
+            environmentID: currentVerificationEnvironment(),
+          },
         }),
       ),
     )

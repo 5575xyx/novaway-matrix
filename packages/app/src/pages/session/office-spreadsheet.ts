@@ -107,7 +107,14 @@ export function parseCsvRows(input: string): string[][] | undefined {
       quoted = true
       continue
     }
-    if (closedQuote && character !== "," && character !== "\n" && character !== "\r" && character !== " " && character !== "\t")
+    if (
+      closedQuote &&
+      character !== "," &&
+      character !== "\n" &&
+      character !== "\r" &&
+      character !== " " &&
+      character !== "\t"
+    )
       return
     if (character === ",") {
       row.push(cell)

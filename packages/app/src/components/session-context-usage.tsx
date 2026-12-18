@@ -68,14 +68,19 @@ export function SessionContextUsage() {
                 <>
                   <StatRow
                     label={language.t("context.usage.tokens")}
-                    value={ctx().total.toLocaleString(language.intl()) + (ctx().limit ? " / " + ctx().limit!.toLocaleString(language.intl()) : "")}
+                    value={
+                      ctx().total.toLocaleString(language.intl()) +
+                      (ctx().limit ? " / " + ctx().limit!.toLocaleString(language.intl()) : "")
+                    }
                   />
                   <StatRow label={language.t("context.usage.usage")} value={usage()} />
                   <Show when={ctx().budget}>
                     {(budget) => (
                       <span class="text-12-regular text-foreground-subtle">
                         {sync.data.config?.compaction?.auto === false
-                          ? language.t("context.usage.available", { count: Math.max(0, budget().effective - ctx().total).toLocaleString(language.intl()) })
+                          ? language.t("context.usage.available", {
+                              count: Math.max(0, budget().effective - ctx().total).toLocaleString(language.intl()),
+                            })
                           : language.t("context.usage.remaining", { percent: budget().percentLeft ?? 0 })}
                       </span>
                     )}

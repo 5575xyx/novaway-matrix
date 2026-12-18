@@ -1233,81 +1233,84 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
       )
     })
 
-  const saves = createTextSaveQueue(() => settings.general.autoSave(), async (automatic) => {
-    const p = path()
-    if (!p || saving() || sdk.directory !== editorDirectory || liveWrite()) return false
-    if (draftBaseline === undefined && draft() === contents()) return true
-    const snapshot = draft()
-    const baseline = draftBaseline === undefined ? contents() : draftBaseline
-    const client = sdk.client
-    const plugin = isActivePluginOfficePath(p)
-    const current = () =>
-      sdk.directory === editorDirectory &&
-      sdk.client === client &&
-      path() === p &&
-      !liveWrite() &&
-      (!automatic || settings.general.autoSave())
-    try {
-      const diskNow = await readDiskContent(p)
-      if (!current()) return false
-      if (diskNow === null) throw new Error("无法确认磁盘文件版本，已保留草稿，请检查文件后重试。")
-      if (detectSaveConflict(baseline, diskNow, snapshot)) {
-        if (disposed || snapshot !== draft()) return false
-        const decision = await promptConflict(p, diskNow, snapshot)
-        if (decision === "cancel" || disposed || !current() || draft() !== snapshot) return false
-        if (decision === "useDisk") {
-          await file.load(p, { force: true })
-          if (disposed || !current() || draft() !== snapshot || contents() !== diskNow) return false
-          setConflictDiff(undefined)
-          discardDraft(p)
-          return false
-        }
-        if (decision === "diff") {
-          setConflictDiff({ before: diskNow, after: snapshot })
-          setViewMode("diff")
-          return false
-        }
-        // A long-open conflict prompt must not authorize overwriting a third version.
-        if ((await readDiskContent(p)) !== diskNow) throw new Error("磁盘文件再次变更，已保留草稿，请重新确认。")
-      }
-      if (!current()) return false
-      if (disposed && drafts.read(p) !== snapshot) return false
-      setSaving(true)
-      if (plugin) {
-        const expectedBaselineSha256 = await documentBytesSha256(new TextEncoder().encode(diskNow))
+  const saves = createTextSaveQueue(
+    () => settings.general.autoSave(),
+    async (automatic) => {
+      const p = path()
+      if (!p || saving() || sdk.directory !== editorDirectory || liveWrite()) return false
+      if (draftBaseline === undefined && draft() === contents()) return true
+      const snapshot = draft()
+      const baseline = draftBaseline === undefined ? contents() : draftBaseline
+      const client = sdk.client
+      const plugin = isActivePluginOfficePath(p)
+      const current = () =>
+        sdk.directory === editorDirectory &&
+        sdk.client === client &&
+        path() === p &&
+        !liveWrite() &&
+        (!automatic || settings.general.autoSave())
+      try {
+        const diskNow = await readDiskContent(p)
         if (!current()) return false
-        const result = await client.office.document.save({
-          directory: editorDirectory,
-          path: p,
-          contentBase64: bytesToBase64(new TextEncoder().encode(snapshot)),
-          expectedBaselineSha256,
+        if (diskNow === null) throw new Error("无法确认磁盘文件版本，已保留草稿，请检查文件后重试。")
+        if (detectSaveConflict(baseline, diskNow, snapshot)) {
+          if (disposed || snapshot !== draft()) return false
+          const decision = await promptConflict(p, diskNow, snapshot)
+          if (decision === "cancel" || disposed || !current() || draft() !== snapshot) return false
+          if (decision === "useDisk") {
+            await file.load(p, { force: true })
+            if (disposed || !current() || draft() !== snapshot || contents() !== diskNow) return false
+            setConflictDiff(undefined)
+            discardDraft(p)
+            return false
+          }
+          if (decision === "diff") {
+            setConflictDiff({ before: diskNow, after: snapshot })
+            setViewMode("diff")
+            return false
+          }
+          // A long-open conflict prompt must not authorize overwriting a third version.
+          if ((await readDiskContent(p)) !== diskNow) throw new Error("磁盘文件再次变更，已保留草稿，请重新确认。")
+        }
+        if (!current()) return false
+        if (disposed && drafts.read(p) !== snapshot) return false
+        setSaving(true)
+        if (plugin) {
+          const expectedBaselineSha256 = await documentBytesSha256(new TextEncoder().encode(diskNow))
+          if (!current()) return false
+          const result = await client.office.document.save({
+            directory: editorDirectory,
+            path: p,
+            contentBase64: bytesToBase64(new TextEncoder().encode(snapshot)),
+            expectedBaselineSha256,
+          })
+          if (result.error) throw new Error("文件保存失败，已保留草稿。")
+        } else {
+          const expected = file.isExternal(p) ? await documentBytesSha256(new TextEncoder().encode(diskNow)) : undefined
+          if (!current()) return false
+          await file.write(p, snapshot, expected)
+        }
+        drafts.clear(p, snapshot)
+        if (!disposed && path() === p) {
+          draftBaseline = draft() === snapshot ? undefined : snapshot
+          if (draftBaseline !== undefined && drafts.read(p) === draft()) drafts.remember(p, draft(), snapshot)
+          setRestoredFromDisk(undefined)
+          setSaveError(false)
+        }
+        return true
+      } catch (error) {
+        setSaveError(true)
+        showToast({
+          variant: "error",
+          title: language.t("common.requestFailed"),
+          description: error instanceof Error ? error.message : String(error),
         })
-        if (result.error) throw new Error("文件保存失败，已保留草稿。")
-      } else {
-        const expected = file.isExternal(p) ? await documentBytesSha256(new TextEncoder().encode(diskNow)) : undefined
-        if (!current()) return false
-        await file.write(p, snapshot, expected)
+        return false
+      } finally {
+        setSaving(false)
       }
-      drafts.clear(p, snapshot)
-      if (!disposed && path() === p) {
-        draftBaseline = draft() === snapshot ? undefined : snapshot
-        if (draftBaseline !== undefined && drafts.read(p) === draft()) drafts.remember(p, draft(), snapshot)
-        setRestoredFromDisk(undefined)
-        setSaveError(false)
-      }
-      return true
-    } catch (error) {
-      setSaveError(true)
-      showToast({
-        variant: "error",
-        title: language.t("common.requestFailed"),
-        description: error instanceof Error ? error.message : String(error),
-      })
-      return false
-    } finally {
-      setSaving(false)
-    }
-  })
+    },
+  )
   const saveEditing = saves.manual
   const scheduleSave = () => {
     revision++
@@ -1319,23 +1322,29 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     saves.schedule()
   }
 
-  /**
-   * 图片编辑（旋转/翻转/裁剪/标注）写回：图片在文本通道里就是 base64 字符串，
-   * 直接走 file.write 落盘，store 会更新 contents()，预览组件随之拿到新 base64。
-   */
-  const saveImage = async (base64: string) => {
-    const p = path()
-    if (!p) return
-    try {
-      await file.write(p, base64)
-    } catch (error) {
-      showToast({
-        variant: "error",
-        title: language.t("common.requestFailed"),
-        description: error instanceof Error ? error.message : String(error),
-      })
-      throw error
+  // 图片只能通过桌面的二进制写入接口保存。传入编辑开始时的摘要，防止覆盖外部修改。
+  const saveImage = async (base64: string, baseline: string) => {
+    const target = path()
+    const absolute = absolutePath()
+    const write = platform.writeLocalFileBase64
+    if (!target || !absolute || !write || !server.isLocal() || !/\.(png|jpe?g)$/i.test(target))
+      throw new Error("请下载编辑副本")
+    const bytes = base64ToBytes(baseline)
+    if (/\.png$/i.test(target)) {
+      // PNG animation control must precede the first IDAT. A canvas can preserve only one frame.
+      const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      for (let offset = 8; offset + 12 <= bytes.length; offset += data.getUint32(offset) + 12) {
+        const type = data.getUint32(offset + 4)
+        if (type === 0x6163544c) throw new Error("动画图片请下载静态副本，原图已保留")
+        if (type === 0x49444154) break
+      }
     }
+    const expected = await documentBytesSha256(bytes)
+    if (target !== path() || absolute !== absolutePath() || !server.isLocal()) throw new Error("文件已切换")
+    if (!(await write(absolute, base64, expected))) throw new Error("原图已变化或无法写入，请下载副本后核对")
+    if (target !== path() || absolute !== absolutePath()) return
+    if (file.isExternal(target)) externalImage.mutate(base64)
+    else await file.load(target, { force: true })
   }
 
   /**
@@ -1393,7 +1402,8 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     const anchor = element ? element.selectionStart : Math.min(caretAt(), draft().length)
     const head = element ? element.selectionEnd : Math.min(anchor + selectionLength(), draft().length)
     const current = { text: draft(), anchor, head }
-    const snapshot = direction === "undo" ? undoText(drafts.key(target), current) : redoText(drafts.key(target), current)
+    const snapshot =
+      direction === "undo" ? undoText(drafts.key(target), current) : redoText(drafts.key(target), current)
     if (!snapshot) return false
     restoreTextSnapshot(snapshot)
     bumpHistory()
@@ -3854,7 +3864,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     ),
   )
   // 项目外的图片:文本通道没有内容,同样走本地 base64 通道。
-  const [externalImageBase64] = createResource(
+  const [externalImageBase64, externalImage] = createResource(
     createMemo(() => {
       const p = path()
       return p && isImagePreviewPath(p) && file.isExternal(p) ? p : undefined
@@ -3932,13 +3942,18 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     if (typeof window === "undefined") return
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (activeFileTab() !== props.tab) return
+      if (event.defaultPrevented || event.isComposing || !layout.sidePane.opened()) return
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       if (event.key.toLowerCase() !== "f") return
+      if (!(event.target instanceof Node) || !contentRef?.contains(event.target)) return
+      if (contentRef.closest("[inert], [hidden]")) return
 
+      const local = previewBranch() === "text" && editing() && textDocument() && !(isCsv() && csvMode() === "grid")
+      if (!local && !find) return
       event.preventDefault()
       event.stopPropagation()
-      find?.focus()
+      if (local) openPanelFind()
+      else find?.focus()
     }
 
     makeEventListener(window, "keydown", onKeyDown, { capture: true })
@@ -3974,7 +3989,8 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
       setDraft(value ?? contents())
       if (p && value === undefined) {
         void drafts.recover(p).then((text) => {
-          if (text === undefined || disposed || version !== revision || path() !== p || drafts.read(p) !== undefined) return
+          if (text === undefined || disposed || version !== revision || path() !== p || drafts.read(p) !== undefined)
+            return
           if (state()?.loaded && contents() === text) return drafts.clear(p, text)
           draftBaseline = null
           drafts.restore(p, text)
@@ -4548,8 +4564,8 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                   editLabel={editLabel()}
                   onToggleEditing={toggleEditing}
                   onFind={editing() && textDocument() ? openPanelFind : undefined}
-                  onUndo={editing() ? undoStep : undefined}
-                  onRedo={editing() ? redoStep : undefined}
+                  onUndo={editing() && !imageBase64() ? undoStep : undefined}
+                  onRedo={editing() && !imageBase64() ? redoStep : undefined}
                   canUndo={canUndoStep()}
                   canRedo={canRedoStep()}
                   undoLabel={officeHistory().undoLabel}
@@ -4720,7 +4736,8 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                               onMediaError={refreshMediaTicket}
                               editing={editing}
                               loadingLabel={language.t("common.loading")}
-                              onSaveImage={saveImage}
+                              imageKey={state()}
+                              onSaveImage={platform.writeLocalFileBase64 && server.isLocal() ? saveImage : undefined}
                               officePreviewProps={{}}
                             />
                           </Suspense>
@@ -4738,6 +4755,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                   query={findQuery()}
                                   onQueryInput={setFindQuery}
                                   onQueryKeyDown={(event) => {
+                                    if (event.isComposing || event.keyCode === 229) return
                                     if (event.key === "Enter") {
                                       event.preventDefault()
                                       findStep(event.shiftKey ? -1 : 1)
@@ -5261,7 +5279,10 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                           if (accel && event.key.toLowerCase() === "z") {
                                             const target = path()
                                             const redo = event.shiftKey
-                                            if (target && (redo ? canRedoText(drafts.key(target)) : canUndoText(drafts.key(target)))) {
+                                            if (
+                                              target &&
+                                              (redo ? canRedoText(drafts.key(target)) : canUndoText(drafts.key(target)))
+                                            ) {
                                               event.preventDefault()
                                               stepTextHistory(redo ? "redo" : "undo")
                                               return
@@ -5340,7 +5361,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                               <Show when={editing() && !(isCsv() && csvMode() === "grid")}>
                                 <PaneStatusBar
                                   info={
-                                    <span class="flex min-w-0 items-center gap-3">
+                                    <span data-slot="editor-position" class="flex min-w-0 items-center gap-3">
                                       <span>
                                         行 {caretInfo().line}，列 {caretInfo().column}
                                       </span>
@@ -5350,7 +5371,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                     </span>
                                   }
                                   extra={
-                                    <span class="flex items-center gap-3">
+                                    <span data-slot="editor-stats" class="flex items-center gap-3">
                                       <Show when={codeEditor()}>
                                         <span
                                           classList={{
@@ -5404,7 +5425,8 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                 onMediaError={refreshMediaTicket}
                                 editing={editing}
                                 loadingLabel={language.t("common.loading")}
-                                onSaveImage={saveImage}
+                                imageKey={state()}
+                                onSaveImage={platform.writeLocalFileBase64 && server.isLocal() ? saveImage : undefined}
                                 officePreviewProps={
                                   {
                                     onEdited: () => file.load(path()!, { force: true }),

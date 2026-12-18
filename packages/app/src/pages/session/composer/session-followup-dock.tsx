@@ -58,7 +58,9 @@ export function SessionFollowupDock(props: {
           <span class="min-w-0 flex-1 truncate text-13-regular text-foreground cursor-default">{preview()}</span>
         </Show>
         <Show when={!store.collapsed}>
-          <span class="shrink-0 text-11-regular text-foreground-subtle cursor-default">{language.t("session.followupDock.order")}</span>
+          <span class="shrink-0 text-11-regular text-foreground-subtle cursor-default">
+            {language.t("session.followupDock.order")}
+          </span>
         </Show>
         <div class="ml-auto shrink-0">
           <IconButton
@@ -107,19 +109,27 @@ export function SessionFollowupDock(props: {
                 >
                   {index() + 1}
                 </span>
-                <span title={item.text} class="min-w-16 flex-1 truncate text-13-regular text-foreground">{item.text}</span>
+                <span title={item.text} class="min-w-16 flex-1 truncate text-13-regular text-foreground">
+                  {item.text}
+                </span>
                 <Show when={item.id === props.sending}>
-                  <span class="shrink-0 text-11-regular text-interactive-base">{language.t("session.followupDock.sending")}</span>
+                  <span class="shrink-0 text-11-regular text-interactive-base">
+                    {language.t("session.followupDock.sending")}
+                  </span>
                 </Show>
                 <Show when={total() > 1}>
                   <For each={[-1, 1]}>
                     {(delta) => (
-                      <IconButton icon="arrow-up" size="small" variant="ghost"
+                      <IconButton
+                        icon="arrow-up"
+                        size="small"
+                        variant="ghost"
                         classList={{ "rotate-180": delta === 1 }}
                         aria-label={language.t(delta === -1 ? "session.followupDock.up" : "session.followupDock.down")}
                         title={language.t(delta === -1 ? "session.followupDock.up" : "session.followupDock.down")}
                         disabled={!!props.sending || index() + delta < 0 || index() + delta >= total()}
-                        onClick={() => props.onMove(item.id, delta)} />
+                        onClick={() => props.onMove(item.id, delta)}
+                      />
                     )}
                   </For>
                 </Show>

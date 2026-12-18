@@ -9,6 +9,7 @@ import { getCursorPosition } from "./editor-dom"
 import { attachmentMime } from "./files"
 import { createDragFeedback } from "./drag-feedback"
 import { normalizePaste, pasteMode } from "./paste"
+import { MATERIALS_ATTACH_EVENT, type MaterialsAttachPayload } from "@/pages/materials-space-events"
 
 function dataUrl(file: File, mime: string) {
   return new Promise<string>((resolve) => {
@@ -28,7 +29,10 @@ function dataUrl(file: File, mime: string) {
 }
 
 type PromptAttachmentsInput = {
+  composer?: symbol
   scope: () => string
+  sessionID: () => string | undefined
+  directory: () => string
   editor: () => HTMLDivElement | undefined
   isDialogActive: () => boolean
   setDraggingType: (type: "image" | "@mention" | null) => void
@@ -46,7 +50,9 @@ export function createPromptAttachments(
   const language = useLanguage()
 
   let disposed = false
-  onCleanup(() => { disposed = true })
+  onCleanup(() => {
+    disposed = true
+  })
 
   const addAttachments = async (files: File[], toast = true) => {
     const scope = input.scope()
@@ -70,7 +76,11 @@ export function createPromptAttachments(
           continue
         }
         const attachment: ImageAttachmentPart = {
-          type: "image", id: uuid(), filename: file.name, mime, dataUrl: url,
+          type: "image",
+          id: uuid(),
+          filename: file.name,
+          mime,
+          dataUrl: url,
         }
         prompt.set([...prompt.current(), attachment], prompt.cursor() ?? getCursorPosition(editor))
         found = true
@@ -85,7 +95,14 @@ export function createPromptAttachments(
       showToast({
         title: language.t("prompt.attachment.failed"),
         description: failed.map((item) => item.name).join(", "),
-        actions: [{ label: language.t("run.action.retry"), onClick: () => { if (current()) void addAttachments(failed) } }],
+        actions: [
+          {
+            label: language.t("run.action.retry"),
+            onClick: () => {
+              if (current()) void addAttachments(failed)
+            },
+          },
+        ],
       })
     }
     return found
@@ -100,11 +117,17 @@ export function createPromptAttachments(
     if (from < 0 || to < 0 || from === to) return
     images.splice(to, 0, ...images.splice(from, 1))
     let index = 0
-    prompt.set(parts.map((part) => part.type === "image" ? images[index++] : part), prompt.cursor())
+    prompt.set(
+      parts.map((part) => (part.type === "image" ? images[index++] : part)),
+      prompt.cursor(),
+    )
   }
 
   const clearAttachments = () => {
-    prompt.set(prompt.current().filter((part) => part.type !== "image"), prompt.cursor())
+    prompt.set(
+      prompt.current().filter((part) => part.type !== "image"),
+      prompt.cursor(),
+    )
     input.focusEditor()
   }
 
@@ -223,6 +246,37 @@ export function createPromptAttachments(
     await addAttachments(Array.from(dropped))
   }
 
+  const handleMaterialsAttach = (event: Event) => {
+    const payload = (event as CustomEvent<MaterialsAttachPayload>).detail
+    if (event.defaultPrevented || !payload?.filename) return
+    if (payload.composer && payload.composer !== input.composer) return
+    if (payload.targetDirectory && payload.targetDirectory !== input.directory()) return
+    if (payload.targetSessionID !== input.sessionID()) return
+    const scope = input.scope()
+    if (payload.path && payload.directory === input.directory()) {
+      event.preventDefault()
+      input.focusEditor()
+      input.addPart({ type: "file", path: payload.path, content: `@${payload.path}`, start: 0, end: 0 })
+      payload.result = Promise.resolve(true)
+      return
+    }
+    if (payload.file) {
+      event.preventDefault()
+      payload.result = addAttachment(payload.file)
+      return
+    }
+    if (!payload.url) return
+    event.preventDefault()
+    payload.result = fetch(payload.url)
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Attachment unavailable")
+        const blob = await response.blob()
+        return new File([blob], payload.filename, { type: payload.mime || blob.type })
+      })
+      .then((file) => !disposed && scope === input.scope() && addAttachment(file))
+      .catch(() => false)
+  }
+
   onMount(() => {
     makeEventListener(events, "dragover", handleGlobalDragOver)
     makeEventListener(events, "dragleave", handleGlobalDragLeave)
@@ -230,6 +284,7 @@ export function createPromptAttachments(
     makeEventListener(globalEvents, "dragend", resetDragging)
     makeEventListener(globalEvents, "drop", resetDragging)
     makeEventListener(globalEvents, "blur", resetDragging)
+    makeEventListener(globalEvents, MATERIALS_ATTACH_EVENT, handleMaterialsAttach)
   })
 
   return {

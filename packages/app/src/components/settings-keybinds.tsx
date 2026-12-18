@@ -411,7 +411,12 @@ export const SettingsKeybinds: Component = () => {
       <header class="sticky top-0 z-10">
         <div class="mx-auto flex w-full max-w-[1040px] flex-col gap-4 pt-8 pb-6">
           <div class="flex items-center justify-between gap-4">
-            <h2 class="flex items-center gap-3 text-24-semibold tracking-tight text-foreground"><span data-wb="heading-icon" aria-hidden="true"><Icon name="keyboard" size="normal" /></span>{language.t("settings.shortcuts.title")}</h2>
+            <h2 class="flex items-center gap-3 text-24-semibold tracking-tight text-foreground">
+              <span data-wb="heading-icon" aria-hidden="true">
+                <Icon name="keyboard" size="normal" />
+              </span>
+              {language.t("settings.shortcuts.title")}
+            </h2>
             <Button size="small" variant="secondary" onClick={resetAll} disabled={!hasOverrides()}>
               {language.t("settings.shortcuts.reset.button")}
             </Button>
@@ -438,7 +443,12 @@ export const SettingsKeybinds: Component = () => {
               class="flex-1"
             />
             <Show when={store.filter}>
-              <IconButton icon="circle-x" variant="ghost" aria-label={language.t("knowledge.search.clear")} onClick={() => setStore("filter", "")} />
+              <IconButton
+                icon="circle-x"
+                variant="ghost"
+                aria-label={language.t("knowledge.search.clear")}
+                onClick={() => setStore("filter", "")}
+              />
             </Show>
           </div>
         </div>

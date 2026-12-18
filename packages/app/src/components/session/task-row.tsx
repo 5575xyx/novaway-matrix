@@ -151,11 +151,19 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
         )}
       </Show>
       <Show when={props.label}>
-        {(label) => <span data-slot="task-label" title={label().name}
-          class="max-w-[28%] truncate rounded px-1 text-11-medium text-foreground"
-          style={{ "border-left": "3px solid " + label().color, background: "color-mix(in srgb, " + label().color + " 14%, transparent)" }}>
-          {label().name}
-        </span>}
+        {(label) => (
+          <span
+            data-slot="task-label"
+            title={label().name}
+            class="max-w-[28%] truncate rounded px-1 text-11-medium text-foreground"
+            style={{
+              "border-left": "3px solid " + label().color,
+              background: "color-mix(in srgb, " + label().color + " 14%, transparent)",
+            }}
+          >
+            {label().name}
+          </span>
+        )}
       </Show>
       <Show when={props.pinned}>
         <Icon name="pin" size="small" class="shrink-0 text-foreground-subtlest" />
@@ -164,8 +172,17 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
         <Switch>
           <Match when={props.status() === "idle" && props.delivery?.()}>
             {(label) => (
-              <span data-task-status="delivery" role="img" title={label()} aria-label={label()}
-                class={props.unread?.() ? "size-2 rounded-full bg-icon-interactive-base" : "size-1.5 rounded-full bg-border-hover"} />
+              <span
+                data-task-status="delivery"
+                role="img"
+                title={label()}
+                aria-label={label()}
+                class={
+                  props.unread?.()
+                    ? "size-2 rounded-full bg-icon-interactive-base"
+                    : "size-1.5 rounded-full bg-border-hover"
+                }
+              />
             )}
           </Match>
           <Match when={props.unread?.()}>
@@ -190,7 +207,17 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
       </span>
       <Show
         when={editing()}
-        fallback={<button type="button" data-slot="task-title" aria-current={selected() ? "page" : undefined} title={props.title()} class="text-start text-ui-caption text-foreground truncate flex-1 min-w-0">{props.title()}</button>}
+        fallback={
+          <button
+            type="button"
+            data-slot="task-title"
+            aria-current={selected() ? "page" : undefined}
+            title={props.title()}
+            class="text-start text-ui-caption text-foreground truncate flex-1 min-w-0"
+          >
+            {props.title()}
+          </button>
+        }
       >
         <input
           ref={inputRef}
@@ -220,13 +247,17 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
         </span>
       </Show>
       <Show when={props.branch?.()}>
-        <span class="text-ui-xs text-foreground-subtle shrink-0 max-w-[120px] truncate flex items-center gap-1">
+        <span
+          data-slot="task-branch"
+          title={props.branch?.()}
+          class="text-ui-xs text-foreground-subtle shrink-0 max-w-[120px] truncate flex items-center gap-1"
+        >
           <Icon name="branch" size="small" />
           <span class="truncate">{props.branch?.()}</span>
         </span>
       </Show>
       <Show when={props.updated?.()}>
-        <span class="text-ui-xs text-foreground-subtle shrink-0">
+        <span data-slot="task-updated" class="text-ui-xs text-foreground-subtle shrink-0">
           {formatRelativeTime(props.updated?.(), now(), t)}
         </span>
       </Show>

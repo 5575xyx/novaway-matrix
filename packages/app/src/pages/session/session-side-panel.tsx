@@ -1,4 +1,7 @@
 import { PaneDropPreview } from "./pane-drop-preview"
+import "./panel-tools.css"
+import { useTerminal } from "@/context/terminal"
+import { bindTabStrip } from "./tab-strip"
 import { measureChatPanes } from "./chat-pane-layout"
 import { dockPaneTab, splitAxis, updatePaneLayout, type PaneNode, type SplitEdge } from "./pane-layout"
 import { mergeToolPanes, orientToolSplit, splitToolPane, toolPaneLeaves, toolTabGroup } from "./tool-pane-layout"
@@ -28,7 +31,6 @@ import { ContextMenu } from "@novaway/ui/context-menu"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { Tabs } from "@novaway/ui/tabs"
 import type { SnapshotFileDiff, VcsFileDiff } from "@novaway/sdk/v2"
-import { getFilename } from "@novaway/core/util/path"
 import { writeClipboard } from "@novaway/ui/util/clipboard"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { decodeFilePath, stripFileProtocol } from "@/context/file/path"
@@ -264,7 +266,9 @@ export function SessionSidePanel(props: {
     if (open.size === 0 && !officeKeepAlive) return
     const directory = sdk.directory
     let current = true
-    onCleanup(() => { current = false })
+    onCleanup(() => {
+      current = false
+    })
     void loadOfficeKeepAlive()
       .then((module) => {
         if (current) module.reconcileOfficeEditors(directory, open)
@@ -680,7 +684,13 @@ export function SessionSidePanel(props: {
 
   let paneBody: HTMLDivElement | undefined
   const strips = new Map<SidePaneGroup, HTMLDivElement>()
-  const [splitDrop, setSplitDrop] = createSignal<{ group: SidePaneGroup; edge: SplitEdge | "center"; box: ReturnType<typeof bounds>; title: string | undefined; createsGroup: boolean }>()
+  const [splitDrop, setSplitDrop] = createSignal<{
+    group: SidePaneGroup
+    edge: SplitEdge | "center"
+    box: ReturnType<typeof bounds>
+    title: string | undefined
+    createsGroup: boolean
+  }>()
   const [dropTab, setDropTab] = createSignal<{ group: SidePaneGroup; tab?: string; index: number }>()
   let pendingDrag: { tab: string; pointer: number; x: number; y: number; element: HTMLElement } | undefined
   const startTabDrag = (event: PointerEvent) => {
@@ -699,7 +709,13 @@ export function SessionSidePanel(props: {
     const fitsLocally = horizontal ? box.width >= 480 : box.height >= 320
     // A narrow leaf can borrow space from its siblings in a single-axis layout.
     if (!fitsLocally && panes.root.kind !== "split") return
-    const next = splitToolPane(panes, id, target, edge, fitsLocally ? undefined : horizontal ? size().width : size().height)
+    const next = splitToolPane(
+      panes,
+      id,
+      target,
+      edge,
+      fitsLocally ? undefined : horizontal ? size().width : size().height,
+    )
     return next === panes ? undefined : next
   }
   const moveTool = (id: string, group: SidePaneGroup, index: number) => {
@@ -718,7 +734,9 @@ export function SessionSidePanel(props: {
     }
     const strip = [...strips].find((entry) => {
       const box = entry[1].getBoundingClientRect()
-      return event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom
+      return (
+        event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom
+      )
     })
     if (strip) {
       const buttons = [...strip[1].querySelectorAll<HTMLElement>("[data-tool-tab]")].filter(
@@ -752,13 +770,21 @@ export function SessionSidePanel(props: {
     ] as const
     const eligible = candidates.filter((candidate) => candidate.distance <= Math.min(80, candidate.span / 4))
     const session = layout.sidePane.dynamicTabs()[pending.tab]
-    const title = session ? sessionTabPresentation(session, language.t).label : language.t(sidePaneTabMeta(pending.tab).labelKey)
+    const title = session
+      ? sessionTabPresentation(session, language.t).label
+      : language.t(sidePaneTabMeta(pending.tab).labelKey)
     for (const candidate of eligible.sort((a, b) => a.distance - b.distance)) {
       const next = splitTool(pending.tab, group, candidate.edge)
       const destination = next && toolTabGroup(next, pending.tab)
       if (!next || !destination) continue
       const box = measureChatPanes(next.root, size().width, size().height, true).groups[destination]
-      setSplitDrop({ group, edge: candidate.edge, box, title, createsGroup: toolPaneLeaves(next.root).length > groups().length })
+      setSplitDrop({
+        group,
+        edge: candidate.edge,
+        box,
+        title,
+        createsGroup: toolPaneLeaves(next.root).length > groups().length,
+      })
       return
     }
     if (!eligible.length && !legacy() && dockPaneTab(tools(), pending.tab, group))
@@ -809,7 +835,9 @@ export function SessionSidePanel(props: {
     if (event.key === "Escape") cancelTabDrag()
   }
   onMount(() => {
-    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }))
+    const observer = new ResizeObserver(([entry]) =>
+      setSize({ width: entry.contentRect.width, height: entry.contentRect.height }),
+    )
     if (paneBody) observer.observe(paneBody)
     onCleanup(() => observer.disconnect())
     window.addEventListener("pointerdown", startTabDrag, true)
@@ -831,19 +859,28 @@ export function SessionSidePanel(props: {
   })
 
   const renderToolStrip = (group: SidePaneGroup) => {
-    const items = () => legacy() ? builtinStripTabs() : (tools().groups[group]?.tabs ?? []).filter((id) => builtinStripTabs().includes(id))
+    const items = () =>
+      legacy()
+        ? builtinStripTabs()
+        : (tools().groups[group]?.tabs ?? []).filter((id) => builtinStripTabs().includes(id))
     return (
       <div
         ref={(element) => {
           strips.set(group, element)
-          onCleanup(() => { if (strips.get(group) === element) strips.delete(group) })
+          onCleanup(() => {
+            if (strips.get(group) === element) strips.delete(group)
+          })
         }}
         class="flex h-9 min-w-0 flex-1 items-center gap-0.5"
         data-tool-group={group}
         onPointerDown={() => layout.sidePane.focus(group)}
         onFocusIn={() => layout.sidePane.focus(group)}
       >
-        <div class="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
+        <div
+          ref={bindTabStrip}
+          data-slot="tool-strip"
+          class="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar"
+        >
           <For each={items()}>
             {(id) => (
               <SidePaneTabTrigger
@@ -854,7 +891,9 @@ export function SessionSidePanel(props: {
                 onSplit={(axis) => layout.sidePane.updateTools((panes) => splitTool(id, group, axis) ?? panes)}
                 dragging={store.activeSidePaneDraggable === id}
                 insertBefore={dropTab()?.group === group && dropTab()?.tab === id}
-                canReorder={(step) => !legacy() && items().indexOf(id) + step >= 0 && items().indexOf(id) + step < items().length}
+                canReorder={(step) =>
+                  !legacy() && items().indexOf(id) + step >= 0 && items().indexOf(id) + step < items().length
+                }
                 onReorder={(step) => {
                   const neighbor = items()[items().indexOf(id) + step]
                   const index = tools().groups[group].tabs.indexOf(neighbor)
@@ -880,28 +919,33 @@ export function SessionSidePanel(props: {
     )
   }
 
+  const selectFileTab = (fileTab: string) => {
+    if (secondary()?.tab === fileTab) {
+      layout.sidePane.focus("secondary")
+      return
+    }
+    tabs().setActive(fileTab)
+    const host = hostForFileTab(fileTab)
+    if (secondary()?.tab === host) return
+    if (layout.sidePane.tabs().includes(host)) layout.sidePane.setActive(host)
+    else layout.sidePane.add(host)
+  }
   const renderFileTab = (fileTab: string) => (
     <SidePaneFileTabTrigger
       tab={fileTab}
       active={activeFileTab() === fileTab || secondary()?.tab === fileTab}
-      onSelect={() => {
-        if (secondary()?.tab === fileTab) {
-          layout.sidePane.focus("secondary")
-          return
-        }
-        tabs().setActive(fileTab)
-        const host = hostForFileTab(fileTab)
-        if (secondary()?.tab === host) return
-        if (layout.sidePane.tabs().includes(host)) layout.sidePane.setActive(host)
-        else layout.sidePane.add(host)
-      }}
+      onSelect={() => selectFileTab(fileTab)}
       onClose={() => {
         void (async () => {
           const directory = sdk.directory
           const session = params.id
           const closed = file.pathFromTab(fileTab)
           if (closed && isOfficePreviewPath(closed)) {
-            if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed, directory)))
+            if (
+              !(await (
+                await import("@/pages/session/office-editor-session")
+              ).confirmOfficeEditorClose(closed, directory))
+            )
               return
           }
           if (directory !== sdk.directory || session !== params.id) return
@@ -919,7 +963,11 @@ export function SessionSidePanel(props: {
           for (const other of others) {
             const otherPath = file.pathFromTab(other)
             if (otherPath && isOfficePreviewPath(otherPath)) {
-              if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(otherPath, directory)))
+              if (
+                !(await (
+                  await import("@/pages/session/office-editor-session")
+                ).confirmOfficeEditorClose(otherPath, directory))
+              )
                 return
             }
           }
@@ -938,8 +986,8 @@ export function SessionSidePanel(props: {
   const renderTool = (id: string) => {
     const visible = () => visiblePaneIds().includes(id)
     const isSecondary = () => secondary()?.tab === id && tab() !== id
-    const group = () => legacy() ? (isSecondary() ? "secondary" : "primary") : toolTabGroup(tools(), id)
-    const box = () => !legacy() && group() ? bounds(group()!) : undefined
+    const group = () => (legacy() ? (isSecondary() ? "secondary" : "primary") : toolTabGroup(tools(), id))
+    const box = () => (!legacy() && group() ? bounds(group()!) : undefined)
     const fileHost = id === "preview" || id === "office"
     const fileTabs = id === "preview" ? workspaceFileTabs : officeFileTabs
     const activeFile = id === "preview" ? activeWorkspaceFileTab : activeOfficeFileTab
@@ -955,11 +1003,15 @@ export function SessionSidePanel(props: {
         style={{
           display: visible() ? undefined : "none",
           order: isSecondary() ? 2 : 0,
-          ...(box() ? {
-            position: "absolute",
-            left: `${box()!.x}px`, top: `${box()!.y + (box()!.y > 0 ? 36 : 0)}px`,
-            width: `${box()!.width}px`, height: `${Math.max(0, box()!.height - (box()!.y > 0 ? 36 : 0))}px`,
-          } : {}),
+          ...(box()
+            ? {
+                position: "absolute",
+                left: `${box()!.x}px`,
+                top: `${box()!.y + (box()!.y > 0 ? 36 : 0)}px`,
+                width: `${box()!.width}px`,
+                height: `${Math.max(0, box()!.height - (box()!.y > 0 ? 36 : 0))}px`,
+              }
+            : {}),
           flex: `${ratio() === undefined ? 1 : isSecondary() ? ratio() : 1 - (ratio() ?? 0.5)} 1 0%`,
         }}
       >
@@ -968,8 +1020,28 @@ export function SessionSidePanel(props: {
             <Show when={id === "preview" && props.workspaceAvailable}>{fileTreePane()}</Show>
             <div class="flex min-h-0 min-w-0 flex-1 flex-col">
               <Show when={fileTabs().length > 0}>
-                <div class="flex h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-1.5">
-                  <For each={fileTabs()}>{renderFileTab}</For>
+                <div class="flex items-center shrink-0 border-b border-border">
+                  <div
+                    ref={bindTabStrip}
+                    data-slot="file-strip"
+                    class="flex h-9 min-w-0 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar px-1.5"
+                  >
+                    <For each={fileTabs()}>{renderFileTab}</For>
+                  </div>
+                  <Show when={fileTabs().length > 1}>
+                    <label data-slot="file-switch" title={language.t("sidePane.switchFile")}>
+                      <Icon name="chevron-down" size="small" />
+                      <select
+                        aria-label={language.t("sidePane.switchFile")}
+                        value={activeFile()}
+                        onChange={(event) => selectFileTab(event.currentTarget.value)}
+                      >
+                        <For each={fileTabs()}>
+                          {(item) => <option value={item}>{file.pathFromTab(item) ?? item}</option>}
+                        </For>
+                      </select>
+                    </label>
+                  </Show>
                 </div>
               </Show>
               <Show when={activeFile()} keyed fallback={emptyPane()}>
@@ -1024,9 +1096,14 @@ export function SessionSidePanel(props: {
           <Show when={!legacy()} fallback={<div class="flex min-w-0 flex-1 px-1.5">{renderToolStrip("primary")}</div>}>
             <For each={groups().filter((group) => bounds(group).y === 0)}>
               {(group) => (
-                <div class="absolute flex min-w-0 overflow-hidden px-1.5" classList={{ "border-l border-border": bounds(group).x > 0 }}
-                  style={{ left: `${Math.max(0, bounds(group).x - (bounds(group).x ? 2 : 0))}px`,
-                    width: `max(0px, min(${bounds(group).width + 2}px, 100% - ${bounds(group).x}px))` }}>
+                <div
+                  class="absolute flex min-w-0 overflow-hidden px-1.5"
+                  classList={{ "border-l border-border": bounds(group).x > 0 }}
+                  style={{
+                    left: `${Math.max(0, bounds(group).x - (bounds(group).x ? 2 : 0))}px`,
+                    width: `max(0px, min(${bounds(group).width + 2}px, 100% - ${bounds(group).x}px))`,
+                  }}
+                >
                   {renderToolStrip(group)}
                 </div>
               )}
@@ -1036,6 +1113,7 @@ export function SessionSidePanel(props: {
       </Show>
       <div
         ref={paneBody}
+        data-slot="side-pane-body"
         class="side-pane-body relative flex min-h-0 flex-1 overflow-hidden"
         data-action="side-pane-drop-target"
         onDragOver={previewDragOver}
@@ -1056,8 +1134,14 @@ export function SessionSidePanel(props: {
             <Show when={!legacy()}>
               <For each={groups().filter((group) => bounds(group).y > 0)}>
                 {(group) => (
-                  <div class="absolute z-10 flex h-9 min-w-0 items-center border-b border-border bg-background px-1.5"
-                    style={{ left: `${bounds(group).x}px`, top: `${bounds(group).y}px`, width: `${bounds(group).width}px` }}>
+                  <div
+                    class="absolute z-10 flex h-9 min-w-0 items-center border-b border-border bg-background px-1.5"
+                    style={{
+                      left: `${bounds(group).x}px`,
+                      top: `${bounds(group).y}px`,
+                      width: `${bounds(group).width}px`,
+                    }}
+                  >
                     {renderToolStrip(group)}
                   </div>
                 )}
@@ -1065,19 +1149,36 @@ export function SessionSidePanel(props: {
               <For each={geometry().dividers.map((divider) => divider.path.join("/"))}>
                 {(key) => {
                   const divider = () => geometry().dividers.find((divider) => divider.path.join("/") === key)!
-                  const branch = (root: PaneNode) => divider().path.reduce((node, part) => node.kind === "split" ? node[part] : node, root)
+                  const branch = (root: PaneNode) =>
+                    divider().path.reduce((node, part) => (node.kind === "split" ? node[part] : node), root)
                   const merge = () => layout.sidePane.updateTools((panes) => mergeToolPanes(panes, branch(panes.root)))
                   return (
-                    <div class="absolute z-10 flex pointer-events-none" classList={{ "flex-col": divider().direction === "below" }}
-                      style={{ left: `${divider().x - (divider().direction === "right" ? divider().span * divider().ratio : 0)}px`,
+                    <div
+                      class="absolute z-10 flex pointer-events-none"
+                      classList={{ "flex-col": divider().direction === "below" }}
+                      style={{
+                        left: `${divider().x - (divider().direction === "right" ? divider().span * divider().ratio : 0)}px`,
                         top: `${divider().y - (divider().direction === "below" ? divider().span * divider().ratio : 0)}px`,
                         width: `${divider().direction === "right" ? divider().span + 5 : divider().width}px`,
-                        height: `${divider().direction === "below" ? divider().span + 5 : divider().height}px` }}>
+                        height: `${divider().direction === "below" ? divider().span + 5 : divider().height}px`,
+                      }}
+                    >
                       <div class="shrink-0" style={{ "flex-basis": `${divider().span * divider().ratio}px` }} />
-                      <SidePaneDivider axis={divider().direction} ratio={1 - divider().ratio}
-                        onRatio={(ratio) => layout.sidePane.updateTools((panes) => updatePaneLayout(panes, { type: "resize", path: divider().path, ratio: 1 - ratio }))}
-                        onClose={merge} onCloseOther={merge} onClosePanel={() => layout.sidePane.close()}
-                        onAxisChange={(axis) => layout.sidePane.updateTools((panes) => orientToolSplit(panes, branch(panes.root), axis))} />
+                      <SidePaneDivider
+                        axis={divider().direction}
+                        ratio={1 - divider().ratio}
+                        onRatio={(ratio) =>
+                          layout.sidePane.updateTools((panes) =>
+                            updatePaneLayout(panes, { type: "resize", path: divider().path, ratio: 1 - ratio }),
+                          )
+                        }
+                        onClose={merge}
+                        onCloseOther={merge}
+                        onClosePanel={() => layout.sidePane.close()}
+                        onAxisChange={(axis) =>
+                          layout.sidePane.updateTools((panes) => orientToolSplit(panes, branch(panes.root), axis))
+                        }
+                      />
                     </div>
                   )
                 }}
@@ -1103,7 +1204,13 @@ export function SessionSidePanel(props: {
         </Show>
         <Show when={splitDrop()}>
           {(drop) => (
-            <PaneDropPreview area="side-pane" edge={drop().edge} box={drop().box} title={drop().title} createsGroup={drop().createsGroup} />
+            <PaneDropPreview
+              area="side-pane"
+              edge={drop().edge}
+              box={drop().box}
+              title={drop().title}
+              createsGroup={drop().createsGroup}
+            />
           )}
         </Show>
       </div>
@@ -1263,13 +1370,15 @@ function SidePaneFileTabTrigger(props: {
   const file = useFile()
   const platform = usePlatform()
   const sdk = useSDK()
+  const terminal = useTerminal()
+  const layout = useLayout()
   const path = () => file.pathFromTab(props.tab)
   const absolutePath = () => {
     const value = path()
     if (!value) return
     if (file.isExternal(value)) return value
     const separator = sdk.directory.includes("\\") ? "\\" : "/"
-    return `${sdk.directory.replace(/[\/]+$/, "")}${separator}${value}`
+    return `${sdk.directory.replace(/[\\/]+$/, "")}${separator}${value.replace(/[\\/]/g, separator)}`
   }
   const revealInExplorer = () => {
     const absolute = absolutePath()
@@ -1290,7 +1399,16 @@ function SidePaneFileTabTrigger(props: {
     <ContextMenu>
       <div
         data-component="side-pane-file-tab"
+        data-active={props.active ? "true" : "false"}
         data-path={path()}
+        onMouseDown={(event) => {
+          if (event.button === 1) event.preventDefault()
+        }}
+        onAuxClick={(event) => {
+          if (event.button !== 1) return
+          event.preventDefault()
+          props.onClose()
+        }}
         class="flex max-w-[9.5rem] shrink-0 items-center gap-0.5 rounded-md"
         classList={{ "bg-surface": props.active }}
       >
@@ -1299,11 +1417,20 @@ function SidePaneFileTabTrigger(props: {
             type="button"
             class="flex h-7 w-full min-w-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-ui-xs text-foreground transition-colors"
             onClick={props.onSelect}
+            aria-current={props.active ? "page" : undefined}
+            title={path() ?? props.tab}
           >
-            <Show when={path()} fallback={<Icon name="tree-structure" size="small" class="shrink-0" />}>
+            <Show
+              when={path()}
+              fallback={
+                <>
+                  <Icon name="tree-structure" size="small" class="shrink-0" />
+                  <span class="min-w-0 truncate">{props.tab}</span>
+                </>
+              }
+            >
               {(p) => <FileVisual path={p()} />}
             </Show>
-            <span class="min-w-0 flex-1 truncate">{path() ? getFilename(path()) : props.tab}</span>
           </button>
         </ContextMenu.Trigger>
         <IconButton
@@ -1358,9 +1485,13 @@ function SidePaneFileTabTrigger(props: {
               onSelect={() => {
                 const absolute = absolutePath()
                 if (!absolute) return
-                const separator = sdk.directory.includes("\\") ? "\\" : "/"
-                const directory = absolute.slice(0, absolute.lastIndexOf(separator)) || sdk.directory
-                void sdk.client.pty.create({ cwd: directory, title: "terminal" }).catch(() => {})
+                const workspace = terminal.bind()
+                const cwd = absolute.replace(/[^\\/]+$/, "")
+                void workspace.new(cwd).then((id) => {
+                  if (terminal.bind() !== workspace) return
+                  if (id) return layout.sidePane.add("terminal")
+                  showToast({ title: language.t("terminal.connectError.title"), description: workspace.createError() })
+                })
               }}
             >
               <Icon name="terminal" size="small" />
@@ -1386,18 +1517,37 @@ function SidePaneAddTabMenu(props: {
   const sideChat = useSideChat()
   return (
     <DropdownMenu placement={props.empty ? "bottom-start" : "bottom-end"} gutter={4}>
-      <Show when={props.empty} fallback={
-        <DropdownMenu.Trigger as={IconButton} icon="plus-small" variant="ghost" size="small"
-          class="shrink-0" aria-label={language.t("sidePane.addTab")} />
-      }>
-        <div data-slot="empty-tool-tab" class="flex h-7 min-w-0 flex-1 max-w-60 items-center rounded-lg bg-surface pr-1">
-          <DropdownMenu.Trigger class="flex h-full min-w-0 flex-1 items-center gap-1 px-2 text-ui-sm"
-            aria-label={language.t("sidePane.addTab")}>
+      <Show
+        when={props.empty}
+        fallback={
+          <DropdownMenu.Trigger
+            as={IconButton}
+            icon="plus-small"
+            variant="ghost"
+            size="small"
+            class="shrink-0"
+            aria-label={language.t("sidePane.addTab")}
+          />
+        }
+      >
+        <div
+          data-slot="empty-tool-tab"
+          class="flex h-7 min-w-0 flex-1 max-w-60 items-center rounded-lg bg-surface pr-1"
+        >
+          <DropdownMenu.Trigger
+            class="flex h-full min-w-0 flex-1 items-center gap-1 px-2 text-ui-sm"
+            aria-label={language.t("sidePane.addTab")}
+          >
             <Icon name="plus" size="small" />
             <span class="truncate">{language.t("sidePane.newTab")}</span>
           </DropdownMenu.Trigger>
-          <IconButton icon="close-small" size="small" variant="ghost"
-            aria-label={language.t("sidePane.collapse")} onClick={() => layout.sidePane.close()} />
+          <IconButton
+            icon="close-small"
+            size="small"
+            variant="ghost"
+            aria-label={language.t("sidePane.collapse")}
+            onClick={() => layout.sidePane.close()}
+          />
         </div>
       </Show>
       <DropdownMenu.Portal>
@@ -1534,16 +1684,10 @@ function SidePaneTabTrigger(props: {
           <ContextMenu.Item disabled={!props.canSplit("above")} onSelect={() => props.onSplit("above")}>
             {language.t("sidePane.tab.openAbove")}
           </ContextMenu.Item>
-          <ContextMenu.Item
-            disabled={!props.canSplit("right")}
-            onSelect={() => props.onSplit("right")}
-          >
+          <ContextMenu.Item disabled={!props.canSplit("right")} onSelect={() => props.onSplit("right")}>
             {language.t("sidePane.tab.openRight")}
           </ContextMenu.Item>
-          <ContextMenu.Item
-            disabled={!props.canSplit("below")}
-            onSelect={() => props.onSplit("below")}
-          >
+          <ContextMenu.Item disabled={!props.canSplit("below")} onSelect={() => props.onSplit("below")}>
             {language.t("sidePane.tab.openBelow")}
           </ContextMenu.Item>
           <For each={props.moveTargets}>
@@ -1596,7 +1740,15 @@ function SidePaneEmptyState(props: {
           >
             <Show when={!compact()}>
               <div data-slot="launcher-heading" class="flex flex-col gap-1 px-3">
-                <svg aria-hidden="true" viewBox="0 0 48 34" width="48" height="34" fill="none" stroke="currentColor" stroke-linecap="round">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 48 34"
+                  width="48"
+                  height="34"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                >
                   <rect x="1" y="1" width="46" height="32" rx="5" opacity=".5" />
                   <path d="M1 9h46M27 9v24M6 5h2m3 0h2" opacity=".5" />
                   <path d="M7 15h13m-13 5h10m-10 5h7" opacity=".35" />
@@ -1613,7 +1765,9 @@ function SidePaneEmptyState(props: {
                   </g>
                 </svg>
                 <h2 class="text-ui-lg font-semibold text-foreground">{language.t("sidePane.empty.title")}</h2>
-                <p class="text-13-regular leading-5 text-foreground-subtle">{language.t("sidePane.empty.description")}</p>
+                <p class="text-13-regular leading-5 text-foreground-subtle">
+                  {language.t("sidePane.empty.description")}
+                </p>
               </div>
             </Show>
             <div class="side-pane-launcher-list flex w-full flex-col gap-2">

@@ -47,9 +47,14 @@ export function ConversationSearch(props: {
       list.push(message.id)
       replies.set(message.parentID, list)
     }
-    const text = (id: string) => (sync.data.part[id] ?? []).flatMap((part) =>
-      part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : part.type === "file" && part.filename ? [part.filename] : [],
-    )
+    const text = (id: string) =>
+      (sync.data.part[id] ?? []).flatMap((part) =>
+        part.type === "text" && !part.synthetic && !part.ignored
+          ? [part.text]
+          : part.type === "file" && part.filename
+            ? [part.filename]
+            : [],
+      )
     return props.messages.toReversed().flatMap((message) => {
       const title = text(message.id).join(" ").trim()
       const body = (replies.get(message.id) ?? []).flatMap(text).join(" ")
@@ -128,12 +133,20 @@ export function ConversationSearch(props: {
     search.focus({ preventScroll: true })
   }
   const highlight = (part: { before: string; match: string; after: string }) => (
-    <>{part.before}<Show when={part.match}><mark>{part.match}</mark></Show>{part.after}</>
+    <>
+      {part.before}
+      <Show when={part.match}>
+        <mark>{part.match}</mark>
+      </Show>
+      {part.after}
+    </>
   )
   const [scanning, setScanning] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   let stopped = false
-  onCleanup(() => { stopped = true })
+  onCleanup(() => {
+    stopped = true
+  })
   const loadHistory = async (all: boolean) => {
     if (scanning() || props.loading) return
     stopped = false
@@ -163,12 +176,21 @@ export function ConversationSearch(props: {
   }
   return (
     <Dialog title={language.t("session.find.title")}>
-      <div data-component="conversation-search" data-prevent-autofocus class="flex max-h-[68vh] min-w-0 flex-col gap-3 px-4 pb-4">
+      <div
+        data-component="conversation-search"
+        data-prevent-autofocus
+        class="flex max-h-[68vh] min-w-0 flex-col gap-3 px-4 pb-4"
+      >
         <div class="flex shrink-0 items-center gap-2">
           <label class="wb-search flex-1">
             <Icon name="magnifying-glass" size="small" />
-            <input ref={search} type="search" autofocus placeholder={language.t("session.find.hint")}
-              aria-label={language.t("session.find.title")} aria-controls={uid}
+            <input
+              ref={search}
+              type="search"
+              autofocus
+              placeholder={language.t("session.find.hint")}
+              aria-label={language.t("session.find.title")}
+              aria-controls={uid}
               aria-activedescendant={active() >= 0 ? uid + "-" + active() : undefined}
               onInput={(event) => reset({ text: event.currentTarget.value })}
               onKeyDown={(event) => {
@@ -182,38 +204,73 @@ export function ConversationSearch(props: {
                 if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
                 event.preventDefault()
                 move(event.key === "ArrowDown" ? 1 : -1)
-              }} />
+              }}
+            />
           </label>
           <button type="button" aria-pressed={filter.saved} onClick={() => reset({ saved: !filter.saved })}>
-            <Icon name="pin" size="small" />{language.t("session.find.saved")}
+            <Icon name="pin" size="small" />
+            {language.t("session.find.saved")}
           </button>
         </div>
         <Show when={matches().total > 0}>
           <div class="flex items-center justify-between gap-2 px-2 text-12-regular text-foreground-subtle">
-            <button type="button" disabled={active() <= 0} aria-label={language.t("session.find.previous")} onClick={() => move(-1)}>↑</button>
-            <span aria-live="polite" class="tabular-nums">{active() + 1} / {matches().total}</span>
-            <button type="button" disabled={active() >= matches().total - 1} aria-label={language.t("session.find.next")} onClick={() => move(1)}>↓</button>
+            <button
+              type="button"
+              disabled={active() <= 0}
+              aria-label={language.t("session.find.previous")}
+              onClick={() => move(-1)}
+            >
+              ↑
+            </button>
+            <span aria-live="polite" class="tabular-nums">
+              {active() + 1} / {matches().total}
+            </span>
+            <button
+              type="button"
+              disabled={active() >= matches().total - 1}
+              aria-label={language.t("session.find.next")}
+              onClick={() => move(1)}
+            >
+              ↓
+            </button>
             <span>{language.t("session.find.keys")}</span>
           </div>
         </Show>
         <div id={uid} ref={list} class="flex min-h-0 flex-col overflow-y-auto">
-          <For each={results()} fallback={
-            <p role="status" class="p-5 text-center text-13-regular text-foreground-subtle">{language.t("session.find.empty")}</p>
-          }>
+          <For
+            each={results()}
+            fallback={
+              <p role="status" class="p-5 text-center text-13-regular text-foreground-subtle">
+                {language.t("session.find.empty")}
+              </p>
+            }
+          >
             {(item, index) => {
               const pinned = () => props.savedTurns.has(item.message.id)
               return (
                 <div data-slot="conversation-hit" data-active={index() === active()}>
-                  <button id={uid + "-" + index()} type="button" class="min-w-0 flex-1 text-start" onClick={() => jump(item)}>
+                  <button
+                    id={uid + "-" + index()}
+                    type="button"
+                    class="min-w-0 flex-1 text-start"
+                    onClick={() => jump(item)}
+                  >
                     <span class="block truncate text-13-medium text-foreground">{highlight(item.title)}</span>
-                    <span class="line-clamp-2 break-all text-12-regular text-foreground-subtle">{highlight(item.body)}</span>
+                    <span class="line-clamp-2 break-all text-12-regular text-foreground-subtle">
+                      {highlight(item.body)}
+                    </span>
                   </button>
-                  <button type="button" disabled={!props.savedTurns.ready()} aria-pressed={pinned()}
-                    aria-label={language.t("session.find.pin")} title={language.t("session.find.pin")}
+                  <button
+                    type="button"
+                    disabled={!props.savedTurns.ready()}
+                    aria-pressed={pinned()}
+                    aria-label={language.t("session.find.pin")}
+                    title={language.t("session.find.pin")}
                     onClick={() => {
                       if (filter.saved && pinned()) search.focus({ preventScroll: true })
                       props.savedTurns.toggle(item.message.id)
-                    }}>
+                    }}
+                  >
                     <Icon name="pin" size="small" />
                   </button>
                 </div>
@@ -221,19 +278,37 @@ export function ConversationSearch(props: {
             }}
           </For>
           <Show when={matches().total > filter.limit}>
-            <button type="button" onClick={() => setFilter("limit", (limit) => limit + 40)}>{language.t("common.loadMore")}</button>
+            <button type="button" onClick={() => setFilter("limit", (limit) => limit + 40)}>
+              {language.t("common.loadMore")}
+            </button>
           </Show>
         </div>
         <Show when={props.more}>
           <div class="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t border-border pt-1">
-            <Show when={failed()}><span role="alert" class="w-full text-12-regular">{language.t("session.find.failed")}</span></Show>
+            <Show when={failed()}>
+              <span role="alert" class="w-full text-12-regular">
+                {language.t("session.find.failed")}
+              </span>
+            </Show>
             <button type="button" disabled={props.loading || scanning()} onClick={() => loadHistory(false)}>
               {language.t(props.loading ? "common.loading" : "session.find.earlier")}
             </button>
-            <Show when={scanning()} fallback={
-              <button type="button" disabled={props.loading} onClick={() => loadHistory(true)}>{language.t("session.find.all")}</button>
-            }>
-              <button type="button" onClick={() => { stopped = true }}>{language.t("common.cancel")}</button>
+            <Show
+              when={scanning()}
+              fallback={
+                <button type="button" disabled={props.loading} onClick={() => loadHistory(true)}>
+                  {language.t("session.find.all")}
+                </button>
+              }
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  stopped = true
+                }}
+              >
+                {language.t("common.cancel")}
+              </button>
             </Show>
           </div>
         </Show>

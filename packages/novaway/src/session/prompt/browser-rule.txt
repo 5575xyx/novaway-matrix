@@ -49,6 +49,8 @@ tool_search("select:browser_*")
 - 只有确实要观察整个桌面（例如判断两个窗口的层叠关系）才省略 `window` 截整屏。
 
 ## 约定
+- 窄屏验收可用 browser_screenshot 的 viewport 参数，例如 {"width":390,"height":844}。仅临时调整 CSS 视口，截图后自动恢复，交互前重新 browser_snapshot 获取引用。
+- 核对图片、实际视口和 overflowX。意外横向溢出时修复并复测。要求截图验收时将页面地址、交互步骤和尺寸交给验证代理。
 - 验证刚生成的 HTML 直接用 file://，不必先起 dev server；要真服务时才起本地端口
 - 导航到本地页面会同步到应用右侧「浏览器」标签，用户能直接看到你在验证什么
 - 截图文件落在 Worktree 的 `.novaway/browser/evidence/`

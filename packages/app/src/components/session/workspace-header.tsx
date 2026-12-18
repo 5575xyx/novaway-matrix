@@ -79,7 +79,11 @@ export function WorkspaceHeader(props: { embedded?: boolean; children?: JSX.Elem
           : language.t("sidebar.globalChat.title")}
       </span>
       <Show when={workspaceAvailable()}>
-        <span data-slot="workspace-branch" title={directory()} class="text-ui-xs text-foreground-subtle truncate max-w-[180px] hidden md:block">
+        <span
+          data-slot="workspace-branch"
+          title={directory()}
+          class="text-ui-xs text-foreground-subtle truncate max-w-[180px] hidden md:block"
+        >
           {branch()
             ? language.t("workspace.header.projectBranch", { project: dirName(), branch: branch() })
             : dirName()}

@@ -14,7 +14,7 @@ import { detectLegacyExtension, readLegacyDocument, type LegacyDocument } from "
 import { ImageFilePreview, type ImageSave } from "@/pages/session/image-file-preview"
 import { base64ToBytes, bytesToBase64, isImagePreviewPath } from "@/pages/session/office-preview-utils"
 import { OfficeEditorHost } from "@/pages/session/office-editor-host-component"
-import { PaneStatusBar } from "@/pages/session/pane-status-bar"
+import { PanePages, PaneStatusBar } from "@/pages/session/pane-status-bar"
 import { useOfficeRibbonTabs, RibbonRow, RIBBON_BUTTON } from "@/pages/session/office-ribbon"
 import {
   INSPECTOR_INPUT,
@@ -47,6 +47,7 @@ export type OfficeFilePreviewProps = {
   /** 兼容嵌入预览的旧格式单元格写回；文件面板主链路使用旧格式转 OOXML 的转换编辑。 */
   onSaveCell?: (sheet: string, cell: string, value: string) => Promise<void>
   /** 图片编辑（旋转/翻转/裁剪/标注）写回：由文件页注入，预览组件不直接依赖 SDK 上下文。 */
+  imageKey?: object
   onSaveImage?: ImageSave
   /** 未保存状态联动：Lexora 编辑器 dirty 时由面板显示指示。 */
   onDirty?: (dirty: boolean) => void
@@ -149,7 +150,12 @@ export const OfficeFilePreview: Component<OfficeFilePreviewProps> = (props) => {
         </Show>
       </Match>
       <Match when={isImagePreviewPath(props.path)}>
-        <ImageFilePreview base64={props.base64} path={props.path} onSaveImage={props.onSaveImage} />
+        <ImageFilePreview
+          imageKey={props.imageKey}
+          base64={props.base64}
+          path={props.path}
+          onSaveImage={props.onSaveImage}
+        />
       </Match>
       <Match when={format() === "docx" || format() === "pptx" || format() === "xlsx"}>
         <OfficeEditorHost
@@ -521,8 +527,7 @@ export const PdfPageTools: Component<{
   const [replaceText, setReplaceText] = createSignal("")
   const [noteText, setNoteText] = createSignal("")
   const [crop, setCrop] = createSignal("0")
-  // 缩放百分比：100 = 适应页面（Chromium 阅读器用 #zoom= 片段，100 就是 fit 的近似）。
-  const [pdfZoom, setPdfZoom] = createSignal(100)
+  const [pdfZoom, setPdfZoom] = createSignal(0)
   // AcroForm 字段：填一个文本框 / 勾一个复选框，和 AI 的 fillForm 是同一条 op。
   const [fields, setFields] = createSignal<Array<{ name: string; kind: string; value?: string | boolean }>>([])
   const [formValues, setFormValues] = createSignal<Record<string, string | boolean>>({})
@@ -531,8 +536,14 @@ export const PdfPageTools: Component<{
   const [extractRange, setExtractRange] = createSignal("1-3")
   const [splitEvery, setSplitEvery] = createSignal("1")
   const annotationKinds = [
-    ["text", "文本框"], ["square", "矩形"], ["circle", "圆形"], ["line", "线条"],
-    ["highlight", "高亮"], ["underline", "下划线"], ["squiggly", "波浪线"], ["strikeOut", "删除线"],
+    ["text", "文本框"],
+    ["square", "矩形"],
+    ["circle", "圆形"],
+    ["line", "线条"],
+    ["highlight", "高亮"],
+    ["underline", "下划线"],
+    ["squiggly", "波浪线"],
+    ["strikeOut", "删除线"],
   ] as const
   const [annotateKind, setAnnotateKind] = createSignal<Extract<PdfPageOp, { op: "annotatePage" }>["kind"]>("text")
   const [annotateId, setAnnotateId] = createSignal("")
@@ -548,45 +559,45 @@ export const PdfPageTools: Component<{
   // 检查器抽屉：裁边 / 提取拆分 / 批注 / 图片这些带数值或要选文件的命令都收在这里，工具条只留一行命令。
   const [inspector, setInspector] = createSignal(false)
 
-  let imageMetadataSequence = 0
+  const [pages, setPages] = createSignal<PdfPageImage[][]>([])
   createEffect(() => {
     const value = props.base64
-    const current = Math.max(1, Math.round(page()))
+    setPages([])
+    setFields([])
+    setFormValues({})
     if (!value) return
-    const sequence = ++imageMetadataSequence
-    void (async () => {
-      const opened = await pdfEngine.open(base64ToBytes(value))
-      if (!opened.ok || sequence !== imageMetadataSequence) return
-      const list = opened.data.pages[current - 1]?.images ?? []
-      setImages(list)
-      const chosen = list.find((item) => item.index === imageIndex()) ?? list[0]
-      if (!chosen) return
-      if (chosen.index !== imageIndex()) setImageIndex(chosen.index)
-      setImageBox({
-        x: chosen.x,
-        y: chosen.y,
-        width: chosen.width,
-        height: chosen.height,
-        rotation: chosen.rotation,
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    void pdfEngine
+      .open(base64ToBytes(value))
+      .then((opened) => {
+        if (stale || !opened.ok) return
+        const list = opened.data.fields
+        setPages(opened.data.pages.map((item) => item.images))
+        setPage((previous) => Math.max(1, Math.min(previous, opened.data.pages.length)))
+        setFields(list)
+        setFormValues(
+          Object.fromEntries(
+            list.map((field) => [field.name, field.value ?? (field.kind === "checkbox" ? false : "")]),
+          ),
+        )
       })
-    })()
+      .catch(() => {
+        // Chromium may still display a document whose editing metadata cannot be parsed.
+        if (!stale) setPages([])
+      })
   })
-
-  let formMetadataSequence = 0
   createEffect(() => {
-    const value = props.base64
-    if (!value) return
-    const sequence = ++formMetadataSequence
-    void (async () => {
-      const opened = await pdfEngine.open(base64ToBytes(value))
-      if (!opened.ok || sequence !== formMetadataSequence) return
-      const list = opened.data.fields
-      setFields(list)
-      setFormValues(
-        Object.fromEntries(list.map((field) => [field.name, field.value ?? (field.kind === "checkbox" ? false : "")])),
-      )
-    })()
+    const list = pages()[page() - 1] ?? []
+    setImages(list)
+    const chosen = list.find((item) => item.index === imageIndex()) ?? list[0]
+    if (!chosen) return
+    if (chosen.index !== imageIndex()) setImageIndex(chosen.index)
+    setImageBox({ x: chosen.x, y: chosen.y, width: chosen.width, height: chosen.height, rotation: chosen.rotation })
   })
+  const frameUrl = (source: string) => source + "#page=" + page() + (pdfZoom() ? "&zoom=" + pdfZoom() : "&view=FitH")
 
   const addImage = async (file: File | undefined) => {
     if (!file || busy()) return
@@ -773,7 +784,11 @@ export const PdfPageTools: Component<{
             if (ok) written += 1
           }
           if (written !== parts.length) {
-            showToast({ variant: "error", title: `仅保存了 ${written}/${parts.length} 份 PDF`, description: `请检查目录权限和剩余空间：${dir}` })
+            showToast({
+              variant: "error",
+              title: `仅保存了 ${written}/${parts.length} 份 PDF`,
+              description: `请检查目录权限和剩余空间：${dir}`,
+            })
             return
           }
           showToast({ title: `已拆分成 ${written} 份`, description: dir })
@@ -826,7 +841,12 @@ export const PdfPageTools: Component<{
         data-action="pdf-page-input"
         class="h-6 w-12 rounded border border-border bg-background px-1 text-11-regular text-foreground outline-none focus:border-border-hover"
         value={page()}
-        onInput={(event) => setPage(Number(event.currentTarget.value) || 1)}
+        max={pages().length || undefined}
+        onChange={(event) => {
+          const next = Math.max(1, Math.min(Math.round(event.currentTarget.valueAsNumber || 1), pages().length || 1))
+          setPage(next)
+          event.currentTarget.value = String(next)
+        }}
       />
       <button
         type="button"
@@ -1409,7 +1429,7 @@ export const PdfPageTools: Component<{
         <Show when={url()}>
           {(resolved) => (
             <iframe
-              src={pdfZoom() === 100 ? resolved() : `${resolved()}#zoom=${pdfZoom() / 100}`}
+              src={frameUrl(resolved())}
               title={props.path}
               class="absolute inset-0 h-full w-full border-0 bg-background"
               onLoad={() => commitUrl(resolved())}
@@ -1424,7 +1444,7 @@ export const PdfPageTools: Component<{
         <Show when={nextUrl()}>
           {(pending) => (
             <iframe
-              src={pdfZoom() === 100 ? pending() : `${pending()}#zoom=${pdfZoom() / 100}`}
+              src={frameUrl(pending())}
               title={props.path}
               class="absolute inset-0 h-full w-full border-0 bg-background"
               style={{ opacity: 0, "pointer-events": "none" }}
@@ -1436,14 +1456,15 @@ export const PdfPageTools: Component<{
       {/* 阅读态没有功能区标签，也就没有入口 —— 抽屉只在能改页面时画。 */}
       <Show when={props.onPageOp && inspector()}>{inspectorPanel()}</Show>
       <PaneStatusBar
-        info={<span class="truncate">第 {page()} 页</span>}
+        info={<PanePages page={page()} total={pages().length} select={setPage} disabled={busy()} />}
         zoom={{
-          value: () => pdfZoom(),
-          onStep: (zoomIn) => setPdfZoom((x) => Math.max(25, Math.min(400, x + (zoomIn ? 10 : -10)))),
+          value: () => pdfZoom() || 100,
+          display: () => (pdfZoom() ? pdfZoom() + "%" : "适宽"),
+          onStep: (zoomIn) => setPdfZoom((x) => Math.max(25, Math.min(400, (x || 100) + (zoomIn ? 10 : -10)))),
           onReset: () => setPdfZoom(100),
-          fitLabel: "适应",
-          onFit: () => setPdfZoom(100),
-          fitted: () => pdfZoom() === 100,
+          fitLabel: "适宽",
+          onFit: () => setPdfZoom(0),
+          fitted: () => !pdfZoom(),
         }}
       />
     </div>

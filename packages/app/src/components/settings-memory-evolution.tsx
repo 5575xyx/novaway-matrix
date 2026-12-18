@@ -196,7 +196,11 @@ const ScopeCard: Component<{
 const Collapse: Component<{ testId: string; title: string; description?: string; children: JSX.Element }> = (props) => {
   const [open, setOpen] = createSignal(false)
   return (
-    <section data-wb="memory-disclosure" data-settings-anchor={props.testId === "evolution" ? "learning" : undefined} class="flex flex-col gap-2">
+    <section
+      data-wb="memory-disclosure"
+      data-settings-anchor={props.testId === "evolution" ? "learning" : undefined}
+      class="flex flex-col gap-2"
+    >
       <button
         aria-expanded={open()}
         type="button"

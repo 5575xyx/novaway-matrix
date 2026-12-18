@@ -94,7 +94,8 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
   const sessions = createMemo(
     () => {
       const filter = props.filter()
-      if (filter === "archived") return (props.archived() ?? []).filter((s) => !!s.time?.archived && props.labelMatches(s.id))
+      if (filter === "archived")
+        return (props.archived() ?? []).filter((s) => !!s.time?.archived && props.labelMatches(s.id))
       const recency = props.recency?.() ?? "all"
       const now = recency === "all" ? 0 : props.sortNow()
       return sorted().filter((session) => {
@@ -201,7 +202,9 @@ export function useTaskCounts(props: {
       // 曾经直接累加整个归档记录，把已删除工作区/别的项目残留的目录也算进去，
       // 表现为顶部分段有数字、项目下面却显示「没有匹配的任务」。
       for (const dir of dirs) {
-        counts.archived += (props.archived()[dir] ?? []).filter((session) => !!session.time?.archived && props.labelMatches(session.id)).length
+        counts.archived += (props.archived()[dir] ?? []).filter(
+          (session) => !!session.time?.archived && props.labelMatches(session.id),
+        ).length
       }
     }
     return counts
@@ -684,8 +687,17 @@ export function TaskFilterBar(props: {
             onClick={() => props.onChange(tab.id)}
           >
             <Show when={variant === "text"}>
-              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"
-                stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+              <svg
+                aria-hidden="true"
+                width="15"
+                height="15"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
                 <path d={filterPaths[tab.id]} />
               </svg>
             </Show>
@@ -718,7 +730,9 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
   const [pending, setPending] = createSignal(0)
   const [failures, setFailures] = createSignal<Record<string, boolean>>({})
   const [cursors, setCursors] = createSignal<Record<string, number | undefined>>({})
-  const directoriesForProjects = () => [...new Set(projects().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]))]
+  const directoriesForProjects = () => [
+    ...new Set(projects().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])),
+  ]
   let version = 0
   let disposed = false
   onCleanup(() => {

@@ -13,7 +13,11 @@ import { decode64 } from "@/utils/base64"
 import { EventSessionError } from "@novaway/sdk/v2"
 import { Persist, persisted } from "@/utils/persist"
 import { playSoundById } from "@/utils/sound"
-import { shouldNotifyTeamRunTransition, TEAM_RUN_ATTENTION_STATES } from "./notification.logic"
+import {
+  restoreTurnDeliveryLabels,
+  shouldNotifyTeamRunTransition,
+  TEAM_RUN_ATTENTION_STATES,
+} from "./notification.logic"
 import { createAdaptivePoll } from "@/utils/adaptive-poll"
 import { pathKey } from "@/utils/path-key"
 import { turnDeliveryKey, readWorkflowState } from "@/components/session/workflow-status-state"
@@ -272,6 +276,34 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
     const identity = (directory: string, id: string) => JSON.stringify([pathKey(directory), id])
     const pendingIdle = new Map<string, symbol>()
     const [delivery, setDelivery] = createStore<Record<string, ReturnType<typeof turnDeliveryKey>>>({})
+    createEffect(() => {
+      if (!ready() || !meta.pruned) return
+      const directory = currentDirectory()
+      if (!directory) {
+        setDelivery(reconcile({}, { merge: false }))
+        return
+      }
+      const [child] = globalSync.child(directory)
+      const latestTurnBySession = new Map<string, string>()
+      for (const notification of store.list) {
+        if (notification.type !== "turn-complete" || notification.directory !== directory || !notification.session)
+          continue
+        if (child.session_working(notification.session)) continue
+        const latestTurnID = child.message[notification.session]?.findLast((message) => message.role === "user")?.id
+        if (latestTurnID) latestTurnBySession.set(notification.session, latestTurnID)
+      }
+      setDelivery(
+        reconcile(
+          restoreTurnDeliveryLabels({
+            notifications: store.list,
+            directory,
+            latestTurnBySession,
+            identity,
+          }),
+          { merge: false },
+        ),
+      )
+    })
     /** 每轮只提醒一次：记住已经提醒过的会话，重新开跑时清掉。 */
     const notified = new Set<string>()
     /** 用户正在看这个会话（窗口有焦点）时不打扰。 */
@@ -322,6 +354,7 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
           viewed,
           type: "turn-complete",
           session: sessionID,
+          metadata: label ? { kind: "turn-complete", turnID, deliveryKey: label } : undefined,
         })
 
         const href = `/${base64Encode(directory)}/session/${sessionID}`

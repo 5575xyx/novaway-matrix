@@ -217,7 +217,20 @@ export const SettingsProviders: Component = () => {
   const refreshProviderQueries = () =>
     queryClient.invalidateQueries({ predicate: (query) => query.queryKey[1] === "providers" })
 
-  const [checks, setChecks] = createStore<Partial<Record<string, { state: "pending" | "ok" | "failed" | "empty" | "missing"; ms?: number; reason?: "auth" | "endpoint" | "limit" | "server" | "timeout" | "format" | "network"; stage?: "config" | "models"; count?: number }>>>({})
+  const [checks, setChecks] = createStore<
+    Partial<
+      Record<
+        string,
+        {
+          state: "pending" | "ok" | "failed" | "empty" | "missing"
+          ms?: number
+          reason?: "auth" | "endpoint" | "limit" | "server" | "timeout" | "format" | "network"
+          stage?: "config" | "models"
+          count?: number
+        }
+      >
+    >
+  >({})
   const requests = new Map<string, AbortController>()
   let generation = 0
   const resetChecks = () => {
@@ -249,14 +262,17 @@ export const SettingsProviders: Component = () => {
         return
       }
       setChecks(id, "stage", "models")
-      const { data, response, error } = await globalSDK.client.provider.models({
-        providerModelDiscoveryPayload: {
-          providerID: id,
-          baseURL,
-          apiKey: key,
-          protocol: id === "builtin" ? undefined : globalSync.data.config.provider?.[id]?.apiProtocol,
+      const { data, response, error } = await globalSDK.client.provider.models(
+        {
+          providerModelDiscoveryPayload: {
+            providerID: id,
+            baseURL,
+            apiKey: key,
+            protocol: id === "builtin" ? undefined : globalSync.data.config.provider?.[id]?.apiProtocol,
+          },
         },
-      }, { signal, throwOnError: false })
+        { signal, throwOnError: false },
+      )
       if (signal.aborted || requests.get(id) !== controller) return
       if (data && Array.isArray(data.models)) {
         setChecks(id, { state: data.models.length ? "ok" : "empty", count: data.models.length, ms: elapsed() })
@@ -264,11 +280,22 @@ export const SettingsProviders: Component = () => {
       }
       // Never render remote messages: they may echo request credentials.
       const remote = error && typeof error === "object" && "data" in error ? error.data : undefined
-      const status = remote && typeof remote === "object" && "status" in remote && typeof remote.status === "number"
-        ? remote.status : response?.status
-      const reason = status === 401 || status === 403 ? "auth" : status === 429 ? "limit"
-        : status === 404 ? "endpoint" : status && status >= 500 ? "server"
-        : status && status >= 200 && status < 300 ? "format" : "network"
+      const status =
+        remote && typeof remote === "object" && "status" in remote && typeof remote.status === "number"
+          ? remote.status
+          : response?.status
+      const reason =
+        status === 401 || status === 403
+          ? "auth"
+          : status === 429
+            ? "limit"
+            : status === 404
+              ? "endpoint"
+              : status && status >= 500
+                ? "server"
+                : status && status >= 200 && status < 300
+                  ? "format"
+                  : "network"
       setChecks(id, { state: "failed", reason, ms: elapsed() })
     } catch {
       if (requests.get(id) === controller) setChecks(id, { state: "failed", reason: "network", ms: elapsed() })
@@ -284,20 +311,26 @@ export const SettingsProviders: Component = () => {
   const loadAuthEntries = async () => {
     resetChecks()
     const revision = generation
-    await Promise.all(connected().map(async (p) => {
-      try {
-        const res = await globalSDK.client.auth.list({ providerID: p.id })
-        if (generation === revision) setAuthEntries(p.id, res.data ?? [])
-      } catch {
-        if (generation === revision) setAuthEntries(p.id, [])
-      }
-    }))
+    await Promise.all(
+      connected().map(async (p) => {
+        try {
+          const res = await globalSDK.client.auth.list({ providerID: p.id })
+          if (generation === revision) setAuthEntries(p.id, res.data ?? [])
+        } catch {
+          if (generation === revision) setAuthEntries(p.id, [])
+        }
+      }),
+    )
   }
 
-  createEffect(on(
-    () => JSON.stringify(connected().map((provider) => provider.id)),
-    () => { void loadAuthEntries() },
-  ))
+  createEffect(
+    on(
+      () => JSON.stringify(connected().map((provider) => provider.id)),
+      () => {
+        void loadAuthEntries()
+      },
+    ),
+  )
 
   const maskKey = (key: string) => {
     if (key.length <= 8) return "****"
@@ -453,7 +486,12 @@ export const SettingsProviders: Component = () => {
     <div data-wb="providers" class="flex h-full flex-col overflow-hidden">
       <div class="flex shrink-0 items-start justify-between gap-4 px-6 pt-6 pb-4 sm:px-10">
         <div class="flex flex-col gap-1">
-          <h2 class="flex items-center gap-3 text-24-semibold tracking-tight text-foreground"><span data-wb="heading-icon" aria-hidden="true"><Icon name="providers" size="normal" /></span>{language.t("settings.providers.title")}</h2>
+          <h2 class="flex items-center gap-3 text-24-semibold tracking-tight text-foreground">
+            <span data-wb="heading-icon" aria-hidden="true">
+              <Icon name="providers" size="normal" />
+            </span>
+            {language.t("settings.providers.title")}
+          </h2>
           <p class="text-13-regular text-foreground-subtle">{language.t("settings.providers.description")}</p>
         </div>
         <div class="flex shrink-0 items-center gap-2">
@@ -466,7 +504,10 @@ export const SettingsProviders: Component = () => {
         </div>
       </div>
 
-      <div data-wb="provider-panel" class="mx-4 mb-6 flex min-h-0 flex-1 overflow-hidden rounded-xl border border-border/80 bg-surface shadow-sm sm:mx-10">
+      <div
+        data-wb="provider-panel"
+        class="mx-4 mb-6 flex min-h-0 flex-1 overflow-hidden rounded-xl border border-border/80 bg-surface shadow-sm sm:mx-10"
+      >
         <div class="flex w-64 shrink-0 flex-col border-r border-border">
           {/* 「添加供应商」是该页的主入口，放在左侧列表顶部的动作位，
               和下面的供应商列表形成"新增 → 选择 → 配置"的同一条视觉路径。 */}
@@ -564,9 +605,16 @@ export const SettingsProviders: Component = () => {
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
                     <Show when={authEntries[item().id]?.some((entry) => entry.type === "api" && entry.key)}>
-                      <Button size="small" variant="secondary" data-action="check-provider-models"
-                        disabled={checks[item().id]?.state === "pending"} onClick={() => void checkModels(item().id)}>
-                        {language.t(checks[item().id]?.state === "pending" ? "common.loading" : "settings.providers.check")}
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        data-action="check-provider-models"
+                        disabled={checks[item().id]?.state === "pending"}
+                        onClick={() => void checkModels(item().id)}
+                      >
+                        {language.t(
+                          checks[item().id]?.state === "pending" ? "common.loading" : "settings.providers.check",
+                        )}
                       </Button>
                     </Show>
                     <Show when={canAddKey(item())}>
@@ -635,13 +683,35 @@ export const SettingsProviders: Component = () => {
                   </span>
                   <Show when={checks[item().id]}>
                     {(check) => (
-                      <div role="status" data-slot="provider-check" data-state={check().state} data-stage={check().stage}
+                      <div
+                        role="status"
+                        data-slot="provider-check"
+                        data-state={check().state}
+                        data-stage={check().stage}
                         class="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2 text-12-regular"
-                        classList={{ "text-critical-base": check().state === "failed", "text-success-base": check().state === "ok" }}>
-                        <span>{language.t(check().state === "pending" ? (check().stage === "config" ? "settings.providers.check.config" : "settings.providers.check.models") : check().state === "ok"
-                          ? "settings.providers.checkOk" : check().state === "missing" ? "dialog.model.manage.missingBaseURL"
-                          : check().state === "empty" ? "settings.providers.checkEmpty" : `settings.providers.check.${check().reason ?? "network"}`)}</span>
-                        <Show when={check().state === "ok"}><span>{language.t("settings.providers.check.count", { count: check().count ?? 0 })}</span></Show>
+                        classList={{
+                          "text-critical-base": check().state === "failed",
+                          "text-success-base": check().state === "ok",
+                        }}
+                      >
+                        <span>
+                          {language.t(
+                            check().state === "pending"
+                              ? check().stage === "config"
+                                ? "settings.providers.check.config"
+                                : "settings.providers.check.models"
+                              : check().state === "ok"
+                                ? "settings.providers.checkOk"
+                                : check().state === "missing"
+                                  ? "dialog.model.manage.missingBaseURL"
+                                  : check().state === "empty"
+                                    ? "settings.providers.checkEmpty"
+                                    : `settings.providers.check.${check().reason ?? "network"}`,
+                          )}
+                        </span>
+                        <Show when={check().state === "ok"}>
+                          <span>{language.t("settings.providers.check.count", { count: check().count ?? 0 })}</span>
+                        </Show>
                         <Show when={check().state !== "pending" && check().state !== "missing"}>
                           <span class="tabular-nums">{check().ms} ms</span>
                         </Show>

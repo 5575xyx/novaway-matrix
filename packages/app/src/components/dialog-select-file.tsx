@@ -206,22 +206,27 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
   const state = { cleanup: undefined as (() => void) | void, committed: false }
   const [grouped, setGrouped] = createSignal(false)
   const commandEntries = createCommandEntries({ global, filesOnly, command, language })
-  const fileEntries = createMemo(() => global() ? undefined : createFileEntries({ file, tabs, language }))
+  const fileEntries = createMemo(() => (global() ? undefined : createFileEntries({ file, tabs, language })))
   const recentTasks = createMemo(() => {
     if (!global()) return []
     const store = globalSync.child("global-chat", { bootstrap: false })[0]
     const sessions = sortedRootSessionsFrom([store], Date.now(), layout.pinned.sessions(), layout.taskList.sortBy())
     const category = language.t("sidebar.project.recentSessions")
-    return sessions.map((session) => createSessionEntry({
-      directory: "global-chat",
-      id: session.id,
-      title: displaySessionTitle(session.title, language.t("workspace.header.untitled")),
-      description: "",
-      updated: session.time.updated,
-    }, category))
+    return sessions.map((session) =>
+      createSessionEntry(
+        {
+          directory: "global-chat",
+          id: session.id,
+          title: displaySessionTitle(session.title, language.t("workspace.header.untitled")),
+          description: "",
+          updated: session.time.updated,
+        },
+        category,
+      ),
+    )
   })
 
-  const projectDirectory = createMemo(() => global() ? "" : decode64(params.dir) ?? "")
+  const projectDirectory = createMemo(() => (global() ? "" : (decode64(params.dir) ?? "")))
   const project = createMemo(() => {
     const directory = projectDirectory()
     if (!directory) return
@@ -271,10 +276,19 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
     const controller = new AbortController()
     const { signal } = controller
     onCleanup(() => controller.abort())
-    void file.searchPaletteFiles(query, signal).then(
-      (files) => { if (!signal.aborted) setPaths(files) },
-      () => { if (!signal.aborted) setFileError(true) },
-    ).finally(() => { if (!signal.aborted) setFinding(false) })
+    void file
+      .searchPaletteFiles(query, signal)
+      .then(
+        (files) => {
+          if (!signal.aborted) setPaths(files)
+        },
+        () => {
+          if (!signal.aborted) setFileError(true)
+        },
+      )
+      .finally(() => {
+        if (!signal.aborted) setFinding(false)
+      })
   })
 
   createEffect(() => {
@@ -288,23 +302,35 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
     const { signal } = controller
     onCleanup(() => controller.abort())
     for (const directory of dirs) {
-      void globalSDK.client.session.list({ directory, roots: true }, { signal, throwOnError: true })
+      void globalSDK.client.session
+        .list({ directory, roots: true }, { signal, throwOnError: true })
         .then(({ data }) => {
           if (signal.aborted) return
           const category = language.t("command.category.session")
           const description = label(directory)
-          const rows = data.filter((session) => session?.id).map((session) => createSessionEntry({
-            id: session.id,
-            title: session.title ?? language.t("command.session.new"),
-            description,
-            directory,
-            archived: session.time?.archived,
-            updated: session.time?.updated,
-          }, category))
+          const rows = data
+            .filter((session) => session?.id)
+            .map((session) =>
+              createSessionEntry(
+                {
+                  id: session.id,
+                  title: session.title ?? language.t("command.session.new"),
+                  description,
+                  directory,
+                  archived: session.time?.archived,
+                  updated: session.time?.updated,
+                },
+                category,
+              ),
+            )
           setMatches((prev) => uniqueEntries([...prev, ...rows]))
         })
-        .catch(() => { if (!signal.aborted) setFailed((prev) => [...prev, directory]) })
-        .finally(() => { if (!signal.aborted) setRemaining((value) => value - 1) })
+        .catch(() => {
+          if (!signal.aborted) setFailed((prev) => [...prev, directory])
+        })
+        .finally(() => {
+          if (!signal.aborted) setRemaining((value) => value - 1)
+        })
     }
   })
 
@@ -387,15 +413,26 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
   return (
     <Dialog class="file-palette pt-3 pb-0 !max-h-[480px]" transition>
       <Show when={term() && (searching() || fileError() || failed().length)}>
-        <div role="status" data-slot="palette-status" class="flex flex-wrap items-center gap-2 px-4 pb-2 text-12-regular text-foreground-subtle">
+        <div
+          role="status"
+          data-slot="palette-status"
+          class="flex flex-wrap items-center gap-2 px-4 pb-2 text-12-regular text-foreground-subtle"
+        >
           <Show when={searching()}>{language.t("common.loading")}</Show>
           <Show when={fileError()}>{language.t("palette.fileError")}</Show>
           <Show when={failed().length}>
-            <span title={failed().join("\n")}>{language.t("palette.sessionError")} ({failed().length})</span>
+            <span title={failed().join("\n")}>
+              {language.t("palette.sessionError")} ({failed().length})
+            </span>
           </Show>
           <Show when={fileError() || failed().length}>
-            <button type="button" class="rounded-md px-2 py-1 text-foreground hover:bg-surface-base-hover"
-              onClick={() => retry((value) => value + 1)}>{language.t("run.action.retry")}</button>
+            <button
+              type="button"
+              class="rounded-md px-2 py-1 text-foreground hover:bg-surface-base-hover"
+              onClick={() => retry((value) => value + 1)}
+            >
+              {language.t("run.action.retry")}
+            </button>
           </Show>
         </div>
       </Show>
@@ -430,7 +467,9 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
                     <span class="text-foreground-subtle whitespace-nowrap overflow-hidden overflow-ellipsis truncate min-w-0">
                       {getDirectory(item.path ?? "")}
                     </span>
-                    <span class="text-foreground truncate shrink-[0.25]" title={item.path}>{getFilename(item.path ?? "")}</span>
+                    <span class="text-foreground truncate shrink-[0.25]" title={item.path}>
+                      {getFilename(item.path ?? "")}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -439,8 +478,14 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
             <Match when={item.type === "command"}>
               <div class="w-full flex items-center justify-between gap-4">
                 <div class="flex items-center gap-2 min-w-0">
-                  <Icon name={COMMAND_ICONS[item.option?.id ?? ""] ?? "keyboard"} size="small" class="shrink-0 text-foreground-subtle" />
-                  <span class="text-14-regular text-foreground truncate shrink-[0.25]" title={item.title}>{item.title}</span>
+                  <Icon
+                    name={COMMAND_ICONS[item.option?.id ?? ""] ?? "keyboard"}
+                    size="small"
+                    class="shrink-0 text-foreground-subtle"
+                  />
+                  <span class="text-14-regular text-foreground truncate shrink-[0.25]" title={item.title}>
+                    {item.title}
+                  </span>
                   <Show when={item.description}>
                     <span class="text-14-regular text-foreground-subtle truncate">{item.description}</span>
                   </Show>

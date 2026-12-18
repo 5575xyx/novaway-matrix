@@ -4,6 +4,7 @@ import {
   autocompletion,
   closeBrackets,
   closeBracketsKeymap,
+  closeCompletion,
   completionKeymap,
   startCompletion,
   type CompletionContext,
@@ -522,6 +523,15 @@ export const CodeEditor: Component<Props> = (props) => {
       onMouseUp={(event) => props.onMouseUp?.(event)}
       onContextMenu={(event) => props.onContextMenu?.(event)}
       onKeyDown={(event) => props.onKeyDown?.(event)}
+      onFocusOut={(event) => {
+        if (
+          view &&
+          event.relatedTarget instanceof Element &&
+          event.relatedTarget.closest('[data-component="preview-find"]')
+        ) {
+          closeCompletion(view)
+        }
+      }}
       onBlur={() => props.onBlur?.()}
     />
   )

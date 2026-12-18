@@ -4,7 +4,7 @@ import { classify } from "../src/workflow/policy"
 describe("workflow routing corpus", () => {
   const cases = [
     ["修改权限模型配置", "l4"],
-    ["调整生产数据库迁移配置", "l3"],
+    ["调整生产数据库迁移配置", "l4"],
     ["修改配置页标题颜色", "l0"],
     ["change authentication config", "l4"],
     ["rename author text", "l0"],

@@ -68,18 +68,8 @@ export const settingsFields = {
     "隔离后端",
     "允许网络",
   ],
-  arena: [
-    "启用 Arena",
-    "参赛模型",
-    "并行数",
-    "每次最大模型数",
-    "保留运行 worktree",
-  ],
-  data: [
-    "settings.data.migrateTitle",
-    "settings.data.monitor.title",
-    "settings.data.schedule",
-  ],
+  arena: ["启用 Arena", "参赛模型", "并行数", "每次最大模型数", "保留运行 worktree"],
+  data: ["settings.data.migrateTitle", "settings.data.monitor.title", "settings.data.schedule"],
   voice: [
     "settings.voice.enabled.title",
     "settings.voice.engine.title",

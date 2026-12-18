@@ -152,7 +152,10 @@ function SessionStatusPanelView(props: { sections: StatusPanelSection[] }): JSX.
         onClick={toggle}
       >
         <span data-component="status-panel-mini">
-          <Icon name={props.sections.length === 1 && props.sections[0]?.id === "git" ? "branch" : "status"} size="small" />
+          <Icon
+            name={props.sections.length === 1 && props.sections[0]?.id === "git" ? "branch" : "status"}
+            size="small"
+          />
           <Show when={summaries().length > 0}>
             <CapsuleBody sections={summaries()} />
           </Show>

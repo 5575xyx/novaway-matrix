@@ -311,9 +311,7 @@ test("Side Pane 空态按需创建 + tab 标签不折行 + 折叠按钮", async 
   expect(rowBoxBefore, "tabRow no bbox").not.toBeNull()
   expect(rowBoxBefore!.height).toBeLessThanOrEqual(37)
 
-  const collapse = page
-    .locator('[data-component="workspace-titlebar"]')
-    .locator('[data-action="toggle-right-panel"]')
+  const collapse = page.locator('[data-component="workspace-titlebar"]').locator('[data-action="toggle-right-panel"]')
   await expect(collapse).toBeVisible()
 
   // 缩小视口至 900（pane width 仍 clamp 到默认 360）——tab 行仍不折行，折叠按钮仍可见

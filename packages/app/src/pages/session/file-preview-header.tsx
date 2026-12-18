@@ -100,40 +100,49 @@ function FileBreadcrumbs(props: { path: string; browse: (path: string) => void }
   const parts = createMemo(() => [getFilename(sdk.directory) || "/", ...props.path.split(/[\\/]/)])
   return (
     <div class="min-w-0 overflow-x-auto no-scrollbar" dir="rtl">
-    <div data-slot="file-breadcrumbs" dir="ltr">
-      <For each={parts()}>
-        {(name, index) => {
-          const parent = () => parts().slice(1, Math.max(1, index())).join("/")
-          const selected = () => parts().slice(1, index() + 1).join("/")
-          return (
-            <>
-              <Show when={index()}><span aria-hidden="true">/</span></Show>
-              <Popover
-                triggerAs="button"
-                triggerProps={{ type: "button", title: selected() || sdk.directory }}
-                trigger={name}
-                placement="bottom-start"
-                open={open() === index()}
-                onOpenChange={(next) => {
-                  setOpen(next ? index() : undefined)
-                  if (next && index() && index() < parts().length - 1) file.tree.expand(selected())
-                }}
-                style={{ width: "min(380px, 90vw)" }}
-              >
-                <Show when={open() === index()}>
-                  <div class="max-h-[min(45vh,320px)] overflow-auto p-1">
-                    <FileTree path={parent()} active={selected()} onFileClick={(node) => {
-                      setOpen(undefined)
-                      props.browse(node.path)
-                    }} />
-                  </div>
+      <div data-slot="file-breadcrumbs" dir="ltr">
+        <For each={parts()}>
+          {(name, index) => {
+            const parent = () => parts().slice(1, Math.max(1, index())).join("/")
+            const selected = () =>
+              parts()
+                .slice(1, index() + 1)
+                .join("/")
+            return (
+              <>
+                <Show when={index()}>
+                  <span aria-hidden="true">/</span>
                 </Show>
-              </Popover>
-            </>
-          )
-        }}
-      </For>
-    </div>
+                <Popover
+                  triggerAs="button"
+                  triggerProps={{ type: "button", title: selected() || sdk.directory }}
+                  trigger={name}
+                  placement="bottom-start"
+                  open={open() === index()}
+                  onOpenChange={(next) => {
+                    setOpen(next ? index() : undefined)
+                    if (next && index() && index() < parts().length - 1) file.tree.expand(selected())
+                  }}
+                  style={{ width: "min(380px, 90vw)" }}
+                >
+                  <Show when={open() === index()}>
+                    <div class="max-h-[min(45vh,320px)] overflow-auto p-1">
+                      <FileTree
+                        path={parent()}
+                        active={selected()}
+                        onFileClick={(node) => {
+                          setOpen(undefined)
+                          props.browse(node.path)
+                        }}
+                      />
+                    </div>
+                  </Show>
+                </Popover>
+              </>
+            )
+          }}
+        </For>
+      </div>
     </div>
   )
 }
@@ -196,15 +205,19 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
           <Icon name={iconOf(props.path)} size="small" class="shrink-0 text-foreground-subtlest" />
         )}
         <div data-slot="preview-path" class="min-w-0" title={props.path}>
-          <Show when={!/^(?:[\\/]|[A-Za-z]:|\.\.[\\/])/.test(props.path) && props.onBrowse}
-            fallback={<>
-          <div class="truncate text-ui-sm font-medium text-foreground">{filename()}</div>
-          <Show when={/[\\/]/.test(props.path)}>
-            <div data-slot="preview-directory" class="truncate" dir="rtl">
-              <bdi dir="ltr">{getDirectory(props.path)}</bdi>
-            </div>
-          </Show>
-            </>}>
+          <Show
+            when={!/^(?:[\\/]|[A-Za-z]:|\.\.[\\/])/.test(props.path) && props.onBrowse}
+            fallback={
+              <>
+                <div class="truncate text-ui-sm font-medium text-foreground">{filename()}</div>
+                <Show when={/[\\/]/.test(props.path)}>
+                  <div data-slot="preview-directory" class="truncate" dir="rtl">
+                    <bdi dir="ltr">{getDirectory(props.path)}</bdi>
+                  </div>
+                </Show>
+              </>
+            }
+          >
             {(browse) => <FileBreadcrumbs path={props.path} browse={browse()} />}
           </Show>
         </div>

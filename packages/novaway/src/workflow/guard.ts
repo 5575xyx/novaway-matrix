@@ -3,6 +3,9 @@ export type TaskAccess = "normal" | "read-only" | "verification"
 /** Explicit follow-up constraints refine the same task, without granting permissions. */
 export function refinesTaskScope(text: string) {
   return continuesTaskScope(text) ||
+    /^(?:(?:请)?(?:重新验证|重新验收|再验证一次|重新跑一遍验证)|(?:please\s+)?(?:verify again|rerun verification))[.。!！\s]*$/iu.test(text.trim()) ||
+    /^(?:请)?(?:继续(?:优化|完善|做|完成)?[，, ]+(?:但|同时|还要|不要|别|记得)|再把|顺便把|另外还要|还需要把|在此基础上|在原有基础上|沿用之前的要求|补充一点[：:])/u.test(text.trim()) ||
+    /^(?:please\s+)?(?:also\s+(?:add|fix|update|include|make|keep|check)|continue[, ]+but|in addition to (?:that|the above)|one more requirement)\b/iu.test(text.trim()) ||
     /^(?:继续[，, ]*)?(?:不能写死|不要写死|补充要求[：:]|新增约束[：:]|另外要求[：:]|do not hardcode\b|additional constraint:)/iu.test(text.trim())
 }
 
@@ -36,6 +39,12 @@ export function requestsReadOnly(text: string): boolean {
   return clauses.some((clause) => {
     const command = clause.trim().replace(/^(?:请|本轮|这一轮|这轮|暂时|先)+\s*/u, "")
     if (/[?？]|(?:吗|么)$/u.test(command)) return false
+    // A requested checklist can itself be the deliverable. Pending entries
+    // in that list are not authorization to execute the proposed work.
+    if (/^(?:不要|别|暂不|无需)(?:开始)?执行(?:这些)?(?:任务|操作|清单|步骤)?$/u.test(command)) return true
+    if (/^(?:please\s+)?(?:do not|don['’]t) execute(?: (?:it|them|the (?:steps|tasks|plan)))?(?: yet)?$/iu.test(command)) return true
+    if (/^(?:只|仅)(?:需|需要)?(?:给我|帮我)?(?:列出|列|给出|生成|创建|整理)(?:一份|一个|个)?(?:待办|任务|执行|检查)?清单(?:即可|就好)?$/u.test(command)) return true
+    if (/^(?:please\s+)?(?:only|just) (?:create|make|give me|write) (?:a |the )?(?:checklist|to[- ]?do list)$/iu.test(command)) return true
     if (
       /(?:然后|之后|接着|完后|再)(?:直接)?(?:修改|修复|编辑|写入|实现)|\b(?:and|then)\s+(?:fix|edit|modify|implement|write)\b/iu.test(
         command,
@@ -58,7 +67,7 @@ export function requestsReadOnly(text: string): boolean {
 
 /** Bare continuation text does not assign a new task or change its scope. */
 export function continuesTaskScope(text: string) {
-  return /^(?:(?:请)?(?:继续(?:做|下去|做下去|完善|优化|完成(?:任务|为止)?)?(?:吧|呀|啊)?|接着(?:做|来))|(?:please\s+)?(?:continue(?:\s+please)?|go on|keep going))[.。!！…\s]*$/iu.test(
+  return /^(?:(?:请)?(?:继续(?:做|下去|做下去|完善|优化|完成(?:任务|为止)?)?(?:吧|呀|啊)?|接着(?:做|来|完成)|全部做完再告诉我|继续直到完成|继续把剩下的做完)|(?:please\s+)?(?:continue(?:\s+please)?|go on|keep going|finish the remaining work))[.。!！…\s]*$/iu.test(
     text.trim(),
   )
 }

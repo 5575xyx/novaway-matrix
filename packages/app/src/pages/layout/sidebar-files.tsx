@@ -26,7 +26,9 @@ export function SidebarFiles(props: { directory: string; sessionKey: () => strin
   const [query, setQuery] = createSignal("")
   const matches = createMemo(() => {
     const term = query().trim().toLowerCase().replaceAll("\\", "/")
-    return term ? files.changedEntries().filter((entry) => entry.path.toLowerCase().includes(term)) : files.changedEntries()
+    return term
+      ? files.changedEntries().filter((entry) => entry.path.toLowerCase().includes(term))
+      : files.changedEntries()
   })
   const marks = { added: "A", modified: "M", deleted: "D", renamed: "R", unmerged: "U", untracked: "?" }
 
@@ -121,22 +123,29 @@ export function SidebarFiles(props: { directory: string; sessionKey: () => strin
           </Show>
         </div>
       </section>
-      <div class="flex h-7 shrink-0 items-center gap-2 border-b border-border px-2 text-ui-caption text-foreground-subtle">
+      <div data-slot="changed-files-header" class="flex shrink-0 items-center gap-2">
         <span class="flex-1 truncate">{language.t("sidebar.tree.changed")}</span>
-        <span class="shrink-0 text-ui-xs text-foreground-subtlest">
-          {query().trim() ? matches().length + " / " + files.changedEntries().length : language.t("sidebar.tree.changes", { count: files.changedEntries().length })}
+        <span data-slot="changed-files-count">
+          {query().trim()
+            ? matches().length + " / " + files.changedEntries().length
+            : language.t("sidebar.tree.changes", { count: files.changedEntries().length })}
         </span>
       </div>
       <Show when={files.changedEntries().length > 0 || !!query()}>
         <label data-slot="changes-search">
           <Icon name="magnifying-glass" size="small" />
-          <input type="search" value={query()} placeholder={language.t("sidebar.tree.search")}
-            aria-label={language.t("sidebar.tree.search")} onInput={(event) => setQuery(event.currentTarget.value)}
+          <input
+            type="search"
+            value={query()}
+            placeholder={language.t("sidebar.tree.search")}
+            aria-label={language.t("sidebar.tree.search")}
+            onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || event.isComposing) return
               event.stopPropagation()
               setQuery("")
-            }} />
+            }}
+          />
         </label>
       </Show>
       <div class="min-h-0 flex-1 overflow-y-auto px-1 py-1">
@@ -144,7 +153,11 @@ export function SidebarFiles(props: { directory: string; sessionKey: () => strin
           when={matches().length > 0}
           fallback={
             <div class="px-3 py-4 text-ui-xs text-foreground-subtle">
-              {query().trim() ? language.t("sidebar.tree.noSearchResults") : !props.directory ? language.t("sidebar.tree.empty") : language.t("sidebar.tree.noChanges")}
+              {query().trim()
+                ? language.t("sidebar.tree.noSearchResults")
+                : !props.directory
+                  ? language.t("sidebar.tree.empty")
+                  : language.t("sidebar.tree.noChanges")}
             </div>
           }
         >
@@ -161,9 +174,10 @@ export function SidebarFiles(props: { directory: string; sessionKey: () => strin
               return (
                 <button
                   type="button"
+                  data-slot="sidebar-change-row"
                   data-action="sidebar-change-open"
                   data-path={entry.path}
-                  class="flex w-full items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left text-ui-caption text-foreground transition-colors hover:bg-hover"
+                  class="flex w-full items-center gap-1.5 rounded-md text-left text-ui-caption text-foreground transition-colors hover:bg-hover"
                   title={[entry.path, description()].filter(Boolean).join("\n")}
                   aria-label={[entry.path, description()].filter(Boolean).join(", ")}
                   onClick={() => openFile(entry.path, "diff")}
@@ -172,12 +186,25 @@ export function SidebarFiles(props: { directory: string; sessionKey: () => strin
                     node={{ path, type: entry.path.endsWith("/") ? "directory" : "file" }}
                     class="size-4 shrink-0 text-foreground-subtlest"
                   />
-                  <span class="min-w-0 flex-1 truncate">{name}</span>
+                  <span data-slot="changed-file-name" class="min-w-0 flex-1 truncate">
+                    {name}
+                  </span>
                   <Show when={parent}>
-                    <span data-slot="change-parent" dir="rtl" class="truncate"><bdi>{parent.slice(0, -1)}</bdi></span>
+                    <span data-slot="change-parent" dir="rtl" class="truncate">
+                      <bdi>{parent.slice(0, -1)}</bdi>
+                    </span>
                   </Show>
                   <Show when={status()}>
-                    {(value) => <span data-slot="change-mark" aria-hidden="true" style={files.statusColor(value())}>{marks[value()]}</span>}
+                    {(value) => (
+                      <span
+                        data-slot="change-mark"
+                        data-status={value()}
+                        aria-hidden="true"
+                        style={files.statusColor(value())}
+                      >
+                        {marks[value()]}
+                      </span>
+                    )}
                   </Show>
                 </button>
               )

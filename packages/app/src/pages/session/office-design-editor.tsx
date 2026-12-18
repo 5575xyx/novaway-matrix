@@ -45,10 +45,7 @@ export function OfficeDesignEditor(props: {
     ctx.font = layout() === "landscape" ? "700 76px sans-serif" : "700 68px sans-serif"
     const titleLineHeight = 92
     const titleLines = wrapText(ctx, title(), width * 0.72)
-    const titleY = Math.max(
-      height * 0.2,
-      height * 0.38 - ((titleLines.length - 1) * titleLineHeight) / 2,
-    )
+    const titleY = Math.max(height * 0.2, height * 0.38 - ((titleLines.length - 1) * titleLineHeight) / 2)
     titleLines.forEach((line, index) => ctx.fillText(line, width / 2, titleY + index * titleLineHeight))
 
     const dividerY = Math.max(height * 0.58, titleY + (titleLines.length - 1) * titleLineHeight + 56)

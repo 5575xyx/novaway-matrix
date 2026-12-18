@@ -1,12 +1,6 @@
-/**
- * 独立图片查看器：
- * 缩放 / 适应、旋转 90°、水平/垂直翻转、全屏、裁剪、标注。
- *
- * 缩放、全屏只是显示层，不写盘；旋转/翻转、裁剪、标注通过 `onSaveImage(base64)`
- * 持久化（画布重新编码成 base64 写回）。所有可持久化的编辑都先落到离屏 canvas，
- * 点「应用」才写回，取消则丢弃。
- */
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Component } from "solid-js"
+import { createStore } from "solid-js/store"
+import { showToast } from "@novaway/ui/toast"
+import { createEffect, createMemo, createSignal, For, onMount, onCleanup, Show, type Component } from "solid-js"
 import { Icon } from "@novaway/ui/icon"
 import { Button } from "@novaway/ui/button"
 import { Dialog } from "@novaway/ui/dialog"
@@ -27,10 +21,18 @@ import { PaneStatusBar } from "@/pages/session/pane-status-bar"
 
 function objectUrlOf(base64: string, mime: string): string | undefined {
   if (!base64) return undefined
-  return URL.createObjectURL(new Blob([base64ToBytes(base64)], { type: mime }))
+  try {
+    return URL.createObjectURL(new Blob([base64ToBytes(base64)], { type: mime }))
+  } catch {
+    return undefined
+  }
 }
 
-export type ImageSave = (base64: string) => Promise<void>
+export type ImageSave = (base64: string, baseline: string) => Promise<void>
+
+type ImageDraft = { original: string; steps: string[]; future: string[] }
+// Share changes while switching tabs, without retaining entries after the file cache releases them.
+const drafts = new WeakMap<object, ReturnType<typeof createSignal<ImageDraft | undefined>>>()
 
 const IMAGE_ANNOTATION_COLORS = ["#ef4444", "#f59e0b", "#10b981", "#3b82f6", "#8b5cf6", "#111111"] as const
 
@@ -43,76 +45,116 @@ const TOOL_META: Array<{ tool: AnnotateTool; icon: Parameters<typeof Icon>[0]["n
   { tool: "circle", icon: "lu-circle", label: "圆圈" },
 ]
 
-export const ImageFilePreview: Component<{ base64: string; path: string; onSaveImage?: ImageSave }> = (props) => {
-  const [zoom, setZoom] = createSignal(100)
+export const ImageFilePreview: Component<{
+  base64: string
+  path: string
+  imageKey?: object
+  onSaveImage?: ImageSave
+}> = (props) => {
+  const key = props.imageKey ?? {}
+  const history = drafts.get(key) ?? createSignal<ImageDraft | undefined>(undefined)
+  drafts.set(key, history)
+  const [draft, setDraft] = history
+  const changed = () => !!draft()?.steps.length
+
+  const [view, setView] = createStore({ width: 0, height: 0, zoom: 0, busy: false, failed: false, dragging: false })
   const [natural, setNatural] = createSignal<{ width: number; height: number }>()
-  const [viewQuarter, setViewQuarter] = createSignal(0)
-  const [flipH, setFlipH] = createSignal(false)
-  const [flipV, setFlipV] = createSignal(false)
-  const [busy, setBusy] = createSignal(false)
   const dialog = useDialog()
-  let imgEl: HTMLImageElement | undefined
-
-  const mime = () => mimeOf(props.path)
-  const url = createMemo(() => objectUrlOf(props.base64, mime()))
-  onCleanup(() => {
-    const value = url()
-    if (value) URL.revokeObjectURL(value)
+  let root!: HTMLDivElement
+  let area!: HTMLDivElement
+  let drag: { x: number; y: number; id: number } | undefined
+  const source = () => draft()?.steps.at(-1) ?? props.base64
+  const mime = () => (changed() ? "image/png" : mimeOf(props.path))
+  const url = createMemo(() => {
+    const value = objectUrlOf(source(), mime())
+    if (value) onCleanup(() => URL.revokeObjectURL(value))
+    return value
   })
-
-  const onLoad = () => {
-    if (imgEl && imgEl.naturalWidth > 0) setNatural({ width: imgEl.naturalWidth, height: imgEl.naturalHeight })
+  createEffect(() => {
+    url()
+    setView("failed", !url())
+  })
+  onMount(() => {
+    const size = new ResizeObserver(([entry]) =>
+      setView({ width: entry.contentRect.width, height: entry.contentRect.height }),
+    )
+    size.observe(area)
+    onCleanup(() => size.disconnect())
+  })
+  const fit = createMemo(() => {
+    const original = natural()
+    if (!original || !view.width || !view.height) return 100
+    return (
+      Math.min(1, Math.max(1, view.width - 32) / original.width, Math.max(1, view.height - 32) / original.height) * 100
+    )
+  })
+  const scale = () => view.zoom || fit()
+  const step = (increase: boolean, x = area.clientWidth / 2, y = area.clientHeight / 2) => {
+    const old = scale()
+    const next = Math.min(800, Math.max(Math.min(5, fit()), old * (increase ? 1.25 : 0.8)))
+    const left = ((area.scrollLeft + x - area.scrollWidth / 2) * next) / old
+    const top = ((area.scrollTop + y - area.scrollHeight / 2) * next) / old
+    setView("zoom", next)
+    area.scrollLeft = area.scrollWidth / 2 + left - x
+    area.scrollTop = area.scrollHeight / 2 + top - y
   }
-
-  const viewTransform = () => {
-    const q = ((viewQuarter() % 4) + 4) % 4
-    const flip = flipH() ? "scaleX(-1)" : flipV() ? "scaleY(-1)" : ""
-    const rotate = q ? `rotate(${q * 90}deg)` : ""
-    return [flip, rotate].filter(Boolean).join(" ")
+  const stage = (png: string, original: string) => {
+    if (!png) throw new Error("图片尺寸过大，无法编码")
+    const steps = [...(draft()?.steps ?? []).slice(-4), png]
+    while (steps.length > 1 && steps.reduce((total, item) => total + item.length, 0) > 32 * 1024 * 1024) steps.shift()
+    setDraft({ original, steps, future: [] })
   }
-
-  const persist = async (base64: string) => {
-    if (!props.onSaveImage) return
-    setBusy(true)
+  const undo = () => {
+    const current = draft()
+    const last = current?.steps.at(-1)
+    if (!current || !last) return
+    setDraft({ ...current, steps: current.steps.slice(0, -1), future: [...current.future, last] })
+  }
+  const redo = () => {
+    const current = draft()
+    const next = current?.future.at(-1)
+    if (!current || !next) return
+    setDraft({ ...current, steps: [...current.steps, next], future: current.future.slice(0, -1) })
+  }
+  const run = async (work: () => Promise<void>) => {
+    if (view.busy) return
+    setView("busy", true)
     try {
-      await props.onSaveImage(base64)
+      await work()
+    } catch (error) {
+      showToast({
+        variant: "error",
+        title: "图片处理失败",
+        description: error instanceof Error ? error.message : String(error),
+      })
     } finally {
-      setBusy(false)
+      setView("busy", false)
     }
   }
-
-  const applyRotate = async (quarters: number) => {
-    const src = url()
-    if (!src || busy()) return
-    try {
-      const img = await loadImage(src)
-      const next = drawRotated(img, quarters)
-      await persist(canvasToBase64(next))
-      setViewQuarter((q) => q + quarters)
-    } catch {
-      /* 解码失败静默。 */
-    }
-  }
-
-  const applyFlip = async (horizontal: boolean) => {
-    const src = url()
-    if (!src || busy()) return
-    try {
-      const img = await loadImage(src)
-      const next = drawFlipped(img, horizontal, !horizontal)
-      await persist(canvasToBase64(next))
-      if (horizontal) setFlipH((v) => !v)
-      else setFlipV((v) => !v)
-    } catch {
-      /* 静默。 */
-    }
-  }
-
+  const transform = (draw: (img: HTMLImageElement) => HTMLCanvasElement) =>
+    run(async () => {
+      const original = changed() ? draft()!.original : props.base64
+      const img = await loadImage(url()!)
+      const canvas = draw(img)
+      if (!canvas.getContext("2d")) throw new Error("无法创建画布")
+      stage(canvasToBase64(canvas), original)
+    })
+  const save = () =>
+    run(async () => {
+      const current = draft()
+      if (!current || !props.onSaveImage || !changed() || current.original !== props.base64) return
+      const format = mimeOf(props.path)
+      const canvas = format === "image/jpeg" ? drawRotated(await loadImage(url()!), 0) : undefined
+      if (canvas && !canvas.getContext("2d")) throw new Error("无法创建画布")
+      const output = canvas ? canvas.toDataURL(format, 0.95) : "data:image/png;base64," + source()
+      if (!output.startsWith("data:" + format + ";base64,")) throw new Error("无法保持原图格式")
+      await props.onSaveImage(output.split(",")[1], current.original)
+      if (draft() === current) setDraft(undefined)
+      showToast({ title: "图片已保存", variant: "success" })
+    })
   const fullscreen = () => {
-    const el = document.querySelector<HTMLElement>('[data-component="pane-image-preview"]')
-    if (!el) return
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void el.requestFullscreen().catch(() => undefined)
+    if (document.fullscreenElement === root) void document.exitFullscreen()
+    else void root.requestFullscreen().catch(() => showToast({ title: "无法进入全屏", variant: "error" }))
   }
 
   /** 弹裁剪框；应用返回新 base64，取消返回 undefined。 */
@@ -127,7 +169,7 @@ export const ImageFilePreview: Component<{ base64: string; path: string; onSaveI
       void dialog.show(
         () => (
           <CropDialog
-            base64={props.base64}
+            base64={source()}
             mime={mime()}
             onCancel={() => {
               finish(undefined)
@@ -155,7 +197,7 @@ export const ImageFilePreview: Component<{ base64: string; path: string; onSaveI
       void dialog.show(
         () => (
           <AnnotateDialog
-            base64={props.base64}
+            base64={source()}
             mime={mime()}
             onCancel={() => {
               finish(undefined)
@@ -171,81 +213,162 @@ export const ImageFilePreview: Component<{ base64: string; path: string; onSaveI
       )
     })
 
-  const startCrop = async () => {
-    const base64 = await openCrop()
-    if (base64) await persist(base64)
-  }
-
-  const startAnnotate = async () => {
-    const base64 = await openAnnotate()
-    if (base64) await persist(base64)
-  }
+  const edit = (open: typeof openCrop) =>
+    run(async () => {
+      const original = changed() ? draft()!.original : props.base64
+      if (document.fullscreenElement === root) await document.exitFullscreen()
+      const png = await open()
+      if (png) stage(png, original)
+    })
 
   return (
-    <div class="relative flex h-full flex-col" data-component="pane-image-preview">
+    <div ref={root} class="relative flex h-full min-w-0 flex-col bg-background" data-component="pane-image-preview">
+      <div data-slot="image-tools">
+        <IconAction
+          icon="lu-rotate-ccw"
+          label="逆时针旋转 90°"
+          disabled={view.busy || view.failed}
+          onClick={() => void transform((img) => drawRotated(img, -1))}
+        />
+        <IconAction
+          icon="lu-rotate-cw"
+          label="顺时针旋转 90°"
+          disabled={view.busy || view.failed}
+          onClick={() => void transform((img) => drawRotated(img, 1))}
+        />
+        <IconAction
+          icon="lu-flip-horizontal-2"
+          label="水平翻转"
+          disabled={view.busy || view.failed}
+          onClick={() => void transform((img) => drawFlipped(img, true, false))}
+        />
+        <IconAction
+          icon="lu-flip-vertical-2"
+          label="垂直翻转"
+          disabled={view.busy || view.failed}
+          onClick={() => void transform((img) => drawFlipped(img, false, true))}
+        />
+        <IconAction
+          icon="lu-crop"
+          label="裁剪"
+          disabled={view.busy || view.failed}
+          onClick={() => void edit(openCrop)}
+        />
+        <IconAction
+          icon="lu-pen-line"
+          label="标注"
+          disabled={view.busy || view.failed}
+          onClick={() => void edit(openAnnotate)}
+        />
+        <IconAction icon="lu-undo" label="撤销上一步" disabled={view.busy || !changed()} onClick={undo} />
+        <IconAction icon="lu-redo" label="重做" disabled={view.busy || !draft()?.future.length} onClick={redo} />
+        <IconAction icon="lu-maximize" label="全屏" onClick={fullscreen} />
+      </div>
+      <Show when={changed()}>
+        <div data-slot="image-draft">
+          <span role="status">{draft()?.original !== props.base64 ? "原图已变化" : "未保存"}</span>
+
+          <button type="button" disabled={view.busy} onClick={() => setDraft(undefined)}>
+            还原
+          </button>
+          <a
+            href={url()}
+            download={(props.path.split(/[\\/]/).pop() ?? "image").replace(/\.[^.]+$/, "") + "-edited.png"}
+          >
+            下载副本
+          </a>
+          <Show when={props.onSaveImage && /\.(png|jpe?g)$/i.test(props.path)}>
+            <button
+              type="button"
+              disabled={view.busy || draft()?.original !== props.base64}
+              onClick={() => void save()}
+            >
+              保存原图
+            </button>
+          </Show>
+        </div>
+      </Show>
       <div
-        class="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6"
-        style={{ zoom: zoom() > 100 ? String(zoom() / 100) : undefined }}
+        ref={area}
+        data-slot="image-viewport"
+        tabIndex={0}
+        aria-label="图片预览，双击切换适应与原始大小，Ctrl 加滚轮缩放"
+        onKeyDown={(event) => {
+          if (event.isComposing || event.altKey || view.busy) return
+          const key = event.key.toLowerCase()
+          if (event.ctrlKey || event.metaKey) {
+            if (key !== "z" && key !== "y") return
+            event.preventDefault()
+            event.stopPropagation()
+            if (key === "y" || event.shiftKey) redo()
+            else undo()
+            return
+          }
+          if (!["+", "=", "-", "0"].includes(key)) return
+          event.preventDefault()
+          if (key === "0") setView("zoom", 0)
+          else step(key !== "-")
+        }}
+        data-dragging={view.dragging}
+        on:dblclick={() => setView("zoom", view.zoom ? 0 : 100)}
+        on:wheel={(event) => {
+          if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return
+          event.preventDefault()
+          const box = area.getBoundingClientRect()
+          step(event.deltaY < 0, event.clientX - box.left, event.clientY - box.top)
+        }}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || drag) return
+          area.setPointerCapture(event.pointerId)
+          drag = { id: event.pointerId, x: event.clientX + area.scrollLeft, y: event.clientY + area.scrollTop }
+          setView("dragging", true)
+        }}
+        onPointerMove={(event) => {
+          if (!drag || drag.id !== event.pointerId) return
+          area.scrollLeft = drag.x - event.clientX
+          area.scrollTop = drag.y - event.clientY
+        }}
+        onLostPointerCapture={() => {
+          drag = undefined
+          setView("dragging", false)
+        }}
       >
-        <Show when={url()} fallback={<span class="text-12-regular text-foreground-subtle">正在加载图片…</span>}>
-          {(resolved) => (
-            <img
-              ref={imgEl}
-              src={resolved()}
-              alt={props.path}
-              onLoad={onLoad}
-              class="max-h-full max-w-full object-contain shadow-md transition-transform"
-              style={{ transform: viewTransform() }}
-              draggable={false}
-            />
-          )}
+        <Show
+          when={url() && !view.failed}
+          fallback={
+            <span role="alert" class="m-auto text-ui-xs">
+              图片无法加载，请检查文件格式
+            </span>
+          }
+        >
+          <img
+            src={url()}
+            alt={props.path}
+            draggable={false}
+            onError={() => {
+              setView("failed", true)
+              setNatural(undefined)
+            }}
+            onLoad={(event) =>
+              setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
+            }
+            style={{ width: natural() ? (natural()!.width * scale()) / 100 + "px" : undefined }}
+          />
         </Show>
       </div>
-
       <PaneStatusBar
         info={
-          <span class="truncate">
-            {natural() ? `${natural()!.width} × ${natural()!.height} px` : (props.path.split("/").pop() ?? "")}
+          <span class="truncate" title="双击切换原始大小与适应，Ctrl + 滚轮缩放，拖动平移">
+            {natural() ? natural()!.width + " × " + natural()!.height + " px" : ""}
           </span>
         }
-        extra={
-          <div class="flex items-center gap-0.5">
-            <IconAction
-              icon="lu-rotate-ccw"
-              label="逆时针旋转 90°"
-              disabled={busy()}
-              onClick={() => void applyRotate(-1)}
-            />
-            <IconAction
-              icon="lu-rotate-cw"
-              label="顺时针旋转 90°"
-              disabled={busy()}
-              onClick={() => void applyRotate(1)}
-            />
-            <IconAction
-              icon="lu-flip-horizontal-2"
-              label="水平翻转"
-              disabled={busy()}
-              onClick={() => void applyFlip(true)}
-            />
-            <IconAction
-              icon="lu-flip-vertical-2"
-              label="垂直翻转"
-              disabled={busy()}
-              onClick={() => void applyFlip(false)}
-            />
-            <IconAction icon="lu-crop" label="裁剪" onClick={() => void startCrop()} />
-            <IconAction icon="lu-pen-line" label="标注" onClick={() => void startAnnotate()} />
-            <IconAction icon="lu-maximize" label="全屏" onClick={fullscreen} />
-          </div>
-        }
         zoom={{
-          value: () => zoom(),
-          onStep: (zoomIn) => setZoom((x) => Math.max(25, Math.min(400, x + (zoomIn ? 10 : -10)))),
-          onReset: () => setZoom(100),
+          value: () => Math.round(scale() * 10) / 10,
+          onStep: step,
+          onReset: () => setView("zoom", 100),
           fitLabel: "适应",
-          onFit: () => setZoom(100),
-          fitted: () => zoom() === 100,
+          onFit: () => setView("zoom", 0),
+          fitted: () => !view.zoom,
         }}
       />
     </div>
@@ -369,6 +492,7 @@ function CropDialog(props: {
     setBusy(true)
     try {
       const canvas = drawCropped(picture, d)
+      if (!canvas.getContext("2d")) return
       await props.onApply(canvasToBase64(canvas))
     } finally {
       setBusy(false)

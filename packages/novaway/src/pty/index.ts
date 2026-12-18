@@ -11,6 +11,7 @@ import * as Log from "@novaway/core/util/log"
 import { PtyID } from "./schema"
 import { Effect, Layer, Context, Schema, Types } from "effect"
 import { NonNegativeInt, PositiveInt } from "@novaway/core/schema"
+import { windowsTerminalJob } from "@/shell/windows-job"
 
 const log = Log.create({ service: "pty" })
 
@@ -33,11 +34,12 @@ type Active = {
   buffer: string
   bufferCursor: number
   cursor: number
-  subscribers: Map<unknown, Socket>
+  subscribers: Map<unknown, { ws: Socket }>
 }
 
 type State = {
   dir: string
+  disposed: boolean
   sessions: Map<PtyID, Active>
 }
 
@@ -119,30 +121,32 @@ export const layer = Layer.effect(
     const plugin = yield* Plugin.Service
 
     function teardown(session: Active) {
-      try {
-        session.process.kill()
-      } catch {}
-      for (const [sub, ws] of session.subscribers.entries()) {
+      for (const [sub, { ws }] of session.subscribers.entries()) {
         try {
           if (sock(ws) === sub) ws.close()
         } catch {}
       }
       session.subscribers.clear()
+      if (session.info.status === "exited") return
+      try {
+        session.process.kill()
+      } catch {}
     }
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Pty.state")(function* (ctx) {
         const state = {
           dir: ctx.directory,
+          disposed: false,
           sessions: new Map<PtyID, Active>(),
         }
 
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
-            for (const session of state.sessions.values()) {
-              teardown(session)
-            }
+            state.disposed = true
+            const sessions = Array.from(state.sessions.values())
             state.sessions.clear()
+            sessions.forEach(teardown)
           }),
         )
 
@@ -150,14 +154,17 @@ export const layer = Layer.effect(
       }),
     )
 
-    const remove = Effect.fn("Pty.remove")(function* (id: PtyID) {
-      const s = yield* InstanceState.get(state)
+    const removeFrom = Effect.fn("Pty.removeFrom")(function* (s: State, id: PtyID) {
       const session = s.sessions.get(id)
       if (!session) return
       s.sessions.delete(id)
       log.info("removing session", { id })
       teardown(session)
       yield* bus.publish(Event.Deleted, { id: session.info.id })
+    })
+
+    const remove = Effect.fn("Pty.remove")(function* (id: PtyID) {
+      yield* removeFrom(yield* InstanceState.get(state), id)
     })
 
     const list = Effect.fn("Pty.list")(function* () {
@@ -204,13 +211,15 @@ export const layer = Layer.effect(
       log.info("creating session", { id, cmd: command, args, cwd })
 
       const { spawn } = yield* Effect.promise(() => pty())
-      const proc = yield* Effect.sync(() =>
-        spawn(command, args, {
-          name: "xterm-256color",
-          cwd,
-          env,
-        }),
-      )
+      // Plugin hooks and PTY loading can outlive the project. Do not yield
+      // between checking ownership, spawning and registering the process.
+      if (s.disposed) return yield* Effect.die(new Error("Terminal project was disposed during startup"))
+      const job = process.platform === "win32" ? windowsTerminalJob(command, args) : undefined
+      const proc = spawn(job?.command ?? command, job?.args ?? args, {
+        name: "xterm-256color",
+        cwd,
+        env: job ? { ...env, ...job.env } : env,
+      })
 
       const info = {
         id,
@@ -233,7 +242,7 @@ export const layer = Layer.effect(
       proc.onData((chunk) => {
         session.cursor += chunk.length
 
-        for (const [key, ws] of session.subscribers.entries()) {
+        for (const [key, { ws }] of session.subscribers.entries()) {
           if (ws.readyState !== 1) {
             session.subscribers.delete(key)
             continue
@@ -259,8 +268,8 @@ export const layer = Layer.effect(
         if (session.info.status === "exited") return
         log.info("session exited", { id, exitCode })
         session.info.status = "exited"
-        bridge.fork(bus.publish(Event.Exited, { id, exitCode }))
-        bridge.fork(remove(id))
+        if (s.disposed || s.sessions.get(id) !== session) return
+        bridge.fork(bus.publish(Event.Exited, { id, exitCode }).pipe(Effect.andThen(removeFrom(s, id))))
       })
       yield* bus.publish(Event.Created, { info })
       return info
@@ -306,11 +315,11 @@ export const layer = Layer.effect(
       log.info("client connected to session", { id })
 
       const sub = sock(ws)
-      session.subscribers.delete(sub)
-      session.subscribers.set(sub, ws)
+      const connection = { ws }
+      session.subscribers.set(sub, connection)
 
       const cleanup = () => {
-        session.subscribers.delete(sub)
+        if (session.subscribers.get(sub) === connection) session.subscribers.delete(sub)
       }
 
       const start = session.bufferCursor
@@ -348,6 +357,7 @@ export const layer = Layer.effect(
 
       return {
         onMessage: (message: string | ArrayBuffer) => {
+          if (session.subscribers.get(sub) !== connection || sock(ws) !== sub || session.info.status !== "running") return
           session.process.write(typeof message === "string" ? message : new TextDecoder().decode(message))
         },
         onClose: () => {

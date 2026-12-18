@@ -235,7 +235,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       const session = params.id
       const closed = file.pathFromTab(tab)
       if (closed && isOfficePreviewPath(closed)) {
-        if (!(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed, directory))) return
+        if (
+          !(await (await import("@/pages/session/office-editor-session")).confirmOfficeEditorClose(closed, directory))
+        )
+          return
       }
       if (directory !== sdk.directory || session !== params.id) return
       if (closed) forgetTextHistory(createDraftScope(directory).key(closed))

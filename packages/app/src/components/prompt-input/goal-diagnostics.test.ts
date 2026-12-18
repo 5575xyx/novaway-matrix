@@ -32,6 +32,35 @@ test("export uses opaque identifiers and flags missing evidence and event gaps",
   })
 })
 
+test("exports complete history for an unchanged completed target", async () => {
+  const completed = {
+    ...run,
+    status: "completed",
+    failure: undefined,
+    updatedAt: 13,
+  }
+  const report = await goalDiagnostics(secret, platform, async (path) => {
+    if (!path) return completed
+    if (path.startsWith("/events")) {
+      return [
+        {
+          runID: secret,
+          sequence: 1,
+          at: 2,
+          type: "run_status_changed",
+          payload: { from: "running", to: "completed" },
+        },
+      ]
+    }
+    if (path === "/evidence") return [{ runID: secret, kind: "test", capturedAt: 5 }]
+    return [{ runID: secret, acceptanceID: "done", createdAt: 6, outcome: "pass", evidenceIDs: [] }]
+  })
+  expect(report).toMatchObject({
+    status: "completed",
+    historyComplete: true,
+    transitions: [{ sequence: 1, at: 2, from: "running", to: "completed" }],
+  })
+})
 test("refreshes the snapshot after a status change and rejects foreign evidence", async () => {
   let reads = 0
   const report = await goalDiagnostics(secret, platform, async (path) =>

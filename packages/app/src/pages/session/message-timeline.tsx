@@ -96,6 +96,8 @@ import { TurnFoldView } from "./turn-fold-view"
 import { normalizePathForCompare, PREVIEW_CARD_VISIBLE_LIMIT, projectCitationText } from "./preview-card-extract"
 import { usePreview } from "@/context/preview"
 import { useDevServers } from "@/context/dev-server"
+import { collectMaterialsAssets } from "@/pages/materials-space-model"
+import { indexMaterialsAssets } from "@/pages/materials-space-store"
 import { makeTimer } from "@solid-primitives/timer"
 import {
   MessageComment,
@@ -510,24 +512,24 @@ export function TimelineDiffSummaryRow(props: {
         <span data-slot="session-turn-diffs-indicator" class="shrink-0">
           <Icon name="lu-file-output" size="small" />
         </span>
-        <div data-slot="session-turn-diffs-heading" class="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div data-slot="session-turn-diffs-heading" class="flex min-w-0 flex-1 items-center gap-2">
           <span data-slot="session-turn-diffs-label">
             {language.t(props.fallback ? "session.turnDiffs.editedSession" : "session.turnDiffs.edited", {
               count: String(files().length),
             })}
           </span>
-          <Show when={totalChanges().additions > 0 || totalChanges().deletions > 0}>
-            <span data-slot="session-turn-diffs-total">
-              <span data-slot="session-turn-diffs-total-add">{`+${totalChanges().additions}`}</span>
-              <span data-slot="session-turn-diffs-total-del">{`-${totalChanges().deletions}`}</span>
-            </span>
-          </Show>
         </div>
         <div
           data-slot="session-turn-diffs-actions"
           class="flex shrink-0 items-center gap-1.5"
           onClick={(event) => event.stopPropagation()}
         >
+          <Show when={totalChanges().additions > 0 || totalChanges().deletions > 0}>
+            <span data-slot="session-turn-diffs-total">
+              <span data-slot="session-turn-diffs-total-add">{`+${totalChanges().additions}`}</span>
+              <span data-slot="session-turn-diffs-total-del">{`-${totalChanges().deletions}`}</span>
+            </span>
+          </Show>
           <Show
             when={approved()}
             fallback={
@@ -601,7 +603,7 @@ export function TimelineDiffSummaryRow(props: {
             {(diff) => (
               <HoverCard
                 placement="bottom"
-                gutter={2}
+                gutter={5}
                 openDelay={240}
                 closeDelay={120}
                 open={state.preview === diff.file}
@@ -615,12 +617,15 @@ export function TimelineDiffSummaryRow(props: {
                   type="button"
                   data-slot="session-turn-diff-trigger"
                   data-file={diff.file}
+                  data-file-status={diff.status}
+                  data-previewing={state.preview === diff.file ? "true" : undefined}
                   class="w-full text-left transition-colors hover:bg-hover"
                   onClick={() => {
                     setState("preview", "")
                     props.onOpen?.(diff.file)
                   }}
                 >
+                  <FileIcon node={{ path: diff.file, type: "file" }} class="size-4 shrink-0" />
                   <span data-slot="session-turn-diff-path">
                     <Show when={diff.file.includes("/")}>
                       <span data-slot="session-turn-diff-directory">{getDirectory(diff.file)}</span>
@@ -630,16 +635,27 @@ export function TimelineDiffSummaryRow(props: {
                   <span data-slot="session-turn-diff-meta">
                     <DiffChanges changes={diff} />
                   </span>
+                  <span data-slot="session-turn-diff-open" aria-hidden="true">
+                    <Icon name="chevron-right" size="small" />
+                  </span>
                 </HoverCard.Trigger>
                 <HoverCard.Portal>
                   <HoverCard.Content data-component="turn-diff-preview">
                     <header>
-                      <span dir="ltr" class="truncate">{diff.file}</span>
+                      <span dir="rtl" class="truncate" title={diff.file}>
+                        <bdi dir="ltr">{diff.file}</bdi>
+                      </span>
                       <DiffChanges changes={diff} />
                     </header>
                     <div data-slot="turn-diff-scroll">
-                      <Dynamic component={fileComponent} mode="diff" fileDiff={normalizeDiff(diff).fileDiff}
-                        diffStyle="unified" class="select-text" />
+                      <Dynamic
+                        component={fileComponent}
+                        mode="diff"
+                        fileDiff={normalizeDiff(diff).fileDiff}
+                        diffStyle="unified"
+                        overflow="scroll"
+                        class="select-text"
+                      />
                     </div>
                   </HoverCard.Content>
                 </HoverCard.Portal>
@@ -647,9 +663,15 @@ export function TimelineDiffSummaryRow(props: {
             )}
           </For>
           <Show when={overflow() > 0}>
-            <button type="button" data-slot="session-turn-diffs-more" aria-expanded={showAll()}
-              onClick={() => setState("showAll", !showAll())}>
-              {showAll() ? language.t("session.turnDiffs.less") : language.t("session.turnDiffs.more", { count: String(overflow()) })}
+            <button
+              type="button"
+              data-slot="session-turn-diffs-more"
+              aria-expanded={showAll()}
+              onClick={() => setState("showAll", !showAll())}
+            >
+              {showAll()
+                ? language.t("session.turnDiffs.less")
+                : language.t("session.turnDiffs.more", { count: String(overflow()) })}
               <Icon name="chevron-down" size="small" />
             </button>
           </Show>
@@ -1001,6 +1023,25 @@ export function MessageTimeline(props: {
     if (!id) return emptyMessages
     return sync.data.message[id] ?? emptyMessages
   })
+  createEffect(() => {
+    const id = sessionID()
+    if (!id || sdk.directory === "global-chat") return
+    const session = sync.data.session.find((item) => item.id === id)
+    if (!session) return
+    const assets = sessionMessages().flatMap((message) => {
+      if (message.role === "assistant" && (message.time.completed === undefined || message.error)) return []
+      return collectMaterialsAssets({
+        directory: sdk.directory,
+        sessionID: id,
+        sessionTitle: sessionTitle(session.title) ?? "",
+        messageID: message.id,
+      createdAt: "completed" in message.time ? message.time.completed ?? message.time.created : message.time.created,
+      role: message.role,
+        parts: sync.data.part[message.id] ?? emptyParts,
+      })
+    })
+    untrack(() => indexMaterialsAssets(assets))
+  })
   const messageByID = createMemo(() => new Map(sessionMessages().map((message) => [message.id, message] as const)))
   const assistantMessagesByParent = createMemo(() => {
     const result = new Map<string, AssistantMessage[]>()
@@ -1174,13 +1215,8 @@ export function MessageTimeline(props: {
     const turn = contextualTurn(id)
     if (!turn) return []
     return (
-      previewCandidatesForTurn(
-        turn.userMessage,
-        turn.assistants,
-        sdk.directory,
-        getMsgParts,
-        runningBackgroundJobIDs(),
-      )?.candidates ?? []
+      previewCandidatesForTurn(turn.userMessage, turn.assistants, sdk.directory, getMsgParts, runningBackgroundJobIDs())
+        ?.candidates ?? []
     )
   }
   const openContextualPreview = (target: PreviewTarget, axis: "right" | "below") => {
@@ -2431,7 +2467,10 @@ export function MessageTimeline(props: {
                       <ProviderAvatar id="builtin" class="size-6 rounded-md" />
                     </div>
                     <Show when={assistantHeaderTime()}>
-                      <time class="text-12-regular tabular-nums text-foreground-subtle" title={formatTurnHeaderTime(created(), language.intl())}>
+                      <time
+                        class="text-12-regular tabular-nums text-foreground-subtle"
+                        title={formatTurnHeaderTime(created(), language.intl())}
+                      >
                         {assistantHeaderTime()}
                       </time>
                     </Show>
@@ -2860,8 +2899,8 @@ export function MessageTimeline(props: {
     )
   }
   // 轮次过程折叠的展开状态:按 userMessageID 记录手动选择。
-  // 跑完的轮次默认收起成一行"已执行 X";运行中的容器默认展开(过程在动,收起等于看不见进度),
-  // 轮次结束后自动收起 —— 但用户手动点过之后以用户的选择为准。
+  // 自动/摘要模式保持过程收起,由摘要持续报告进度;详细模式展开。
+  // 用户手动切换后以自己的选择为准。
   const [turnFoldOpen, setTurnFoldOpen] = createStore<Record<string, boolean>>({})
   const [turnFoldTouched, setTurnFoldTouched] = createStore<Record<string, boolean>>({})
   const collapsibleToolFoldKeys = createMemo(() => {
@@ -2897,7 +2936,14 @@ export function MessageTimeline(props: {
 
   /** 轮次过程容器:运行中的末段显示"正在执行中 · X",模型开始讲正文后收成"已执行 X";
    * 一轮里的多段各自独立开合(键锚在段首,段与段不共用展开状态)。 */
-  type TurnToolSummary = { commands: number; edited: number; failed: number }
+  type TurnToolKind = "search" | "fetch" | "read" | "command" | "edit" | "other"
+  type TurnToolSummary = {
+    calls: number
+    kinds: Record<TurnToolKind, number>
+    commands: number
+    edited: number
+    failed: number
+  }
 
   /**
    * Summarize the tool calls inside one fold. Orca keeps the header focused on
@@ -2907,7 +2953,13 @@ export function MessageTimeline(props: {
   const summarizeTurnTools = (rows: TimelineRow.TimelineRow[]): TurnToolSummary => {
     const seen = new Set<string>()
     const editedFiles = new Set<string>()
-    const summary: TurnToolSummary = { commands: 0, edited: 0, failed: 0 }
+    const summary: TurnToolSummary = {
+      calls: 0,
+      kinds: { search: 0, fetch: 0, read: 0, command: 0, edit: 0, other: 0 },
+      commands: 0,
+      edited: 0,
+      failed: 0,
+    }
     const visit = (items: TimelineRow.TimelineRow[]) => {
       for (const item of items) {
         if (item._tag === "AssistantPart") {
@@ -2916,10 +2968,26 @@ export function MessageTimeline(props: {
             const part = getMsgPart(ref.messageID, ref.partID)
             if (!part || part.type !== "tool" || seen.has(part.id)) continue
             seen.add(part.id)
+            summary.calls += 1
+            const kind: TurnToolKind = /search|grep|lookup|discover|query/i.test(part.tool)
+              ? "search"
+              : /fetch|http|url|navigate/i.test(part.tool)
+                ? "fetch"
+                : /read|view|inspect|snapshot|describe|open|list/i.test(part.tool)
+                  ? "read"
+                  : /run|exec|shell|bash|command|build|test/i.test(part.tool)
+                    ? "command"
+                    : /edit|write|create|update|patch|replace|insert/i.test(part.tool)
+                      ? "edit"
+                      : "other"
+            summary.kinds[kind] += 1
             if (part.tool === "bash") summary.commands += 1
             if (
               part.state.status !== "error" &&
-              (part.tool === "edit" || part.tool === "write" || part.tool === "apply_patch" || part.tool === "multiedit")
+              (part.tool === "edit" ||
+                part.tool === "write" ||
+                part.tool === "apply_patch" ||
+                part.tool === "multiedit")
             ) {
               const input = part.state.input as Record<string, unknown> | undefined
               const path = input?.filePath ?? input?.path ?? input?.file
@@ -2955,9 +3023,8 @@ export function MessageTimeline(props: {
     const toolSummary = createMemo(() => summarizeTurnTools(props.row().rows))
     const open = createMemo(() => {
       if (turnFoldTouched[foldKey()]) return turnFoldOpen[foldKey()] ?? false
-      if (toolSummary().failed > 0) return true
       const mode = settings.appearance.toolDetails()
-      return mode === "expanded" || (mode === "auto" && props.row().active === true)
+      return mode === "expanded"
     })
     const toggle = () => {
       const next = !open()
@@ -2984,6 +3051,28 @@ export function MessageTimeline(props: {
     })
     const label = createMemo(() => {
       const summary = toolSummary()
+      if (stillWorking() && summary.calls < 4) {
+        const activity = foldActivityPhrase()
+        const steps = props.row().stepCount ?? props.row().rows.length
+        if (activity) {
+          const stepLabel = language.t(steps === 1 ? "session.turn.fold.stepsOne" : "session.turn.fold.steps", {
+            count: steps,
+          })
+          return `${activity} · ${stepLabel}`
+        }
+      }
+      if (summary.calls >= 4) {
+        const kinds = (Object.keys(summary.kinds) as TurnToolKind[])
+          .filter((kind) => summary.kinds[kind] > 0)
+          .sort((left, right) => summary.kinds[right] - summary.kinds[left])
+          .slice(0, 3)
+        const details = kinds.map((kind) => {
+          const label = language.t(`session.turn.fold.kind.${kind}` as Parameters<typeof language.t>[0])
+          return `${label} ×${summary.kinds[kind]}`
+        })
+        const count = language.t("session.turn.fold.toolCalls", { count: summary.calls })
+        return [...(stillWorking() ? [foldActivityPhrase()] : []), ...details, count].filter(Boolean).join(" · ")
+      }
       const items: string[] = []
       if (summary.commands > 0) {
         const key = stillWorking() ? "runningCommands" : "ranCommands"
@@ -3453,14 +3542,24 @@ export function MessageTimeline(props: {
                     {(id) => (
                       <div class="shrink-0 flex items-center gap-1">
                         <Show when={props.onReturnToReading}>
-                          <IconButton icon="lu-undo" variant="ghost" data-action="return-to-reading"
-                            aria-label={language.t("session.find.return")} title={language.t("session.find.return")}
-                            onClick={() => props.onReturnToReading?.()} />
+                          <IconButton
+                            icon="lu-undo"
+                            variant="ghost"
+                            data-action="return-to-reading"
+                            aria-label={language.t("session.find.return")}
+                            title={language.t("session.find.return")}
+                            onClick={() => props.onReturnToReading?.()}
+                          />
                         </Show>
                         <Show when={props.onFindConversation}>
-                          <IconButton icon="magnifying-glass" variant="ghost" data-action="find-conversation"
-                            aria-label={language.t("session.find.title")} title={language.t("session.find.title")}
-                            onClick={() => props.onFindConversation?.()} />
+                          <IconButton
+                            icon="magnifying-glass"
+                            variant="ghost"
+                            data-action="find-conversation"
+                            aria-label={language.t("session.find.title")}
+                            title={language.t("session.find.title")}
+                            onClick={() => props.onFindConversation?.()}
+                          />
                         </Show>
                         <button
                           type="button"
@@ -3571,12 +3670,12 @@ export function MessageTimeline(props: {
                   class="mx-auto w-full px-4 md:px-5 pb-5 pt-3"
                   style={{ "max-width": "var(--session-content-max-width, 820px)" }}
                 >
-                  <div class="flex flex-wrap gap-2">
+                  <div data-slot="turn-suggestions">
                     <For each={turnSuggestions()}>
                       {(suggestion) => (
                         <button
                           type="button"
-                          class="rounded-lg border border-border bg-surface px-3 py-2 text-left text-12-regular text-foreground-subtle transition-colors hover:border-interactive-hover/50 hover:bg-hover hover:text-foreground"
+                          class="flex items-start gap-2 rounded-md px-2 py-1.5 text-left text-12-regular text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
                           onClick={() => {
                             if (props.onSuggestionSelect) {
                               props.onSuggestionSelect(suggestion)
@@ -3587,7 +3686,8 @@ export function MessageTimeline(props: {
                             navigate(`/${params.dir}/session/${id}?prompt=${encodeURIComponent(suggestion)}&submit=1`)
                           }}
                         >
-                          {suggestion}
+                          <span aria-hidden="true">↗</span>
+                          <span class="min-w-0 [overflow-wrap:anywhere]">{suggestion}</span>
                         </button>
                       )}
                     </For>

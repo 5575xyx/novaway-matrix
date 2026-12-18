@@ -64,6 +64,16 @@ export async function head(directory: string) {
   return result.code === 0 ? result.stdout.trim() : undefined
 }
 
+/** Verification may only reuse a commit snapshot while its worktree is clean. */
+export async function verificationSnapshot(directory: string) {
+  const [current, status] = await Promise.all([
+    git(directory, ["rev-parse", "HEAD"]),
+    git(directory, ["status", "--porcelain=v1", "--untracked-files=all"]),
+  ])
+  if (current.code !== 0 || status.code !== 0 || status.stdout.trim()) return undefined
+  return current.stdout.trim() || undefined
+}
+
 /** worktree 当前分支。集成要按分支合并，而团队行里只存了目录。 */
 export async function branch(directory: string) {
   const result = await git(directory, ["rev-parse", "--abbrev-ref", "HEAD"])

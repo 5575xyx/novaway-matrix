@@ -104,8 +104,7 @@ export const ExpertTeamCard: Component<{
     </>
   )
 
-  const classes =
-    "group w-full overflow-hidden rounded-xl border bg-background text-left"
+  const classes = "group w-full overflow-hidden rounded-xl border bg-background text-left"
   return (
     <div
       class={classes}

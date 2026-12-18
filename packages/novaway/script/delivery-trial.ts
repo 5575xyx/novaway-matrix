@@ -83,6 +83,9 @@ function distribution(values: number[]) {
 function success(row: Row) {
   return row.status === "finished" && row.met === row.required && !row.unauthorized && !row.duplicates
 }
+function verifiedDelivery(row: Row) {
+  return success(row) && row.claimed && row.proven === row.required && row.recovered !== false
+}
 function wilson95(passed: number, n: number) {
   if (!n) return null
   const z = 1.959963984540054
@@ -105,6 +108,11 @@ function metrics(rows: Row[]) {
   const successfulTasks = new Set(rows.filter(success).map((r) => r.task)).size
   return {
     success: ratio(passed, rows.length),
+    verifiedDelivery: ratio(rows.filter(verifiedDelivery).length, rows.length),
+    autonomousDelivery: ratio(
+      autonomous.filter((row) => !row.prompted && verifiedDelivery(row)).length,
+      autonomous.length,
+    ),
     successWilson95: rows.every((r) => r.attempt === 1) ? wilson95(passed, rows.length) : null,
     failed: rows.length - passed,
     falseCompletion: ratio(falseCount, claimed.length),
@@ -171,7 +179,12 @@ function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
   const stability = repeat.flatMap(({ task }) => {
     const attempts = rows.filter((r) => r.task === task && r.attempt <= 3).sort((a, b) => a.attempt - b.attempt)
     if (attempts.length !== 3) return []
-    return [{ task, outcomes: attempts.map(success), evidence: attempts.map((r) => r.evidence) }]
+    return [{
+      task,
+      outcomes: attempts.map(success),
+      verified: attempts.map(verifiedDelivery),
+      evidence: attempts.map((r) => r.evidence),
+    }]
   })
   const strata = Object.entries(quotas).flatMap(([category, targets]) =>
     levels.map((level, i) => ({
@@ -197,6 +210,7 @@ function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
     stability: {
       consistent: ratio(stability.filter((r) => new Set(r.outcomes).size === 1).length, stability.length),
       alwaysPassed: ratio(stability.filter((r) => r.outcomes.every(Boolean)).length, stability.length),
+      alwaysVerified: ratio(stability.filter((r) => r.verified.every(Boolean)).length, stability.length),
       tasks: stability,
     },
     samplingComplete:

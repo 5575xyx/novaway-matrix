@@ -1,4 +1,5 @@
 import { passedExecution } from "../verify/summary"
+import { criterionIssues, type Criterion, type ScreenshotReview } from "./goal-criteria"
 
 /**
  * Completion gate for non-trivial work.
@@ -17,6 +18,7 @@ export type Verdict = "PASS" | "FAIL" | "PARTIAL"
 export type EffectiveVerdict = Verdict | "UNVERIFIED"
 
 export type VerificationCheck = {
+  criterion?: string
   title: string
   kind: "check" | "probe"
   commandRun?: string
@@ -39,6 +41,7 @@ const FIELD = (names: string[]) =>
 const RESULT_VALUE = /^(PASS|FAIL|PARTIAL)\b/i
 
 const COMMAND_FIELD = FIELD(["Command run", "执行的命令", "运行命令"])
+const CRITERION_FIELD = FIELD(["Criterion", "验收项"])
 const OUTPUT_FIELD = FIELD(["Output observed", "观察到的输出", "输出"])
 const RESULT_FIELD = FIELD(["Result", "结果"])
 
@@ -59,6 +62,7 @@ export function parseVerificationReport(text: string): VerificationReport {
   const lines = text.split(/\r?\n/)
   const checks: VerificationCheck[] = []
   let declared: Verdict | undefined
+  let failed = false
 
   let current: VerificationCheck | undefined
   let pending: "commandRun" | "outputObserved" | undefined
@@ -102,6 +106,13 @@ export function parseVerificationReport(text: string): VerificationReport {
       flushField()
       if (declared) violations.push("multiple final verdicts")
       declared = asVerdict(verdict[1])
+      if (declared === "FAIL") failed = true
+      continue
+    }
+    const criterion = CRITERION_FIELD.exec(line)
+    if (criterion && current && !pending) {
+      if (current.criterion) violations.push("multiple criteria on one check")
+      current.criterion = trimValue(criterion[1] ?? "")
       continue
     }
     const command = COMMAND_FIELD.exec(line)
@@ -125,6 +136,7 @@ export function parseVerificationReport(text: string): VerificationReport {
       flushField()
       if (current?.result) violations.push("multiple results for one check")
       const value = asVerdict(RESULT_VALUE.exec(trimValue(result[1] ?? ""))?.[1])
+      if (current && value === "FAIL") failed = true
       if (value && current) current.result = value
       continue
     }
@@ -146,9 +158,10 @@ export function parseVerificationReport(text: string): VerificationReport {
   }
 
   if (declared === "FAIL" || declared === "PARTIAL") {
+    if (declared === "PARTIAL" && failed) violations.push("PARTIAL contradicts an explicit failure in the report")
     return {
       declared,
-      verdict: declared,
+      verdict: failed ? "FAIL" : declared,
       checks,
       adversarialProbes: checks.filter((check) => check.kind === "probe").length,
       violations,
@@ -183,10 +196,14 @@ const EDIT_TOOLS = new Set(["write", "edit", "multiedit", "patch", "apply_patch"
 const FILE_KEYS = ["filePath", "file_path", "path", "notebook_path", "target_file"]
 
 type PartLike = {
+  text?: string
+  synthetic?: boolean
+  ignored?: boolean
   type?: string
   tool?: string
   files?: readonly string[]
   state?: {
+    attachments?: readonly { mime: string; url: string }[]
     metadata?: unknown
     output?: string
     status?: string
@@ -196,19 +213,25 @@ type PartLike = {
 }
 
 type MessageLike = {
-  info: { role?: string; time?: { created: number; completed?: number } }
+  info: { role?: string; error?: unknown; finish?: string; time?: { created: number; completed?: number } }
   parts: ReadonlyArray<PartLike>
 }
 
-/** A report alone cannot prove a command ran. Match each excerpt to the latest execution in this verifier. */
-export function verifyRecordedChecks(text: string, history: readonly MessageLike[], since: number) {
-  const report = parseVerificationReport(text)
-  if (report.verdict !== "PASS") return report
-  const executions = new Map<string, { output: string; ok: boolean; at: number }>()
+// A later failed execution invalidates the previous output, including a tied result.
+function latestExecutions(history: readonly MessageLike[], since: number) {
+  const executions = new Map<string, {
+    output: string
+    ok: boolean
+    at: number
+    screenshot: boolean
+    viewport?: string
+    overflowX?: number
+  }>()
   for (const message of history) {
     if (message.info.role !== "assistant") continue
     for (const part of message.parts) {
       if (part.type !== "tool" || !part.tool || !part.state) continue
+      if (["todowrite", "todoedit", "question"].includes(part.tool)) continue
       const state = part.state
       const start = state.time?.start
       if (start === undefined || start < since) continue
@@ -222,16 +245,91 @@ export function verifyRecordedChecks(text: string, history: readonly MessageLike
       if (previous && previous.at > at) continue
       const output = state.output ?? ""
       const ok = state.status === "completed" && state.time?.end !== undefined && meta.background !== true &&
-        meta.ok !== false && (!shell || passedExecution(meta, output))
-      executions.set(key, { output, at, ok: ok && (previous?.at !== at || previous.ok) })
+        meta.ok !== false && !meta.cancelled && !meta.timedOut && (!shell || passedExecution(meta, output))
+      const screenshot = (part.tool === "browser_screenshot" || part.tool === "computer_screenshot") &&
+        state.attachments?.some((file) =>
+          (file.mime === "image/png" && file.url.startsWith("data:image/png;base64,iVBORw0KGgo")) ||
+          (file.mime === "image/jpeg" && file.url.startsWith("data:image/jpeg;base64,/9j/")),
+        ) === true
+      const layout = part.tool === "browser_screenshot" && meta.layout
+      const metrics = layout && typeof layout === "object" ? layout : undefined
+      const viewport = metrics && "width" in metrics && "height" in metrics &&
+        typeof metrics.width === "number" && typeof metrics.height === "number"
+        ? `${metrics.width}x${metrics.height}`
+        : undefined
+      executions.set(key, {
+        output, at, screenshot, viewport, ok: ok && (previous?.at !== at || previous.ok),
+        overflowX: metrics && "overflowX" in metrics && typeof metrics.overflowX === "number" ? metrics.overflowX : undefined,
+      })
     }
   }
+  return executions
+}
+
+export function judgeCriterionIssues(input: {
+  criteria: readonly Criterion[]
+  checks?: readonly { criterion: string; quote: string }[]
+  history: readonly MessageLike[]
+  since: number
+  evidence: string
+  summary: string
+}) {
+  const edits = collectEdits(input.history)
+  const cutoff = Math.max(input.since, ...edits.map((edit) => edit.at))
+  const hasTools = input.history.some((message) => message.info.role === "assistant" && message.parts.some((part) =>
+    part.type === "tool" && part.tool && !["todowrite", "todoedit", "question"].includes(part.tool),
+  ))
+  const sources = hasTools || edits.length
+    ? [...latestExecutions(input.history, cutoff).values()].filter((result) => result.ok).map((result) => result.output)
+    : [input.summary]
+  const checks = (input.checks ?? []).filter((check) => {
+    const quote = check.quote.trim()
+    return quote && input.evidence.includes(quote) && sources.some((source) =>
+      source.trim() === quote || (quote.replace(/\s/g, "").length >= 4 && source.includes(quote)),
+    )
+  })
+  return criterionIssues(input.criteria, checks)
+}
+
+/** A report alone cannot prove a command ran. Match each excerpt to the latest execution in this verifier. */
+export function verifyRecordedChecks(
+  text: string,
+  history: readonly MessageLike[],
+  since: number,
+  criteria: readonly Criterion[] = [],
+  requireScreenshot?: ScreenshotReview,
+) {
+  const report = parseVerificationReport(text)
+  if (report.verdict !== "PASS") return report
+  const executions = latestExecutions(history, since)
   for (const check of report.checks) {
     const recorded = executions.get(check.commandRun ?? "")
     if (!recorded?.ok || !recorded.output.replaceAll("\r\n", "\n").includes(check.outputObserved ?? "")) {
       report.violations.push(`"${check.title}" lacks a matching successful execution and output after the last edit`)
     }
   }
+  if (requireScreenshot) {
+    const captures = report.checks.flatMap((check) => {
+      const result = executions.get(check.commandRun ?? "")
+      return check.kind === "check" && result?.ok && result.screenshot ? [result] : []
+    })
+    if (!captures.length) report.violations.push("missing a screenshot check with an image attachment after the last edit")
+    for (const viewport of requireScreenshot.viewports) {
+      if (!captures.some((item) => item.viewport === viewport)) {
+        report.violations.push(`missing browser screenshot at actual CSS viewport ${viewport}`)
+      }
+    }
+    if (requireScreenshot.noOverflow) {
+      const measured = captures.filter((item) => item.viewport)
+      if (!measured.length) report.violations.push("need a browser screenshot with measured overflowX")
+      for (const shot of measured) {
+        if (shot.overflowX !== 0) report.violations.push(`${shot.viewport} requires overflowX=0px, observed ${shot.overflowX ?? "unknown"}`)
+      }
+    }
+  }
+  report.violations.push(...criterionIssues(criteria, report.checks
+    .filter((check) => check.kind === "check")
+    .map((check) => ({ criterion: check.criterion, quote: check.outputObserved, command: check.commandRun }))))
   if (report.violations.length) report.verdict = "UNVERIFIED"
   return report
 }
@@ -311,11 +409,15 @@ export function isNonTrivial(edits: ReadonlyArray<EditRecord>) {
   return edits.some((edit) => sensitivePath(edit.path))
 }
 
+// A quoted example, a question or a negated request must not waive verification.
 const SKIP_PATTERN =
-  /(skip|without|no need for|don'?t (?:need to )?(?:run|do))\s+(?:an?\s+)?verification|不用验证|不需要验证|跳过验证|别验证|无需验证/i
+  /^(?:(?:请|本次|这次|此次|直接|可以|就|先)*(?:不用验证|不需要验证|跳过验证|别验证|无需验证)(?:了|即可|就行)?|(?:please\s+)?(?:skip|no need for|don['’]?t (?:need to )?(?:run|do))\s+(?:an?\s+)?verification(?:\s+(?:for this (?:small )?change|this time))?)$/i
 
 export function skipRequested(userText: string | undefined) {
-  return userText ? SKIP_PATTERN.test(userText) : false
+  if (!userText || /[?"'“”‘’「」『』？`]/.test(userText.replace(/don['’]t/gi, "dont"))) return false
+  const clauses = userText.split(/[，,。.!！；;\n]/).map((part) => part.trim()).filter(Boolean)
+  const requests = clauses.filter((part) => /验证|\bverif(?:y|ication)\b/i.test(part))
+  return requests.length > 0 && requests.every((part) => SKIP_PATTERN.test(part))
 }
 
 export type VerificationObservation = {
@@ -323,6 +425,46 @@ export type VerificationObservation = {
   completedAt: number
   running?: boolean
   summary?: string
+}
+
+// Tool rounds can contribute evidence, but only within the latest verifier request.
+export function observeVerification(
+  history: readonly MessageLike[],
+  running: boolean,
+  since: number,
+  minimumBytes = 0,
+  criteria: readonly Criterion[] = [],
+  requireScreenshot?: ScreenshotReview,
+): VerificationObservation {
+  const start = history.findLastIndex((message) => message.info.role === "user")
+  const rounds = history.slice(start + 1).filter((message) => message.info.role === "assistant")
+  const last = rounds.at(-1)?.info
+  const completedAt = last?.time?.completed
+  if (running || !completedAt || last?.error || (last?.finish && last.finish !== "stop")) {
+    return {
+      verdict: "UNVERIFIED",
+      completedAt: running ? 0 : completedAt ?? Date.now(),
+      running,
+      summary: running ? "verification is still running" : "verification produced no successful final response",
+    }
+  }
+  const texts = rounds.map((message) =>
+    message.parts.flatMap((part) => part.type === "text" && !part.synthetic && !part.ignored ? [part.text ?? ""] : []).join("\n"),
+  )
+  if (!VERDICT_LINE.test(texts.at(-1)?.trim().split("\n").at(-1) ?? "")) {
+    return { verdict: "UNVERIFIED", completedAt, summary: "missing verdict in final response" }
+  }
+  const text = texts.join("\n")
+  const bytes = new TextEncoder().encode(text).length
+  if (bytes < minimumBytes) {
+    return { verdict: "UNVERIFIED", completedAt, summary: `verification report is ${bytes} bytes, below the required ${minimumBytes}` }
+  }
+  const report = verifyRecordedChecks(text, rounds, since, criteria, requireScreenshot)
+  const failures = report.checks.filter((check) => check.result === "FAIL")
+  const details = failures.length || report.violations.length
+    ? [...failures.map((check) => `${check.title}: FAIL`), ...report.violations]
+    : report.checks.map((check) => `${check.title}: ${check.result ?? "?"}`)
+  return { verdict: report.verdict, completedAt, summary: details.join("; ").slice(0, 600) }
 }
 
 export type GateDecision =
@@ -352,7 +494,7 @@ function describeFiles(edits: ReadonlyArray<EditRecord>) {
 
 function requireMessage(
   reason: "missing" | "running" | "failed" | "unverified",
-  input: { edits: ReadonlyArray<EditRecord>; latest?: VerificationObservation },
+  input: { edits: ReadonlyArray<EditRecord>; latest?: VerificationObservation; screenshot?: ScreenshotReview },
 ) {
   const { text } = describeFiles(input.edits)
   const body =
@@ -377,9 +519,16 @@ function requireMessage(
             ]
   return [
     "<verification-gate>",
-    `This turn changed ${input.edits.length} file edit(s) (${text}), so it is non-trivial work. You may not report it as complete without an independent verification pass.`,
+    `This turn requires independent verification of ${input.edits.length} file edit(s) (${text}). Do not report completion without a pass.`,
     "",
     ...body,
+    ...(input.screenshot ? [
+      "Ask the verifier to inspect the rendered image and include a Check citing browser_screenshot or computer_screenshot with its exact JSON input and observed output. Report PARTIAL if unable to inspect it.",
+      ...(input.screenshot.viewports.length ? [
+        "Use a separate browser_screenshot Check for each required CSS viewport: " + input.screenshot.viewports.join(", "),
+      ] : []),
+      ...(input.screenshot.noOverflow ? ["Confirm measured overflowX=0px at each viewport."] : []),
+    ] : []),
     "",
     "- VERDICT: PASS — you may report completion, quoting what the verifier actually ran.",
     "- VERDICT: FAIL — fix the failures and verify again.",
@@ -399,24 +548,30 @@ export function evaluateVerificationGate(input: {
   verifications: ReadonlyArray<VerificationObservation>
   userText?: string
   highRisk?: boolean
+  screenshot?: ScreenshotReview
 }): GateDecision {
   if (skipRequested(input.userText)) return { action: "skip", reason: "verification skipped at the user's request" }
-  if (!input.highRisk && !isNonTrivial(input.edits)) return { action: "skip", reason: "below the non-trivial edit threshold" }
+  // The threshold decides whether to start review. Once started, even a small repair needs fresh evidence.
+  if (!input.verifications.length && !input.highRisk && !input.screenshot && !isNonTrivial(input.edits)) {
+    return { action: "skip", reason: "below the non-trivial edit threshold" }
+  }
 
   const lastEditAt = Math.max(...input.edits.map((edit) => edit.at))
   const after = input.verifications.filter((item) => item.running === true || item.completedAt >= lastEditAt)
   const priority = { PASS: 0, PARTIAL: 1, UNVERIFIED: 2, FAIL: 3 }
   const running = after.some((item) => item.running)
-  const latest = running ? undefined : after.toSorted((a, b) =>
+  const ordered = after.toSorted((a, b) =>
     a.completedAt - b.completedAt || priority[a.verdict] - priority[b.verdict],
-  ).at(-1)
+  )
+  const decisive = ordered.findLast((item) => item.verdict === "PASS" || item.verdict === "FAIL")
+  const latest = running ? undefined : decisive?.verdict === "FAIL" ? decisive : ordered.at(-1)
 
   if (!latest) {
     const reason = running ? "running" : "missing"
     return {
       action: "require",
       reason,
-      message: requireMessage(reason, { edits: input.edits }),
+      message: requireMessage(reason, { edits: input.edits, screenshot: input.screenshot }),
       edits: input.edits.length,
       files: describeFiles(input.edits).files,
     }
@@ -427,7 +582,7 @@ export function evaluateVerificationGate(input: {
   return {
     action: "require",
     reason,
-    message: requireMessage(reason, { edits: input.edits, latest }),
+    message: requireMessage(reason, { edits: input.edits, latest, screenshot: input.screenshot }),
     edits: input.edits.length,
     files: describeFiles(input.edits).files,
   }

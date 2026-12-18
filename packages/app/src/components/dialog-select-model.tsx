@@ -48,11 +48,16 @@ export const ModelList: Component<{
   const pinned = (item: ModelItem) => modelsCtx.favorites().has(modelKeyOf(item))
   const supports = (item: ModelItem) => {
     switch (capability()) {
-      case "favorites": return pinned(item)
-      case "reasoning": return !!item.capabilities?.reasoning
-      case "image": return !!item.capabilities?.input?.image
-      case "pdf": return !!item.capabilities?.input?.pdf
-      default: return true
+      case "favorites":
+        return pinned(item)
+      case "reasoning":
+        return !!item.capabilities?.reasoning
+      case "image":
+        return !!item.capabilities?.input?.image
+      case "pdf":
+        return !!item.capabilities?.input?.pdf
+      default:
+        return true
     }
   }
   const models = createMemo(() => {
@@ -67,10 +72,10 @@ export const ModelList: Component<{
       .filter((m) => (props.filter ? props.filter(m) : true))
   })
 
-  const recent = createMemo(() => new Map(
-    modelsCtx.recent.list().map((item, index) => [item.providerID + ":" + item.modelID, index]),
-  ))
-  const rank = (item: ModelItem) => pinned(item) ? -1 : recent().get(modelKeyOf(item)) ?? Number.MAX_SAFE_INTEGER
+  const recent = createMemo(
+    () => new Map(modelsCtx.recent.list().map((item, index) => [item.providerID + ":" + item.modelID, index])),
+  )
+  const rank = (item: ModelItem) => (pinned(item) ? -1 : (recent().get(modelKeyOf(item)) ?? Number.MAX_SAFE_INTEGER))
   const current = createMemo(() => {
     const selected = model?.current()
     const key = props.currentKey ?? (selected && modelKeyOf(selected))
@@ -80,27 +85,41 @@ export const ModelList: Component<{
   return (
     <List
       class={`model-options flex-1 min-h-0 [&_[data-slot=list-scroll]]:flex-1 [&_[data-slot=list-scroll]]:min-h-0 ${props.class ?? ""}`}
-      search={{ placeholder: language.t("dialog.model.search.placeholder"), autofocus: true, action: (
-        <>
-          <select data-action="model-capability" class="max-w-[36%] shrink-0 truncate rounded-md bg-background px-1 py-1 text-12-regular"
-            aria-label={language.t("model.summary.filter")} value={capability()}
-            onChange={(event) => setCapability(event.currentTarget.value)}>
-            <option value="all">{language.t("sidebar.filter.all")}</option>
-            <option value="favorites">{language.t("model.summary.favorites")}</option>
-            <option value="reasoning">{language.t("model.summary.reasoning")}</option>
-            <option value="image">{language.t("model.input.image")}</option>
-            <option value="pdf">PDF</option>
-          </select>
-          {props.action}
-        </>
-      ) }}
+      search={{
+        placeholder: language.t("dialog.model.search.placeholder"),
+        autofocus: true,
+        action: (
+          <>
+            <select
+              data-action="model-capability"
+              class="max-w-[36%] shrink-0 truncate rounded-md bg-background px-1 py-1 text-12-regular"
+              aria-label={language.t("model.summary.filter")}
+              value={capability()}
+              onChange={(event) => setCapability(event.currentTarget.value)}
+            >
+              <option value="all">{language.t("sidebar.filter.all")}</option>
+              <option value="favorites">{language.t("model.summary.favorites")}</option>
+              <option value="reasoning">{language.t("model.summary.reasoning")}</option>
+              <option value="image">{language.t("model.input.image")}</option>
+              <option value="pdf">PDF</option>
+            </select>
+            {props.action}
+          </>
+        ),
+      }}
       emptyMessage={language.t("dialog.model.empty")}
       key={(x) => `${x.provider.id}:${x.id}`}
       items={models}
       current={current()}
       filterKeys={["provider.id", "provider.name", "name", "id"]}
       sortBy={(a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)}
-      groupBy={(x) => pinned(x) ? language.t("model.summary.favorites") : recent().has(modelKeyOf(x)) ? language.t("model.summary.recent") : x.provider.name}
+      groupBy={(x) =>
+        pinned(x)
+          ? language.t("model.summary.favorites")
+          : recent().has(modelKeyOf(x))
+            ? language.t("model.summary.recent")
+            : x.provider.name
+      }
       sortGroupsBy={(a, b) => {
         const priority = rank(a.items[0]) - rank(b.items[0])
         if (priority) return priority
@@ -112,21 +131,25 @@ export const ModelList: Component<{
       }}
       itemWrapper={(item, node) => (
         <div class="flex w-full min-w-0 items-center gap-1">
-        <Tooltip
-          class="min-w-0 flex-1"
-          placement="right-start"
-          gutter={12}
-          value={<ModelTooltip model={item} latest={item.latest} />}
-        >
-          {node}
-        </Tooltip>
-        <button type="button" data-action="favorite-model"
-          class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-hover aria-pressed:bg-surface-interactive-weak aria-pressed:text-interactive-base"
-          aria-label={language.t("model.summary.favorite") + " " + item.name}
-          title={language.t("model.summary.favorite")} aria-pressed={pinned(item)}
-          onClick={() => modelsCtx.toggleFavorite({ providerID: item.provider.id, modelID: item.id })}>
-          <Icon name="pin" size="small" />
-        </button>
+          <Tooltip
+            class="min-w-0 flex-1"
+            placement="right-start"
+            gutter={12}
+            value={<ModelTooltip model={item} latest={item.latest} />}
+          >
+            {node}
+          </Tooltip>
+          <button
+            type="button"
+            data-action="favorite-model"
+            class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-hover aria-pressed:bg-surface-interactive-weak aria-pressed:text-interactive-base"
+            aria-label={language.t("model.summary.favorite") + " " + item.name}
+            title={language.t("model.summary.favorite")}
+            aria-pressed={pinned(item)}
+            onClick={() => modelsCtx.toggleFavorite({ providerID: item.provider.id, modelID: item.id })}
+          >
+            <Icon name="pin" size="small" />
+          </button>
         </div>
       )}
       onSelect={(x) => {

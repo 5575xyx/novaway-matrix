@@ -647,7 +647,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               </Switch>
             </div>
           </div>
-          </form>
+        </form>
       </Dialog>
     ))
   }
@@ -1092,7 +1092,11 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
     if (!collection || collection.readOnly || ids.length === 0) return
     const targets = collections().filter((item) => item.id !== collection.id && !item.readOnly)
     dialog.show(() => (
-      <Dialog title={language.t("knowledge.bulk.move.title")} transition class="wb-dialog w-[min(calc(100vw-40px),480px)]">
+      <Dialog
+        title={language.t("knowledge.bulk.move.title")}
+        transition
+        class="wb-dialog w-[min(calc(100vw-40px),480px)]"
+      >
         <div class="flex flex-col gap-3 px-2.5 pb-3">
           <p class="text-12-regular text-foreground-subtle">
             {language.t("knowledge.bulk.move.description", { count: ids.length })}
@@ -1168,7 +1172,11 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
         const report = result.data
         if (!report) return
         dialog.show(() => (
-          <Dialog title={language.t("knowledge.integrity.title")} transition class="wb-dialog w-[min(calc(100vw-40px),560px)]">
+          <Dialog
+            title={language.t("knowledge.integrity.title")}
+            transition
+            class="wb-dialog w-[min(calc(100vw-40px),560px)]"
+          >
             <div class="flex flex-col gap-3 px-2.5 pb-3">
               <div class="flex flex-wrap gap-x-4 gap-y-1 text-12-regular text-foreground-subtle">
                 <span>{language.t("knowledge.integrity.collections", { count: report.collections })}</span>
@@ -1485,7 +1493,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               {language.t("knowledge.document.field.source")}: {form.source}
             </div>
           </Show>
-          </form>
+        </form>
       </Dialog>
     ))
   }
@@ -1740,7 +1748,7 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                 value={form.source}
                 onChange={(value) => setForm("source", value)}
               />
-              </form>
+            </form>
           </Dialog>
         ))
       })
@@ -1994,7 +2002,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
   let searchInput: HTMLInputElement | undefined
 
   return (
-    <div ref={rail.observe} onKeyDown={rail.onKeyDown} data-workbench="knowledge" class="flex h-full min-h-0 flex-col overflow-hidden">
+    <div
+      ref={rail.observe}
+      onKeyDown={rail.onKeyDown}
+      data-workbench="knowledge"
+      class="flex h-full min-h-0 flex-col overflow-hidden"
+    >
       {/* 内容页顶行：筛选器和操作集中在内容区域内，窗口控制按钮由外层主页面 Header 统一承载。 */}
       <div data-wb="topbar" class="flex h-14 shrink-0 items-center gap-3 border-b border-border pl-3">
         <IconButton icon="arrow-left" variant="ghost" aria-label={language.t("common.goBack")} onClick={props.onBack} />
@@ -2083,7 +2096,10 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
             <button
               type="button"
               class="shrink-0 text-foreground-subtlest hover:text-foreground"
-              onClick={() => { setQuery(""); searchInput?.focus() }}
+              onClick={() => {
+                setQuery("")
+                searchInput?.focus()
+              }}
               aria-label={language.t("knowledge.search.clear")}
             >
               <Icon name="close-small" size="small" />
@@ -2107,7 +2123,10 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       </For>
       <Show when={overview()}>
         {(value) => (
-          <div data-wb="overview" class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-1.5 text-11-regular text-foreground-subtle">
+          <div
+            data-wb="overview"
+            class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-1.5 text-11-regular text-foreground-subtle"
+          >
             <span>{language.t("knowledge.overview.collections", { count: num(value().collections) })}</span>
             <span>{language.t("knowledge.overview.documents", { count: num(value().documents) })}</span>
             <span>{language.t("knowledge.overview.chunks", { count: num(value().chunks) })}</span>
@@ -2156,7 +2175,12 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
       </Show>
 
       <div class="flex min-h-0 flex-1">
-        <aside id={rail.id} data-wb="rail" hidden={!rail.expanded()} class="flex w-64 shrink-0 flex-col border-r border-border">
+        <aside
+          id={rail.id}
+          data-wb="rail"
+          hidden={!rail.expanded()}
+          class="flex w-64 shrink-0 flex-col border-r border-border"
+        >
           <div class="p-2 pb-0">
             <Button
               variant="primary"
@@ -2171,7 +2195,13 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
           <Show when={collections().length >= 6 || collectionFilter()}>
             <div class="wb-search mx-3 mt-3">
               <Icon name="magnifying-glass" size="small" />
-              <input type="search" aria-label={language.t("knowledge.collections.filter")} placeholder={language.t("knowledge.collections.filter")} value={collectionFilter()} onInput={(event) => setCollectionFilter(event.currentTarget.value)} />
+              <input
+                type="search"
+                aria-label={language.t("knowledge.collections.filter")}
+                placeholder={language.t("knowledge.collections.filter")}
+                value={collectionFilter()}
+                onInput={(event) => setCollectionFilter(event.currentTarget.value)}
+              />
             </div>
           </Show>
           <div class="flex-1 overflow-y-auto p-2">
@@ -2189,10 +2219,20 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                   </div>
                 }
               >
-                <For each={visibleCollections()} fallback={<Show when={collectionFilter()}><p role="status" class="p-3 text-12-regular text-foreground-subtle">{language.t("knowledge.collections.noMatch")}</p></Show>}>
+                <For
+                  each={visibleCollections()}
+                  fallback={
+                    <Show when={collectionFilter()}>
+                      <p role="status" class="p-3 text-12-regular text-foreground-subtle">
+                        {language.t("knowledge.collections.noMatch")}
+                      </p>
+                    </Show>
+                  }
+                >
                   {(collection) => (
                     <div
-                      data-wb="collection" data-current={selected() === collection.id}
+                      data-wb="collection"
+                      data-current={selected() === collection.id}
                       class="group flex flex-wrap items-center justify-end gap-2 rounded-md px-2 py-2 transition-colors"
                       classList={{
                         "bg-selected": selected() === collection.id,
@@ -2345,7 +2385,10 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                 when={current()}
                 fallback={
                   loading() || reads.collections.pending() || reads.collections.failed() ? null : (
-                    <div data-wb="empty" class="flex h-full flex-col items-center justify-center gap-5 px-6 text-center">
+                    <div
+                      data-wb="empty"
+                      class="flex h-full flex-col items-center justify-center gap-5 px-6 text-center"
+                    >
                       <div class="grid size-20 place-items-center rounded-2xl border border-border bg-surface text-foreground-subtle shadow-sm">
                         <Icon name="review" size="large" />
                       </div>
@@ -2364,7 +2407,10 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
               >
                 {(collection) => (
                   <div class="flex flex-col gap-4 p-4">
-                    <div data-wb="summary" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface/40 p-3">
+                    <div
+                      data-wb="summary"
+                      class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface/40 p-3"
+                    >
                       <div class="flex min-w-0 items-center gap-3">
                         <span
                           class="grid size-10 shrink-0 place-items-center rounded-xl"
@@ -2609,7 +2655,10 @@ export const KnowledgePage: Component<{ onBack: () => void }> = (props) => {
                           ) : reads.documents.failed() ? null : filterKey() ? (
                             <span>{language.t("knowledge.search.empty")}</span>
                           ) : (
-                            <div data-wb="empty-documents" class="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center">
+                            <div
+                              data-wb="empty-documents"
+                              class="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center"
+                            >
                               <span class="text-13-regular text-foreground-subtle">
                                 {language.t("knowledge.document.empty")}
                               </span>

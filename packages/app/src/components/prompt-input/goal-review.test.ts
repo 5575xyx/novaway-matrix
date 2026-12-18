@@ -38,7 +38,11 @@ test("handles older runs without criterion metadata and tied timestamps", () => 
 
 test("only lists criteria with missing, replaced or expired evidence for review", () => {
   const checks = ["a", "b", "c", "d"].map((acceptanceID) => ({
-    acceptanceID, createdAt: 5, outcome: "pass", evidenceIDs: [acceptanceID], verifierID: "builtin.test",
+    acceptanceID,
+    createdAt: 5,
+    outcome: "pass",
+    evidenceIDs: [acceptanceID],
+    verifierID: "builtin.test",
   }))
   const evidence = [
     { id: "a", capturedAt: 4, acceptanceIDs: ["a"] },

@@ -10,6 +10,8 @@ export const dict = {
   "ui.sessionReview.size": "修改量",
   "ui.sessionReview.path": "文件路径",
   "ui.sessionReview.extension": "文件类型",
+  "ui.sessionReview.pendingOnly": "列表只显示待审阅文件",
+  "ui.sessionReview.allReviewed": "匹配的文件已全部审阅",
   "ui.sessionReview.remaining": "待审阅",
   "ui.sessionReview.reviewed": "已审阅",
   "ui.sessionReview.flat": "平铺列表",

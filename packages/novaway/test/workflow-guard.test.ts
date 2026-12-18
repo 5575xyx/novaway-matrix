@@ -2,6 +2,19 @@ import { describe, expect, test } from "bun:test"
 import { continuesTaskScope, isInquiry, refinesTaskScope, requestsReadOnly, taskAccessDenial } from "../src/workflow/guard"
 
 describe("explicit task scope", () => {
+  test("new constraints preserve prior scope but require fresh verification", () => {
+    for (const text of ["再把右侧面板调整一下", "继续优化，但不要改配置", "另外还要支持 Windows", "Also add tests"]) {
+      expect(refinesTaskScope(text)).toBe(true)
+      expect(continuesTaskScope(text)).toBe(false)
+    }
+    for (const text of ["全部做完再告诉我", "继续把剩下的做完", "finish the remaining work"]) {
+      expect(continuesTaskScope(text)).toBe(true)
+      expect(refinesTaskScope(text)).toBe(true)
+    }
+    for (const text of ["换个任务，再把右侧面板调整一下", "另一个任务", "New task: also add tests"]) {
+      expect(refinesTaskScope(text)).toBe(false)
+    }
+  })
   test("distinguishes task refinements, questions and new actions", () => {
     expect(refinesTaskScope("不能写死，要适配其他协议")).toBe(true)
     expect(refinesTaskScope("继续")).toBe(true)
@@ -17,6 +30,10 @@ describe("explicit task scope", () => {
   })
   test.each([
     "只给方案，先不要改",
+    "只列出待办清单",
+    "帮我列出步骤，先不要执行",
+    "Just create a checklist",
+    "List the steps. Do not execute them yet.",
     "Plan only",
     "先分析，不要修改文件",
     "本轮只读",
@@ -30,6 +47,10 @@ describe("explicit task scope", () => {
 
   test.each([
     "做一个原型",
+    "列出待办清单然后执行",
+    "只列出待办清单吗？",
+    "修复“不要执行”提示",
+    "Create a checklist and execute it",
     "修复只读模式导致无法写文件的问题",
     "不要修改文件吗？",
     "不要修改代码的问题怎么解决？",

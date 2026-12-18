@@ -299,7 +299,11 @@ export const SuperAgentApi = HttpApiGroup.make("super-agent")
   .add(
     HttpApiEndpoint.post("verifyAndFinishSuperAgentRun", `${root}/runs/:runID/verify-finish`, {
       params: { runID: Schema.String },
-      payload: Schema.Struct({ verifierID: Schema.String, summary: Schema.String, acceptanceID: Schema.optional(Schema.String) }),
+      payload: Schema.Struct({
+        verifierID: Schema.String,
+        summary: Schema.String,
+        acceptanceID: Schema.optional(Schema.String),
+      }),
       success: Schema.Any,
       error: [ApiNotFoundError],
     }),

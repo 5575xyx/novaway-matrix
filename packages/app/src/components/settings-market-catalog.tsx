@@ -117,7 +117,10 @@ const MarketplaceDetailsDialog: Component<{
         <div class="whitespace-pre-wrap break-words text-13-regular leading-6 text-foreground-subtle">
           {props.entry.longDescription ?? props.entry.description ?? language.t("settings.market.empty")}
         </div>
-        <div data-wb="package-meta" class="grid gap-3 rounded-xl border border-border bg-surface p-4 text-12-regular text-foreground-subtle sm:grid-cols-2">
+        <div
+          data-wb="package-meta"
+          class="grid gap-3 rounded-xl border border-border bg-surface p-4 text-12-regular text-foreground-subtle sm:grid-cols-2"
+        >
           <Show when={props.entry.author}>
             <span>
               <strong>{language.t("settings.market.meta.author")}</strong>
@@ -244,10 +247,7 @@ const MarketplaceSourcesDialog: Component<MarketplaceSourcesDialogProps> = (prop
   const dialog = useDialog()
   return (
     <Dialog title={language.t("settings.market.sources")} class="wb-dialog w-[min(calc(100vw-40px),860px)]">
-      <div
-        data-component="marketplace-sources-dialog"
-        class="flex flex-col gap-4"
-      >
+      <div data-component="marketplace-sources-dialog" class="flex flex-col gap-4">
         <p class="text-13-regular leading-5 text-foreground-subtle">{language.t("settings.market.sourcesHint")}</p>
         <form
           data-wb="source-editor"
@@ -658,7 +658,8 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
   const [typeFilter, setTypeFilter] = createSignal<MarketType | "all">("all")
   const [sourceFilter, setSourceFilter] = createSignal("all")
   const [sort, setSort] = createSignal<"featured" | "name" | "updated">("featured")
-  const hasFilters = () => !!search().trim() || category() !== "all" || typeFilter() !== "all" || sourceFilter() !== "all"
+  const hasFilters = () =>
+    !!search().trim() || category() !== "all" || typeFilter() !== "all" || sourceFilter() !== "all"
   const dialog = useDialog()
   const [updateConfirmation, setUpdateConfirmation] = createSignal<UpdateConfirmation>()
   const [uninstallConfirmation, setUninstallConfirmation] = createSignal<{
@@ -1348,17 +1349,29 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
       <div data-wb="market-tools" class="flex flex-wrap items-center justify-end gap-2 py-3">
         <div class="wb-search mr-auto">
           <Icon name="magnifying-glass" size="small" />
-          <input ref={searchInput} value={search()} onInput={(event) => updateSearch(event.currentTarget.value)}
+          <input
+            ref={searchInput}
+            value={search()}
+            onInput={(event) => updateSearch(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape" && !event.isComposing && search()) {
                 event.stopPropagation()
                 updateSearch("")
               }
             }}
-            placeholder={language.t("settings.market.search")} aria-label={language.t("settings.market.search")}
-            spellcheck={false} />
+            placeholder={language.t("settings.market.search")}
+            aria-label={language.t("settings.market.search")}
+            spellcheck={false}
+          />
           <Show when={search()}>
-            <button type="button" aria-label={language.t("knowledge.search.clear")} onClick={() => { updateSearch(""); searchInput?.focus() }}>
+            <button
+              type="button"
+              aria-label={language.t("knowledge.search.clear")}
+              onClick={() => {
+                updateSearch("")
+                searchInput?.focus()
+              }}
+            >
               <Icon name="close-small" size="small" />
             </button>
           </Show>
@@ -1423,8 +1436,13 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
         </div>
         <div class="wb-market-art" aria-hidden="true">
           <svg viewBox="0 0 280 144" fill="none" stroke="currentColor" stroke-width="1.25">
-            <path d="M0 71h40q8 0 8-8V44q0-8 8-8h51m57 70h36q8 0 8-8V63q0-8 8-8h64M73 144v-25q0-8 8-8h43q8 0 8-8V0" stroke-dasharray="4 4" />
-            <circle cx="48" cy="56" r="4"/><circle cx="208" cy="78" r="4"/><circle cx="132" cy="28" r="4"/>
+            <path
+              d="M0 71h40q8 0 8-8V44q0-8 8-8h51m57 70h36q8 0 8-8V63q0-8 8-8h64M73 144v-25q0-8 8-8h43q8 0 8-8V0"
+              stroke-dasharray="4 4"
+            />
+            <circle cx="48" cy="56" r="4" />
+            <circle cx="208" cy="78" r="4" />
+            <circle cx="132" cy="28" r="4" />
           </svg>
           <div class="-rotate-12 rounded-2xl border border-border bg-surface p-5">
             <Icon name="archive" size="large" />
@@ -1503,7 +1521,8 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
       </Show>
 
       <div
-        data-wb="market-types" class="flex items-center gap-2 overflow-x-auto"
+        data-wb="market-types"
+        class="flex items-center gap-2 overflow-x-auto"
         aria-label={language.t("settings.market.type") as string}
       >
         <For each={marketTypeOptions()}>
@@ -1545,12 +1564,18 @@ export const MarketCatalog: Component<{ directory: string; onInstalled?: () => v
           </Show>
         </h2>
         <Show when={hasFilters()}>
-          <Button size="small" variant="ghost" onClick={() => {
-            updateSearch("")
-            setTypeFilter("all")
-            setSourceFilter("all")
-            setCategory("all")
-          }}>{language.t("common.reset")}</Button>
+          <Button
+            size="small"
+            variant="ghost"
+            onClick={() => {
+              updateSearch("")
+              setTypeFilter("all")
+              setSourceFilter("all")
+              setCategory("all")
+            }}
+          >
+            {language.t("common.reset")}
+          </Button>
         </Show>
         <select
           class="rounded-lg border border-border bg-panel px-3 py-2 text-ui-xs text-foreground outline-none focus:border-border-focus"

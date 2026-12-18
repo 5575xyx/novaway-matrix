@@ -1135,6 +1135,27 @@ it.instance(
 )
 
 it.instance(
+  "protects an external edit after a non-git delivery snapshot",
+  Effect.gen(function* () {
+    const tmp = yield* TestInstance
+    const snapshot = yield* Snapshot.Service
+    const file = fwd(tmp.directory, "page.html")
+    yield* write(file, "<h1>before</h1>")
+    const before = yield* snapshot.track()
+    expect(before).toBeTruthy()
+    yield* write(file, "<h1>delivered</h1>")
+    const after = yield* snapshot.track()
+    expect(after).toBeTruthy()
+    const expected = new Map([[file, after!]])
+    expect((yield* snapshot.conflicts(expected)).size).toBe(0)
+    yield* write(file, "<h1>external edit</h1>")
+    expect([...(yield* snapshot.conflicts(expected))]).toEqual([file])
+    const exit = yield* Effect.exit(snapshot.revert([{ hash: before!, files: [file] }], expected))
+    expect(exit._tag).toBe("Failure")
+    expect(yield* readText(file)).toBe("<h1>external edit</h1>")
+  }),
+)
+it.instance(
   "keeps generated directories out of non-git snapshots",
   Effect.gen(function* () {
     const tmp = yield* TestInstance

@@ -71,6 +71,7 @@ import { useModels } from "@/context/models"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { createTextFragment, getCursorPosition, setCursorPosition, setRangeEdge } from "./prompt-input/editor-dom"
+import { OPEN_MATERIALS_EVENT } from "@/pages/materials-space-events"
 import { createPromptAttachments } from "./prompt-input/attachments"
 import { ACCEPTED_FILE_TYPES } from "./prompt-input/files"
 import {
@@ -114,7 +115,9 @@ import { installedOfficeAgent } from "@/pages/session/office-agent-installed"
 import { DEFAULT_AGENT } from "@/context/agent-permission"
 import { Dialog as KobalteDialog } from "@kobalte/core/dialog"
 
-const GitHistory = lazy(() => import("@/pages/session/git-graph").then((module) => ({ default: module.GitGraphDialog })))
+const GitHistory = lazy(() =>
+  import("@/pages/session/git-graph").then((module) => ({ default: module.GitGraphDialog })),
+)
 const FileTree = lazy(() => import("@/components/file-tree"))
 const PromptVoiceDictation = lazy(() =>
   import("@/components/prompt-voice-dictation").then((module) => ({ default: module.PromptVoiceDictation })),
@@ -1011,7 +1014,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const terminal = goal.status === "completed" || goal.status === "cancelled"
       if (terminal) {
         latestResponseSequence = requestSequence
-        if (goal.status === "completed" && store.goalState && store.goalState.runStatus !== "needs_review" && !store.goalResuming) {
+        if (
+          goal.status === "completed" &&
+          store.goalState &&
+          store.goalState.runStatus !== "needs_review" &&
+          !store.goalResuming
+        ) {
           showToast({ title: language.t("prompt.goal.finished"), description: goal.title ?? execution.title })
         }
         setStore("goalState", {
@@ -1169,7 +1177,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const response = await sdk.request(url + suffix, { headers: { "x-novaway-directory": directory }, signal })
       if (!response.ok) throw new Error("Diagnostic request failed")
       return response.json()
-    }).catch(() => undefined).finally(() => setExportingGoal(false))
+    })
+      .catch(() => undefined)
+      .finally(() => setExportingGoal(false))
     if (key !== goalPollingKey() || id !== store.goalState?.superAgentRunId) return
     if (!report) return showToast({ title: language.t("prompt.goal.exportFailed"), variant: "error" })
     const link = document.createElement("a")
@@ -1181,7 +1191,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const reviewGoal = async (item?: { id: string; verifierID?: string }) => {
     const runID = store.goalState?.superAgentRunId
     if (!runID || goalControlsDisabled() || store.goalState?.runStatus !== "needs_review") return
-    if (item && (!store.goalState.supportsCriterionReview || !store.goalState.review?.pending.some((entry) => entry.id === item.id))) return
+    if (
+      item &&
+      (!store.goalState.supportsCriterionReview ||
+        !store.goalState.review?.pending.some((entry) => entry.id === item.id))
+    )
+      return
     const key = goalPollingKey()
     setStore("goalResuming", true)
     const result = await sdk
@@ -1189,7 +1204,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         method: "POST",
         signal: AbortSignal.timeout(60_000),
         headers: { "content-type": "application/json", "x-novaway-directory": sdk.directory },
-        body: JSON.stringify({ verifierID: item?.verifierID ?? "builtin.artifact", acceptanceID: item?.id, summary: "用户从目标面板请求重新验证" }),
+        body: JSON.stringify({
+          verifierID: item?.verifierID ?? "builtin.artifact",
+          acceptanceID: item?.id,
+          summary: "用户从目标面板请求重新验证",
+        }),
       })
       .then(async (response) => {
         if (!response.ok) return
@@ -1213,8 +1232,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (result) {
       showToast({
         title: language.t(
-          result === "completed" ? "prompt.goal.reviewPassed" :
-            result === "criterionPassed" ? "prompt.goal.criterionPassed" : "prompt.goal.reviewPending",
+          result === "completed"
+            ? "prompt.goal.reviewPassed"
+            : result === "criterionPassed"
+              ? "prompt.goal.criterionPassed"
+              : "prompt.goal.reviewPending",
         ),
       })
     } else {
@@ -1228,9 +1250,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const goalCancelDisabled = createMemo(() => {
     if (goalControlsDisabled()) return true
     if (store.goalState?.executionMode !== "durable") return false
-    return !["draft", "planning", "ready", "running", "waiting_input", "waiting_approval", "paused", "needs_review"].includes(
-      store.goalState.runStatus ?? "",
-    )
+    return ![
+      "draft",
+      "planning",
+      "ready",
+      "running",
+      "waiting_input",
+      "waiting_approval",
+      "paused",
+      "needs_review",
+    ].includes(store.goalState.runStatus ?? "")
   })
   const stopGoalMode = async () => {
     const execution = activeGoal()
@@ -1367,7 +1396,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       setStore("goalExecution", { sessionID: id, goalId: createdGoal.id, title, startedAt })
       setPersistedGoal({ goalId: createdGoal.id, title, startedAt })
       const paused = createdGoal.status === "paused"
-      setStore("goalState", { status: paused ? "paused" : "in_progress", progress: 0, stop: undefined, usage: undefined })
+      setStore("goalState", {
+        status: paused ? "paused" : "in_progress",
+        progress: 0,
+        stop: undefined,
+        usage: undefined,
+      })
       setStore({
         goalRunning: !paused,
         goalStartedAt: startedAt,
@@ -2231,10 +2265,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     window.clearTimeout(snapshotTimer)
     setVersions([])
   }
-  createEffect(on(draftScope, () => {
-    clearVersions()
-    setExpandedEditor(false)
-  }))
+  createEffect(
+    on(draftScope, () => {
+      clearVersions()
+      setExpandedEditor(false)
+    }),
+  )
   onCleanup(() => window.clearTimeout(snapshotTimer))
   const toggleEditor = () => {
     setExpandedEditor((open) => !open)
@@ -2252,7 +2288,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           <div class="max-h-[50vh] overflow-y-auto">
             <For each={versions()} fallback={<p class="py-4 text-13-regular">{language.t("prompt.drafts.empty")}</p>}>
               {(version) => (
-                <button type="button" class="block w-full rounded-lg p-2 text-left hover:bg-hover"
+                <button
+                  type="button"
+                  class="block w-full rounded-lg p-2 text-left hover:bg-hover"
                   onClick={() => {
                     if (draftScope() !== scope || store.optimizing) return
                     window.clearTimeout(snapshotTimer)
@@ -2268,15 +2306,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       setCursorPosition(editorRef, length)
                       queueScroll()
                     })
-                  }}>
-                  <span class="text-11-regular text-foreground-subtle">{new Date(version.time).toLocaleTimeString()}</span>
+                  }}
+                >
+                  <span class="text-11-regular text-foreground-subtle">
+                    {new Date(version.time).toLocaleTimeString()}
+                  </span>
                   <span class="line-clamp-2 whitespace-pre-wrap break-all text-13-regular">{version.text}</span>
                 </button>
               )}
             </For>
           </div>
           <Show when={versions().length}>
-            <button type="button" class="self-end rounded-md px-2 py-1 text-12-regular hover:bg-hover" onClick={clearVersions}>
+            <button
+              type="button"
+              class="self-end rounded-md px-2 py-1 text-12-regular hover:bg-hover"
+              onClick={clearVersions}
+            >
               {language.t("prompt.drafts.clear")}
             </button>
           </Show>
@@ -2541,8 +2586,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return true
   }
 
+  const composer = Symbol("materials-composer")
   const { addAttachments, removeAttachment, moveAttachment, clearAttachments, handlePaste } = createPromptAttachments({
+    composer,
     scope: () => JSON.stringify([params.dir, sessionID()]),
+    sessionID,
+    directory: () => sdk.directory,
     editor: () => editorRef,
     isDialogActive: () => !!dialog.active,
     setDraggingType: (type) => setStore("draggingType", type),
@@ -2662,16 +2711,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       void abort()
       return true
     }
-    if (!activeGoal() || store.goalPaused || durableNotice() || store.goalState?.runStatus === "needs_review") return false
+    if (!activeGoal() || store.goalPaused || durableNotice() || store.goalState?.runStatus === "needs_review")
+      return false
     if (!goalToggle || goalToggle.disabled) return false
     goalToggle.click()
     return true
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (!isImeComposing(event) && store.mode === "normal" && store.popover === null &&
+    if (
+      !isImeComposing(event) &&
+      store.mode === "normal" &&
+      store.popover === null &&
       ((event.key === "Escape" && expandedEditor()) ||
-        (event.code === "Space" && event.shiftKey && (event.ctrlKey || event.metaKey) && !event.altKey))) {
+        (event.code === "Space" && event.shiftKey && (event.ctrlKey || event.metaKey) && !event.altKey))
+    ) {
       event.preventDefault()
       event.stopPropagation()
       toggleEditor()
@@ -3073,7 +3127,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             ? language.t("prompt.goal.status.longRunning" as never)
                             : language.t("prompt.goal.status.running" as never))}
                     <Show when={goalElapsed()}>
-                      {(elapsed) => <span data-component="goal-elapsed" class="tabular-nums"> · {elapsed()}</span>}
+                      {(elapsed) => (
+                        <span data-component="goal-elapsed" class="tabular-nums">
+                          {" "}
+                          · {elapsed()}
+                        </span>
+                      )}
                     </Show>
                     <Show when={store.goalState?.usage}>
                       {(usage) => (
@@ -3118,21 +3177,34 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     </button>
                   </Show>
                   <Show when={store.goalState?.review?.pending.length}>
-                    <div class="max-h-24 overflow-y-auto text-11-regular break-words" data-component="goal-review-pending">
+                    <div
+                      class="max-h-24 overflow-y-auto text-11-regular break-words"
+                      data-component="goal-review-pending"
+                    >
                       <Show when={store.goalState?.review}>
-                        {(review) => <div>{language.t("prompt.goal.requiredProgress", {
-                          done: review().total - review().pending.length,
-                          total: review().total,
-                        })}</div>}
+                        {(review) => (
+                          <div>
+                            {language.t("prompt.goal.requiredProgress", {
+                              done: review().total - review().pending.length,
+                              total: review().total,
+                            })}
+                          </div>
+                        )}
                       </Show>
                       <For each={store.goalState?.review?.pending}>
                         {(item) => (
                           <div class="flex flex-wrap items-center gap-x-2 py-0.5">
-                            <span class="min-w-0 flex-1">{item.text} · {item.reason || language.t("prompt.goal.noResult" as never)}</span>
+                            <span class="min-w-0 flex-1">
+                              {item.text} · {item.reason || language.t("prompt.goal.noResult" as never)}
+                            </span>
                             <Show when={store.goalState?.supportsCriterionReview}>
-                              <button type="button" class="shrink-0 text-text-interactive-base hover:underline disabled:opacity-50"
+                              <button
+                                type="button"
+                                class="shrink-0 text-text-interactive-base hover:underline disabled:opacity-50"
                                 aria-label={language.t("prompt.goal.reviewCriterion") + " · " + item.text}
-                                disabled={goalControlsDisabled()} onClick={() => void reviewGoal(item)}>
+                                disabled={goalControlsDisabled()}
+                                onClick={() => void reviewGoal(item)}
+                              >
                                 {language.t("prompt.goal.reviewCriterion")}
                               </button>
                             </Show>
@@ -3151,7 +3223,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       </div>
                     )}
                   </Show>
-                  <Show when={store.goalState?.steps || store.goalState?.description || store.goalState?.successCriteria?.length}>
+                  <Show
+                    when={
+                      store.goalState?.steps || store.goalState?.description || store.goalState?.successCriteria?.length
+                    }
+                  >
                     <details class="mt-1 text-11-regular text-foreground-subtle">
                       <summary class="cursor-pointer text-text-interactive-base">
                         {language.t(store.goalState?.steps ? "prompt.goal.planDetails" : "prompt.goal.details")}
@@ -3165,7 +3241,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                   <li>
                                     <span class="text-foreground">{task.title}</span>
                                     {" · "}
-                                    {language.t(goalStepLabel(task.status, store.goalState?.runStatus, goalSyncFailed()))}
+                                    {language.t(
+                                      goalStepLabel(task.status, store.goalState?.runStatus, goalSyncFailed()),
+                                    )}
                                   </li>
                                 )}
                               </For>
@@ -3181,7 +3259,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   </Show>
                 </div>
                 <Show when={store.goalState?.superAgentRunId}>
-                  <Button type="button" variant="ghost" size="small" disabled={exportingGoal()} onClick={() => void exportGoal()}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="small"
+                    disabled={exportingGoal()}
+                    onClick={() => void exportGoal()}
+                  >
                     {language.t("prompt.goal.exportDiagnostics")}
                   </Button>
                 </Show>
@@ -3291,7 +3375,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             return
                           }
                           const at = Date.now()
-                          if (typeof updated.activeMs === "number") setGoalClock({ ms: updated.activeMs, at, running: false })
+                          if (typeof updated.activeMs === "number")
+                            setGoalClock({ ms: updated.activeMs, at, running: false })
                           setStore({ goalPaused: true, goalPausedAt: at })
                           return
                         }
@@ -3301,7 +3386,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           const executionConfig = store.goalState?.executionConfig ?? {
                             maxIterations: prompt.goal.state.goalMaxIterations,
                           }
-                          const sessionStatus = await sdk.client.session.status(undefined, { signal: deadline() }).catch(() => undefined)
+                          const sessionStatus = await sdk.client.session
+                            .status(undefined, { signal: deadline() })
+                            .catch(() => undefined)
                           if (lifetime.aborted) return
                           // A new unrelated turn can be busy while a goal is paused. It must never count as a resume.
                           if (!sessionStatus?.data || sessionStatus.data[execution.sessionID]?.type === "busy") {
@@ -3386,7 +3473,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                               const [status, resumedGoal] = await Promise.all([
                                 sdk.client.session.status(undefined, { signal: deadline() }).catch(() => undefined),
                                 sdk.client.goal
-                                  .getGoal({ sessionId: execution.sessionID, goalId: execution.goalId }, { signal: deadline() })
+                                  .getGoal(
+                                    { sessionId: execution.sessionID, goalId: execution.goalId },
+                                    { signal: deadline() },
+                                  )
                                   .catch(() => undefined),
                               ])
                               if (lifetime.aborted) return
@@ -3444,7 +3534,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             goalPausedAt: undefined,
                             goalStartedAt: startedAt,
                           })
-                          if (startedAt) setPersistedGoal({ goalId: execution.goalId, title: execution.title, startedAt })
+                          if (startedAt)
+                            setPersistedGoal({ goalId: execution.goalId, title: execution.title, startedAt })
                         } finally {
                           unsubscribeResumeError?.()
                           if (!lifetime.aborted) {
@@ -3752,10 +3843,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             </div>
           </div>
 
-          <div
-            data-component="composer-toolbar"
-            class="flex flex-wrap items-center gap-1 px-2 pb-2"
-          >
+          <div data-component="composer-toolbar" class="flex flex-wrap items-center gap-1 px-2 pb-2">
             <div class="order-last flex min-w-0 max-w-full items-center ms-auto">
               <input
                 ref={fileInputRef}
@@ -4476,6 +4564,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       <span class="px-1 pb-1 text-11-regular text-foreground-subtle">添加到本轮</span>
                       <AddMenuGroup label="加内容">
                         <AddMenuItem
+                          action="prompt-materials"
+                          icon="folder"
+                          title={language.t("sidebar.library.pick")}
+                          description={language.t("sidebar.library.pickHint")}
+                          onSelect={() => {
+                            closeAddMenu()
+                            window.dispatchEvent(new CustomEvent(OPEN_MATERIALS_EVENT, {
+                              detail: { composer, targetDirectory: sdk.directory, targetSessionID: sessionID() },
+                            }))
+                          }}
+                        />
+                        <AddMenuItem
                           action="prompt-attach"
                           icon="link"
                           title="附件"
@@ -4661,7 +4761,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             trigger={
               <>
                 <Icon name="folder" size="small" class="shrink-0" />
-                <span class="truncate">{workspaceFree() ? language.t("command.project.open") : currentProject()?.name || getFilename(sdk.directory)}</span>
+                <span class="truncate">
+                  {workspaceFree()
+                    ? language.t("command.project.open")
+                    : currentProject()?.name || getFilename(sdk.directory)}
+                </span>
                 <Icon name="chevron-down" size="small" class="shrink-0" />
               </>
             }

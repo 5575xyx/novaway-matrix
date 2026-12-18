@@ -18,7 +18,9 @@ const planner = createServer(async (req, res) => {
   const prompt = Buffer.concat(chunks).toString()
   if (prompt.includes("interrupt-clock-fixture") && JSON.parse(prompt).stream) {
     res.writeHead(200, { "Content-Type": "text/event-stream" })
-    res.write('data: {"id":"hold","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","content":"Working on clock test"}}]}\n\n')
+    res.write(
+      'data: {"id":"hold","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","content":"Working on clock test"}}]}\n\n',
+    )
     return
   }
   if (prompt.includes("durable task planner")) await onPlan?.()
@@ -374,7 +376,8 @@ test("stopping a streamed goal pauses its clock across refreshes", async ({ page
   const resume = panel.getByRole("button", { name: /继续目标|Resume goal/ })
   await expect(resume).toBeEnabled()
   expect(await seconds()).toBe(Math.floor(pauseData.activeMs / 1000))
-  const readGoal = () => page.waitForResponse((res) => res.url().includes("/goals/") && res.request().method() === "GET")
+  const readGoal = () =>
+    page.waitForResponse((res) => res.url().includes("/goals/") && res.request().method() === "GET")
   const manual = await (await readGoal()).json()
   expect(manual).toMatchObject({ status: "paused", stop: { reason: "user" } })
   expect(manual.runLeaseUntil).toBeFalsy()
@@ -739,17 +742,30 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   })
   await page.route("**/super-agent/runs/goal-recovery-fixture**", async (route) => {
     const pathname = new URL(route.request().url()).pathname
-    if (pathname.endsWith("/events")) return route.fulfill({ json: [{
-      runID: "goal-recovery-fixture", sequence: 1, at: 2, type: "run_status_changed",
-      payload: { from: "running", to: "needs_review", error: "sk-private-fixture" },
-    }] })
-    if (pathname.endsWith("/evidence")) return route.fulfill({ json: [{ id: "build", acceptanceIDs: ["a"], capturedAt: 1, source: "C:\\Users\\sensitive-fixture" }] })
+    if (pathname.endsWith("/events"))
+      return route.fulfill({
+        json: [
+          {
+            runID: "goal-recovery-fixture",
+            sequence: 1,
+            at: 2,
+            type: "run_status_changed",
+            payload: { from: "running", to: "needs_review", error: "sk-private-fixture" },
+          },
+        ],
+      })
+    if (pathname.endsWith("/evidence"))
+      return route.fulfill({
+        json: [{ id: "build", acceptanceIDs: ["a"], capturedAt: 1, source: "C:\\Users\\sensitive-fixture" }],
+      })
     if (pathname.endsWith("/verifications")) {
-      return route.fulfill({ json: [
-        { acceptanceID: "a", createdAt: 1, outcome: "fail", reason: "obsolete error" },
-        { acceptanceID: "a", createdAt: 2, outcome: "pass", evidenceIDs: ["build"] },
-        { acceptanceID: "b", createdAt: 3, outcome: "fail", reason: "missing report" },
-      ] })
+      return route.fulfill({
+        json: [
+          { acceptanceID: "a", createdAt: 1, outcome: "fail", reason: "obsolete error" },
+          { acceptanceID: "a", createdAt: 2, outcome: "pass", evidenceIDs: ["build"] },
+          { acceptanceID: "b", createdAt: 3, outcome: "fail", reason: "missing report" },
+        ],
+      })
     }
     if (pathname.endsWith("/verify-finish")) {
       checkedItems.push(route.request().postDataJSON().acceptanceID)
@@ -796,10 +812,12 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
           id: "goal-recovery-fixture",
           status: runStatus,
           supportsCriterionReview: true,
-          goal: { acceptanceCriteria: [
-            { id: "a", text: "Build", required: true },
-            { id: "b", text: "Report", required: true },
-          ] },
+          goal: {
+            acceptanceCriteria: [
+              { id: "a", text: "Build", required: true },
+              { id: "b", text: "Report", required: true },
+            ],
+          },
           graph: {
             nodes: [
               { id: "one", title: "检查代码", status: "succeeded" },
@@ -872,7 +890,9 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   const disconnectedClock = goalBanner.locator('[data-component="goal-elapsed"]')
   const disconnectedTime = await disconnectedClock.innerText()
   await retry
-  await page.waitForResponse((res) => res.url().includes("/super-agent/runs/goal-recovery-fixture") && res.status() === 503)
+  await page.waitForResponse(
+    (res) => res.url().includes("/super-agent/runs/goal-recovery-fixture") && res.status() === 503,
+  )
   await expect(disconnectedClock).toHaveText(disconnectedTime)
   runStatus = "running"
   await goalBanner.getByRole("button", { name: /暂停目标|Pause goal/ }).click()
@@ -908,7 +928,8 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   const diagnostic = await (await import("node:fs/promises")).readFile(await download.path(), "utf8")
   expect(diagnostic).not.toMatch(/sk-private-fixture|sensitive-fixture|goal-recovery-fixture|missing report/)
   expect(JSON.parse(diagnostic)).toMatchObject({
-    status: "needs_review", transitions: [{ from: "running", to: "needs_review" }],
+    status: "needs_review",
+    transitions: [{ from: "running", to: "needs_review" }],
     runHash: expect.stringMatching(/^[a-f0-9]{24}$/),
   })
   await expect(single).toHaveCount(1)

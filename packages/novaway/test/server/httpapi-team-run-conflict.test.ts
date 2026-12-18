@@ -164,7 +164,12 @@ describe("team run merge conflict", () => {
           text: "仓库里有 src/shared.md（写作组交付）",
           kind: "test",
           owner: alphaID,
-          verifier: { kind: "command", run: "test -f src/shared.md", timeoutMs: 30_000 },
+          verifier: {
+            kind: "command",
+            run: "git cat-file -e HEAD:src/shared.md",
+            timeoutMs: 30_000,
+            paths: ["src/shared.md"],
+          },
         })).json) as { id: string }
         const acceptBResult = (yield* (yield* post(dir, `/run/${id}/acceptance`, {
           directory: dir,
@@ -172,7 +177,12 @@ describe("team run merge conflict", () => {
           text: "仓库里有 src/shared.md（校对组交付）",
           kind: "test",
           owner: betaID,
-          verifier: { kind: "command", run: "test -f src/shared.md", timeoutMs: 30_000 },
+          verifier: {
+            kind: "command",
+            run: "git cat-file -e HEAD:src/shared.md",
+            timeoutMs: 30_000,
+            paths: ["src/shared.md"],
+          },
         })).json) as { id: string }
 
         const widened = (yield* (yield* post(dir, `/run/${id}/policy`, { directory: dir, readOnly: false }))
@@ -286,6 +296,25 @@ describe("team run merge conflict", () => {
         expect(detail?.teams.map((team) => team.phase)).toEqual(["delivered", "delivered"])
         // 用户的工作区一个字节都没动。
         expect(yield* Effect.promise(() => exists(path.join(dir, "src", "shared.md")))).toBe(false)
+
+        const integrationDirectory = events.find((event) => event.kind === "integration.merged")?.payload?.directory
+        expect(typeof integrationDirectory).toBe("string")
+        if (typeof integrationDirectory !== "string") throw new Error("integration worktree missing")
+        const integratedFile = path.join(integrationDirectory, "src", "shared.md")
+        const unrelatedFile = path.join(integrationDirectory, "src", "unrelated.md")
+        yield* Effect.promise(() => fs.writeFile(unrelatedFile, "unrelated\n"))
+        const unrelatedDetail = (yield* (yield* get(dir, `/run/${id}`)).json) as Detail
+        expect(unrelatedDetail.summary).toMatchObject({ pass: 2, stale: 0, verdict: "complete" })
+        yield* Effect.promise(() => fs.rm(unrelatedFile))
+        const original = yield* Effect.promise(() => fs.readFile(integratedFile))
+        yield* Effect.promise(() =>
+          fs.writeFile(integratedFile, Buffer.concat([original, Buffer.from("\nmanual edit\n")])),
+        )
+        const staleDetail = (yield* (yield* get(dir, `/run/${id}`)).json) as Detail
+        yield* Effect.promise(() => fs.writeFile(integratedFile, original))
+        expect(staleDetail.summary).toMatchObject({ pass: 0, stale: 2, verdict: "partial" })
+        const restoredDetail = (yield* (yield* get(dir, `/run/${id}`)).json) as Detail
+        expect(restoredDetail.summary).toMatchObject({ pass: 2, stale: 0, verdict: "complete" })
       }),
     240_000,
   )

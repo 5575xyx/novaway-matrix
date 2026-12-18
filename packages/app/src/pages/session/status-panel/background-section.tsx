@@ -213,7 +213,9 @@ export function useBackgroundSection(
             )}
           </For>
           <Show when={store.error}>
-            <div role="alert" class="break-words px-2 text-ui-xs text-critical-base">{store.error}</div>
+            <div role="alert" class="break-words px-2 text-ui-xs text-critical-base">
+              {store.error}
+            </div>
           </Show>
         </div>
       ),

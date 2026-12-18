@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import JSZip from "jszip"
-import { csvFromRows, parseCsvRows, parseOfficeMarkdownTable, spreadsheetColumnName, xlsxFromRows } from "./office-spreadsheet"
+import {
+  csvFromRows,
+  parseCsvRows,
+  parseOfficeMarkdownTable,
+  spreadsheetColumnName,
+  xlsxFromRows,
+} from "./office-spreadsheet"
 
 describe("office spreadsheet helpers", () => {
   test("parses the first markdown table and drops its divider row", () => {
@@ -11,7 +17,7 @@ describe("office spreadsheet helpers", () => {
   })
 
   test("preserves escaped pipe characters inside Markdown table cells", () => {
-    expect(parseOfficeMarkdownTable("| Name | Note |\n| --- | --- |\n| A\\|B | keeps \\| inside |" )).toEqual([
+    expect(parseOfficeMarkdownTable("| Name | Note |\n| --- | --- |\n| A\\|B | keeps \\| inside |")).toEqual([
       ["Name", "Note"],
       ["A|B", "keeps | inside"],
     ])
@@ -31,15 +37,13 @@ describe("office spreadsheet helpers", () => {
   })
 
   test("labels columns beyond Z using spreadsheet references", () => {
-    expect(
-      [spreadsheetColumnName(0), spreadsheetColumnName(25), spreadsheetColumnName(26), spreadsheetColumnName(27), spreadsheetColumnName(701)],
-    ).toEqual([
-      "A",
-      "Z",
-      "AA",
-      "AB",
-      "ZZ",
-    ])
+    expect([
+      spreadsheetColumnName(0),
+      spreadsheetColumnName(25),
+      spreadsheetColumnName(26),
+      spreadsheetColumnName(27),
+      spreadsheetColumnName(701),
+    ]).toEqual(["A", "Z", "AA", "AB", "ZZ"])
   })
 
   test("escapes CSV values with commas and quotes", () => {

@@ -70,6 +70,9 @@ describe("workflow state conflict merge", () => {
     expect(deliveryKey({ ...result, deliveryStatus: "blocked" })).toBe("delivery.blocked")
     expect(deliveryKey({ ...result, verificationStatus: "unverified" })).toBe("delivery.unverified")
     expect(deliveryKey({ ...result, verificationStatus: "failed" })).toBe("delivery.failed")
+    expect(deliveryKey({ ...result, verificationStatus: "pending", deliveryStatus: "blocked" })).toBe(
+      "delivery.pending",
+    )
     expect(deliveryKey({ ...result, verificationStatus: "legacy" })).toBe("delivery.blocked")
     expect(deliveryKey(state())).toBeUndefined()
   })
@@ -94,12 +97,34 @@ describe("workflow state conflict merge", () => {
     const remote = state({ turnID: "new", revision: 3 })
     expect(mergeWorkflowState(base, local, remote)).toEqual(remote)
   })
-  test("legacy completed stage cannot hide blocked delivery", async () => {
+  test("legacy completed stage with pending verification cannot look successful", async () => {
     const sdk = {
       url: "http://localhost",
-      request: async () => Response.json(state({ phase: "completed", deliveryStatus: "blocked" })),
+      request: async () => Response.json(state({ turnID: "turn", phase: "completed", deliveryStatus: "blocked" })),
     } as unknown as Parameters<typeof readWorkflowState>[0]
-    expect((await readWorkflowState(sdk, "session"))?.phase).toBe("blocked")
+    const refreshed = await readWorkflowState(sdk, "session")
+    expect(refreshed?.phase).toBe("blocked")
+    expect(turnDeliveryKey(refreshed, refreshed?.turnID)).toBe("delivery.pending")
+  })
+  test("split panes reload their own blocked delivery state independently", async () => {
+    const urls: string[] = []
+    const sdk = {
+      url: "http://localhost",
+      request: async (url: string) => {
+        urls.push(url)
+        return Response.json(
+          state({ turnID: "turn", phase: "completed", deliveryStatus: "blocked", verificationStatus: "failed" }),
+        )
+      },
+    }
+    const firstPane = await readWorkflowState(sdk, "session", "D:/first")
+    const secondPane = await readWorkflowState(sdk, "session", "D:/second")
+    expect(urls).toEqual([
+      "http://localhost/session/session/workflow-state?directory=D%3A%2Ffirst",
+      "http://localhost/session/session/workflow-state?directory=D%3A%2Fsecond",
+    ])
+    expect(turnDeliveryKey(firstPane, "turn")).toBe("delivery.failed")
+    expect(turnDeliveryKey(secondPane, "turn")).toBe("delivery.failed")
   })
   test("preserves a local field when the remote side did not change it", () => {
     const base = state()

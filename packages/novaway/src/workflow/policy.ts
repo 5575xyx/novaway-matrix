@@ -63,7 +63,7 @@ export function classify(input: string): { route: Route; questionBudget: number 
   if (!text) return { route: "l1", questionBudget: 1 }
   // A short mechanical qualifier must never lower the risk of the requested operation.
   if (
-    /(critical infrastructure|security audit|compliance|\b(?:auth|authentication|authorization|oauth2?)\b|权限模型|安全审计|核心架构|灾备|data migration|数据迁移|production incident|生产事故)/i.test(
+    /(critical infrastructure|security audit|compliance|\b(?:auth|authentication|authorization|oauth2?)\b|权限模型|安全审计|核心架构|灾备|data migration|数据迁移|生产(?:数据库|数据)?迁移|production incident|生产事故)/i.test(
       text,
     )
   )

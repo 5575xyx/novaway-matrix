@@ -54,19 +54,34 @@ ${url()}
     draft: url(),
     invalid: false,
     reload: 1,
+    addresses: url() ? [url()] : [],
+    position: url() ? 0 : -1,
   })
 
   createEffect(
     on(
       url,
       (next) => {
-        if (store.draft === next) return
-        setStore("draft", next)
-        setStore("invalid", false)
+        setStore({ draft: next, invalid: false })
+        if (!next) {
+          setStore({ addresses: [], position: -1 })
+          return
+        }
+        if (store.addresses[store.position] === next) return
+        const addresses = [...store.addresses.slice(0, store.position + 1), next].slice(-50)
+        setStore({ addresses, position: addresses.length - 1 })
       },
       { defer: true },
     ),
   )
+
+  const move = (step: -1 | 1) => {
+    const position = store.position + step
+    const target = store.addresses[position]
+    if (!target) return
+    setStore("position", position)
+    preview.setUrl(target)
+  }
 
   const go = () => {
     // 输入框清空后确认 = 主动退出预览:清掉地址回到初始空态,
@@ -82,8 +97,9 @@ ${url()}
       return
     }
     setStore("invalid", false)
-    if (normalized === url()) setStore("reload", store.reload + 1)
-    else preview.setUrl(normalized)
+    setStore("draft", normalized)
+    if (normalized === url()) return setStore("reload", store.reload + 1)
+    preview.setUrl(normalized)
   }
 
   const refresh = () => {
@@ -143,11 +159,15 @@ ${url()}
     else {
       element.addEventListener("did-finish-load", finish, options)
       element.addEventListener("did-stop-loading", finish, options)
-      element.addEventListener("did-fail-load", (event) => {
-        if ("isMainFrame" in event && event.isMainFrame === false) return
-        if ("errorCode" in event && event.errorCode === -3) return
-        finish()
-      }, options)
+      element.addEventListener(
+        "did-fail-load",
+        (event) => {
+          if ("isMainFrame" in event && event.isMainFrame === false) return
+          if ("errorCode" in event && event.errorCode === -3) return
+          finish()
+        },
+        options,
+      )
     }
     onCleanup(() => {
       listeners.abort()
@@ -163,86 +183,125 @@ ${url()}
       aria-label={language.t("preview.title")}
       class="flex h-full min-h-0 flex-col overflow-hidden bg-panel"
     >
-      <div class="flex h-10 shrink-0 items-center gap-1.5 border-b border-border bg-panel px-2">
-        <div class="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-panel px-2 focus-within:border-border-hover">
-          <Icon name="link" size="small" class="shrink-0 text-foreground-subtlest" />
-          <input
-            value={store.draft}
-            onInput={(event) => {
-              setStore("draft", event.currentTarget.value)
-              if (store.invalid) setStore("invalid", false)
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter") return
-              event.preventDefault()
-              go()
-            }}
-            class="min-w-0 flex-1 bg-transparent text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest"
-            placeholder={language.t("preview.url.placeholder")}
-            aria-label={language.t("preview.url.placeholder")}
-            spellcheck={false}
-            autocomplete="off"
+      <div
+        data-slot="browser-tools"
+        class="flex flex-wrap shrink-0 items-center gap-1 border-b border-border bg-panel px-2 py-1"
+      >
+        <div data-slot="browser-address" class="flex items-center gap-1">
+          <IconButton
+            icon="arrow-left"
+            variant="ghost"
+            size="small"
+            aria-label={language.t("common.goBack")}
+            title={language.t("common.goBack")}
+            disabled={store.position <= 0}
+            onClick={() => move(-1)}
           />
-          <Show when={store.invalid}>
-            <span class="shrink-0 text-11-regular text-critical-base">{language.t("preview.invalid")}</span>
-          </Show>
+          <IconButton
+            icon="arrow-right"
+            variant="ghost"
+            size="small"
+            aria-label={language.t("common.goForward")}
+            title={language.t("common.goForward")}
+            disabled={store.position + 1 >= store.addresses.length}
+            onClick={() => move(1)}
+          />
+          <div class="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border bg-panel px-2 focus-within:border-border-hover">
+            <Icon name="link" size="small" class="shrink-0 text-foreground-subtlest" />
+            <input
+              value={store.draft}
+              onInput={(event) => {
+                setStore("draft", event.currentTarget.value)
+                if (store.invalid) setStore("invalid", false)
+              }}
+              onKeyDown={(event) => {
+                if (event.isComposing || event.keyCode === 229) return
+                if (event.key === "Escape") {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setStore({ draft: url(), invalid: false })
+                  event.currentTarget.select()
+                  return
+                }
+                if (event.key !== "Enter") return
+                event.preventDefault()
+                go()
+              }}
+              class="min-w-0 flex-1 bg-transparent text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest"
+              placeholder={language.t("preview.url.placeholder")}
+              aria-label={language.t("preview.url.placeholder")}
+              spellcheck={false}
+              autocomplete="off"
+            />
+            <Show when={store.invalid}>
+              <span class="shrink-0 text-11-regular text-critical-base">{language.t("preview.invalid")}</span>
+            </Show>
+          </div>
+          <IconButton
+            icon="enter"
+            variant="ghost"
+            size="small"
+            onClick={go}
+            aria-label={language.t("preview.go")}
+            title={language.t("preview.go")}
+          />
         </div>
-        <Show when={props.files && props.files.count() > 0}>
-          <Tooltip value={language.t("preview.showFiles")} placement="top">
+        <div class="flex items-center gap-1 ml-auto">
+          <Show when={props.files && props.files.count() > 0}>
+            <Tooltip value={language.t("preview.showFiles")} placement="top">
+              <IconButton
+                icon="folder"
+                variant="ghost"
+                onClick={() => props.files?.open()}
+                aria-label={language.t("preview.showFiles")}
+              />
+            </Tooltip>
+          </Show>
+          <Tooltip
+            value={inspection.ready() ? language.t("preview.pick.toggle") : language.t("preview.pick.unavailable")}
+            placement="top"
+          >
             <IconButton
-              icon="folder"
+              icon="window-cursor"
               variant="ghost"
-              onClick={() => props.files?.open()}
-              aria-label={language.t("preview.showFiles")}
+              onClick={inspection.toggle}
+              disabled={!inspection.ready()}
+              classList={{
+                "bg-hover text-foreground": inspection.armed(),
+              }}
+              aria-label={language.t("preview.pick.toggle")}
+              aria-pressed={inspection.armed()}
             />
           </Tooltip>
-        </Show>
-        <Tooltip
-          value={inspection.ready() ? language.t("preview.pick.toggle") : language.t("preview.pick.unavailable")}
-          placement="top"
-        >
-          <IconButton
-            icon="window-cursor"
-            variant="ghost"
-            onClick={inspection.toggle}
-            disabled={!inspection.ready()}
-            classList={{
-              "bg-hover text-foreground": inspection.armed(),
-            }}
-            aria-label={language.t("preview.pick.toggle")}
-            aria-pressed={inspection.armed()}
-          />
-        </Tooltip>
-        <Tooltip value={language.t("preview.go")} placement="top">
-          <IconButton icon="enter" variant="ghost" onClick={go} aria-label={language.t("preview.go")} />
-        </Tooltip>
-        <Tooltip value={language.t("preview.aiOperate")} placement="top">
-          <IconButton
-            icon="autopilot"
-            variant="ghost"
-            onClick={askAi}
-            disabled={!url()}
-            aria-label={language.t("preview.aiOperate")}
-          />
-        </Tooltip>
-        <Tooltip value={language.t("preview.refresh")} placement="top">
-          <IconButton
-            icon="refresh"
-            variant="ghost"
-            onClick={refresh}
-            disabled={!url()}
-            aria-label={language.t("preview.refresh")}
-          />
-        </Tooltip>
-        <Tooltip value={language.t("preview.openExternal")} placement="top">
-          <IconButton
-            icon="square-arrow-top-right"
-            variant="ghost"
-            onClick={openExternal}
-            disabled={!url()}
-            aria-label={language.t("preview.openExternal")}
-          />
-        </Tooltip>
+
+          <Tooltip value={language.t("preview.aiOperate")} placement="top">
+            <IconButton
+              icon="autopilot"
+              variant="ghost"
+              onClick={askAi}
+              disabled={!url()}
+              aria-label={language.t("preview.aiOperate")}
+            />
+          </Tooltip>
+          <Tooltip value={language.t("preview.refresh")} placement="top">
+            <IconButton
+              icon="refresh"
+              variant="ghost"
+              onClick={refresh}
+              disabled={!url()}
+              aria-label={language.t("preview.refresh")}
+            />
+          </Tooltip>
+          <Tooltip value={language.t("preview.openExternal")} placement="top">
+            <IconButton
+              icon="square-arrow-top-right"
+              variant="ghost"
+              onClick={openExternal}
+              disabled={!url()}
+              aria-label={language.t("preview.openExternal")}
+            />
+          </Tooltip>
+        </div>
       </div>
 
       <ContextMenu>

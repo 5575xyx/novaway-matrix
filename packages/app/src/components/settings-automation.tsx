@@ -240,9 +240,11 @@ export const SettingsAutomation: Component = () => {
                 <Show when={container()}>
                   <SettingsRow
                     label="容器镜像"
-                    description={!sandbox().docker_image || /^-|[\s\0]/u.test(sandbox().docker_image ?? "")
-                      ? "请填写有效镜像名。配置无效时命令不会执行。"
-                      : "按 Enter 或离开输入框保存。"}
+                    description={
+                      !sandbox().docker_image || /^-|[\s\0]/u.test(sandbox().docker_image ?? "")
+                        ? "请填写有效镜像名。配置无效时命令不会执行。"
+                        : "按 Enter 或离开输入框保存。"
+                    }
                     control={
                       <TextField
                         label="容器镜像"

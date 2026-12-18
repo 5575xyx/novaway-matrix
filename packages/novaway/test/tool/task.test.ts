@@ -136,6 +136,37 @@ function reply(input: SessionPrompt.PromptInput, text: string): MessageV2.WithPa
 }
 
 describe("tool.task fork", () => {
+  it.instance("only the verification agent receives the bound acceptance list", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seed()
+      const tool = yield* TaskTool
+      const def = yield* tool.init()
+      const sent: SessionPrompt.PromptInput[] = []
+      for (const name of ["verification", "general"]) {
+        yield* def.execute(
+          { description: "check behavior", prompt: "Inspect the change", subagent_type: name, background: false },
+          {
+            sessionID: seeded.chat.id,
+            messageID: seeded.assistant.id,
+            agent: "build",
+            abort: new AbortController().signal,
+            extra: {
+              promptOps: stubOps({ onPrompt: (input) => sent.push(input) }),
+              verificationCriteria: JSON.stringify([{ id: "C1-0123456789ab", text: "Verify @example" }]),
+            },
+            messages: [],
+            metadata: () => Effect.void,
+            ask: () => Effect.void,
+          },
+        )
+      }
+      expect(sent).toHaveLength(2)
+      expect(JSON.stringify(sent[0].parts)).toContain("C1-0123456789ab")
+      expect(JSON.stringify(sent[0].parts)).toContain("Verify @example")
+      expect(JSON.stringify(sent[1].parts)).not.toContain("C1-0123456789ab")
+    }),
+  )
+
   it.instance("fork inherits the parent agent and injects the fork directive", () =>
     Effect.gen(function* () {
       const { chat, assistant } = yield* seed()

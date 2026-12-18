@@ -303,7 +303,12 @@ export const SettingsAndroidEmulator = () => {
 
   return (
     <SettingsPage
-      icon="smartphone" sections={{device:language.t("settings.jump.device"),install:language.t("settings.jump.install"),agent:language.t("settings.jump.agent")}}
+      icon="smartphone"
+      sections={{
+        device: language.t("settings.jump.device"),
+        install: language.t("settings.jump.install"),
+        agent: language.t("settings.jump.agent"),
+      }}
       title={language.t("settings.emulator.title" as never)}
       description={language.t("settings.emulator.description" as never)}
     >

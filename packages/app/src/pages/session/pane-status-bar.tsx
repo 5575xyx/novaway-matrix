@@ -14,6 +14,7 @@ import { Icon } from "@novaway/ui/icon"
 export type PaneZoom = {
   /** 当前百分比（100 = 原始 / 适应）。 */
   value: () => number
+  display?: () => string
   /** 放大（true）或缩小（false）一步。 */
   onStep: (zoomIn: boolean) => void
   /** 点百分比数字：回到默认（通常 100%）。 */
@@ -64,7 +65,7 @@ export const PaneStatusBar: Component<{
             title="复位缩放"
             onClick={() => props.zoom!.onReset()}
           >
-            {props.zoom.value()}%
+            {props.zoom.display?.() ?? props.zoom.value() + "%"}
           </button>
           <button
             type="button"
@@ -96,6 +97,55 @@ export const PaneStatusBar: Component<{
           ) : null}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+export function PanePages(props: { page: number; total: number; select: (page: number) => void; disabled?: boolean }) {
+  const submit = (input: HTMLInputElement) => {
+    const value = Number(input.value)
+    const page = Number.isSafeInteger(value) && value > 0 ? Math.min(value, props.total) : props.page
+    if (!props.disabled && page > 0 && page !== props.page) props.select(page)
+    input.value = String(props.page)
+  }
+  return (
+    <div data-slot="pane-pages">
+      <button
+        type="button"
+        aria-label="上一页"
+        title="上一页"
+        disabled={props.disabled || props.page <= 1}
+        onClick={() => props.select(props.page - 1)}
+      >
+        ‹
+      </button>
+      <input
+        type="text"
+        inputmode="numeric"
+        aria-label="跳转到页"
+        title="输入页码后按 Enter 跳转"
+        disabled={props.disabled || !props.total}
+        value={props.page}
+        onFocus={(event) => event.currentTarget.select()}
+        onBlur={(event) => submit(event.currentTarget)}
+        onKeyDown={(event) => {
+          if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === "Escape") event.currentTarget.value = String(props.page)
+          event.currentTarget.blur()
+        }}
+      />
+      <span>/ {props.total || "–"}</span>
+      <button
+        type="button"
+        aria-label="下一页"
+        title="下一页"
+        disabled={props.disabled || props.page >= props.total}
+        onClick={() => props.select(props.page + 1)}
+      >
+        ›
+      </button>
     </div>
   )
 }

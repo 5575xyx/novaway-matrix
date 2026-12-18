@@ -45,6 +45,10 @@ const PressParameters = Schema.Struct({
 
 const ScreenshotParameters = Schema.Struct({
   fullPage: Schema.optional(Schema.Boolean).annotate({ description: "是否全页截图，默认 false" }),
+  viewport: Schema.optional(Schema.Struct({
+    width: Schema.Int.check(Schema.isBetween({ minimum: 240, maximum: 2560 })),
+    height: Schema.Int.check(Schema.isBetween({ minimum: 240, maximum: 1600 })),
+  })).annotate({ description: "临时截图视口，单位 CSS 像素。截图后恢复原尺寸，交互前重新获取快照。" }),
 })
 
 const CookieInput = Schema.Struct({
@@ -126,8 +130,8 @@ export const BrowserSnapshotTool = Tool.define(
             const result = yield* browser.snapshot()
             return {
               title: `快照 ${result.title}`,
-              metadata: { url: result.url, title: result.title, refs: result.refs },
-              output: result.text.slice(0, 20_000),
+              metadata: { url: result.url, title: result.title, refs: result.refs, overflow: result.overflow, focusVisible: result.focusVisible },
+              output: `horizontalOverflow=${result.overflow} focusVisible=${result.focusVisible}\n` + result.text.slice(0, 20_000),
             }
           }),
         ),
@@ -257,13 +261,13 @@ export const BrowserScreenshotTool = Tool.define(
         run(
           Effect.gen(function* () {
             yield* ctx.ask(permission("screenshot"))
-            const result = yield* browser.screenshot(params.fullPage === true)
+            const result = yield* browser.screenshot(params.fullPage === true, params.viewport)
             const instance = yield* InstanceState.context
             const relative = path.relative(instance.worktree, result.path).replaceAll("\\", "/")
             return {
               title: "截图",
-              metadata: { path: relative },
-              output: `截图已保存：${relative}`,
+              metadata: { path: relative, layout: result.layout },
+              output: `截图已保存：${relative}\nviewport=${result.layout.width}x${result.layout.height} overflowX=${result.layout.overflowX}px`,
               // 用 data URL 而不是文件路径：消息流里要直接把截图当验证结果展示，
               // 也方便支持媒体的模型看到实际渲染效果。文件同时落在证据目录里。
               attachments: [

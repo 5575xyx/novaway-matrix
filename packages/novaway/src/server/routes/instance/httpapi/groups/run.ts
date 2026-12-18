@@ -593,6 +593,8 @@ export const RunAcceptancePayload = Schema.Struct({
       kind: Schema.Literals(["command"]),
       run: Schema.String,
       timeoutMs: Schema.optional(Schema.Number),
+      /** Exact repository-relative paths whose changes invalidate this criterion. */
+      paths: Schema.optional(Schema.Array(Schema.String)),
     }),
   ),
 })

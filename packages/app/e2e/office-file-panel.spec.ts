@@ -267,10 +267,7 @@ for (const { extension, family, contentType } of NATIVE_VARIANTS) {
     const tab = page.locator('[data-component="side-pane-file-tab"]').filter({ hasText: macroName(extension) })
     await tab.getByRole("button", { name: /Close tab|关闭标签/ }).click()
     await expect(header).toHaveCount(0)
-    await page
-      .locator('[data-action="toggle-right-panel"]')
-      .first()
-      .click()
+    await page.locator('[data-action="toggle-right-panel"]').first().click()
     await openFile(page, macroName(extension))
     if (family === "docx")
       await expect(page.locator("[data-office-editor-host]")).toContainText("Native panel saved value", {
@@ -333,10 +330,7 @@ for (const sample of MACRO_PARTS) {
     const tab = page.locator('[data-component="side-pane-file-tab"]').filter({ hasText: macroName(sample.extension) })
     await tab.getByRole("button", { name: /Close tab|关闭标签/ }).click()
     await expect(header).toHaveCount(0)
-    await page
-      .locator('[data-action="toggle-right-panel"]')
-      .first()
-      .click()
+    await page.locator('[data-action="toggle-right-panel"]').first().click()
     await openFile(page, macroName(sample.extension))
     if (sample.extension === "docm")
       await expect(page.locator("[data-office-editor-host]")).toContainText("真实 DOCM 面板保存验收", {
@@ -384,10 +378,7 @@ for (const variant of CSV_VARIANTS) {
     const tab = page.locator('[data-component="side-pane-file-tab"]').filter({ hasText: name })
     await tab.getByRole("button", { name: /Close tab|关闭标签/ }).click()
     await expect(grid).toHaveCount(0)
-    await page
-      .locator('[data-action="toggle-right-panel"]')
-      .first()
-      .click()
+    await page.locator('[data-action="toggle-right-panel"]').first().click()
     await openFile(page, name)
     await expect(page.locator('[data-component="csv-grid"]')).toContainText("王五", { timeout: 30_000 })
     await expect(page.locator('[data-component="csv-grid"]')).toContainText("=1+1")
@@ -409,10 +400,7 @@ test("真实文件面板编辑分号 CSV 并保存、关闭重开", async ({ pag
   const tab = page.locator('[data-component="side-pane-file-tab"]').filter({ hasText: CSV_FILE_NAME })
   await tab.getByRole("button", { name: /Close tab|关闭标签/ }).click()
   await expect(header).toHaveCount(0)
-  await page
-    .locator('[data-action="toggle-right-panel"]')
-    .first()
-    .click()
+  await page.locator('[data-action="toggle-right-panel"]').first().click()
   await openFile(page, CSV_FILE_NAME)
   await expect(page.locator('[data-component="csv-grid"]')).toContainText("王五", { timeout: 30_000 })
 })
@@ -490,10 +478,7 @@ test("真实文件面板编辑 PDF 页面并写盘，关闭重开后仍可解析
   const tab = page.locator('[data-component="side-pane-file-tab"]').filter({ hasText: PDF_FILE_NAME })
   await tab.getByRole("button", { name: /Close tab|关闭标签/ }).click()
   await expect(header).toHaveCount(0)
-  await page
-    .locator('[data-action="toggle-right-panel"]')
-    .first()
-    .click()
+  await page.locator('[data-action="toggle-right-panel"]').first().click()
   await openFile(page, PDF_FILE_NAME)
   await page.getByRole("button", { name: "更多 PDF 页面工具" }).click()
   await expect(page.locator('[data-action="pdf-page-rotate"]')).toBeVisible({ timeout: 30_000 })
@@ -585,7 +570,7 @@ test("真实文件面板完成 DOCX 编辑、保存、冲突保护与关闭重�
   await page.keyboard.type("面板编辑内容")
   const saveButton = header.getByRole("button", { name: /Save|保存/ })
   await expect(saveButton).toBeEnabled({ timeout: 15_000 })
-  const fileHost = page.locator('[data-pane-tab]').filter({ has: header })
+  const fileHost = page.locator("[data-pane-tab]").filter({ has: header })
   const hostID = await fileHost.getAttribute("data-pane-tab")
   expect(hostID).toMatch(/^(preview|office)$/)
   const hostTab = page.locator(`[data-tool-tab="${hostID}"]`).getByRole("button").first()

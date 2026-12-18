@@ -32,7 +32,13 @@ export function PaneDropPreview(props: {
         )}
       </Show>
       <span class="absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded bg-surface px-1.5 py-0.5 text-ui-xs font-medium text-interactive-base">
-        {language.t(props.edge === "center" ? "session.split.dropMerge" : props.createsGroup ? "session.split.dropCreate" : "session.split.dropMove")}
+        {language.t(
+          props.edge === "center"
+            ? "session.split.dropMerge"
+            : props.createsGroup
+              ? "session.split.dropCreate"
+              : "session.split.dropMove",
+        )}
       </span>
     </div>
   )

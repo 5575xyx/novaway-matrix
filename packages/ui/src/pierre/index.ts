@@ -27,14 +27,14 @@ const unsafeCSS = `
   --diffs-deletion-base: var(--syntax-diff-delete);
   --diffs-addition-base: var(--syntax-diff-add);
   --diffs-modified-base: var(--syntax-diff-unknown);
-  --diffs-bg-deletion: var(--diffs-bg-deletion-override, light-dark( color-mix(in lab, var(--diffs-bg) 80%, var(--diffs-deletion-base)), color-mix(in lab, var(--diffs-bg) 72%, var(--diffs-deletion-base))));
-  --diffs-bg-deletion-number: var(--diffs-bg-deletion-number-override, light-dark( color-mix(in lab, var(--diffs-bg) 70%, var(--diffs-deletion-base)), color-mix(in lab, var(--diffs-bg) 62%, var(--diffs-deletion-base))));
-  --diffs-bg-deletion-hover: var(--diffs-bg-deletion-hover-override, light-dark( color-mix(in lab, var(--diffs-bg) 64%, var(--diffs-deletion-base)), color-mix(in lab, var(--diffs-bg) 56%, var(--diffs-deletion-base))));
-  --diffs-bg-deletion-emphasis: var(--diffs-bg-deletion-emphasis-override, light-dark(rgb(from var(--diffs-deletion-base) r g b / 0.7), rgb(from var(--diffs-deletion-base) r g b / 0.1)));
-  --diffs-bg-addition: var(--diffs-bg-addition-override, light-dark( color-mix(in lab, var(--diffs-bg) 80%, var(--diffs-addition-base)), color-mix(in lab, var(--diffs-bg) 72%, var(--diffs-addition-base))));
-  --diffs-bg-addition-number: var(--diffs-bg-addition-number-override, light-dark( color-mix(in lab, var(--diffs-bg) 70%, var(--diffs-addition-base)), color-mix(in lab, var(--diffs-bg) 62%, var(--diffs-addition-base))));
-  --diffs-bg-addition-hover: var(--diffs-bg-addition-hover-override, light-dark( color-mix(in lab, var(--diffs-bg) 64%, var(--diffs-addition-base)), color-mix(in lab, var(--diffs-bg) 56%, var(--diffs-addition-base))));
-  --diffs-bg-addition-emphasis: var(--diffs-bg-addition-emphasis-override, light-dark(rgb(from var(--diffs-addition-base) r g b / 0.07), rgb(from var(--diffs-addition-base) r g b / 0.1)));
+  --diffs-bg-deletion: var(--diffs-bg-deletion-override, light-dark(color-mix(in srgb, #e24740 9%, var(--diffs-bg)), color-mix(in srgb, #e24740 14%, var(--diffs-bg))));
+  --diffs-bg-deletion-number: var(--diffs-bg-deletion-number-override, light-dark(color-mix(in srgb, #e24740 6%, var(--diffs-bg)), color-mix(in srgb, #e24740 10%, var(--diffs-bg))));
+  --diffs-bg-deletion-hover: var(--diffs-bg-deletion-hover-override, light-dark(color-mix(in srgb, #e24740 14%, var(--diffs-bg)), color-mix(in srgb, #e24740 21%, var(--diffs-bg))));
+  --diffs-bg-deletion-emphasis: var(--diffs-bg-deletion-emphasis-override, light-dark(color-mix(in srgb, #e24740 23%, var(--diffs-bg)), color-mix(in srgb, #e24740 32%, var(--diffs-bg))));
+  --diffs-bg-addition: var(--diffs-bg-addition-override, light-dark(color-mix(in srgb, #16a34a 9%, var(--diffs-bg)), color-mix(in srgb, #16a34a 14%, var(--diffs-bg))));
+  --diffs-bg-addition-number: var(--diffs-bg-addition-number-override, light-dark(color-mix(in srgb, #16a34a 6%, var(--diffs-bg)), color-mix(in srgb, #16a34a 10%, var(--diffs-bg))));
+  --diffs-bg-addition-hover: var(--diffs-bg-addition-hover-override, light-dark(color-mix(in srgb, #16a34a 14%, var(--diffs-bg)), color-mix(in srgb, #16a34a 21%, var(--diffs-bg))));
+  --diffs-bg-addition-emphasis: var(--diffs-bg-addition-emphasis-override, light-dark(color-mix(in srgb, #16a34a 23%, var(--diffs-bg)), color-mix(in srgb, #16a34a 32%, var(--diffs-bg))));
   --diffs-selection-base: var(--icon-interactive-base);
   --diffs-selection-border: var(--border-interactive-base);
   --diffs-selection-number-fg: var(--foreground);
@@ -128,10 +128,7 @@ const unsafeCSS = `
 
 /* The deletion word-diff emphasis is stronger than additions; soften it while selected so the selection highlight reads consistently. */
 [data-diff] [data-line][data-line-type='change-deletion'][data-selected-line] {
-  --diffs-bg-deletion-emphasis: light-dark(
-    rgb(from var(--diffs-deletion-base) r g b / 0.07),
-    rgb(from var(--diffs-deletion-base) r g b / 0.1)
-  );
+  --diffs-bg-deletion-emphasis: var(--diffs-bg-deletion-emphasis-override, light-dark(color-mix(in srgb, #e24740 16%, var(--diffs-bg)), color-mix(in srgb, #e24740 23%, var(--diffs-bg))));
 }
 
 [data-diff-header],
@@ -169,7 +166,7 @@ export function createDefaultOptions<T>(style: FileDiffOptions<T>["diffStyle"]) 
     disableLineNumbers: false,
     overflow: "wrap",
     diffStyle: style ?? "unified",
-    diffIndicators: "classic",
+    diffIndicators: "bars",
     lineHoverHighlight: "both",
     disableBackground: false,
     expansionLineCount: 20,

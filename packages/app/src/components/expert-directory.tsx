@@ -185,7 +185,9 @@ export const ExpertDirectory: Component<{
             <Button variant="ghost" size="small" aria-label={t("common.goBack")} onClick={props.onBack}>
               <Icon name="arrow-left" size="small" />
             </Button>
-            <span data-wb="page-icon"><Icon name="lu-users" /></span>
+            <span data-wb="page-icon">
+              <Icon name="lu-users" />
+            </span>
             <div class="min-w-0">
               <h1>{t("expertCenter.directory.title")}</h1>
               <p class="text-12-regular text-foreground-subtle">{t("expertCenter.directory.hint")}</p>

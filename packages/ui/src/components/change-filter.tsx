@@ -1,18 +1,24 @@
 import { For, Show, createMemo, createSignal, type JSX } from "solid-js"
 import { useI18n } from "../context/i18n"
 import { Icon } from "./icon"
+import { DiffChanges } from "./diff-changes"
+import { FileIcon } from "./file-icon"
 
 export type ChangeOrder = "original" | "size" | "path" | "extension"
 
 export function filterChanges<T extends { file: string; additions?: number; deletions?: number }>(
-  files: readonly T[], query: string, order: ChangeOrder = "original",
+  files: readonly T[],
+  query: string,
+  order: ChangeOrder = "original",
 ) {
   const normalize = (text: string) => text.toLocaleLowerCase().replaceAll("\\", "/")
   const terms = normalize(query).trim().split(/\s+/)
-  const matches = !terms[0] ? files : files.filter((entry) => {
-    const path = normalize(entry.file)
-    return terms.every((term) => path.includes(term))
-  })
+  const matches = !terms[0]
+    ? files
+    : files.filter((entry) => {
+        const path = normalize(entry.file)
+        return terms.every((term) => path.includes(term))
+      })
   if (order === "original") return matches
   const size = (item: T) => (item.additions ?? 0) + (item.deletions ?? 0)
   const ext = (file: string) => normalize(file).match(/\.([^./]+)$/)?.[1] ?? ""
@@ -62,20 +68,33 @@ export function ChangeFilter(props: {
         <span role="status">
           {props.count ? props.count + " / " + props.total : i18n.t("ui.sessionReview.noMatch")}
         </span>
-        <select aria-label={i18n.t("ui.sessionReview.sort")} value={props.order}
-          onChange={(event) => props.onOrder(event.currentTarget.value as ChangeOrder)}>
+        <select
+          aria-label={i18n.t("ui.sessionReview.sort")}
+          value={props.order}
+          onChange={(event) => props.onOrder(event.currentTarget.value as ChangeOrder)}
+        >
           <option value="original">{i18n.t("ui.sessionReview.original")}</option>
           <option value="size">{i18n.t("ui.sessionReview.size")}</option>
           <option value="path">{i18n.t("ui.sessionReview.path")}</option>
           <option value="extension">{i18n.t("ui.sessionReview.extension")}</option>
         </select>
         <Show when={props.navigate}>
-          <button type="button" disabled={!props.count} onClick={() => props.navigate?.(-1)}
-            aria-label={i18n.t("ui.sessionReview.previous")} title={i18n.t("ui.sessionReview.previous") + " · Shift+Enter"}>
+          <button
+            type="button"
+            disabled={!props.count}
+            onClick={() => props.navigate?.(-1)}
+            aria-label={i18n.t("ui.sessionReview.previous")}
+            title={i18n.t("ui.sessionReview.previous") + " · Shift+Enter"}
+          >
             <Icon name="arrow-up" size="small" />
           </button>
-          <button type="button" disabled={!props.count} onClick={() => props.navigate?.(1)}
-            aria-label={i18n.t("ui.sessionReview.next")} title={i18n.t("ui.sessionReview.next") + " · Enter"}>
+          <button
+            type="button"
+            disabled={!props.count}
+            onClick={() => props.navigate?.(1)}
+            aria-label={i18n.t("ui.sessionReview.next")}
+            title={i18n.t("ui.sessionReview.next") + " · Enter"}
+          >
             <Icon name="arrow-up" size="small" class="rotate-180" />
           </button>
         </Show>
@@ -84,7 +103,7 @@ export function ChangeFilter(props: {
   )
 }
 
-type ReviewEntry = { file: string; patch?: string }
+type ReviewEntry = { status?: string; file: string; patch?: string; additions?: number; deletions?: number }
 type Folder = { folders: Map<string, Folder>; files: ReviewEntry[] }
 
 function folder(): Folder {
@@ -114,15 +133,26 @@ function readProgress(key: string) {
 }
 
 export function ReviewNavigator(props: {
+  docked?: boolean
+  current?: string
   files: readonly ReviewEntry[]
   matches: readonly ReviewEntry[]
   scope?: string
   revision?: string
+  query?: string
+  onQuery?: (query: string) => void
+  order?: ChangeOrder
+  onOrder?: (order: ChangeOrder) => void
+  navigate?: (direction: 1 | -1) => void
   select: (file: string) => void
 }) {
   const i18n = useI18n()
+  const [pendingOnly, setPendingOnly] = createSignal(false)
   const [tree, setTree] = createSignal(true)
-  const [opened, setOpened] = createSignal(false)
+  const [expanded, setOpened] = createSignal(false)
+  const [collapsed, setCollapsed] = createSignal(false)
+  const docked = () => props.docked && !collapsed()
+  const opened = () => (props.docked ? !collapsed() : expanded())
   const progress = createMemo(() => {
     const key = props.scope ? "novaway.review.v1." + fingerprint(props.scope) : undefined
     const [checked, setChecked] = createSignal(key ? readProgress(key) : new Set<string>())
@@ -130,9 +160,9 @@ export function ReviewNavigator(props: {
   })
   const versions = createMemo(() => {
     const revision = props.revision
-    return new Map(props.files.map((item) => [
-      item.file, fingerprint(item.file) + "." + fingerprint(revision ?? item.patch ?? ""),
-    ]))
+    return new Map(
+      props.files.map((item) => [item.file, fingerprint(item.file) + "." + fingerprint(revision ?? item.patch ?? "")]),
+    )
   })
   const reviewed = (item: ReviewEntry) => progress().checked().has(versions().get(item.file)!)
   const mark = (item: ReviewEntry, enabled: boolean) => {
@@ -152,10 +182,11 @@ export function ReviewNavigator(props: {
     }
   }
   const remaining = createMemo(() => props.files.filter((item) => !reviewed(item)).length)
+  const visible = createMemo(() => (pendingOnly() ? props.matches.filter((item) => !reviewed(item)) : props.matches))
   const groups = createMemo(() => {
     const root = folder()
     if (!opened()) return root
-    for (const item of props.matches) {
+    for (const item of visible()) {
       let current = root
       if (tree()) {
         for (const name of item.file.split(/[\\/]/).slice(0, -1).filter(Boolean)) {
@@ -168,25 +199,56 @@ export function ReviewNavigator(props: {
     }
     return root
   })
+  const changeStatus = (item: ReviewEntry) => {
+    if (item.status === "modified" || item.status === "added" || item.status === "deleted") return item.status
+    const additions = item.additions ?? 0
+    const deletions = item.deletions ?? 0
+    if (additions > 0 && deletions > 0) return "modified"
+    if (additions > 0) return "added"
+    if (deletions > 0) return "deleted"
+    return "modified"
+  }
   const branch = (group: Folder): JSX.Element => (
     <>
       <For each={[...group.folders]}>
         {([name, child]) => (
-          <details open>
-            <summary class="cursor-pointer truncate py-1" title={name}>{name}</summary>
-            <div class="ml-2 border-l border-border pl-1">{branch(child)}</div>
+          <details data-slot="review-tree-folder" open>
+            <summary class="cursor-pointer truncate" title={name}>
+              <Icon name="chevron-down" size="small" />
+              <Icon name="folder" size="small" />
+              <span>{name}</span>
+            </summary>
+            <div data-slot="review-tree-children">{branch(child)}</div>
           </details>
         )}
       </For>
       <For each={group.files}>
         {(item) => (
-          <div class="flex min-w-0 items-center gap-2 px-1">
-            <input type="checkbox" checked={reviewed(item)} aria-label={i18n.t("ui.sessionReview.reviewed") + " " + item.file}
-              onChange={(event) => mark(item, event.currentTarget.checked)} />
-            <button type="button" title={item.file} class="min-w-0 flex-1 truncate rounded px-1 py-1 text-left hover:bg-hover"
+          <div data-slot="review-tree-file" data-file-status={changeStatus(item)} class="min-w-0">
+            <input
+              type="checkbox"
+              checked={reviewed(item)}
+              aria-label={i18n.t("ui.sessionReview.reviewed") + " " + item.file}
+              onChange={(event) => mark(item, event.currentTarget.checked)}
+            />
+            <FileIcon node={{ path: item.file, type: "file" }} class="size-4 shrink-0" />
+            <button
+              type="button"
+              title={item.file}
+              aria-current={props.current === item.file ? "page" : undefined}
+              class="flex min-w-0 flex-1 items-center gap-2 text-left"
               classList={{ "text-foreground-subtle": reviewed(item) }}
-              onClick={() => { setOpened(false); props.select(item.file) }}>
-              {tree() ? item.file.split(/[\\/]/).at(-1) : item.file}
+              onClick={() => {
+                if (!props.docked) setOpened(false)
+                props.select(item.file)
+              }}
+            >
+              <span class="min-w-0 flex-1 truncate">{tree() ? item.file.split(/[\\/]/).at(-1) : item.file}</span>
+              <Show when={item.additions !== undefined && item.deletions !== undefined}>
+                <span data-slot="review-tree-file-changes">
+                  <DiffChanges changes={{ additions: item.additions ?? 0, deletions: item.deletions ?? 0 }} />
+                </span>
+              </Show>
             </button>
           </div>
         )}
@@ -195,12 +257,22 @@ export function ReviewNavigator(props: {
   )
   return (
     <Show when={props.files.length}>
-      <div data-component="review-navigator" class="min-w-0 shrink-0 px-2 text-12-regular">
-        <div class="flex flex-wrap items-center gap-1">
-          <button type="button" class="flex min-w-0 items-center gap-1 rounded-md px-2 py-1 hover:bg-hover"
-            aria-expanded={opened()} onClick={() => setOpened(!opened())}>
+      <div
+        data-component="review-navigator"
+        data-docked={docked() ? "true" : undefined}
+        class="min-w-0 shrink-0 px-2 text-12-regular"
+      >
+        <div data-slot="review-navigator-toolbar" class="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            class="flex min-w-0 items-center gap-1 rounded-md px-2 py-1 hover:bg-hover"
+            aria-expanded={opened()}
+            onClick={() => (props.docked ? setCollapsed(!collapsed()) : setOpened(!expanded()))}
+          >
             <Icon name="tree-structure" size="small" />
-            {i18n.t("ui.sessionReview.remaining")} {remaining()} / {props.files.length}
+            <span>
+              {i18n.t("ui.sessionReview.remaining")} {remaining()} / {props.files.length}
+            </span>
           </button>
           <progress
             data-slot="review-progress"
@@ -209,14 +281,77 @@ export function ReviewNavigator(props: {
             value={props.files.length - remaining()}
           />
           <Show when={opened()}>
-            <button type="button" class="ml-auto rounded-md px-2 py-1 hover:bg-hover" onClick={() => setTree(!tree())}>
-              {i18n.t(tree() ? "ui.sessionReview.flat" : "ui.sessionReview.tree")}
+            <button
+              type="button"
+              data-slot="review-pending"
+              aria-pressed={pendingOnly()}
+              title={i18n.t("ui.sessionReview.pendingOnly")}
+              aria-label={i18n.t("ui.sessionReview.pendingOnly")}
+              onClick={() => setPendingOnly(!pendingOnly())}
+            >
+              <Icon name="filter" size="small" />
+            </button>
+            <button
+              type="button"
+              data-slot="review-navigator-layout"
+              title={i18n.t(tree() ? "ui.sessionReview.flat" : "ui.sessionReview.tree")}
+              aria-label={i18n.t(tree() ? "ui.sessionReview.flat" : "ui.sessionReview.tree")}
+              onClick={() => setTree(!tree())}
+            >
+              <Icon name={tree() ? "tree-structure" : "lu-list-checks"} size="small" />
             </button>
           </Show>
         </div>
+        <Show when={docked() && props.onQuery}>
+          <label data-slot="review-navigator-search">
+            <Icon name="magnifying-glass" size="small" />
+            <input
+              type="search"
+              value={props.query ?? ""}
+              placeholder={i18n.t("ui.sessionReview.filter")}
+              aria-label={i18n.t("ui.sessionReview.filter")}
+              onInput={(event) => props.onQuery?.(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && props.navigate && !event.isComposing && event.keyCode !== 229) {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  props.navigate(event.shiftKey ? -1 : 1)
+                  return
+                }
+                if (event.key !== "Escape" || event.isComposing) return
+                event.preventDefault()
+                event.stopPropagation()
+                props.onQuery?.("")
+              }}
+            />
+            <Show when={props.onOrder}>
+              <select
+                aria-label={i18n.t("ui.sessionReview.sort")}
+                value={props.order}
+                onChange={(event) => props.onOrder?.(event.currentTarget.value as ChangeOrder)}
+              >
+                <option value="original">{i18n.t("ui.sessionReview.original")}</option>
+                <option value="size">{i18n.t("ui.sessionReview.size")}</option>
+                <option value="path">{i18n.t("ui.sessionReview.path")}</option>
+                <option value="extension">{i18n.t("ui.sessionReview.extension")}</option>
+              </select>
+            </Show>
+          </label>
+        </Show>
         <Show when={opened()}>
-          <div class="max-h-[min(26vh,240px)] overflow-auto overscroll-contain rounded-md border border-border p-1">
-            {branch(groups())}
+          <div data-slot="review-tree" class="overflow-auto overscroll-contain">
+            <Show
+              when={visible().length}
+              fallback={
+                <div role="status" class="p-3 text-center text-foreground-subtle">
+                  {i18n.t(
+                    pendingOnly() && props.matches.length ? "ui.sessionReview.allReviewed" : "ui.sessionReview.noMatch",
+                  )}
+                </div>
+              }
+            >
+              {branch(groups())}
+            </Show>
           </div>
         </Show>
       </div>

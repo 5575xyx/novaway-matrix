@@ -330,12 +330,22 @@ export function WorkflowStatus() {
                           value={draft.route ?? ""}
                           onChange={(event) => setDraft("route", event.currentTarget.value)}
                         >
-                          <option value="l0" disabled={highRisk()}>L0 · 机械修改</option>
-                          <option value="l1" disabled={highRisk()}>L1 · 普通 Bug/小功能</option>
-                          <option value="l2" disabled={highRisk()}>L2 · 模块/接口/插件/集成</option>
-                          <option value="l3" disabled={item().route === "l4"}>L3 · 架构/迁移/部署</option>
+                          <option value="l0" disabled={highRisk()}>
+                            L0 · 机械修改
+                          </option>
+                          <option value="l1" disabled={highRisk()}>
+                            L1 · 普通 Bug/小功能
+                          </option>
+                          <option value="l2" disabled={highRisk()}>
+                            L2 · 模块/接口/插件/集成
+                          </option>
+                          <option value="l3" disabled={item().route === "l4"}>
+                            L3 · 架构/迁移/部署
+                          </option>
                           <option value="l4">L4 · 安全/合规/生产</option>
-                          <option value="non-coding" disabled={highRisk()}>Non-coding · 文档/调研</option>
+                          <option value="non-coding" disabled={highRisk()}>
+                            Non-coding · 文档/调研
+                          </option>
                         </select>
                       </label>
                     </div>
@@ -402,7 +412,9 @@ function ForPhase() {
   return (
     <>
       {phaseOrder.map((phase) => (
-        <option value={phase} disabled={phase === "completed"}>{phaseLabel(phase)}</option>
+        <option value={phase} disabled={phase === "completed"}>
+          {phaseLabel(phase)}
+        </option>
       ))}
     </>
   )

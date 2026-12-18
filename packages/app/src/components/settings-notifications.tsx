@@ -1,7 +1,17 @@
 import { feishuUpdate, savedCredential } from "./feishu-update"
 import type { Config } from "@novaway/sdk/v2/client"
 import { useMutation } from "@tanstack/solid-query"
-import { Component, For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, type JSX } from "solid-js"
+import {
+  Component,
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  type JSX,
+} from "solid-js"
 import { Icon } from "@novaway/ui/icon"
 import { Switch } from "@novaway/ui/switch"
 import { showToast } from "@novaway/ui/toast"
@@ -292,16 +302,22 @@ export const SettingsNotifications: Component = () => {
       icon="speech-bubble"
       title={language.t("settings.tabs.notifications")}
       description={language.t("settings.jump.notificationHint")}
-      sections={{setup:language.t("settings.jump.setup"),alerts:language.t("settings.jump.alerts"),test:language.t("settings.jump.connectionTest"),channels:language.t("settings.jump.channels")}}
+      sections={{
+        setup: language.t("settings.jump.setup"),
+        alerts: language.t("settings.jump.alerts"),
+        test: language.t("settings.jump.connectionTest"),
+        channels: language.t("settings.jump.channels"),
+      }}
     >
-
       <div data-settings-anchor="setup" class="flex flex-col gap-1">
         <h3 class="pb-2 text-14-medium text-foreground">飞书连接配置</h3>
         <FeishuAppSetupGuide />
         <SettingsGroup>
           <SettingsRow title="Webhook 地址" description="填写飞书自定义机器人 Webhook，保存后会同步到办公平台连接器。">
             <input
-              onFocus={(event) => { if (event.currentTarget.value === savedCredential) event.currentTarget.select() }}
+              onFocus={(event) => {
+                if (event.currentTarget.value === savedCredential) event.currentTarget.select()
+              }}
               type="password"
               autocomplete="new-password"
               value={feishuWebhookDraft()}
@@ -348,7 +364,9 @@ export const SettingsNotifications: Component = () => {
           >
             <input
               type="password"
-              onFocus={(event) => { if (event.currentTarget.value === savedCredential) event.currentTarget.select() }}
+              onFocus={(event) => {
+                if (event.currentTarget.value === savedCredential) event.currentTarget.select()
+              }}
               autocomplete="new-password"
               value={feishuAppSecretDraft()}
               onInput={(event) => setFeishuAppSecretDraft(event.currentTarget.value)}
@@ -384,7 +402,8 @@ export const SettingsNotifications: Component = () => {
                 setSavingFeishu(true)
                 void saveFeishuConfig()
                   .catch(() => {
-                    if (!binding.signal.aborted) showToast({ title: "保存失败", description: "请检查连接及凭据后重试。" })
+                    if (!binding.signal.aborted)
+                      showToast({ title: "保存失败", description: "请检查连接及凭据后重试。" })
                   })
                   .finally(() => setSavingFeishu(false))
               }}

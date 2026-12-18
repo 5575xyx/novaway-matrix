@@ -130,7 +130,10 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
     const toggleFavorite = (model: ModelKey) => {
       const key = modelKey(model)
       const current = store.favorites ?? []
-      setStore("favorites", favorites().has(key) ? current.filter((item) => modelKey(item) !== key) : [...current, model])
+      setStore(
+        "favorites",
+        favorites().has(key) ? current.filter((item) => modelKey(item) !== key) : [...current, model],
+      )
     }
 
     const push = (model: ModelKey) => {

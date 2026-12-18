@@ -546,7 +546,10 @@ describe("TurnFold.fold", () => {
 
     const folded = out.at(0)! as TimelineRowByTag<"TurnFold">
     expect(folded.rows.map((row) => row._tag)).toEqual([
-      "AssistantPart", "AssistantPart", "AssistantPart", "AssistantPart",
+      "AssistantPart",
+      "AssistantPart",
+      "AssistantPart",
+      "AssistantPart",
     ])
     // 步数只统计工具和过程行，夹在其中的正文不计为步骤。
     expect(folded.stepCount).toBe(3)

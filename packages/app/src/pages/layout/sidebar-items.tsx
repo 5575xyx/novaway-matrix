@@ -225,7 +225,11 @@ export const SessionItem = (props: SessionItemProps): JSX.Element => {
             </Show>
             <Show
               when={editing()}
-              fallback={<span title={titleText()} class="text-13-medium text-foreground min-w-0 flex-1 truncate">{titleText()}</span>}
+              fallback={
+                <span title={titleText()} class="text-13-medium text-foreground min-w-0 flex-1 truncate">
+                  {titleText()}
+                </span>
+              }
             >
               <input
                 ref={(el) => {

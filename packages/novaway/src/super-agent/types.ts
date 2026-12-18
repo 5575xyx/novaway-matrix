@@ -183,6 +183,8 @@ export type Verification = {
   acceptanceID: ID
   verifierID: string
   verifierVersion: string
+  /** App/runtime identity under which this result was produced. */
+  environmentID?: string
   outcome: VerificationOutcome
   measured?: string
   evidenceIDs: readonly ID[]

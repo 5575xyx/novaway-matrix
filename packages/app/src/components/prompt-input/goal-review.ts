@@ -1,5 +1,12 @@
 type Criterion = { id: string; text: string; required: boolean }
-type Verification = { acceptanceID: string; outcome: string; createdAt: number; reason?: string; verifierID?: string; evidenceIDs?: string[] }
+type Verification = {
+  acceptanceID: string
+  outcome: string
+  createdAt: number
+  reason?: string
+  verifierID?: string
+  evidenceIDs?: string[]
+}
 type Evidence = { id: string; acceptanceIDs?: string[]; capturedAt: number; expiresAt?: number }
 
 export type GoalRunDetail = {
@@ -11,11 +18,20 @@ export type GoalRunDetail = {
   currentTaskID?: string
 }
 
-export function goalReview(evidence: number | Evidence[], results: Verification[], criteria?: Criterion[], now = Date.now()) {
+export function goalReview(
+  evidence: number | Evidence[],
+  results: Verification[],
+  criteria?: Criterion[],
+  now = Date.now(),
+) {
   const latest = new Map<string, Verification>()
   for (const result of results) {
     const prior = latest.get(result.acceptanceID)
-    if (!prior || result.createdAt > prior.createdAt || (result.createdAt === prior.createdAt && result.outcome !== "pass"))
+    if (
+      !prior ||
+      result.createdAt > prior.createdAt ||
+      (result.createdAt === prior.createdAt && result.outcome !== "pass")
+    )
       latest.set(result.acceptanceID, result)
   }
   const required = criteria?.filter((item) => item.required) ?? Array.from(latest.keys(), (id) => ({ id, text: id }))
@@ -23,14 +39,31 @@ export function goalReview(evidence: number | Evidence[], results: Verification[
     const result = latest.get(item.id)
     if (result?.outcome === "pass") {
       if (typeof evidence === "number") return []
-      const valid = result.evidenceIDs?.length && result.evidenceIDs.every((id) =>
-        evidence.some((entry) => entry.id === id && (entry.expiresAt === undefined || entry.expiresAt > now) &&
-          (!entry.acceptanceIDs || entry.acceptanceIDs.includes(item.id)) && entry.capturedAt <= result.createdAt),
+      const valid =
+        result.evidenceIDs?.length &&
+        result.evidenceIDs.every((id) =>
+          evidence.some(
+            (entry) =>
+              entry.id === id &&
+              (entry.expiresAt === undefined || entry.expiresAt > now) &&
+              (!entry.acceptanceIDs || entry.acceptanceIDs.includes(item.id)) &&
+              entry.capturedAt <= result.createdAt,
+          ),
+        )
+      if (
+        valid &&
+        !evidence.some((entry) => entry.acceptanceIDs?.includes(item.id) && entry.capturedAt > result.createdAt)
       )
-      if (valid && !evidence.some((entry) => entry.acceptanceIDs?.includes(item.id) && entry.capturedAt > result.createdAt))
         return []
     }
-    return [{ id: item.id, text: item.text, verifierID: result?.verifierID, reason: result?.outcome === "pass" ? undefined : result?.reason }]
+    return [
+      {
+        id: item.id,
+        text: item.text,
+        verifierID: result?.verifierID,
+        reason: result?.outcome === "pass" ? undefined : result?.reason,
+      },
+    ]
   })
   return { evidence: typeof evidence === "number" ? evidence : evidence.length, pending, total: required.length }
 }

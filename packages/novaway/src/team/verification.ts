@@ -88,7 +88,7 @@ export const UNVERIFIED_THRESHOLD = 0.3
 export function summarize(
   acceptances: readonly Acceptance[],
   verifications: readonly Verification[],
-  currentSnapshot: string,
+  currentSnapshot: string | Readonly<Record<string, string | undefined>>,
 ): Summary {
   const byAcceptance = new Map<string, Verification[]>()
   for (const item of verifications) {
@@ -103,8 +103,9 @@ export function summarize(
       .slice()
       .sort((a, b) => (a.attempt === b.attempt ? b.at - a.at : b.attempt - a.attempt))[0]
     if (!latest) return { acceptance, outcome: "unverified" as EffectiveOutcome }
+    const snapshot = typeof currentSnapshot === "string" ? currentSnapshot : currentSnapshot[acceptance.id]
     // 代码变了，旧证据不再代表当前产物。
-    if (latest.snapshotID !== currentSnapshot) {
+    if (!snapshot || latest.snapshotID !== snapshot) {
       return { acceptance, outcome: "stale" as EffectiveOutcome, verification: latest }
     }
     return { acceptance, outcome: latest.outcome as EffectiveOutcome, verification: latest }
@@ -173,7 +174,10 @@ export interface Interface {
   }) => Effect.Effect<Verification | undefined>
   readonly verifications: (runID: string) => Effect.Effect<Verification[]>
   /** 汇总：`currentSnapshot` 缺省时取最近一条验证的快照。 */
-  readonly summary: (input: { runID: string; currentSnapshot?: string }) => Effect.Effect<Summary>
+  readonly summary: (input: {
+    runID: string
+    currentSnapshot?: string | Readonly<Record<string, string | undefined>>
+  }) => Effect.Effect<Summary>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@novaway/TeamVerification") {}

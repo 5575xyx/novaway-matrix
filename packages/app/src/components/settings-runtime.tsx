@@ -2863,7 +2863,11 @@ export const SettingsAgents: Component<{ directory?: string }> = (props) => {
   }
 
   return (
-    <SettingsPage icon="server" title={language.t("settings.agents.title")} description={language.t("settings.agents.description")}>
+    <SettingsPage
+      icon="server"
+      title={language.t("settings.agents.title")}
+      description={language.t("settings.agents.description")}
+    >
       <div>
         <SectionTitle title={language.t("settings.agents.section.available")} />
         <Toolbar>
@@ -3184,7 +3188,11 @@ export const SettingsSkills: Component = () => {
   }
 
   return (
-    <SettingsPage icon="archive" title={language.t("settings.skills.title")} description={language.t("settings.skills.description")}>
+    <SettingsPage
+      icon="archive"
+      title={language.t("settings.skills.title")}
+      description={language.t("settings.skills.description")}
+    >
       <div>
         <SectionTitle title={language.t("settings.skills.section.available")} />
         <Toolbar>
@@ -3817,7 +3825,11 @@ export const SettingsRules: Component<{ directory?: string }> = (props) => {
   )
 
   return (
-    <SettingsPage icon="shield" title={language.t("settings.rules.title")} description={language.t("settings.rules.description")}>
+    <SettingsPage
+      icon="shield"
+      title={language.t("settings.rules.title")}
+      description={language.t("settings.rules.description")}
+    >
       <ProjectInstructionSection />
       <RuleSection scope="global" title={language.t("settings.rules.section.global")} />
       <RuleSection scope="project" title={language.t("settings.rules.section.project")} />
@@ -3907,7 +3919,11 @@ export const SettingsMcp: Component = () => {
   }))
 
   return (
-    <SettingsPage icon="mcp" title={language.t("settings.mcp.title")} description={language.t("settings.mcp.description")}>
+    <SettingsPage
+      icon="mcp"
+      title={language.t("settings.mcp.title")}
+      description={language.t("settings.mcp.description")}
+    >
       <div>
         <SectionTitle title={language.t("settings.mcp.section.servers")} />
         <Toolbar>
@@ -4295,7 +4311,11 @@ export const SettingsPlugins: Component<{ directory?: string }> = (props) => {
   const deletePlugin = (index: number) => updatePlugins(configured().filter((_, i) => i !== index))
 
   return (
-    <SettingsPage icon="dot-grid" title={language.t("settings.plugins.title")} description={language.t("settings.plugins.description")}>
+    <SettingsPage
+      icon="dot-grid"
+      title={language.t("settings.plugins.title")}
+      description={language.t("settings.plugins.description")}
+    >
       <div>
         <SectionTitle title={language.t("settings.plugins.section.installed")} />
         <Toolbar>
