@@ -340,7 +340,10 @@ function ensureCodeWrapper(block: HTMLPreElement, labels: CopyLabels) {
     view.title = labels.viewCode
     view.setAttribute("aria-label", view.title)
     view.appendChild(createIcon('<path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5" stroke="currentColor" stroke-width="1.5" fill="none"/>', "view-icon"))
-    wrapper.append(view, fold, wrap, createCopyButton(labels))
+    wrapper.appendChild(view)
+    wrapper.appendChild(fold)
+    wrapper.appendChild(wrap)
+    wrapper.appendChild(createCopyButton(labels))
     return
   }
 
@@ -854,7 +857,7 @@ export function Markdown(
         outline.open = !!container.querySelector(':scope > details[data-slot="reply-outline"][open]')
         const summary = document.createElement("summary")
         summary.textContent = i18n.t("ui.message.outline") + " · " + headings.length
-        outline.append(summary)
+        outline.appendChild(summary)
         const base = Math.min(...headings.map((heading) => Number(heading.tagName[1])))
         headings.forEach((heading, index) => {
           const button = document.createElement("button")
@@ -863,9 +866,9 @@ export function Markdown(
           button.style.paddingInlineStart = 10 + (Number(heading.tagName[1]) - base) * 12 + "px"
           button.textContent = heading.textContent?.trim() || String(index + 1)
           button.title = button.textContent
-          outline.append(button)
+          outline.appendChild(button)
         })
-        temp.prepend(outline)
+        temp.insertBefore(outline, temp.firstChild)
       }
     }
     morphdom(container, temp, { ...morphOptions, childrenOnly: true })
