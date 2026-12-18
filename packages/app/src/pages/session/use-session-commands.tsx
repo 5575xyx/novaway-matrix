@@ -450,6 +450,32 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
   const fileCmds = () => [
     fileCommand({
+      id: "file.reopen",
+      title: language.t("sidePane.reopenFile"),
+      keybind: "mod+shift+o",
+      disabled: !tabs().lastClosed(),
+      onSelect: () => {
+        const tab = tabs().reopen()
+        if (tab) layout.sidePane.add(isOfficePreviewPath(file.pathFromTab(tab)) ? "office" : "preview")
+      },
+    }),
+    ...([-1, 1] as const).map((direction) =>
+      fileCommand({
+        id: direction === 1 ? "file.next" : "file.previous",
+        title: language.t(direction === 1 ? "sidePane.nextFile" : "sidePane.previousFile"),
+        keybind: direction === 1 ? "mod+pagedown" : "mod+pageup",
+        disabled: tabState.openedTabs().length < 2 || !layout.sidePane.opened(),
+        onSelect: () => {
+          const files = tabState.openedTabs().filter((tab) => file.pathFromTab(tab))
+          if (!files.length) return
+          const index = files.indexOf(activeFileTab() ?? "")
+          const tab = files[(index + direction + files.length) % files.length]
+          tabs().setActive(tab)
+          layout.sidePane.add(isOfficePreviewPath(file.pathFromTab(tab)) ? "office" : "preview")
+        },
+      }),
+    ),
+    fileCommand({
       id: "file.open",
       title: language.t(globalChatOnly() ? "sidebar.search" : "command.file.open"),
       description: language.t(globalChatOnly() ? "palette.search.global" : "palette.search.placeholder"),

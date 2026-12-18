@@ -1,5 +1,5 @@
 import { Dialog as Kobalte } from "@kobalte/core/dialog"
-import { createMemo, lazy, Show } from "solid-js"
+import { createEffect, createMemo, For, lazy, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useI18n } from "../context/i18n"
 import { IconButton } from "./icon-button"
@@ -27,19 +27,42 @@ export function ImagePreview(props: ImagePreviewProps) {
   let body!: HTMLDivElement
   let image!: HTMLImageElement
   let close!: HTMLButtonElement
+  let strip: HTMLDivElement | undefined
+  createEffect(() => {
+    const index = state.index
+    if (state.editing || total() <= 1) return
+    queueMicrotask(() => {
+      if (!strip?.isConnected) return
+      const item = strip.children[index] as HTMLElement | undefined
+      if (!item) return
+      strip.scrollLeft = item.offsetLeft - (strip.clientWidth - item.offsetWidth) / 2
+    })
+  })
+  let drag: { id: number; x: number; y: number } | undefined
   const step = (delta: number) => {
-    if (total() === 1) return
+    if (total() === 1 || !delta) return
+    drag = undefined
     set({ index: (state.index + delta + total()) % total(), zoom: 0, width: 0, failed: false })
     body.scrollTo(0, 0)
   }
-  const zoom = (factor: number) => {
+  const zoom = (factor: number | "actual", pointer?: MouseEvent) => {
     if (!state.width) return
-    const ratio = state.zoom || image.clientWidth / state.width
-    const x = (body.scrollLeft + body.clientWidth / 2) / Math.max(image.clientWidth, body.clientWidth)
-    const y = (body.scrollTop + body.clientHeight / 2) / Math.max(image.clientHeight, body.clientHeight)
-    set("zoom", factor ? Math.min(8, Math.max(0.01, ratio * factor)) : 0)
-    body.scrollTo(image.clientWidth * x - body.clientWidth / 2, image.clientHeight * y - body.clientHeight / 2)
+    const box = image.getBoundingClientRect()
+    if (!box.width || !box.height) return
+    const viewport = body.getBoundingClientRect()
+    const x = pointer?.clientX ?? viewport.left + body.clientWidth / 2
+    const y = pointer?.clientY ?? viewport.top + body.clientHeight / 2
+    const ratio = state.zoom || box.width / state.width
+    const next = factor === "actual" ? 1 : factor ? Math.min(8, Math.max(0.01, ratio * factor)) : 0
+    if (next === state.zoom) return
+    set("zoom", next)
+    const resized = image.getBoundingClientRect()
+    body.scrollBy(
+      resized.left + ((x - box.left) / box.width) * resized.width - x,
+      resized.top + ((y - box.top) / box.height) * resized.height - y,
+    )
   }
+  const toggleZoom = (pointer?: MouseEvent) => zoom(state.zoom ? 0 : "actual", pointer)
   const action = (
     key: "prev" | "next" | "zoomIn" | "zoomOut",
     icon: "chevron-left" | "chevron-right" | "plus" | "minus",
@@ -82,10 +105,7 @@ export function ImagePreview(props: ImagePreviewProps) {
           </span>
           <Show when={!state.editing && state.width}>
             {action("zoomOut", "minus", () => zoom(0.8))}
-            <button
-              onClick={() => set("zoom", state.zoom ? 0 : 1)}
-              title={state.zoom ? i18n.t("ui.imagePreview.fit") : "100%"}
-            >
+            <button onClick={() => toggleZoom()} title={state.zoom ? i18n.t("ui.imagePreview.fit") : "100%"}>
               {state.zoom ? Math.round(state.zoom * 100) + "%" : i18n.t("ui.imagePreview.fit")}
             </button>
             {action("zoomIn", "plus", () => zoom(1.25))}
@@ -115,6 +135,12 @@ export function ImagePreview(props: ImagePreviewProps) {
             data-slot="image-preview-body"
             hidden={state.editing}
             ref={body}
+            on:wheel={(event) => {
+              if (!event.ctrlKey && !event.metaKey) return
+              event.preventDefault()
+              const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? body.clientHeight : 1
+              zoom(Math.exp(Math.max(-0.4, Math.min(0.4, -event.deltaY * unit * 0.003))), event)
+            }}
             onClick={(event) => {
               if (event.target === body) close.click()
             }}
@@ -127,15 +153,37 @@ export function ImagePreview(props: ImagePreviewProps) {
                   src={item.src}
                   alt={name()}
                   decoding="async"
-                  onLoad={(event) => set("width", event.currentTarget.naturalWidth)}
-                  onError={() => set("failed", true)}
+                  draggable={false}
+                  data-zoomed={!!state.zoom}
+                  onLoad={(event) => {
+                    if (event.currentTarget === image) set("width", image.naturalWidth)
+                  }}
+                  onError={(event) => {
+                    if (event.currentTarget === image) set("failed", true)
+                  }}
                   hidden={state.failed}
                   style={
                     state.zoom
                       ? { width: state.width * state.zoom + "px", "max-width": "none", "max-height": "none" }
                       : {}
                   }
-                  onDblClick={() => set("zoom", state.zoom ? 0 : 1)}
+                  onDblClick={(event) => toggleZoom(event)}
+                  onPointerDown={(event) => {
+                    if (!state.zoom || event.pointerType === "touch" || event.button !== 0 || drag) return
+                    image.setPointerCapture(event.pointerId)
+                    drag = {
+                      id: event.pointerId,
+                      x: body.scrollLeft + event.clientX,
+                      y: body.scrollTop + event.clientY,
+                    }
+                  }}
+                  onPointerMove={(event) => {
+                    if (drag?.id !== event.pointerId) return
+                    body.scrollTo(drag.x - event.clientX, drag.y - event.clientY)
+                  }}
+                  onLostPointerCapture={(event) => {
+                    if (drag?.id === event.pointerId) drag = undefined
+                  }}
                 />
               )}
             </Show>
@@ -147,6 +195,32 @@ export function ImagePreview(props: ImagePreviewProps) {
             <div data-slot="image-arrow">{action("next", "chevron-right", () => step(1))}</div>
           </Show>
         </div>
+        <Show when={!state.editing && total() > 1}>
+          <div
+            ref={strip}
+            data-slot="image-thumbnails"
+            on:wheel={(event) => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY))
+                return
+              event.preventDefault()
+              event.currentTarget.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : 1)
+            }}
+          >
+            <For each={props.items}>
+              {(item, index) => (
+                <button
+                  type="button"
+                  aria-label={`${index() + 1} / ${total()} · ${item.alt || i18n.t("ui.imagePreview.alt")}`}
+                  title={item.alt}
+                  aria-current={index() === state.index ? "true" : undefined}
+                  onClick={() => step(index() - state.index)}
+                >
+                  <img src={item.src} alt="" loading="lazy" decoding="async" draggable={false} />
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
         <Show when={state.editing}>
           <ImageEditor
             image={image}

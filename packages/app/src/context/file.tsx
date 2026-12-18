@@ -1,5 +1,5 @@
 import { useSessionIdentity } from "@/context/session-identity"
-import { batch, createEffect, createMemo, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, on, onCleanup, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { createSimpleContext } from "@novaway/ui/context"
 import { showToast } from "@novaway/ui/toast"
@@ -140,6 +140,8 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       })
     }
 
+    createEffect(on(tabs.all, () => evictContent(pinnedPaths()), { defer: true }))
+
     createEffect(() => {
       scope()
       inflight.clear()
@@ -177,9 +179,14 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
         produce((draft) => {
           draft.loaded = true
           draft.loading = false
+          draft.error = undefined
           draft.content = content
         }),
       )
+      if (content) {
+        touchFileContent(file, approxBytes(content))
+        untrack(() => evictContent(pinnedPaths().add(file)))
+      }
     }
 
     const setLoadError = (file: string, message: string) => {
@@ -233,6 +240,9 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
             setLoaded(file, { type: "text", content })
             rememberRecent(file)
           })
+          .catch((error) => {
+            if (scope() === directory) setLoadError(file, errorMessage(error, language.t("error.chain.unknown")))
+          })
           .finally(() => {
             inflight.delete(key)
           })
@@ -253,13 +263,6 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
           const content = x.data
           setLoaded(file, content)
           rememberRecent(file)
-
-          if (!content) return
-          touchFileContent(file, approxBytes(content))
-          // 逐出时保留**所有仍打开的标签页**，不是只留刚读进来的这一个。
-          // 原来传 `new Set([file])` 等于把并发上限压到 1：开第二个文件就把第一个的内容
-          // 丢了，切回去永远空白（LRU 的 40 条 / 20MB 预算完全没起作用）。
-          evictContent(pinnedPaths())
         })
         .catch((e) => {
           if (scope() !== directory) return

@@ -82,6 +82,7 @@
   [data-slot="image-preview-body"]:not([hidden]) {
     display: flex;
     overflow: auto;
+    overscroll-behavior: contain;
     height: 100%;
     min-width: 0;
     flex: 1;
@@ -98,6 +99,50 @@
   img {
     cursor: zoom-in;
     height: auto;
+    user-select: none;
+    &[data-zoomed="true"] {
+      cursor: grab;
+      &:active {
+        cursor: grabbing;
+      }
+    }
+  }
+  [data-slot="image-thumbnails"] {
+    position: relative;
+    display: flex;
+    flex: none;
+    gap: 6px;
+    padding: 6px;
+    max-width: min(85%, 640px);
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--popover);
+    box-shadow: 0 4px 20px #0002;
+    button {
+      flex: none;
+      padding: 2px;
+      border: 2px solid transparent;
+      border-radius: 9px;
+      opacity: 0.72;
+      &:hover,
+      &:focus-visible,
+      &[aria-current] {
+        opacity: 1;
+        border-color: var(--text-interactive-base);
+      }
+    }
+    img {
+      display: block;
+      width: 52px;
+      height: clamp(26px, 7vh, 42px);
+      object-fit: cover;
+      cursor: pointer;
+      border-radius: 5px;
+      box-shadow: none;
+    }
   }
   [data-slot="image-edit-stage"] {
     display: flex;

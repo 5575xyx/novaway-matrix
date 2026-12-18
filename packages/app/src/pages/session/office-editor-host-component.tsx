@@ -28,6 +28,7 @@ import {
   officeEditorKey,
   officeTabKey,
   peekOfficeEditor,
+  attachOfficeEditor,
   putOfficeEditor,
   trimParked,
   registerKeepAliveCloseGuard,
@@ -152,7 +153,7 @@ export function OfficeEditorHost(props: {
 
   const attach = (entry: KeepAliveEntry) => {
     active = entry
-    entry.attached = true
+    attachOfficeEditor(entry)
     bind(entry)
     mountPoint?.appendChild(entry.container)
     unregisterSave?.()

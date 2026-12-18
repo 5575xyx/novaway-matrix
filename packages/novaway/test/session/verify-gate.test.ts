@@ -23,6 +23,8 @@ test("only explicitly listed acceptance criteria bind a normal request", () => {
 })
 import {
   collectEdits,
+  evidenceRef,
+  currentEvidenceRefs,
   evaluateVerificationGate,
   judgeCriterionIssues,
   isNonTrivial,
@@ -176,6 +178,24 @@ describe("verification evidence", () => {
     },
   }))
   const image = { mime: "image/png", url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" }
+
+  test("numbered evidence binds the latest successful output and rejects stale or invalid lines", () => {
+    const first = recorded[0]
+    const ref = evidenceRef(first)!
+    const report = REPORT("PASS").replace("bun test auth", ref).replace("3 pass, 0 fail", "L1")
+    const verify = (text: string, extra: MsgPart[] = []) =>
+      verifyRecordedChecks(text, [msg([...recorded, ...extra])], 10).verdict
+    expect(verify(report)).toBe("PASS")
+    expect(verify(report.replace("L1", "L2"))).toBe("UNVERIFIED")
+    expect(verify(report.replace(ref, "REF-000000000000"))).toBe("UNVERIFIED")
+    const rerun = { ...first, state: { ...first.state, time: { start: 13, end: 14 } } }
+    expect(verify(report, [rerun])).toBe("UNVERIFIED")
+    const refs = currentEvidenceRefs([msg([...recorded, rerun])])
+    expect(refs.has(ref)).toBe(false)
+    expect(refs.has(evidenceRef(rerun)!)).toBe(true)
+    expect(verify(report, [{ ...first, state: { ...first.state, metadata: { exit: 1 } } }])).toBe("UNVERIFIED")
+    expect(verifyRecordedChecks(report, [msg(recorded)], 12).verdict).toBe("UNVERIFIED")
+  })
 
   test("screenshot review binds explicit dimensions and overflow without binding unrelated assets", () => {
     const expected = { viewports: ["390x844", "1280x900"], noOverflow: true }
@@ -528,6 +548,15 @@ describe("evaluateVerificationGate", () => {
     if (decision.action !== "require") return
     expect(decision.reason).toBe("running")
   })
+  test("mandatory review remains incomplete after a partial verdict", () => {
+    const verifications = [{ verdict: "PARTIAL" as const, completedAt: 31 }]
+    expect(evaluateVerificationGate({ edits, verifications, highRisk: true })).toMatchObject({
+      action: "require", reason: "unverified",
+    })
+    expect(evaluateVerificationGate({ edits, verifications, screenshot: { viewports: [], noOverflow: false } }))
+      .toMatchObject({ action: "require", reason: "unverified" })
+  })
+
   test("PARTIAL is acceptable but reported as such", () => {
     expect(evaluateVerificationGate({ edits, verifications: [{ verdict: "PARTIAL", completedAt: 31 }] })).toEqual({
       action: "satisfied",

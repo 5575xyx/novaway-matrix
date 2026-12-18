@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { _electron, expect, test, type Page, type Route } from "@playwright/test"
+import { writeFile } from "node:fs/promises"
 
 test.describe.configure({ timeout: 120_000 })
 
@@ -133,7 +134,12 @@ async function openFixture(
   previews?: Record<string, () => Promise<string>>,
   withCompanion = false,
   intercept?: (route: Route) => Promise<boolean>,
-  options?: { waitUntil?: "commit" | "domcontentloaded"; otherDirectory?: string; extraTasks?: number },
+  options?: {
+    waitUntil?: "commit" | "domcontentloaded"
+    otherDirectory?: string
+    extraTasks?: number
+    origin?: string
+  },
 ) {
   let archiveCalls = 0
   await page.addInitScript(
@@ -207,7 +213,9 @@ async function openFixture(
         return json([
           rootTask,
           childTask,
-          ...Array.from({ length: options?.extraTasks ?? 0 }, (_, i) => task("ses_scale_" + i, "Research task " + i, i % 10 ? sessionID : undefined)),
+          ...Array.from({ length: options?.extraTasks ?? 0 }, (_, i) =>
+            task("ses_scale_" + i, "Research task " + i, i % 10 ? sessionID : undefined),
+          ),
           ...(withCompanion ? [companionTask, nestedTask] : []),
         ])
       case "/experimental/session":
@@ -303,9 +311,61 @@ async function openFixture(
         return json([])
     }
   })
-  await page.goto(`/${slug}/session/${sessionID}`, { waitUntil: options?.waitUntil ?? "domcontentloaded" })
+  await page.goto(`${options?.origin ?? ""}/${slug}/session/${sessionID}`, {
+    waitUntil: options?.waitUntil ?? "domcontentloaded",
+  })
   return { archiveCalls: () => archiveCalls }
 }
+
+test("isolated Electron window renders all three columns and restores a file", async ({ baseURL }, info) => {
+  const executablePath = process.env.NOVAWAY_TEST_ELECTRON
+  test.skip(!executablePath, "Set NOVAWAY_TEST_ELECTRON to the local Electron executable")
+  const entry = info.outputPath("renderer-smoke.cjs")
+  await writeFile(
+    entry,
+    `
+    const { app, BrowserWindow } = require("electron")
+    app.setPath("userData", __dirname)
+    app.whenReady().then(() => {
+      const win = new BrowserWindow({
+        show: false, width: 1600, height: 960,
+        webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true }
+      })
+      win.loadURL("about:blank")
+    })
+  `,
+  )
+  const app = await _electron.launch({ executablePath, args: [entry], timeout: 20000 })
+  try {
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15000)
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(error.message))
+    await openFixture(
+      page,
+      true,
+      undefined,
+      messages,
+      { "desktop.txt": async () => "desktop smoke" },
+      false,
+      undefined,
+      { origin: baseURL },
+    )
+    await expect(page.locator('[data-slot="task-title"]').first()).toBeVisible()
+    await expect(page.locator('[data-component="prompt-input"]').first()).toBeVisible()
+    const panel = page.locator("#side-pane")
+    await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+    await panel.getByRole("treeitem", { name: "desktop.txt", exact: true }).click()
+    await expect(panel.locator(".cm-content")).toHaveText("desktop smoke")
+    await panel.locator('[data-component="side-pane-file-tab"]').click({ button: "middle" })
+    await expect(panel.locator(".cm-content")).toHaveCount(0)
+    await page.keyboard.press("Control+Shift+o")
+    await expect(panel.locator(".cm-content")).toHaveText("desktop smoke")
+    expect(errors).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
 
 test("large sidebar stays bounded during multi-window scrolling and preview switching", async ({ browser }) => {
   const seconds = Number(process.env.NOVAWAY_SOAK_SECONDS ?? 0)
@@ -863,7 +923,7 @@ test("rich streamed code keeps stable blocks while the tail updates", async ({ p
   const prefix = Array.from({ length: stableCount }, (_, index) =>
     ["```js", `const StableBlock${index} = ${index}`, "```", ""].join("\n"),
   ).join("\n")
-  const original = "```js\nconst LiveStart = 1\n"
+  const original = "A long completed Markdown paragraph. ".repeat(1850) + "\n\n```js\nconst LiveStart = 1\n"
   const history = messages.map((message) =>
     message.info.id !== lastAssistant
       ? message
@@ -941,6 +1001,8 @@ test("blank virtual viewport degrades to bounded, navigable history", async ({ p
   const latest = viewport.getByText("An answer in progress", { exact: true })
   await expect(latest).toBeInViewport({ timeout: 40_000 })
 
+  // The status snapshot arrives separately from the transcript. Compare the same live turn on both visits.
+  await expect(page.getByRole("button", { name: /^(Stop|停止|停止任务)$/ }).first()).toBeVisible()
   const fault = await page.addStyleTag({
     content: "[data-timeline-row]:not([data-fallback-row] [data-timeline-row]) { visibility: hidden !important; }",
   })
@@ -1791,7 +1853,10 @@ test("chat drag respects available space and can merge before a tab without navi
   await expect(merge).toHaveCount(0)
   await expect(strips).toHaveCount(2)
   await expect(strips.first().getByRole("button", { name: nestedTask.title, exact: true })).toBeVisible()
-  await strips.first().getByRole("button", { name: `Close tab: ${nestedTask.title}`, exact: true }).click()
+  await strips
+    .first()
+    .getByRole("button", { name: `Close tab: ${nestedTask.title}`, exact: true })
+    .click()
   await expect(strips).toHaveCount(2)
   await expect(nested).toHaveCount(0)
 })
@@ -2343,7 +2408,10 @@ test("panel address history supports escape, back, forward and branching", async
   await openFixture(page, true)
   const frame = page.locator('[data-component="side-pane-frame"]')
   await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
-  await frame.getByRole("button", { name: /Add panel tab|新增面板标签/ }).first().click()
+  await frame
+    .getByRole("button", { name: /Add panel tab|新增面板标签/ })
+    .first()
+    .click()
   await page.getByRole("menuitem", { name: /^(Browser|浏览器)$/ }).click()
   const bar = frame.locator('[data-slot="browser-address"]')
   const address = bar.locator("input")
@@ -2384,17 +2452,20 @@ test("file menu creates one visible terminal at the file directory", async ({ pa
     }
     const method = route.request().method()
     if (method === "POST" && url.pathname === "/pty") starts.push(route.request().postDataJSON().cwd)
-    const json = url.pathname.endsWith("/connect-token") ? { ticket: "fixture" } :
-      method === "GET" && url.pathname === "/pty" ? [] : { id, title: "File terminal", status: "running", cwd: directory }
+    const json = url.pathname.endsWith("/connect-token")
+      ? { ticket: "fixture" }
+      : method === "GET" && url.pathname === "/pty"
+        ? []
+        : { id, title: "File terminal", status: "running", cwd: directory }
     await route.fulfill({ headers, json })
     return true
   })
   const frame = page.locator('[data-component="side-pane-frame"]')
   await frame.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
   await frame.getByRole("treeitem", { name: "notes.txt", exact: true }).click()
-  await frame.locator('[data-component="side-pane-file-tab"]').click({button: "right"})
-  await page.getByRole("menuitem", {name: "Open in terminal"}).click()
-  await expect(frame.getByRole("tab", {name: "File terminal"})).toBeVisible()
+  await frame.locator('[data-component="side-pane-file-tab"]').click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Open in terminal" }).click()
+  await expect(frame.getByRole("tab", { name: "File terminal" })).toBeVisible()
   expect(starts).toEqual([directory + "/"])
 })
 
@@ -2488,6 +2559,13 @@ test("panel resize tracks the pointer and resets to responsive width", async ({ 
   await expect(panel).toHaveCSS("transition-duration", "0s")
   await page.mouse.move(box.x - 78, box.y + 80)
   await expect.poll(width).toBe(728)
+  await page.keyboard.press("Escape")
+  await page.mouse.up()
+  await expect.poll(width).toBe(648)
+  await expect(handle).not.toHaveAttribute("data-dragging", "")
+  await page.mouse.move(box.x + 2, box.y + 80)
+  await page.mouse.down()
+  await page.mouse.move(box.x - 78, box.y + 80)
   await page.mouse.up()
   await handle.press("ArrowRight")
   await expect.poll(width).toBe(712)
@@ -2639,6 +2717,13 @@ test("gallery copies preserve originals and navigate from the selected attachmen
   await thumbnail.click()
   const viewer = page.locator('[data-component="image-preview"]')
   await expect(viewer.getByAltText("two.png")).toBeVisible()
+  const thumbs = viewer.locator('[data-slot="image-thumbnails"] button')
+  await expect(thumbs).toHaveCount(2)
+  await expect(thumbs.nth(1)).toHaveAttribute("aria-current", "true")
+  await thumbs.first().click()
+  await expect(viewer.getByAltText("one.png")).toBeVisible()
+  await thumbs.nth(1).click()
+  await expect(viewer.getByAltText("two.png")).toBeVisible()
   await page.keyboard.press("ArrowLeft")
   await expect(viewer.getByAltText("one.png")).toBeVisible()
   await viewer.locator('[data-action="prev"]').click()
@@ -2671,6 +2756,71 @@ test("gallery copies preserve originals and navigate from the selected attachmen
   await strip.getByAltText("one.png").click()
   await page.keyboard.press("Escape")
   await expect(viewer).toHaveCount(0)
+})
+
+test("file shortcuts cycle, close and reopen a large document at its old position", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openFixture(page, true, undefined, messages, {
+    "large.txt": async () => "indexed line\n".repeat(100000) + "final record",
+    "second.txt": async () => "second document",
+  })
+  const pane = page.locator("#side-pane")
+  await pane.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  const tabs = pane.locator('[data-component="side-pane-file-tab"]')
+  const start = Date.now()
+  await pane.getByRole("treeitem", { name: "large.txt", exact: true }).click()
+  await expect(pane.locator(".cm-line").first()).toHaveText("indexed line")
+  console.info("100001 line file open ms", Date.now() - start)
+  await pane.getByRole("treeitem", { name: "second.txt", exact: true }).click()
+  await expect(tabs).toHaveCount(2)
+  await page.keyboard.press("Control+PageUp")
+  await expect(tabs.first()).toHaveAttribute("data-active", "true")
+  await tabs.first().click({ button: "middle" })
+  await expect(tabs).toHaveCount(1)
+  await page.keyboard.press("Control+Shift+o")
+  await expect(tabs).toHaveCount(2)
+  await expect(tabs.first()).toContainText("large.txt")
+  await expect(tabs.first()).toHaveAttribute("data-active", "true")
+  await pane.locator(".cm-content").press("Control+End")
+  await expect(pane.locator(".cm-line").last()).toHaveText("final record")
+})
+
+test("file load errors retry the same path and keep the tab", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  let available = false
+  await openFixture(
+    page,
+    true,
+    undefined,
+    messages,
+    { "retry.txt": async () => "recovered content" },
+    false,
+    async (route) => {
+      const url = new URL(route.request().url())
+      if (
+        available ||
+        url.pathname !== "/file/content" ||
+        url.searchParams.get("path") !== "retry.txt" ||
+        route.request().method() !== "GET"
+      )
+        return false
+      await route.fulfill({
+        status: 404,
+        headers: { "access-control-allow-origin": "*" },
+        json: { data: { message: "unavailable" } },
+      })
+      return true
+    },
+  )
+  const panel = page.locator("#side-pane")
+  await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await panel.getByRole("treeitem", { name: "retry.txt", exact: true }).click()
+  const retry = panel.locator('[role="alert"] .nw-panel-action')
+  await expect(retry).toBeVisible()
+  available = true
+  await retry.click()
+  await expect(panel.locator(".cm-content")).toHaveText("recovered content")
+  await expect(panel.locator('[data-component="side-pane-file-tab"]')).toHaveCount(1)
 })
 
 test("compact code menu groups commands and hides unavailable file actions", async ({ page }) => {
@@ -2716,6 +2866,44 @@ test("sent gallery skips document attachments and supports keyboard opening", as
   await expect(viewer.locator('[data-action="attach"]')).toHaveCount(0)
 })
 
+test("gallery zoom follows the pointer, pans and resets when switching images", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page, true, undefined, messages, undefined, true)
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 2400
+    canvas.height = 1600
+    return canvas.toDataURL().split(",")[1]
+  })
+  const buffer = Buffer.from(png, "base64")
+  const input = page.locator('[data-component="composer-toolbar"] input[type="file"]').first()
+  await input.setInputFiles(["wide.png", "other.png"].map((name) => ({ name, mimeType: "image/png", buffer })))
+  await page.locator('[data-component="prompt-attachments"]').getByAltText("wide.png").click()
+  const body = page.locator('[data-slot="image-preview-body"]')
+  const image = body.getByAltText("wide.png")
+  await expect(image).toHaveJSProperty("naturalWidth", 2400)
+  const box = (await image.boundingBox())!
+  const x = box.x + box.width * 0.6
+  const y = box.y + box.height * 0.4
+  await page.mouse.move(x, y)
+  await page.keyboard.down("Control")
+  await page.mouse.wheel(0, -160)
+  await page.keyboard.up("Control")
+  await expect(image).toHaveAttribute("data-zoomed", "true")
+  const zoom = (await image.boundingBox())!
+  expect(zoom.width).toBeGreaterThan(box.width)
+  expect(Math.abs(zoom.x + zoom.width * 0.6 - x)).toBeLessThan(2)
+  expect(Math.abs(zoom.y + zoom.height * 0.4 - y)).toBeLessThan(2)
+  const before = await body.evaluate((el) => el.scrollTop)
+  await page.mouse.down()
+  await page.mouse.move(x, y - 60, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(before + 50)
+  await page.keyboard.press("ArrowRight")
+  await expect(body.getByAltText("other.png")).toHaveAttribute("data-zoomed", "false")
+  await expect(body).toHaveJSProperty("scrollTop", 0)
+})
+
 test("file search keeps focus and cycles forward and backward without changing the document", async ({ page }) => {
   page.setDefaultTimeout(15000)
   await page.setViewportSize({ width: 1450, height: 900 })
@@ -2753,6 +2941,11 @@ test("sidebar arrow navigation moves focus without switching the conversation", 
   const scroll = page.locator('[data-slot="sidebar-task-scroll"]').first()
   const titles = scroll.locator('button[data-slot="task-title"]')
   await expect(titles.nth(1)).toBeVisible()
+  await titles.first().hover()
+  const preview = page.locator('[data-slot="task-preview"]')
+  await expect(preview).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(preview).toHaveCount(0)
   await titles.first().focus()
   await page.keyboard.press("ArrowDown")
   await expect(titles.nth(1)).toBeFocused()

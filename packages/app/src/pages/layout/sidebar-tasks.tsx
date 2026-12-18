@@ -211,6 +211,28 @@ export function useTaskCounts(props: {
   })
 }
 
+const mountForFocus = new WeakMap<Element, (focused: boolean) => void>()
+
+export function focusAdjacentTask(scroll: HTMLElement, target: Element, direction: 1 | -1) {
+  const selector = 'button[data-slot="task-title"]'
+  if (!target.matches(selector)) return false
+  // Include placeholders so a distant selected block cannot cause navigation to skip rows.
+  const stops = scroll.querySelectorAll<HTMLElement>(selector + ', [data-slot="task-block"][data-placeholder]')
+  const next = stops[Array.from(stops).findIndex((item) => item === target) + direction]
+  if (!next) return false
+  const mount = mountForFocus.get(next)
+  mount?.(true)
+  const titles = mount && next.querySelectorAll<HTMLButtonElement>(selector)
+  const button = titles ? titles[direction === 1 ? 0 : titles.length - 1] : next
+  if (!button) {
+    mount?.(false)
+    return false
+  }
+  button.focus({ preventScroll: true })
+  button.scrollIntoView({ block: "nearest" })
+  return true
+}
+
 // The project groups share one scrollport. Keep the block's space while its rows are offscreen.
 function TaskWindow(props: { rows: Session[]; active?: string; children: (row: Session) => JSX.Element }) {
   const updates = new WeakMap<Element, (visible: boolean) => void>()
@@ -243,7 +265,9 @@ function TaskWindow(props: { rows: Session[]; active?: string; children: (row: S
           const [visible, setVisible] = createSignal(index === 0)
           const [focused, setFocused] = createSignal(false)
           const [dragging, setDragging] = createSignal(false)
+          const mounted = () => visible() || focused() || dragging() || activeBlock() === index
           onMount(() => {
+            mountForFocus.set(block, setFocused)
             updates.set(block, setVisible)
             observer ??= new IntersectionObserver(
               (entries) => {
@@ -255,22 +279,27 @@ function TaskWindow(props: { rows: Session[]; active?: string; children: (row: S
             onCleanup(() => {
               observer?.unobserve(block)
               updates.delete(block)
+              mountForFocus.delete(block)
             })
           })
           return (
             <div
               ref={block}
               data-slot="task-block"
+              data-placeholder={mounted() ? undefined : ""}
               class="flex flex-col gap-0.5 shrink-0"
               style={{
                 height: `calc((var(--task-height, 34px) + 2px) * ${rows().length} + var(--spacing, 4px) * ${(rows().length - 1) / 2})`,
               }}
               onFocusIn={() => setFocused(true)}
-              onFocusOut={() => setFocused(false)}
+              onFocusOut={(event) => {
+                if (event.relatedTarget instanceof Node && block.contains(event.relatedTarget)) return
+                setFocused(false)
+              }}
               onDragStart={() => setDragging(true)}
               onDragEnd={() => setDragging(false)}
             >
-              <Show when={visible() || focused() || dragging() || activeBlock() === index}>
+              <Show when={mounted()}>
                 <For each={rows()}>{props.children}</For>
               </Show>
             </div>
@@ -295,6 +324,7 @@ export function ProjectTaskList(props: {
   restore: (session: Session) => void
   refreshArchived: () => void
   refreshTasks: () => void
+  resetFilter: () => void
   filter: () => TaskFilter
   childCollapsed: (sessionID: string) => boolean
   toggleChildren: (sessionID: string) => void
@@ -393,6 +423,14 @@ export function ProjectTaskList(props: {
       <ContextMenu>
         <ContextMenu.Trigger as="div" class="contents">
           <TaskRow
+            preview={() => {
+              const latest = child.message[session.id]?.findLast((message) => message.role === "user")
+              if (!latest) return
+              const part = child.part[latest.id]?.find(
+                (item) => item.type === "text" && !item.synthetic && !item.ignored,
+              )
+              return part?.type === "text" ? part.text.slice(0, 240).trim() : undefined
+            }}
             delivery={() => notification.session.delivery(session.directory, session.id)}
             onDragStart={
               canSplit()
@@ -544,20 +582,22 @@ export function ProjectTaskList(props: {
       <ContextMenu.Trigger as="div" class="contents" data-task-list-context-trigger>
         <>
           <Show when={loading() && sessions().length === 0}>
-            <div class="flex items-center gap-1.5 px-2 py-1.5 text-ui-caption text-foreground-subtle">
-              <Icon name="lu-loader" size="small" class="animate-spin" aria-hidden="true" />
-              <span>{language.t("common.loading")}</span>
+            <div class="nw-loading-lines" role="status" aria-label={language.t("common.loading")}>
+              <i />
+              <i />
+              <i />
             </div>
           </Show>
           <Show when={props.filter() !== "all" && !props.bucket && sessions().length === 0 && !loading() && !failed()}>
-            <div class="px-2 py-1.5 text-ui-caption text-foreground-subtle">{language.t("sidebar.filter.empty")}</div>
+            <div class="nw-panel-state">
+              <span>{language.t("sidebar.filter.empty")}</span>
+              <button type="button" class="nw-panel-action" onClick={props.resetFilter}>
+                {language.t("sidebar.filter.all")}
+              </button>
+            </div>
           </Show>
           <Show when={failed() && !props.bucket}>
-            <button
-              type="button"
-              class="px-2 py-1.5 text-ui-caption text-foreground-subtle hover:text-foreground"
-              onClick={retry}
-            >
+            <button type="button" class="nw-panel-action" onClick={retry}>
               {language.t("sidebar.sessions.retry")}
             </button>
           </Show>

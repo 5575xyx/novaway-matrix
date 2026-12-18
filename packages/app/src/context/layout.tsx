@@ -1292,6 +1292,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
     })
     const [lastVisit, setLastVisit] = createSignal<{ directory: string; id: string }>()
     const [chatFocus, setChatFocus] = createSignal(false)
+    // Keep paths only, scoped to the session and never persisted into the layout snapshot.
+    const [closedFiles, setClosedFiles] = createSignal<{ session: string; tab: string; index: number }[]>([])
     const canFocusChat = createMemo(() => viewportWidth() >= 768)
     createEffect(() => {
       workspacePaneKey()
@@ -2083,7 +2085,22 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         const tabs = createMemo(() => store.sessionTabs[key()] ?? { all: [] })
         const normalize = (tab: string) => normalizeSessionTab(path(), tab)
         const normalizeAll = (all: string[]) => normalizeSessionTabList(path(), all)
+        const lastClosed = createMemo(() =>
+          closedFiles().find((entry) => entry.session === key() && !tabs().all.includes(entry.tab)),
+        )
         return {
+          lastClosed,
+          reopen() {
+            const entry = lastClosed()
+            if (!entry) return
+            const all = [...tabs().all]
+            all.splice(entry.index, 0, entry.tab)
+            batch(() => {
+              setClosedFiles((list) => list.filter((item) => item !== entry))
+              setStore("sessionTabs", key(), { all, active: entry.tab })
+            })
+            return entry.tab
+          },
           tabs,
           active: createMemo(() => tabs().active),
           all: createMemo(() => tabs().all.filter((tab) => tab !== "review")),
@@ -2121,6 +2138,13 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
               return
             }
 
+            const position = current.all.indexOf(tab)
+            if (position >= 0 && tab.startsWith("file://")) {
+              setClosedFiles((list) => [
+                { session, tab, index: position },
+                ...list.filter((item) => item.session !== session || item.tab !== tab),
+              ].slice(0, 40))
+            }
             const all = current.all.filter((x) => x !== tab)
             if (current.active !== tab) {
               setStore("sessionTabs", session, "all", all)

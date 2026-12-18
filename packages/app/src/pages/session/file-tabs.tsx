@@ -165,6 +165,7 @@ import { caretPosition, textStats } from "@novaway/core/office/text/stats"
 import { syntaxLanguageOf } from "@novaway/core/office/text/language"
 import { CodeHighlight } from "@/pages/session/code-highlight"
 import type { CodeEditorHandle } from "@/pages/session/code-editor"
+import type { EditorState } from "@codemirror/state"
 import { applyInlineReplacement } from "@/pages/session/code-inline-edit"
 import { FilePreviewHeader, type PreviewMenuItem, type PreviewMenuGroup } from "@/pages/session/file-preview-header"
 import { buildSelectionQuote } from "@/pages/session/side-chat-seed"
@@ -686,7 +687,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     on(path, (p) => {
       if (!p) return
       const current = file.get(p)
-      if (current?.loaded || current?.loading) return
+      if (current?.loaded || current?.loading || current?.error) return
       void file.load(p)
     }),
   )
@@ -915,12 +916,41 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     !!diff() && viewMode() === "diff" && !isOfficePreviewPath(path()) && !isImagePreviewPath(path())
   // 跟写期间行号跟随打字机揭示的行数增长（draft 在跟写时同步 typedContents，见下方 effect）。
   const [draft, setDraft] = createSignal("")
-  const lineNumbers = createMemo(() => Array.from({ length: draft().split("\n").length }, (_, index) => index + 1))
+  const starts = createMemo(() => {
+    const text = draft()
+    const offsets = [0]
+    for (let i = text.indexOf(NEWLINE); i !== -1; i = text.indexOf(NEWLINE, i + 1)) offsets.push(i + 1)
+    return offsets
+  })
+  const lineCount = createMemo(() => starts().length)
+  const positionAt = (offset: number) => {
+    const lines = starts()
+    const at = Math.min(draft().length, Math.max(0, offset))
+    let low = 0
+    let high = lines.length
+    while (low + 1 < high) {
+      const mid = (low + high) >>> 1
+      if (lines[mid] <= at) low = mid
+      else high = mid
+    }
+    return { line: low + 1, column: at - lines[low] + 1 }
+  }
   // 语法着色层是否与 draft 一致：只有一致时 textarea 的字才透明
   // （否则刚打的字会隐身）。着色在停顿后完成，见 code-highlight.tsx。
   const [highlightSynced, setHighlightSynced] = createSignal(false)
   // textarea 的滚动位置：着色层没有自己的滚动条，靠这个 translate 跟随。
   const [editorScroll, setEditorScroll] = createSignal({ top: 0, left: 0 })
+  // Keep the native scroll range while mounting only the visible gutter and a small buffer.
+  const [gutterHeight, setGutterHeight] = createSignal(0)
+  const gutterStart = createMemo(() =>
+    gutterHeight() ? Math.min(lineCount(), Math.max(0, Math.floor(editorScroll().top / 24) - 12)) : 0,
+  )
+  const lineNumbers = createMemo(() => {
+    if (!gutterHeight()) return []
+    const first = gutterStart()
+    const length = Math.min(lineCount() - first, Math.ceil(gutterHeight() / 24) + 24)
+    return Array.from({ length }, (_, index) => first + index + 1)
+  })
   // 状态栏：光标行列 + 全文行数/字符数，有选区时再显示选中长度。
   const [caretAt, setCaretAt] = createSignal(0)
   const [selectionLength, setSelectionLength] = createSignal(0)
@@ -929,8 +959,26 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   const [fontZoom, setFontZoom] = createSignal(100)
   // 快捷键帮助浮层：从头部「⋯」菜单打开，Esc 关闭。
   const [shortcutHelpOpen, setShortcutHelpOpen] = createSignal(false)
-  const caretInfo = createMemo(() => caretPosition(draft(), caretAt()))
-  const editorStats = createMemo(() => textStats(draft()))
+  const caretInfo = createMemo(() => positionAt(caretAt()))
+  const [editorStats, setEditorStats] = createSignal(textStats(""))
+  createEffect(() => {
+    const text = draft()
+    if (text.length < 100_000) {
+      setEditorStats(textStats(text))
+      return
+    }
+    // Do not split large documents into words on the first paint or on every keystroke.
+    const lines = lineCount() - Number(text.endsWith(NEWLINE))
+    const stats = { lines, characters: text.length, words: -1, selected: 0 }
+    setEditorStats(stats)
+    const timer = setTimeout(() => {
+      const token = /\S+/g
+      let words = 0
+      while (token.test(text)) words++
+      setEditorStats({ ...stats, words })
+    }, 300)
+    onCleanup(() => clearTimeout(timer))
+  })
   const syncCaret = (element: HTMLTextAreaElement) => {
     syncCaretPosition(element.selectionStart, element.selectionEnd)
   }
@@ -2969,8 +3017,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     requestAnimationFrame(() => {
       const textarea = editorRef
       if (!textarea) return
-      const lines = draft().split(NEWLINE)
-      const offset = lines.slice(0, line - 1).reduce((sum, item) => sum + item.length + 1, 0)
+      const offset = starts()[line - 1] ?? draft().length
       textarea.focus()
       textarea.setSelectionRange(offset, offset)
       // 行高固定 24px；顶部留一行，标题不会贴着上边。
@@ -3151,7 +3198,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     setFindActive(index)
     if (element instanceof HTMLTextAreaElement) {
       element.setSelectionRange(match.start, match.end)
-      const line = draft().slice(0, match.start).split("\n").length
+      const line = positionAt(match.start).line
       element.scrollTop = Math.max(0, (line - 3) * 24)
     } else {
       element.setSelectionRange(match.start, match.end, false)
@@ -3237,7 +3284,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   }
 
   const openGoto = () => {
-    const line = caretPosition(draft(), caretAt()).line
+    const line = caretInfo().line
     setGotoValue(String(line))
     setGotoOpen(true)
     requestAnimationFrame(() => {
@@ -3346,12 +3393,17 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     }
   }
 
-  const requestLspDiagnostics = async (text: string): Promise<Diagnostic[]> => {
+  const requestLspDiagnostics = async (
+    text: string,
+    signal: AbortSignal,
+    doc: EditorState["doc"],
+  ): Promise<Diagnostic[]> => {
     const target = path()
     if (!target) return []
     try {
       const url = new URL(`/lsp/diagnostics?directory=${encodeURIComponent(sdk.directory)}`, sdk.url)
       const response = await sdk.request(url, {
+        signal,
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ path: target, text }),
@@ -3360,22 +3412,21 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
       const payload = (await response.json()) as Record<string, Array<Record<string, any>>>
       const current = file.normalize(target).toLowerCase()
       const entry = Object.entries(payload).find(([key]) => file.normalize(key).toLowerCase() === current)
-      if (!entry) return []
+      if (!entry || signal.aborted) return []
       const offsetAt = (line: number, character: number) => {
-        const rows = text.split(NEWLINE)
-        return Math.min(
-          text.length,
-          rows.slice(0, Math.max(0, line)).reduce((sum, row) => sum + row.length + 1, 0) + character,
-        )
+        if (line >= doc.lines) return doc.length
+        const row = doc.line(Math.max(0, line) + 1)
+        return Math.min(row.to, row.from + Math.max(0, character))
       }
       return entry[1].map((diagnostic) => {
         const start = diagnostic.range?.start ?? { line: 0, character: 0 }
         const end = diagnostic.range?.end ?? start
         const severity: "error" | "warning" | "info" =
           diagnostic.severity === 1 ? "error" : diagnostic.severity === 2 ? "warning" : "info"
+        const from = offsetAt(start.line, start.character)
         return {
-          from: offsetAt(start.line, start.character),
-          to: Math.max(offsetAt(start.line, start.character) + 1, offsetAt(end.line, end.character)),
+          from,
+          to: Math.min(doc.length, Math.max(from + 1, offsetAt(end.line, end.character))),
           severity,
           message: String(diagnostic.message ?? "语言服务诊断"),
         }
@@ -3408,9 +3459,9 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   const jumpToLine = (line: number) => {
     const element = editorRef
     if (!element) return
-    const total = draft().split(NEWLINE).length
+    const total = lineCount()
     const target = Math.max(1, Math.min(total, Math.floor(line)))
-    const offset = offsetOfLine(draft(), target)
+    const offset = starts()[target - 1]
     element.focus()
     element.setSelectionRange(offset, offset)
     setCaretAt(offset)
@@ -3520,7 +3571,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     const target = path()
     const element = editorRef
     if (!target || !element) return
-    const position = caretPosition(draft(), element.selectionStart)
+    const position = positionAt(element.selectionStart)
     try {
       const url = new URL(`/lsp/definition?directory=${encodeURIComponent(sdk.directory)}`, sdk.url)
       const response = await sdk.request(url, {
@@ -4843,7 +4894,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                     gotoInputRef = element
                                   }}
                                   value={gotoValue()}
-                                  lineCount={draft().split(NEWLINE).length}
+                                  lineCount={lineCount()}
                                   onInput={setGotoValue}
                                   onKeyDown={(event) => {
                                     if (event.key === "Enter") {
@@ -5168,10 +5219,24 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                       <div
                                         ref={(el) => {
                                           gutterRef = el
+                                          const observer = new ResizeObserver(() => {
+                                            setGutterHeight(el.clientHeight)
+                                            el.scrollTop = editorRef?.scrollTop ?? 0
+                                            setEditorScroll((prev) =>
+                                              prev.top === el.scrollTop ? prev : { ...prev, top: el.scrollTop },
+                                            )
+                                          })
+                                          observer.observe(el)
+                                          onCleanup(() => {
+                                            observer.disconnect()
+                                            setGutterHeight(0)
+                                            if (gutterRef === el) gutterRef = undefined
+                                          })
                                         }}
                                         class="w-12 shrink-0 overflow-hidden bg-background py-4 pr-2 text-right font-mono text-13 leading-6 text-foreground-subtle select-none"
                                         style={{ "line-height": "24px" }}
                                       >
+                                        <div style={{ height: gutterStart() * 24 + "px" }} />
                                         <For each={lineNumbers()}>
                                           {(line) => (
                                             <div
@@ -5191,6 +5256,11 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                             </div>
                                           )}
                                         </For>
+                                        <div
+                                          style={{
+                                            height: (lineCount() - gutterStart() - lineNumbers().length) * 24 + "px",
+                                          }}
+                                        />
                                       </div>
                                     </Show>
                                     {/* 着色层和 textarea 叠在同一个盒子里：透明字的 textarea 在上层
@@ -5388,7 +5458,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                       </Show>
                                       <span>{editorStats().lines} 行</span>
                                       <span>{editorStats().characters} 字符</span>
-                                      <span>{editorStats().words} 词</span>
+                                      <Show when={editorStats().words >= 0}><span>{editorStats().words} 词</span></Show>
                                     </span>
                                   }
                                   zoom={{
@@ -5419,6 +5489,10 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                 loaded={() => state()?.loaded === true}
                                 loading={() => state()?.loading === true}
                                 error={() => state()?.error}
+                                onRetry={() => {
+                                  const target = path()
+                                  if (target) void file.load(target, { force: true })
+                                }}
                                 officeFailure={officeFailure}
                                 officeBase64={officeBase64}
                                 imageBase64={imageBase64}

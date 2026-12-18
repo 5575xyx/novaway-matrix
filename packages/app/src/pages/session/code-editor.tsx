@@ -60,7 +60,7 @@ type Props = {
   onContextMenu?: (event: MouseEvent) => void
   onKeyDown?: (event: KeyboardEvent) => void
   onBlur?: () => void
-  onRequestDiagnostics?: (text: string) => Promise<Diagnostic[]>
+  onRequestDiagnostics?: (text: string, signal: AbortSignal, doc: EditorState["doc"]) => Promise<Diagnostic[]>
 }
 
 async function languageOf(path: string | undefined): Promise<Extension> {
@@ -277,9 +277,8 @@ function yamlDiagnostics(text: string): Diagnostic[] {
   return diagnostics
 }
 
-function diagnosticsFor(view: EditorView, path: string | undefined): Diagnostic[] {
+function diagnosticsFor(text: string, path: string | undefined): Diagnostic[] {
   const language = syntaxLanguageOf(path)
-  const text = view.state.doc.toString()
   if (language === "json" || language === "jsonc" || language === "json5") return jsonDiagnostics(text)
   if (language === "yaml") return yamlDiagnostics(text)
   return []
@@ -336,7 +335,7 @@ export const CodeEditor: Component<Props> = (props) => {
   let view: EditorView | undefined
   let syncing = false
   let lastScroll = { top: 0, left: 0 }
-  let diagnosticsSequence = 0
+  let diagnostics: AbortController | undefined
   let languageSequence = 0
   const languageCompartment = new Compartment()
   const editableCompartment = new Compartment()
@@ -419,6 +418,7 @@ export const CodeEditor: Component<Props> = (props) => {
 
   onMount(() => {
     const updateListener = EditorView.updateListener.of((update) => {
+      if (update.docChanged) diagnostics?.abort()
       if (update.selectionSet) props.onSelectionChange?.(selectionOf())
       if (update.docChanged && !syncing) {
         props.onChange?.(view!.state.doc.toString(), selectionOf())
@@ -451,12 +451,16 @@ export const CodeEditor: Component<Props> = (props) => {
           languageCompartment.of(languageExtensions(props.path)),
           linter(
             (view) => {
-              const local = diagnosticsFor(view, props.path)
+              const doc = view.state.doc
+              const text = doc.toString()
+              const local = diagnosticsFor(text, props.path)
               if (!props.onRequestDiagnostics) return local
-              const sequence = ++diagnosticsSequence
+              diagnostics?.abort()
+              const request = new AbortController()
+              diagnostics = request
               return props
-                .onRequestDiagnostics(view.state.doc.toString())
-                .then((remote) => (sequence === diagnosticsSequence ? [...local, ...remote] : local))
+                .onRequestDiagnostics(text, request.signal, doc)
+                .then((remote) => (request.signal.aborted ? local : [...local, ...remote]))
                 .catch(() => local)
             },
             { delay: 350 },
@@ -480,6 +484,7 @@ export const CodeEditor: Component<Props> = (props) => {
     host.addEventListener("focusin", onFocusIn)
 
     onCleanup(() => {
+      diagnostics?.abort()
       host.removeEventListener("focusin", onFocusIn)
       view?.destroy()
       view = undefined
@@ -489,6 +494,7 @@ export const CodeEditor: Component<Props> = (props) => {
   createEffect(() => {
     const nextPath = props.path
     if (!view) return
+    onCleanup(() => diagnostics?.abort())
     void loadLanguage(nextPath)
   })
 

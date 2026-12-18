@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test, vi } from "bun:test"
 import type {
   BackgroundJobInfo,
   Message,
@@ -816,6 +816,37 @@ test("large text streams switch from copied snapshots to append-only chunks", ()
   })
   apply("message.part.updated", { part: { ...textPart("prt", "ses", "msg"), text: "authoritative" } })
   expect(store.part_text_accum_chunks.prt).toBeUndefined()
+})
+
+test("a long live reply publishes short deltas by deadline and retains its tail on completion", () => {
+  const base = "**start**\n" + "x".repeat(65_536) + "\n"
+  const [store, setStore] = createStore(
+    baseState({ part: { msg: [{ ...textPart("prt", "ses", "msg"), text: base } as Part] } }),
+  )
+  const apply = (type: string, properties: unknown) =>
+    applyDirectoryEvent({ event: { type, properties }, store, setStore, directory: "/tmp", push() {}, loadLsp() {} })
+  const append = (delta: string) =>
+    apply("message.part.delta", { messageID: "msg", partID: "prt", field: "text", delta })
+  vi.useFakeTimers()
+  try {
+    append("one")
+    append(" two")
+    vi.advanceTimersByTime(40)
+    append(" three")
+    vi.advanceTimersByTime(8)
+    expect(store.part_text_accum_chunks.prt?.chunks.join("")).toBe("one two three")
+    append(" end")
+    apply("message.updated", {
+      info: { id: "msg", role: "assistant", sessionID: "ses", time: { created: 1, completed: 2 } },
+    })
+    expect(store.part.msg?.[0]).toMatchObject({ text: base + "one two three end" })
+    expect(store.part_text_accum_chunks.prt).toBeUndefined()
+    apply("message.part.updated", { part: { ...textPart("prt", "ses", "msg"), text: "final" } })
+    vi.advanceTimersByTime(100)
+    expect(store.part.msg?.[0]).toMatchObject({ text: "final" })
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test("large text chunks commit at the threshold and idle flushes a short tail", () => {

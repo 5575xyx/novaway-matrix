@@ -1,4 +1,4 @@
-import { splitProps, type JSX } from "solid-js"
+import { onCleanup, splitProps, type JSX } from "solid-js"
 import { createFrameCoalescer } from "../util/frame-coalesce"
 
 export interface ResizeHandleProps extends Omit<JSX.HTMLAttributes<HTMLDivElement>, "onResize"> {
@@ -26,7 +26,10 @@ export function ResizeHandle(props: ResizeHandleProps) {
     "classList",
   ])
 
+  let cancel: (() => void) | undefined
+  onCleanup(() => cancel?.())
   const handleMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0 || cancel) return
     e.preventDefault()
     const edge = local.edge ?? (local.direction === "vertical" ? "start" : "end")
     const start = local.direction === "horizontal" ? e.clientX : e.clientY
@@ -37,6 +40,8 @@ export function ResizeHandle(props: ResizeHandleProps) {
     const el = e.currentTarget instanceof HTMLElement ? e.currentTarget : undefined
     el?.setAttribute("data-dragging", "")
 
+    const previousSelect = document.body.style.userSelect
+    const previousOverflow = document.body.style.overflow
     document.body.style.userSelect = "none"
     document.body.style.overflow = "hidden"
 
@@ -45,13 +50,27 @@ export function ResizeHandle(props: ResizeHandleProps) {
     const applySize = createFrameCoalescer<number>((size) => local.onResize(size))
 
     const finish = () => {
-      // 先落最后一位，避免松手时丢掉尚未进帧的那一档。
-      applySize.flush()
+      cancel = undefined
       el?.removeAttribute("data-dragging")
-      document.body.style.userSelect = ""
-      document.body.style.overflow = ""
+      document.body.style.userSelect = previousSelect
+      document.body.style.overflow = previousOverflow
       document.removeEventListener("mousemove", onMouseMove)
       document.removeEventListener("mouseup", onMouseUp)
+      window.removeEventListener("blur", interrupt)
+      window.removeEventListener("pointercancel", interrupt)
+      window.removeEventListener("keydown", escape, true)
+      document.removeEventListener("visibilitychange", interrupt)
+    }
+    const interrupt = () => {
+      applySize.cancel()
+      finish()
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      interrupt()
+      local.onResize(startSize)
     }
 
     const onMouseMove = (moveEvent: MouseEvent) => {
@@ -71,6 +90,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 
     const onMouseUp = () => {
       finish()
+      applySize.flush()
 
       const threshold = local.collapseThreshold ?? 0
       if (local.onCollapse && threshold > 0 && current < threshold) {
@@ -78,6 +98,11 @@ export function ResizeHandle(props: ResizeHandleProps) {
       }
     }
 
+    cancel = interrupt
+    window.addEventListener("blur", interrupt)
+    window.addEventListener("pointercancel", interrupt)
+    window.addEventListener("keydown", escape, true)
+    document.addEventListener("visibilitychange", interrupt)
     document.addEventListener("mousemove", onMouseMove)
     document.addEventListener("mouseup", onMouseUp)
   }

@@ -616,6 +616,9 @@ workflow.instance(
       yield* server.llm.text("Checked.")
       yield* prompt.loop({ sessionID: session.id })
       expect(yield* server.llm.calls).toBe(7)
+      const resumed = JSON.stringify((yield* server.llm.hits)[4].body)
+      expect(resumed).toContain("以下是保存的待办数据")
+      expect(resumed).toContain("Check formatting")
       expect(yield* todo.get(session.id, next.id)).toEqual([])
       expect((yield* todo.get(session.id, original.id))[0]?.status).toBe("pending")
     }),
@@ -872,6 +875,33 @@ workflow.instance(
       const hits = yield* server.llm.hits
       expect(hits).toHaveLength(6)
       expect(JSON.stringify(hits[5].body)).toContain("now-available")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "a disabled verifier blocks delivery without spending model rounds asking for impossible dispatch",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Review unavailable", permissionMode: "bypassPermissions" })
+      const request = yield* user(session.id, "更新标题。\n验收标准：\n- 标题可见\n- 包含欢迎语")
+      if (request.role !== "user") throw new Error("expected user request")
+      yield* sessions.updateMessage({ ...request, tools: { task: false } })
+      yield* server.llm.tool("write", { filePath: path.join(instance.directory, "welcome.txt"), content: "Welcome" })
+      yield* server.llm.text("Done.")
+      const reply = yield* prompt.loop({ sessionID: session.id })
+      expect(reply.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(2)
+      expect(JSON.stringify(hits[0].body)).toContain("多步骤任务先确认依赖关系")
+      const state = Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
+        .where(eq(SessionWorkflowPolicyTable.session_id, session.id)).get())
+      expect(state).toMatchObject({ delivery_status: "blocked", verification_status: "unverified" })
     }),
   { git: true },
   60_000,

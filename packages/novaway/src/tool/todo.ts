@@ -144,6 +144,9 @@ export const TodoEditParameters = Schema.Struct({
     description:
       "0-based index of the item to change, exactly as numbered in the current list. Required for every action except add.",
   }),
+  nextPosition: Schema.optional(Schema.Number).annotate({
+    description: "With complete only, also start this pending 0-based position in the same sequential checklist.",
+  }),
   content: Schema.optional(Schema.String).annotate({ description: "New task text. Required for add and edit." }),
   priority: Schema.optional(
     Schema.Union([Schema.Literal("high"), Schema.Literal("medium"), Schema.Literal("low")]),
@@ -196,7 +199,21 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
             return rejected(`action "${params.action}" needs non-empty content.`)
 
           let focusedPosition: number | undefined
-          if (params.action === "add") {
+          if (params.nextPosition !== undefined) {
+            const target = params.nextPosition
+            if (
+              params.action !== "complete" || !Number.isInteger(target) ||
+              current[target]?.status !== "pending" || current[params.position!]?.status !== "in_progress" ||
+              current.some((item, index) => item.goalId || (item.status === "in_progress" && index !== params.position))
+            ) return rejected("nextPosition needs a single active ordinary item to complete and a pending target. Otherwise use separate actions.")
+            yield* todo.update({
+              sessionID: ctx.sessionID,
+              turnID: ctx.turnID,
+              todos: current.map((item, index) => index === params.position
+                ? { ...item, status: "completed" }
+                : index === target ? { ...item, status: "in_progress" } : item),
+            })
+          } else if (params.action === "add") {
             yield* todo.add({
               sessionID: ctx.sessionID,
               turnID: ctx.turnID,

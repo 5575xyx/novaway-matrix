@@ -49,6 +49,15 @@ describe("file content eviction accounting", () => {
     expect(getFileContentBytesTotal()).toBe(40)
   })
 
+  test("unloaded tabs cannot mask closed content over the byte cap", () => {
+    setFileContentBytes("open", 16 * 1024 * 1024)
+    setFileContentBytes("closed", 8 * 1024 * 1024)
+    const evicted: string[] = []
+    evictContentLru(new Set(["open", "pending"]), (path) => evicted.push(path))
+    expect(evicted).toEqual(["closed"])
+    expect(getFileContentBytesTotal()).toBe(16 * 1024 * 1024)
+  })
+
   test("evicts by byte cap while preserving protected entries", () => {
     const chunk = 8 * 1024 * 1024
     setFileContentBytes("a", chunk)

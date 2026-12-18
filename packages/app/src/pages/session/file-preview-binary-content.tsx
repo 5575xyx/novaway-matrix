@@ -1,4 +1,4 @@
-import { lazy, Match, Suspense, Switch } from "solid-js"
+import { lazy, Match, Show, Suspense, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { OfficeFilePreviewProps } from "@/pages/session/office-file-preview"
 
@@ -19,8 +19,12 @@ export type { FileMediaPreviewKind } from "@/pages/session/file-preview-media"
 /** 预览分片下载期间的占位：与数据加载中的样式保持一致，避免出现空白跳变。 */
 function OfficePreviewLoading(props: { label: string }) {
   return (
-    <div class="flex h-full items-center justify-center px-6 text-12-regular text-foreground-subtle">
-      {props.label}...
+    <div class="nw-loading-lines" role="status" aria-label={props.label}>
+      <i />
+      <i />
+      <i />
+      <i />
+      <i />
     </div>
   )
 }
@@ -30,6 +34,7 @@ export function FilePreviewBinaryContent(props: {
   loaded: () => boolean
   loading: () => boolean
   error: () => string | undefined
+  onRetry?: () => void
   officeFailure: () => Parameters<typeof OfficePreviewFailureState>[0]["failure"] | undefined
   officeBase64: () => string | undefined
   imageBase64: () => string | undefined
@@ -50,6 +55,16 @@ export function FilePreviewBinaryContent(props: {
 
   return (
     <Switch>
+      <Match when={props.error() && !props.loading()}>
+        <div class="nw-panel-state" role="alert">
+          <span>{props.error()}</span>
+          <Show when={props.onRetry}>
+            <button type="button" class="nw-panel-action" onClick={() => props.onRetry?.()}>
+              {language.t("run.action.retry")}
+            </button>
+          </Show>
+        </div>
+      </Match>
       <Match when={showImage() && props.imageBase64()}>
         <Suspense fallback={<OfficePreviewLoading label={props.loadingLabel} />}>
           <OfficeFilePreview
@@ -116,9 +131,7 @@ export function FilePreviewBinaryContent(props: {
             )}
           </Match>
           <Match when={true}>
-            <div class="flex h-full items-center justify-center px-6 text-12-regular text-foreground-subtle">
-              {props.loadingLabel}...
-            </div>
+            <OfficePreviewLoading label={props.loadingLabel} />
           </Match>
         </Switch>
       </Match>
@@ -128,9 +141,8 @@ export function FilePreviewBinaryContent(props: {
         </div>
       </Match>
       <Match when={props.loading()}>
-        <div class="px-6 py-4 text-foreground-subtle">{props.loadingLabel}...</div>
+        <OfficePreviewLoading label={props.loadingLabel} />
       </Match>
-      <Match when={props.error()}>{(error) => <div class="px-6 py-4 text-foreground-subtle">{error()}</div>}</Match>
     </Switch>
   )
 }

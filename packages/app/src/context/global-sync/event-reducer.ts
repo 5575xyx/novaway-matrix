@@ -25,7 +25,13 @@ type PendingTextChunks = { sessionID: string; messageID: string; chunks: string[
 const pendingTextBySetter = new WeakMap<SetStoreFunction<State>, Map<string, PendingTextChunks>>()
 const activeTodoTurnBySetter = new WeakMap<SetStoreFunction<State>, Map<string, string>>()
 
-function pendingText(setStore: SetStoreFunction<State>, partID: string, sessionID: string, messageID: string) {
+function pendingText(
+  store: Store<State>,
+  setStore: SetStoreFunction<State>,
+  partID: string,
+  sessionID: string,
+  messageID: string,
+) {
   let map = pendingTextBySetter.get(setStore)
   if (!map) {
     map = new Map()
@@ -35,6 +41,11 @@ function pendingText(setStore: SetStoreFunction<State>, partID: string, sessionI
   if (!pending) {
     pending = { sessionID, messageID, chunks: [], length: 0 }
     map.set(partID, pending)
+    // A slow stream may never hit the size limit. Start a deadline on its first delta, not its last.
+    const batch = pending
+    setTimeout(() => {
+      if (map.get(partID) === batch) flushPendingText(store, setStore, partID)
+    }, 48)
   }
   return pending
 }
@@ -46,18 +57,18 @@ function discardPendingText(setStore: SetStoreFunction<State>, partID: string) {
 function flushPendingText(store: Store<State>, setStore: SetStoreFunction<State>, partID: string) {
   const map = pendingTextBySetter.get(setStore)
   const pending = map?.get(partID)
-  if (!pending || pending.length === 0) return
-  const current = store.part_text_accum_chunks[partID]
-  if (!current) {
-    map?.delete(partID)
-    return
-  }
-  setStore("part_text_accum_chunks", partID, {
-    baseText: current.baseText,
-    chunks: [...current.chunks, ...pending.chunks],
-    length: current.length + pending.length,
-  })
+  if (!pending) return
   map?.delete(partID)
+  const current = store.part_text_accum_chunks[partID]
+  if (!current || !pending.length) return
+  setStore(
+    "part_text_accum_chunks",
+    partID,
+    produce((draft) => {
+      draft.chunks.push(pending.chunks.join(""))
+      draft.length += pending.length
+    }),
+  )
 }
 
 function clearPendingTextForSession(setStore: SetStoreFunction<State>, sessionID: string) {
@@ -81,15 +92,7 @@ function flushPendingTextForSession(store: Store<State>, setStore: SetStoreFunct
   if (!map) return
   for (const [partID, pending] of map) {
     if (pending.sessionID !== sessionID) continue
-    const state = store.part_text_accum_chunks[partID]
-    if (state && pending.length > 0) {
-      setStore("part_text_accum_chunks", partID, {
-        baseText: state.baseText,
-        chunks: [...state.chunks, ...pending.chunks],
-        length: state.length + pending.length,
-      })
-    }
-    map.delete(partID)
+    flushPendingText(store, setStore, partID)
   }
 }
 
@@ -325,6 +328,18 @@ export function applyDirectoryEvent(input: {
     }
     case "message.updated": {
       const info = clean((event.properties as { info: Message }).info)
+      if (info.role === "assistant" && typeof info.time.completed === "number") {
+        // A completion can precede the authoritative part snapshot. Preserve the last streamed text.
+        for (const part of input.store.part[info.id] ?? []) {
+          if (part.type !== "text" && part.type !== "reasoning") continue
+          flushPendingText(input.store, input.setStore, part.id)
+          const state = input.store.part_text_accum_chunks[part.id]
+          if (!state) continue
+          const text = state.baseText + state.chunks.join("")
+          input.setStore("part", info.id, (item) => item.id === part.id, { text })
+          clearPartTextDelta(input.setStore, part.id)
+        }
+      }
       const messages = input.store.message[info.sessionID]
       if (!messages) {
         input.setStore("message", info.sessionID, [info])
@@ -346,6 +361,7 @@ export function applyDirectoryEvent(input: {
     }
     case "message.cleared": {
       const props = event.properties as { sessionID: string }
+      clearPendingTextForSession(input.setStore, props.sessionID)
       input.setStore(
         produce((draft) => {
           const messages = draft.message[props.sessionID] ?? []
@@ -434,7 +450,7 @@ export function applyDirectoryEvent(input: {
         const baseText = part.text ?? ""
         const chunks = input.store.part_text_accum_chunks[part.id]
         if (chunks) {
-          const pending = pendingText(input.setStore, part.id, part.sessionID, props.messageID)
+          const pending = pendingText(input.store, input.setStore, part.id, part.sessionID, props.messageID)
           pending.chunks.push(props.delta)
           pending.length += props.delta.length
           if (pending.length >= LARGE_TEXT_COMMIT_SIZE) {

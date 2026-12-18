@@ -724,8 +724,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const imageAttachments = createMemo<ImageAttachmentPart[]>((previous) => {
     const images = prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image")
     if (!previous?.length || !images.length) return previous?.length === images.length ? previous : images
+    let byId: Map<string, ImageAttachmentPart> | undefined
     const stable = images.map((part, index) => {
-      const prior = previous[index]?.id === part.id ? previous[index] : previous.find((item) => item.id === part.id)
+      if (previous[index]?.id !== part.id) byId ??= new Map(previous.map((item) => [item.id, item]))
+      const prior = byId ? byId.get(part.id) : previous[index]
       return prior && prior.filename === part.filename && prior.mime === part.mime && prior.dataUrl === part.dataUrl
         ? prior
         : part

@@ -144,7 +144,7 @@ describe("tool.task fork", () => {
       const sent: SessionPrompt.PromptInput[] = []
       for (const name of ["verification", "general"]) {
         yield* def.execute(
-          { description: "check behavior", prompt: "Inspect the change", subagent_type: name, background: false },
+          { description: "check behavior", prompt: "Inspect the change", subagent_type: name },
           {
             sessionID: seeded.chat.id,
             messageID: seeded.assistant.id,

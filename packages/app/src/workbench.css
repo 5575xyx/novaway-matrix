@@ -3105,6 +3105,83 @@ html:is([data-density="compact"], [data-density="comfortable"])
 }
 html[data-density="comfortable"] { --nw-action-size: 30px; }
 html[data-density="compact"] { --nw-action-size: 24px; }
+
+[data-slot="task-preview"] {
+  position: fixed;
+  z-index: 180;
+  width: min(324px, calc(100vw - 16px));
+  max-height: min(200px, calc(100vh - 16px));
+  overflow: hidden;
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--nw-panel-radius);
+  border: 1px solid var(--nw-line);
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--nw-float);
+  font-size: var(--text-ui-caption, 13px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.nw-panel-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  color: var(--foreground-subtle);
+  font-size: var(--text-ui-caption, 13px);
+}
+#side-pane .nw-panel-state {
+  margin: auto;
+  max-width: 32rem;
+  flex-direction: column;
+  text-align: center;
+}
+.nw-panel-action {
+  max-width: 100%;
+  min-height: var(--nw-action-size);
+  padding: 3px 9px;
+  font-size: var(--text-ui-caption, 13px);
+  color: var(--foreground);
+  border: 1px solid var(--nw-line);
+  border-radius: var(--nw-control-radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+:is([data-slot="file-strip"], [data-component="composer-toolbar"], [data-component="task-row"]) button,
+.nw-panel-action {
+  transition: color var(--nw-action-time), background-color var(--nw-action-time);
+  &:focus-visible { outline: 2px solid var(--icon-interactive-base); outline-offset: -2px; }
+}
+.nw-panel-action:hover, [data-slot="file-strip"] button:enabled:hover {
+  background: var(--hover);
+  color: var(--text-interactive-base);
+}
+.nw-loading-lines {
+  display: grid;
+  gap: 14px;
+  padding: 14px 10px;
+  width: 100%;
+  i {
+    height: 10px;
+    width: 86%;
+    border-radius: var(--nw-control-radius);
+    background: var(--nw-line);
+    &:nth-child(2n) { width: 65%; }
+    &:last-child { width: 44%; }
+  }
+}
+#side-pane .nw-loading-lines { padding: 24px; max-width: 52rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .nw-loading-lines { animation: nw-panel-pulse 1.4s ease-in-out infinite alternate; }
+}
+@keyframes nw-panel-pulse { from { opacity: 0.45; } to { opacity: 0.9; } }
 html[data-color-scheme="dark"] {
   --nw-float: 0 2px 6px #0003, 0 12px 32px #0004;
   --nw-line: color-mix(in srgb, var(--foreground) 18%, transparent);

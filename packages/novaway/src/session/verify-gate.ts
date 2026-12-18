@@ -1,4 +1,5 @@
 import { Option } from "effect"
+import { createHash } from "node:crypto"
 import { canonicalJson } from "../dynamic-workflow/engine/hash"
 import { passedExecution } from "../verify/summary"
 import { criterionIssues, type Criterion, type ScreenshotReview } from "./goal-criteria"
@@ -235,10 +236,22 @@ function matchesObservation(output: string, quote: string, minimum: number) {
   return false
 }
 
+// Both provider annotations and the gate derive references from the original
+// record. A newer execution (even with identical arguments) has a different ID.
+export function evidenceRef(part: PartLike) {
+  const state = part.state
+  if (!state?.time?.end || state.status !== "completed" || !state.output || state.output.length > 24000 ||
+    !["read", "bash", "powershell", "run_verification"].includes(part.tool ?? "")) return
+  return "REF-" + createHash("sha256")
+    .update(canonicalJson([part.tool, state.input ?? {}, state.time.start ?? 0, state.time.end]))
+    .update(state.output).digest("hex").slice(0, 12)
+}
+
 // A later failed execution invalidates the previous output, including a tied result.
 function latestExecutions(history: readonly MessageLike[], since: number) {
   const executions = new Map<string, {
     output: string
+    ref?: string
     ok: boolean
     at: number
     screenshot: boolean
@@ -276,12 +289,17 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
         ? `${metrics.width}x${metrics.height}`
         : undefined
       executions.set(key, {
+        ref: evidenceRef(part),
         output, at, screenshot, viewport, ok: ok && (previous?.at !== at || previous.ok),
         overflowX: metrics && "overflowX" in metrics && typeof metrics.overflowX === "number" ? metrics.overflowX : undefined,
       })
     }
   }
   return executions
+}
+
+export function currentEvidenceRefs(history: readonly MessageLike[]) {
+  return new Set([...latestExecutions(history, 0).values()].flatMap((item) => item.ok && item.ref ? [item.ref] : []))
 }
 
 export function judgeCriterionIssues(input: {
@@ -330,6 +348,18 @@ export function verifyRecordedChecks(
     return "shell:" + command
   }
   const checks = report.checks.map((check) => {
+    if (check.commandRun?.startsWith("REF-")) {
+      const found = [...executions].filter(([, item]) => item.ref === check.commandRun)
+      const line = /^L([1-9]\d{0,5})$/.exec(check.outputObserved ?? "")
+      const match = found.length === 1 ? found[0] : undefined
+      const recorded = match?.[1]
+      const quote = line && recorded?.output.split(/\r?\n/)[Number(line[1]) - 1]?.trim()
+      if (!recorded?.ok || !quote || quote.replace(/^\d+:\s*/, "").replace(/\s/g, "").length < 4 ||
+        /^<(?:path|type|content|file|\/)/i.test(quote)) {
+        report.violations.push(`"${check.title}" lacks a current successful execution and evidence line`)
+      }
+      return { ...check, command: match?.[0], recorded, outputObserved: quote ?? undefined }
+    }
     const command = resolve(check.commandRun ?? "")
     const recorded = executions.get(command)
     if (!recorded?.ok || !matchesObservation(recorded.output, check.outputObserved ?? "", 2)) {
@@ -543,7 +573,7 @@ function requireMessage(
             ]
           : [
               "Spawn the read-only verification subagent now:",
-              'task(subagent_type: "verification", description: "Verify this turn", prompt: "<the original request + exactly what changed + the commands and behaviors to check>")',
+              'task(subagent_type: "verification", background: false, description: "Verify this turn", prompt: "<the original request + exactly what changed + the commands and behaviors to check>")',
               "The verifier cannot edit files. Give it file paths, the user-visible behavior to prove, and the concrete commands to run.",
             ]
   return [
@@ -551,6 +581,7 @@ function requireMessage(
     `This turn requires independent verification of ${input.edits.length} file edit(s) (${text}). Do not report completion without a pass.`,
     "",
     ...body,
+    "Preserve the user's exact restrictions and authorized checks. The verifier already has file edits disabled. If the user authorized tests, include the exact allowed commands in the task prompt and distinguish them from a static inspection.",
     ...(input.screenshot ? [
       "Ask the verifier to inspect the rendered image and include a Check citing browser_screenshot or computer_screenshot with its exact JSON input and observed output. Report PARTIAL if unable to inspect it.",
       ...(input.screenshot.viewports.length ? [
@@ -606,7 +637,8 @@ export function evaluateVerificationGate(input: {
     }
   }
 
-  if (latest.verdict === "PASS" || latest.verdict === "PARTIAL") return { action: "satisfied", verdict: latest.verdict }
+  if (latest.verdict === "PASS" || (latest.verdict === "PARTIAL" && !input.highRisk && !input.screenshot))
+    return { action: "satisfied", verdict: latest.verdict }
   const reason = latest.verdict === "FAIL" ? "failed" : "unverified"
   return {
     action: "require",

@@ -1,17 +1,30 @@
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
-import { createEffect, createMemo, createSignal, onCleanup, For, Match, Show, Switch, type Accessor, type JSX } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  For,
+  Match,
+  Show,
+  Switch,
+  type Accessor,
+  type JSX,
+} from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { DialogDeleteSession } from "@/pages/layout/dialog-delete-session"
 import { formatRelativeTime } from "@/utils/relative-time"
+import { Portal } from "solid-js/web"
 
 export type TaskStatus = "running" | "waiting" | "failed" | "idle"
 
 export type TaskRowProps = {
   onDragStart?: (event: DragEvent) => void
   title: Accessor<string>
+  preview?: Accessor<string | undefined>
   status: Accessor<TaskStatus>
   /** 会话完成后产生的未读通知；点击任务行后由调用方清除。 */
   unread?: Accessor<boolean>
@@ -123,6 +136,38 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
   }
 
   const hasMenu = () => !!(props.group || props.onRename || props.onArchive || props.onDelete)
+  const [preview, setPreview] = createSignal<{ left: number; top: number }>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const dismiss = () => {
+    clearTimeout(timer)
+    setPreview(undefined)
+  }
+  onCleanup(() => clearTimeout(timer))
+  const inspect = () => {
+    if (!props.preview || editing()) return
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (!row.isConnected || editing()) return
+      const box = row.getBoundingClientRect()
+      setPreview({
+        left: Math.max(8, Math.min(box.right + 10, window.innerWidth - 332)),
+        top: Math.max(8, Math.min(box.top, window.innerHeight - 208)),
+      })
+    }, 450)
+  }
+  createEffect(() => {
+    if (!preview()) return
+    window.addEventListener("scroll", dismiss, true)
+    window.addEventListener("resize", dismiss)
+    window.addEventListener("keydown", dismiss, true)
+    window.addEventListener("pointerdown", dismiss, true)
+    onCleanup(() => {
+      window.removeEventListener("scroll", dismiss, true)
+      window.removeEventListener("resize", dismiss)
+      window.removeEventListener("keydown", dismiss, true)
+      window.removeEventListener("pointerdown", dismiss, true)
+    })
+  })
 
   return (
     <div
@@ -228,15 +273,48 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
       <Show
         when={editing()}
         fallback={
-          <button
-            type="button"
-            data-slot="task-title"
-            aria-current={selected() ? "page" : undefined}
-            title={props.title()}
-            class="text-start text-ui-caption text-foreground truncate flex-1 min-w-0"
-          >
-            {props.title()}
-          </button>
+          <>
+            <button
+              type="button"
+              data-slot="task-title"
+              aria-current={selected() ? "page" : undefined}
+              title={props.preview ? undefined : props.title()}
+              onMouseEnter={inspect}
+              onMouseLeave={dismiss}
+              onFocus={(event) => event.currentTarget.matches(":focus-visible") && inspect()}
+              onBlur={dismiss}
+              onPointerDown={dismiss}
+              class="text-start text-ui-caption text-foreground truncate flex-1 min-w-0"
+            >
+              {props.title()}
+            </button>
+            <Show when={preview()}>
+              {(position) => (
+                <Portal>
+                  <div
+                    role="tooltip"
+                    data-slot="task-preview"
+                    style={{ left: position().left + "px", top: position().top + "px" }}
+                  >
+                    <strong class="line-clamp-2">{props.title()}</strong>
+                    <div class="truncate text-foreground-subtle">{props.directory}</div>
+                    <Show when={props.preview?.() || props.delivery?.()}>
+                      {(text) => <p class="line-clamp-3">{text()}</p>}
+                    </Show>
+                    <div class="flex gap-2 text-foreground-subtle">
+                      <span class="truncate">{props.branch?.()}</span>
+                      <Show when={props.additions?.() || props.deletions?.()}>
+                        <span>
+                          +{props.additions?.()} −{props.deletions?.()}
+                        </span>
+                      </Show>
+                      <span class="ml-auto shrink-0">{formatRelativeTime(props.updated?.(), now(), t)}</span>
+                    </div>
+                  </div>
+                </Portal>
+              )}
+            </Show>
+          </>
         }
       >
         <input

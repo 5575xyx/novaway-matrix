@@ -152,11 +152,8 @@ export function SessionSidePanel(props: {
   const sdk = useSDK()
   const dialog = useDialog()
   const paneLoading = () => (
-    <div
-      class="flex min-h-0 min-w-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
-      role="status"
-    >
-      {language.t("common.loading")}
+    <div class="nw-loading-lines" role="status" aria-label={language.t("common.loading")}>
+      <i /><i /><i />
     </div>
   )
   const { params, sessionKey, tabs } = useSessionLayout()
@@ -556,16 +553,7 @@ export function SessionSidePanel(props: {
           {/* Keep the tree measurable so switching views doesn't reset its virtual scroll window. */}
           <div class="flex min-h-0 flex-1 flex-col" classList={{ invisible: showingGit() }} inert={showingGit()}>
             <Show when={treeRequested()} fallback={<div class="flex-1" />}>
-              <Suspense
-                fallback={
-                  <div
-                    class="flex flex-1 items-center justify-center text-12-regular text-foreground-subtle"
-                    role="status"
-                  >
-                    {language.t("common.loading")}
-                  </div>
-                }
-              >
+              <Suspense fallback={paneLoading()}>
                 <WorkspaceFileTree
                   directory={sdk.directory}
                   sessionKey={sessionKey}
@@ -620,6 +608,13 @@ export function SessionSidePanel(props: {
             <div class="text-ui-sm leading-5 text-foreground-subtle">
               {language.t("sidePane.preview.emptyDescription")}
             </div>
+            <Show when={tabs().lastClosed()}>
+              {(entry) => (
+                <button class="nw-panel-action truncate" title={file.pathFromTab(entry().tab)} onClick={reopenFile}>
+                  {language.t("sidePane.reopenFile")} · {file.pathFromTab(entry().tab)?.split(/[\\/]/).pop()}
+                </button>
+              )}
+            </Show>
           </div>
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
@@ -660,16 +655,7 @@ export function SessionSidePanel(props: {
       return (
         <Tabs value={id} onChange={(value) => tabs().setActive(value)} class="flex min-h-0 flex-1 flex-col">
           {/* 文件资源挂起时仅替换编辑器内容，文件树和文件标签仍然显示。 */}
-          <Suspense
-            fallback={
-              <div
-                class="flex min-h-0 flex-1 items-center justify-center text-12-regular text-foreground-subtle"
-                role="status"
-              >
-                {language.t("common.loading")}
-              </div>
-            }
-          >
+          <Suspense fallback={paneLoading()}>
             <Show when={sdk.directory || "global"} keyed>
               {(_directory) => <FileTabContent tab={id} onBrowse={(path) => openFileTab(file.tab(path))} />}
             </Show>
@@ -970,8 +956,13 @@ export function SessionSidePanel(props: {
     if (layout.sidePane.tabs().includes(host)) layout.sidePane.setActive(host)
     else layout.sidePane.add(host)
   }
+  const reopenFile = () => {
+    const restored = tabs().reopen()
+    if (restored) selectFileTab(restored)
+  }
   const renderFileTab = (fileTab: string) => (
     <SidePaneFileTabTrigger
+      onReopen={tabs().lastClosed() ? reopenFile : undefined}
       tab={fileTab}
       active={activeFileTab() === fileTab || secondary()?.tab === fileTab}
       onSelect={() => selectFileTab(fileTab)}
@@ -1328,6 +1319,8 @@ function SidePaneDivider(props: {
     }
     const stop = () => {
       endDrag = undefined
+      window.removeEventListener("blur", interrupt)
+      window.removeEventListener("keydown", escape, true)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", up)
       handle.removeEventListener("pointercancel", cancel)
@@ -1346,10 +1339,20 @@ function SidePaneDivider(props: {
       applyRatio.cancel()
       stop()
     }
-    endDrag = () => {
+    const interrupt = () => {
       applyRatio.cancel()
       stop()
     }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      interrupt()
+      props.onRatio(initial)
+    }
+    endDrag = interrupt
+    window.addEventListener("blur", interrupt)
+    window.addEventListener("keydown", escape, true)
     handle.addEventListener("pointermove", move)
     handle.addEventListener("pointerup", up)
     handle.addEventListener("pointercancel", cancel)
@@ -1434,6 +1437,7 @@ function SidePaneFileTabTrigger(props: {
   onOpenRight: () => void
   onOpenBelow: () => void
   onCloseOthers: () => void
+  onReopen?: () => void
 }) {
   const language = useLanguage()
   const file = useFile()
@@ -1533,6 +1537,11 @@ function SidePaneFileTabTrigger(props: {
             <Icon name="close-small" size="small" />
             {language.t("sidePane.tab.closeOthers")}
           </ContextMenu.Item>
+          <Show when={props.onReopen}>
+            <ContextMenu.Item class={itemClass} onSelect={() => props.onReopen?.()}>
+              {language.t("sidePane.reopenFile")}
+            </ContextMenu.Item>
+          </Show>
           <Show when={path()}>
             <ContextMenu.Separator class="novaway-remote-menu__separator" />
             <ContextMenu.Item class={itemClass} onSelect={revealInExplorer}>

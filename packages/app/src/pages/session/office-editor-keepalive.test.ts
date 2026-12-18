@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test, vi } from "bun:test"
 import { createOfficeEditorLifecycle } from "./office-editor-lifecycle"
 import type { OfficeEditorContext } from "./office-editor-host"
 import {
@@ -8,6 +8,7 @@ import {
   snapshotOfficeEditor,
 } from "./office-editor-session"
 import {
+  attachOfficeEditor,
   detachOfficeEditor,
   disposeOfficeEditor,
   disposeOfficeEditorsForDirectory,
@@ -197,6 +198,32 @@ test("only three idle detached editors remain; dirty and visible editors stay al
   expect(dirty.disposed()).toBe(0)
   expect(visible.disposed()).toBe(0)
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false)
+})
+
+test("idle expiry frees only clean editors still parked and resets on reattachment", async () => {
+  const clean = entry("idle.xlsx")
+  const dirty = entry("dirty.docx")
+  const reused = entry("reused.docx")
+  const items = [clean, dirty, reused]
+  await Promise.all(items.map((item) => item.e.ready))
+  vi.useFakeTimers()
+  try {
+    for (const item of items) {
+      putOfficeEditor(item.e)
+      detachOfficeEditor(item.e)
+    }
+    dirty.context().onDirty(true)
+    vi.advanceTimersByTime(299999)
+    expect(clean.disposed()).toBe(0)
+    attachOfficeEditor(reused.e)
+    vi.advanceTimersByTime(1)
+    expect(items.map((item) => item.disposed())).toEqual([1, 0, 0])
+    detachOfficeEditor(reused.e)
+    vi.advanceTimersByTime(300000)
+    expect(items.map((item) => item.disposed())).toEqual([1, 0, 1])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test("oversized clean editors release their resources when parked", async () => {

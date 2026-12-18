@@ -640,13 +640,17 @@ export const RunCommand = effectCmd({
           return false
         }
 
-        // Consume one subscribed event stream for the active session and mirror it
-        // to stdout/UI. `client` is passed explicitly because attach mode may
-        // rebind the SDK to the session's directory after the subscription is
-        // created, and replies issued from inside the loop must use that client.
+        // A synchronous response can arrive before the final session.error event.
+        const reported = new Set<string>()
+        function reportFailure(error: unknown, message: string) {
+          process.exitCode = 1
+          if (reported.has(message)) return
+          reported.add(message)
+          if (!emit("error", { error })) UI.error(message)
+        }
+
         async function loop(client: NovawayClient, events: Awaited<ReturnType<typeof sdk.event.subscribe>>) {
           const toggles = new Map<string, boolean>()
-          let error: string | undefined
 
           for await (const event of events.stream) {
             if (
@@ -730,9 +734,7 @@ export const RunCommand = effectCmd({
               if ("data" in props.error && props.error.data && "message" in props.error.data) {
                 err = String(props.error.data.message)
               }
-              error = error ? error + EOL + err : err
-              if (emit("error", { error: props.error })) continue
-              UI.error(err)
+              reportFailure(props.error, err)
             }
 
             if (
@@ -766,7 +768,6 @@ export const RunCommand = effectCmd({
               }
             }
           }
-          return error
         }
         const cwd = args.attach ? (directory ?? sess.directory ?? (await current(sdk))) : (directory ?? root)
         const client = args.attach ? attachSDK(cwd) : sdk
@@ -792,10 +793,9 @@ export const RunCommand = effectCmd({
               arguments: message,
               variant: args.variant,
             })
-            if (result.error) {
-              if (!emit("error", { error: result.error })) UI.error(formatRunError(result.error))
-              process.exitCode = 1
-            }
+            if (result.error) reportFailure(result.error, formatRunError(result.error))
+            const failure = result.data?.info.error
+            if (failure) reportFailure(failure, "message" in failure.data ? String(failure.data.message) : failure.name)
             return
           }
 
@@ -807,10 +807,9 @@ export const RunCommand = effectCmd({
             variant: args.variant,
             parts: [...files, { type: "text", text: message }],
           })
-          if (result.error) {
-            if (!emit("error", { error: result.error })) UI.error(formatRunError(result.error))
-            process.exitCode = 1
-          }
+          if (result.error) reportFailure(result.error, formatRunError(result.error))
+          const failure = result.data?.info.error
+          if (failure) reportFailure(failure, "message" in failure.data ? String(failure.data.message) : failure.name)
           return
         }
 

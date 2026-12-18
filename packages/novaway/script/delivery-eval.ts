@@ -70,6 +70,10 @@ const cases = [
   ["D63", "三方使用相同任务交集并拒绝复用证据", "delivery-trial", "three products share the same trial denominator and cannot reuse evidence"],
   ["D64", "复测新增跳过且有效用例减少时保留失败", "session/tool-recovery", "new skips cannot conceal lost coverage on the latest retest"],
   ["D65", "复测结果匹配最新编辑且诊断信息脱敏", "session/tool-recovery", "retests must follow workspace edits and diagnostic feedback excludes private data"],
+  ["D66", "恢复清单保留原编号并优先显示执行中步骤", "session/todo-reminder", "restores active work before queued steps without renumbering or reopening closed items"],
+  ["D67", "顺序清单一次切换且无效操作不改变进度", "tool/todoedit", "switches sequential steps in one call and rejects invalid transitions without partial completion"],
+  ["D68", "引用有效执行记录且拒绝过期或无效行号", "session/verify-gate", "numbered evidence binds the latest successful output and rejects stale or invalid lines"],
+  ["D69", "强制验收不能以部分通过收尾", "session/verify-gate", "mandatory review remains incomplete after a partial verdict"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")

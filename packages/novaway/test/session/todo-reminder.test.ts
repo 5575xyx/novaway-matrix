@@ -3,6 +3,7 @@ import { MessageV2 } from "../../src/session/message-v2"
 import {
   decideStaleTodoReminder,
   decideTodoReminder,
+  planCheckpoint,
   resetStaleTodoReminders,
   staleTodoReminder,
   TODO_REMINDER_MARKER,
@@ -57,14 +58,30 @@ describe("todoReminder", () => {
   it("describes the current list without asking for a rewrite", () => {
     const body = todoReminder([todo("a", "completed"), todo("b", "in_progress")])
     expect(body.startsWith(TODO_REMINDER_MARKER)).toBe(true)
-    expect(body).toContain("1. [completed] a")
-    expect(body).toContain("2. [in_progress] b")
+    expect(body).toContain("0. [completed] a")
+    expect(body).toContain("1. [in_progress] b")
     expect(body).toContain("不要向用户提起这条提醒")
   })
 
   it("notes when no list exists yet", () => {
     expect(todoReminder([])).toContain("当前还没有待办清单")
   })
+})
+
+it("restores active work before queued steps without renumbering or reopening closed items", () => {
+  expect(planCheckpoint([], false)).toBeUndefined()
+  expect(planCheckpoint([], true)).toContain("todowrite")
+  expect(planCheckpoint([todo("finished", "completed")], true)).toBeUndefined()
+  const body = planCheckpoint([
+    todo("done", "completed"), todo("obsolete", "cancelled"),
+    ...Array.from({ length: 10 }, (_, i) => todo("pending" + i)),
+    todo("x".repeat(400), "in_progress"),
+  ], false)!
+  const data = JSON.parse(body.split("\n").at(-1)!)
+  expect(data.remaining).toBe(11)
+  expect(data.items).toHaveLength(8)
+  expect(data.items[0]).toEqual({ position: 12, status: "in_progress", content: "x".repeat(200) })
+  expect(data.items[1].position).toBe(2)
 })
 
 describe("decideStaleTodoReminder", () => {

@@ -359,11 +359,20 @@ function isLargePlainStream(text: string) {
 }
 
 function PacedMarkdown(props: MarkdownProps & { chunks?: () => TextChunks | undefined }) {
+  const base = createMemo(() => props.chunks?.()?.baseText)
+  const plain = createMemo(() => {
+    const text = base()
+    return text !== undefined && isPlainStream(text)
+  })
+  const richText = () => {
+    const state = props.chunks?.()
+    return state ? state.baseText + state.chunks.join("") : props.text
+  }
   return (
     <Show
-      when={props.chunks?.()}
+      when={plain()}
       fallback={
-        <Show when={isLargePlainStream(props.text)} fallback={<PacedMarkdownContent {...props} />}>
+        <Show when={isLargePlainStream(props.text)} fallback={<PacedMarkdownContent {...props} text={richText()} />}>
           <Markdown
             text={props.text}
             cacheKey={props.cacheKey}
@@ -383,7 +392,7 @@ function ChunkedPlainMarkdown(props: MarkdownProps & { chunks: () => TextChunks 
   const baseText = () => props.text
   const fullText = () => {
     const state = props.chunks()
-    return state ? baseText() + state.chunks.join("") : baseText()
+    return state ? state.baseText + state.chunks.join("") : baseText()
   }
   const [fallback, setFallback] = createSignal(!isPlainStream(baseText()))
   let root: HTMLDivElement | undefined

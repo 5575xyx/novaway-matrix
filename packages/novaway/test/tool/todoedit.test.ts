@@ -74,6 +74,25 @@ const seed = (sessionID: SessionID, items: Array<{ content: string; status?: str
 const rows = (sessionID: SessionID) => Todo.Service.use((svc) => svc.get(sessionID))
 
 describe("todoedit", () => {
+  it.instance("switches sequential steps in one call and rejects invalid transitions without partial completion", () =>
+    Effect.gen(function* () {
+      const sessionID = freshSession()
+      yield* seed(sessionID, [{ content: "a", status: "in_progress" }, { content: "b" }, { content: "c" }])
+      const before = yield* rows(sessionID)
+      for (const nextPosition of [0, -1, 1.5, 3]) {
+        yield* call({ action: "complete", position: 0, nextPosition }, sessionID)
+        expect(yield* rows(sessionID)).toEqual(before)
+      }
+      const result = yield* call({ action: "complete", position: 0, nextPosition: 2 }, sessionID)
+      expect(result.metadata.focusPosition).toBe(2)
+      expect((yield* rows(sessionID)).map((item) => item.status)).toEqual(["completed", "pending", "in_progress"])
+      yield* call({ action: "progress", position: 1 }, sessionID)
+      const parallel = yield* rows(sessionID)
+      yield* call({ action: "complete", position: 2, nextPosition: 0 }, sessionID)
+      expect(yield* rows(sessionID)).toEqual(parallel)
+    }),
+  )
+
   it.instance("add appends an item with priority and goal", () =>
     Effect.gen(function* () {
       const sessionID = freshSession()

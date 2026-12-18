@@ -112,6 +112,7 @@ import { OPEN_MATERIALS_EVENT, type MaterialsTarget } from "./materials-space-ev
 import type { MaterialsAsset } from "./materials-space-model"
 
 import {
+  focusAdjacentTask,
   ProjectTaskList,
   useArchivedSessions,
   useProjectTaskList,
@@ -627,6 +628,10 @@ export default function Layout(props: ParentProps) {
     // ResizeHandle flushes the final size on document mouseup before it bubbles here.
     makeEventListener(window, "mouseup", stop)
     makeEventListener(window, "pointercancel", stop)
+    makeEventListener(document, "visibilitychange", stop)
+    makeEventListener(window, "keydown", (event) => {
+      if (event.key === "Escape") stop()
+    }, { capture: true })
     makeEventListener(window, "blur", stop)
     // 点当前会话时路由不变，靠这个事件主动收起整帧页面。
     makeEventListener(window, OPEN_MATERIALS_EVENT, (event) => openMaterialsPage((event as CustomEvent<MaterialsTarget>).detail))
@@ -3500,6 +3505,7 @@ export default function Layout(props: ParentProps) {
     confirmArchive,
     restore: (session: Session) => void restoreTasks([session]),
     refreshArchived: () => loadArchived(),
+    resetFilter: () => setTaskFilter("all"),
     refreshTasks: () => {
       for (const project of projectList()) {
         for (const directory of [project.worktree, ...(project.sandboxes ?? [])]) {
@@ -4395,16 +4401,10 @@ export default function Layout(props: ParentProps) {
               onKeyDown={(event) => {
                 if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
                 if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
-                const selector = 'button[data-slot="task-title"]'
-                if (!event.target.matches(selector)) return
-                const titles = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(selector))
-                const index = titles.findIndex((title) => title === event.target)
-                const next = titles[index + (event.key === "ArrowDown" ? 1 : -1)]
-                if (!next) return
+                const direction = event.key === "ArrowDown" ? 1 : -1
+                if (!focusAdjacentTask(event.currentTarget, event.target, direction)) return
                 event.preventDefault()
                 event.stopPropagation()
-                next.focus({ preventScroll: true })
-                next.scrollIntoView({ block: "nearest" })
               }}
               class="flex-1 min-h-0 overflow-y-auto no-scrollbar px-2 pb-3 [overflow-anchor:none]"
             >
@@ -4977,7 +4977,9 @@ export default function Layout(props: ParentProps) {
               <div
                 class="hidden xl:block absolute inset-y-1 z-30 w-0 overflow-visible"
                 style={{ left: `${side() + 4}px` }}
-                onMouseDown={() => setState("sizing", true)}
+                onMouseDown={(event) => {
+                  if (event.button === 0) setState("sizing", true)
+                }}
               >
                 <ResizeHandle
                   direction="horizontal"

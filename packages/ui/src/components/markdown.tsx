@@ -632,22 +632,36 @@ export function Markdown(
     return render
   })
   let streamParseFrame: number | undefined
+  let lastParse = 0
+  let queuedParse: (() => void) | undefined
   let cancelQueuedStreamParse: ((value: MarkdownPaint) => void) | undefined
   const cancelStreamParse = () => {
     if (streamParseFrame !== undefined) cancelAnimationFrame(streamParseFrame)
     streamParseFrame = undefined
+    queuedParse = undefined
     cancelQueuedStreamParse?.(emptyPaint)
     cancelQueuedStreamParse = undefined
   }
+  const paintStream = (now: number) => {
+    // Long rich responses can take several frames to parse. Keep only the latest snapshot.
+    const interval = local.text.length >= 64000 ? 96 : local.text.length >= 16000 ? 48 : 0
+    if (now - lastParse < interval) {
+      streamParseFrame = requestAnimationFrame(paintStream)
+      return
+    }
+    lastParse = now
+    streamParseFrame = undefined
+    cancelQueuedStreamParse = undefined
+    const run = queuedParse
+    queuedParse = undefined
+    run?.()
+  }
   const scheduleStreamParse = (parse: () => Promise<MarkdownPaint>) =>
     new Promise<MarkdownPaint>((resolve) => {
-      cancelStreamParse()
+      cancelQueuedStreamParse?.(emptyPaint)
       cancelQueuedStreamParse = resolve
-      streamParseFrame = requestAnimationFrame(() => {
-        streamParseFrame = undefined
-        cancelQueuedStreamParse = undefined
-        void parse().then(resolve, () => resolve(emptyPaint))
-      })
+      queuedParse = () => void parse().then(resolve, () => resolve(emptyPaint))
+      streamParseFrame ??= requestAnimationFrame(paintStream)
     })
   createEffect(() => {
     if (plainRender()) cancelStreamParse()

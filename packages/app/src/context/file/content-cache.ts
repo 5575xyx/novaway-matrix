@@ -42,18 +42,10 @@ function reset() {
 }
 
 export function evictContentLru(keep: Set<string> | undefined, evict: (path: string) => void) {
-  const set = keep ?? new Set<string>()
-
-  while (lru.size > MAX_FILE_CONTENT_ENTRIES || total > MAX_FILE_CONTENT_BYTES) {
-    const path = lru.keys().next().value
-    if (!path) return
-
-    if (set.has(path)) {
-      touch(path)
-      if (lru.size <= set.size) return
-      continue
-    }
-
+  // Open tabs may include files not fetched yet. Their count cannot tell us which entries are pinned.
+  for (const path of lru.keys()) {
+    if (lru.size <= MAX_FILE_CONTENT_ENTRIES && total <= MAX_FILE_CONTENT_BYTES) break
+    if (keep?.has(path)) continue
     remove(path)
     evict(path)
   }

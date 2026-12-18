@@ -46,6 +46,28 @@ const cache = new Map<string, KeepAliveEntry>()
 // Only charge parked, replaceable editors. Base64 size estimates input pressure, not DOM/worker heap.
 const PARKED_LIMIT = 3
 const PARKED_CHARS = 32 * 1024 * 1024
+const idleTimers = new Map<KeepAliveEntry, ReturnType<typeof setTimeout>>()
+
+function cancelIdle(entry: KeepAliveEntry) {
+  clearTimeout(idleTimers.get(entry))
+  idleTimers.delete(entry)
+}
+
+export function attachOfficeEditor(entry: KeepAliveEntry) {
+  cancelIdle(entry)
+  entry.attached = true
+}
+
+function releaseWhenIdle(entry: KeepAliveEntry) {
+  cancelIdle(entry)
+  const timer = setTimeout(() => {
+    idleTimers.delete(entry)
+    if (cache.get(entry.key) !== entry || entry.attached || entry.session.dirty()) return
+    if (entry.session.busy()) return releaseWhenIdle(entry)
+    disposeEntry(entry.key, entry)
+  }, 5 * 60_000)
+  idleTimers.set(entry, timer)
+}
 
 export function trimParked() {
   let count = 0
@@ -94,10 +116,12 @@ export function detachOfficeEditor(entry: KeepAliveEntry) {
   if (cache.get(entry.key) !== entry) return
   cache.delete(entry.key)
   cache.set(entry.key, entry)
+  releaseWhenIdle(entry)
   trimParked()
 }
 
 function disposeEntry(key: string, entry: KeepAliveEntry) {
+  cancelIdle(entry)
   if (cache.get(key) === entry) cache.delete(key)
   entry.unregisterGuard?.()
   entry.unregisterDirty?.()
