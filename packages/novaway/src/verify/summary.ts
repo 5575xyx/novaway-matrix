@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util"
+import { createHash } from "node:crypto"
 import { isRecord } from "../util/record"
 
 /**
@@ -17,6 +18,29 @@ export type VerifyOutcome = {
   summary: string
   /** 失败用例名（能解析出来时，最多 10 条）。 */
   failures: string[]
+}
+
+// Compare only explicit Bun result lines. Missing names (e.g. a truncated
+// reporter or renamed test) do not by themselves prove a skip.
+export function bunCases(output: string) {
+  const failed = new Set<string>()
+  const skipped = new Set<string>()
+  let file = ""
+  let filtered = 0
+  for (const line of stripVTControlCharacters(output).split(/\r?\n/)) {
+    const header = /^(.+\.[cm]?[jt]sx?):$/i.exec(line)
+    if (header) file = header[1].replaceAll("\\", "/")
+    const omitted = /^\s*(\d+) filtered out\s*$/.exec(line)
+    if (omitted) filtered += Number(omitted[1])
+    const row = /^\((fail|skip|todo)\) (.+)$/.exec(line)
+    if (!row) continue
+    const name = row[2].replace(/ \[\d+(?:\.\d+)?(?:ms|s)\]$/, "")
+    // Names may contain private fixture data. Keep only local comparison keys.
+    const id = createHash("sha256").update(JSON.stringify([file, name])).digest("hex")
+    if (row[1] === "fail") failed.add(id)
+    else skipped.add(id)
+  }
+  return { failed, skipped, filtered }
 }
 
 export function parseSummary(output: string): Pick<VerifyOutcome, "passed" | "failed" | "skipped" | "failures"> {

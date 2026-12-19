@@ -4,6 +4,7 @@ import {
   decideStaleTodoReminder,
   decideTodoReminder,
   planCheckpoint,
+  checklistWindow,
   resetStaleTodoReminders,
   staleTodoReminder,
   TODO_REMINDER_MARKER,
@@ -66,6 +67,22 @@ describe("todoReminder", () => {
   it("notes when no list exists yet", () => {
     expect(todoReminder([])).toContain("当前还没有待办清单")
   })
+})
+
+it("long plans retain active criteria and later integration checks within a bounded preview", () => {
+  const criteria = Array.from({ length: 80 }, (_, index) => ({
+    id: "C" + (index + 1) + "-0123456789ab", text: "x".repeat(200) + " verify CLI " + index,
+  }))
+  const body = planCheckpoint([todo(criteria[50].id, "in_progress")], true, criteria)!
+  expect(body).toContain(criteria[50].id)
+  expect(body).toContain("verify CLI 79")
+  expect(body).toContain(criteria[0].id)
+  expect(body.length).toBeLessThan(5000)
+  const shorter = planCheckpoint([], true, criteria.slice(0, 16))!
+  for (const item of criteria.slice(0, 16)) expect(shorter).toContain(item.id)
+  const tasks = Array.from({ length: 19 }, (_, position) => ({ position, status: position === 15 ? "in_progress" : "pending" }))
+  expect(checklistWindow(tasks, 4).map((item) => item.position)).toEqual([15, 0, 1, 2])
+  expect(checklistWindow(tasks, 4, true).map((item) => item.position)).toEqual([15, 16, 17, 18])
 })
 
 it("restores active work before queued steps without renumbering or reopening closed items", () => {

@@ -6,7 +6,7 @@ import { BackgroundJobTable } from "@/background/job.sql"
 import { InstanceState } from "@/effect/instance-state"
 import { Database, eq } from "@/storage/db"
 import type { MessageV2 } from "./message-v2"
-import { parseSummary, passedExecution } from "../verify/summary"
+import { bunCases, parseSummary, passedExecution } from "../verify/summary"
 
 const log = Log.create({ service: "session.learning" })
 
@@ -110,6 +110,7 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
       text: sensitive(turn.text) ? "" : turn.text.slice(0, 3000),
     }
     const failures = new Set<string>()
+    const coverage = new Map<string, { executed: number; skipped: number; filtered: number; failures: Set<string> }>()
     const successful = new Map<string, Evidence>()
     type Check = { ok: boolean; executed: number; skipped: number }
     const before = new Map<string, Check | undefined>()
@@ -153,7 +154,6 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
           successful.clear()
         }
         const previous = key ? successful.get(key) : undefined
-        const recovered = !!key && !failed && state.status === "completed" && (failures.delete(key) || !!previous?.recovered)
         if (previous) {
           delete previous.recovered
           delete previous.passedTests
@@ -163,7 +163,27 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
           /^(?:(?:bun|npm|pnpm|yarn|cargo|go|dotnet|node)\s+(?:run\s+)?(?:--)?test|pytest|jest|vitest)\b/i.test(command.trim()) &&
           !/[;&|<>`$\r\n]/.test(command)
         const summary = directTest ? parseSummary(text) : undefined
-        const passedTests = !failed && (summary?.passed ?? 0) > 0
+        const executed = (summary?.passed ?? 0) + (summary?.failed ?? 0)
+        const skipped = summary?.skipped ?? 0
+        // A narrower rerun must not teach the agent that a repair worked.
+        const baseline = key ? coverage.get(key) : undefined
+        const cases = summary ? bunCases(text) : undefined
+        const comparable = !baseline || (executed >= baseline.executed && skipped <= baseline.skipped &&
+          !!cases && cases.filtered <= baseline.filtered && ![...cases.skipped].some((id) => baseline.failures.has(id)))
+        if (key && cases && executed && state.status === "completed" &&
+          !metadata?.background && !metadata?.cancelled && !metadata?.timedOut) {
+          const prior = baseline?.failures ?? new Set<string>()
+          for (const id of cases.failed) prior.add(id)
+          coverage.set(key, {
+            executed: Math.max(executed, baseline?.executed ?? 0),
+            skipped: Math.min(skipped, baseline?.skipped ?? skipped),
+            filtered: Math.min(cases.filtered, baseline?.filtered ?? cases.filtered),
+            failures: prior,
+          })
+        }
+        const passedTests = !failed && comparable && (summary?.passed ?? 0) > 0
+        const recovered = !!key && !failed && state.status === "completed" && (!directTest || passedTests) &&
+          (failures.delete(key) || !!previous?.recovered)
         if (compare && part.tool === "skill" && !failed && !metadata?.fork &&
           typeof metadata?.name === "string" && typeof metadata.revision === "string")
           skill = { name: metadata.name, revision: metadata.revision }
@@ -174,8 +194,8 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
             typeof exitCode === "number" && (passedTests || (exitCode !== 0 && (summary.failed ?? 0) > 0)))
             checks.set(key, {
               ok: passedTests,
-              executed: (summary.passed ?? 0) + (summary.failed ?? 0),
-              skipped: summary.skipped ?? 0,
+              executed,
+              skipped,
             })
         }
         const evidence: Evidence = {

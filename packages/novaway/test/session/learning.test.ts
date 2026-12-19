@@ -23,6 +23,10 @@ describe("session learning evidence", () => {
       { info: { id: "a", role: "assistant" }, parts },
     ] as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "u").skillObservation
     expect(compare([check(1), skill, edit, check(0)])).toEqual({ name: "fix", revision: "v1", change: "recovery" })
+    const baseline = check(1, "app", false, "(fail) original\n0 pass\n1 skip\n1 fail")
+    const substituted = check(0, "app", false, "(skip) original\n1 pass\n1 skip\n0 fail")
+    expect(compare([baseline, skill, substituted])).toBeUndefined()
+    expect(compare([baseline, skill, substituted, check(0)])?.change).toBe("recovery")
     expect(compare([check(0), skill, check(1)])?.change).toBe("regression")
     expect(compare([check(1, "app", false, "2 pass\n1 fail"), skill, check(0)])).toBeUndefined()
     expect(compare([check(1), skill, check(0, "app", false, "2 pass\n1 skip\n0 fail")])).toBeUndefined()
@@ -221,6 +225,14 @@ describe("session learning evidence", () => {
     }
     expect(Learning.evolutionEvidence(proposal, context)).toBe(true)
     expect(Learning.evolutionEvidence(proposal, context, true)).toBe(true)
+    for (const output of ["1 pass\n0 fail", "2 pass\n1 skip\n0 fail", "completed"]) {
+      const reduced = run("b", "bun test", 0)
+      reduced.parts[0].state.output = output
+      const narrowed = review(reduced)
+      expect(narrowed.signal).toBeUndefined()
+      expect(narrowed.entries.find((entry) => entry.messageID === "b")?.passedTests).toBeUndefined()
+      expect(Learning.evolutionEvidence(proposal, narrowed, true)).toBe(false)
+    }
     expect(Learning.evolutionEvidence(proposal, review(run("b", "echo ok", 0)), true)).toBe(false)
     const stale = Learning.window([
       user("current"), run("a", "bun test", 1), run("b", "bun test", 0), run("c", "bun test", 1),

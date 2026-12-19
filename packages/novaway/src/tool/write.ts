@@ -13,6 +13,7 @@ import { Format } from "../format"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import { InstanceState } from "@/effect/instance-state"
 import { trimDiff } from "./edit"
+import { typeHints } from "./type-hints"
 import { Snapshot } from "@/snapshot"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import * as Bom from "@/util/bom"
@@ -87,7 +88,7 @@ export const WriteTool = Tool.define(
           const next = Bom.split(params.content)
           const desiredBom = source.bom || next.bom
           const contentOld = source.text
-          const contentNew = next.text
+          let contentNew = next.text
 
           const diff = trimDiff(createTwoFilesPatch(filepath, filepath, contentOld, contentNew))
           let additions = 0
@@ -127,7 +128,7 @@ export const WriteTool = Tool.define(
                   }),
                 ).pipe(Effect.ignore)
               }
-              yield* formatWrittenFile(format, fs, filepath, desiredBom, warnings)
+              contentNew = (yield* formatWrittenFile(format, fs, filepath, desiredBom, warnings)) ?? contentNew
               const written = yield* fs.stat(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
               if (written) {
                 yield* readState.record(ctx.sessionID, filepath, {
@@ -153,6 +154,7 @@ export const WriteTool = Tool.define(
               lsp.touchFile(filepath, "document").pipe(Effect.andThen(lsp.diagnostics())),
             )) ?? {}
           const normalizedFilepath = AppFileSystem.normalizePath(filepath)
+          if (!diagnostics[normalizedFilepath]?.length) yield* typeHints(filepath, contentNew, warnings)
           let projectDiagnosticsCount = 0
           for (const [file, issues] of Object.entries(diagnostics)) {
             const current = file === normalizedFilepath

@@ -37,14 +37,27 @@ export const read = Effect.fn("ProjectContext.read")(function* (input: {
 })
 
 export function build(sections: { title: string; source: string; content: string }[]) {
-  const content = sections
+  const blocks = sections
     .filter((section) => section.content.trim())
     .map((section) => [`## ${section.title}`, `来源：${section.source}`, "", section.content.trim()].join("\n"))
-    .join("\n\n")
-    .trim()
-  if (!content) return ""
-  if (content.length <= maxProjectContextChars) return ["# NovaWay 项目上下文", content].join("\n\n")
-  return ["# NovaWay 项目上下文", content.slice(0, maxProjectContextChars), "\n[内容已截断]"].join("\n\n")
+  if (!blocks.length) return ""
+  const title = "# NovaWay 项目上下文"
+  const marker = "\n[内容已截断]\n"
+  // Allocate short sections in full, then share space across the remaining
+  // sources. Keep the end of each long file for recent decisions and progress.
+  let budget = maxProjectContextChars - title.length - blocks.length * 2
+  const order = blocks.map((text, index) => ({ index, size: text.length })).sort((a, b) => a.size - b.size)
+  for (const [position, block] of order.entries()) {
+    const limit = Math.floor(budget / (blocks.length - position))
+    const source = blocks[block.index]
+    if (source.length > limit) {
+      const room = Math.max(0, limit - marker.length)
+      const tail = Math.floor(room / 3)
+      blocks[block.index] = source.slice(0, room - tail) + marker + source.slice(source.length - tail)
+    }
+    budget -= blocks[block.index].length
+  }
+  return [title, ...blocks].join("\n\n")
 }
 
 function readSection(fs: AppFileSystem.Interface, title: string, file: string, source: string) {

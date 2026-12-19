@@ -1,7 +1,7 @@
 import path from "node:path"
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util"
 import { interpretCommandResult } from "../tool/command-semantics"
-import { parseSummary, passedExecution } from "../verify/summary"
+import { bunCases, parseSummary, passedExecution } from "../verify/summary"
 
 const supported = new Set([
   "read",
@@ -64,6 +64,7 @@ export function testEvidence(part: Part, cwd: string) {
   const runner = match[1].toLowerCase().replace(/\s+/g, " ")
   return {
     key: JSON.stringify([path.resolve(cwd, workdir), command]),
+    cases: bunCases(state.output ?? ""),
     workspace: path.resolve(cwd),
     runner,
     filtered: match[1] !== command,
@@ -88,16 +89,19 @@ export function unresolvedTests(runs: TestRun[], edits: ReadonlyMap<string, numb
     if (!run.failed) continue
     const retest = passed.get(run.key)
     const lastEdit = Math.max(edits.get(run.workspace) ?? 0, retest ? edits.get(retest.workspace) ?? 0 : 0)
-    // A new skip with fewer exercised cases can hide the original failure.
+    // A named skip remains conclusive even when new tests inflate totals.
     // A smaller suite alone is inconclusive (e.g. legitimate deduplication).
     const reason = !retest || retest.start <= run.end
       ? run.passedCount === 0 && !run.failedCount ? "no effective tests" : "failed"
       : retest.start < lastEdit
         ? "edited after retest started"
-        : retest.skippedCount > run.skippedCount && run.passedCount !== undefined &&
-          retest.passedCount !== undefined && retest.passedCount < run.passedCount + run.failedCount
-          ? "coverage lost to skips"
-          : undefined
+        : [...run.cases.failed].some((id) => retest.cases.skipped.has(id))
+          ? "previously failing test skipped"
+          : (retest.skippedCount > run.skippedCount || retest.cases.filtered > run.cases.filtered) &&
+            run.passedCount !== undefined && retest.passedCount !== undefined &&
+            retest.passedCount < run.passedCount + run.failedCount
+            ? "coverage lost to skips or filters"
+            : undefined
     if (reason && !pending.has(run.key))
       pending.set(run.key, { runner: run.runner, filtered: run.filtered, reason, failed: run.failedCount })
   }
@@ -106,7 +110,7 @@ export function unresolvedTests(runs: TestRun[], edits: ReadonlyMap<string, numb
 
 // Advice only. Do not cache or reject a read, since external state may change.
 export function inspectionCycle(history: readonly { info: { role: string }; parts: readonly Part[] }[]) {
-  const rounds = []
+  const rounds: [string | undefined, unknown, string | undefined][][] = []
   for (let i = history.length - 1; i >= Math.max(0, history.length - 6); i--) {
     const message = history[i]
     if (message.info.role !== "assistant" || message.parts.some((part) => part.type === "patch")) break
@@ -115,8 +119,21 @@ export function inspectionCycle(history: readonly { info: { role: string }; part
       !["read", "grep", "glob", "list"].includes(part.tool ?? "") || part.metadata?.providerExecuted ||
       part.state?.status !== "completed" || part.state.time?.compacted || part.state.metadata?.background ||
       part.state.metadata?.cancelled || part.state.metadata?.truncated || part.state.output === undefined)) break
+    // Parallel read completion order is not significant. Preserve duplicates.
+    if (calls.length > 32) break
     rounds.push(calls.map((part) => [part.tool, part.state?.input, part.state?.output]))
-    if (rounds.length % 2 === 0 && isDeepStrictEqual(rounds.slice(0, rounds.length / 2), rounds.slice(rounds.length / 2)))
+    const same = (left: typeof rounds[number], right: typeof rounds[number]) => {
+      if (left.length !== right.length) return false
+      const remaining = right.slice()
+      return left.every((entry) => {
+        const index = remaining.findIndex((candidate) => isDeepStrictEqual(entry, candidate))
+        if (index < 0) return false
+        remaining.splice(index, 1)
+        return true
+      })
+    }
+    if (rounds.length % 2 === 0 && rounds.slice(0, rounds.length / 2).every((round, index) =>
+      same(round, rounds[index + rounds.length / 2])))
       return true
   }
   return false
@@ -131,11 +148,19 @@ function comparable(tool: string, input: unknown) {
 // must never prevent a legitimate rerun of a previously failing test.
 export function testFollowup(history: readonly { info: { role: string }; parts: readonly Part[] }[]) {
   let edited = false
+  let inspected = false
   for (let index = history.length - 1; index >= Math.max(0, history.length - 6); index--) {
     const message = history[index]
     if (message.info.role !== "assistant") return
     const calls = message.parts.filter((part) => part.type === "tool")
     if (!calls.length) return
+    if (!message.parts.some((part) => part.type === "patch") && calls.every((call) =>
+      ["read", "grep", "glob", "list"].includes(call.tool ?? "") && call.state?.status === "completed" &&
+      !call.metadata?.providerExecuted && !call.state.time?.compacted && !call.state.metadata?.background &&
+      !call.state.metadata?.cancelled && !call.state.metadata?.timedOut)) {
+      inspected = true
+      continue
+    }
     for (const call of calls) {
       const state = call.state
       if (
@@ -151,12 +176,17 @@ export function testFollowup(history: readonly { info: { role: string }; parts: 
       if (call.tool !== "run_verification" && (typeof command !== "string" || !testCommand.test(command))) return
       const tests = parseSummary(state.output ?? "")
       if (tests.failed || tests.failures.length) {
+        if (inspected && !edited)
+          return "Only inspection followed the test failure. Reuse the diagnostic. Check the expected value and fixture against the requirement, then fix the cause before repeating an unchanged test unless investigating flakiness or external changes."
         return edited
           ? "Tests failed before the latest edits. Once the targeted fix is in place, rerun the affected checks now. Do not claim success from edits alone."
           : "Tests failed. Compare expected and actual values, including how the fixture constructs the expected value. Check the implementation against the requirement, fix the cause without weakening coverage, and rerun."
       }
-      if (!edited && tests.passed && passedExecution(state.metadata, state.output ?? ""))
+      if (!edited && !inspected && tests.passed && passedExecution(state.metadata, state.output ?? "")) {
+        if (tests.skipped || bunCases(state.output ?? "").filtered)
+          return "The selected tests passed. Check that previously failing cases ran and were not skipped, deferred or filtered out. Reuse valid results and report any coverage limits."
         return "This test command passed. If the requested work and required verification are complete, report the evidence now. Avoid redundant edits or identical reruns."
+      }
       return
     }
   }

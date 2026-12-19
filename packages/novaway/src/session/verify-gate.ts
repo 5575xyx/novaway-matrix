@@ -4,7 +4,8 @@ import { createHash } from "node:crypto"
 import { stripVTControlCharacters } from "node:util"
 import { canonicalJson } from "../dynamic-workflow/engine/hash"
 import { parseSummary, passedExecution } from "../verify/summary"
-import { criterionIssues, type Criterion, type ScreenshotReview } from "./goal-criteria"
+import { criterionIssues, rejectsBlank, type Criterion, type ScreenshotReview } from "./goal-criteria"
+import { testEvidence, unresolvedTests } from "./tool-recovery"
 
 /**
  * Completion gate for non-trivial work.
@@ -252,8 +253,11 @@ export function evidenceRef(part: PartLike) {
 
 // A later failed execution invalidates the previous output, including a tied result.
 function latestExecutions(history: readonly MessageLike[], since: number) {
+  const tests = new Map<string, NonNullable<ReturnType<typeof testEvidence>>[]>()
   const executions = new Map<string, {
     command?: string
+    passedTests: boolean
+    typeErrors?: number[]
     output: string
     ref?: string
     ok: boolean
@@ -280,6 +284,21 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
         path.resolve(message.info.path?.cwd ?? ".", String(directory)), command.trim(),
       ]) : "tool:" + command.trim()
       const at = state.time?.end ?? start
+      let passedTests = false
+      // Collect before picking the newest result. Compaction and delegated
+      // work can supply records in reverse chronological order.
+      if (shell && state.status === "completed") {
+        const run = testEvidence({
+          type: "tool", tool: part.tool,
+          state: { ...state, status: state.status, input: state.input ?? {}, metadata: meta },
+        }, message.info.path?.cwd ?? ".")
+        if (run) {
+          passedTests = !run.failed && !!run.passedCount
+          const group = tests.get(key) ?? []
+          group.push(run)
+          tests.set(key, group)
+        }
+      }
       const previous = executions.get(key)
       if (previous && previous.at > at) continue
       const output = state.output ?? ""
@@ -297,6 +316,9 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
         ? `${metrics.width}x${metrics.height}`
         : undefined
       executions.set(key, {
+        passedTests,
+        typeErrors: part.tool === "read" && Array.isArray(meta.typeErrors)
+          ? meta.typeErrors.filter((code): code is number => Number.isInteger(code)).slice(0, 4) : undefined,
         command: shell ? command.trim() : undefined,
         ref: evidenceRef(part),
         output, at, screenshot, viewport, ok: ok && (previous?.at !== at || previous.ok),
@@ -304,21 +326,38 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
       })
     }
   }
+  for (const [key, runs] of tests) {
+    const latest = executions.get(key)
+    if (latest?.ok && unresolvedTests(runs).length) latest.ok = false
+  }
   return executions
 }
 
 export function currentEvidenceRefs(history: readonly MessageLike[]) {
-  return new Set([...latestExecutions(history, 0).values()].flatMap((item) => item.ok && item.ref ? [item.ref] : []))
+  return reviewEvidence(history).refs
 }
 
 // Point back to the numbered tool output without copying untrusted source or
 // tool arguments into the correction prompt. These are locations, not verdicts.
 export function reviewLocations(history: readonly MessageLike[]) {
-  return [...latestExecutions(history, 0)].reverse().flatMap(([key, item]) => {
+  return reviewEvidence(history).locations
+}
+
+export function reviewEvidence(history: readonly MessageLike[]) {
+  const executions = latestExecutions(history, 0)
+  return {
+    refs: new Set([...executions.values()].flatMap((item) => item.ok && item.ref ? [item.ref] : [])),
+    locations: evidenceLocations(executions),
+  }
+}
+
+function evidenceLocations(executions: ReturnType<typeof latestExecutions>) {
+  return [...executions].reverse().flatMap(([key, item]) => {
     if (!item.ok || !item.ref) return []
     const lines = item.output.split(/\r?\n/)
     if (lines.length > 400) return []
     const read = key.startsWith("tool:read ")
+    if (!read && !item.passedTests) return []
     const labels = lines.flatMap((line, index) => {
       const content = stripVTControlCharacters(line).replace(/^\d+:\s*/, "").trim()
       if (read && /^(?:it|test)\s*\(\s*["'`]/.test(content)) return ["L" + (index + 1)]
@@ -441,6 +480,10 @@ export function verifyRecordedChecks(
     }
     return { ...check, command, recorded }
   })
+  const diagnostics = new Set(checks.flatMap((check) => check.recorded?.typeErrors ?? []))
+  if (diagnostics.size) {
+    report.violations.push("Cited source has unresolved TypeScript errors: " + [...diagnostics].map((n) => "TS" + n).join(", "))
+  }
   if (checks.some((probe) => probe.kind === "probe" && checks.some((check) =>
     check.kind === "check" && check.command === probe.command && check.outputObserved === probe.outputObserved))) {
     report.violations.push("PROBE needs a distinct adversarial result")
@@ -461,12 +504,12 @@ export function verifyRecordedChecks(
   for (const item of criteria) {
     const requests = item.text.split(/[。；;，,\n]/).flatMap((clause) => {
       if (/(?:无需|不必|不要|禁止|不用|不需要|不能|未执行|未运行|\b(?:not|never|without|skip|don't)\b)/iu.test(clause)) return []
-      const match = /(?:执行|运行|\brun\s+|\bexecute\s+)\s*(`?)((?:(?:bun|npm|pnpm|yarn|cargo|go|dotnet|node)\s+(?:run\s+)?(?:--)?test(?::[\w-]+)*|(?:python\d*\s+-m\s+)?pytest|vitest|jest))\b/iu.exec(clause)
+      const match = /(?:执行|运行|\brun\s+|\bexecute\s+)\s*(?:(?:测试)?命令\s*[:：]?\s*|(?:the )?command\s*:?\s+)?(`?)((?:(?:bun|npm|pnpm|yarn|cargo|go|dotnet|node)\s+(?:run\s+)?(?:--)?test(?::[\w-]+)*|(?:python\d*\s+-m\s+)?pytest|vitest|jest))\b/iu.exec(clause)
       if (!match) return []
       const runner = match[2].toLowerCase().replace(/\s+/g, " ")
       const rest = clause.slice(match.index + match[0].length)
       const args = match[1] && rest.includes("`") ? rest.split("`")[0].trim()
-        : /^[.\s!]*$/.test(rest) ? ""
+        : /^(?:[.\s!]*$|\s*(?:并|然后|之后|且|后请|并且|以便)|\s+(?:and|then|to verify)\b)/iu.test(rest) ? ""
         : /^\s+([\w./@-]+\.(?:[cm]?[jt]sx?|py|rs|go))(?=\s|$|[^\x00-\x7f])/u.exec(rest)?.[1]
       return [{ runner, args }]
     })
@@ -489,6 +532,19 @@ export function verifyRecordedChecks(
     }
   }
   if (runners.has("bun test")) {
+    for (const item of criteria.filter((item) => rejectsBlank(item.text))) {
+      const verified = checks.some((check) => {
+        if (!check.recorded?.ok || (check.kind !== "probe" && check.criterion !== item.id)) return false
+        const line = check.outputObserved?.replace(/^\d+:\s*/, "").trim() ?? ""
+        if (/^(?:\/\/|\/\*|\*|#)|\.not\.|doesNotThrow|\b(?:not|never|doesn't)\s+(?:reject|throw)|不(?:会)?(?:拒绝|抛出)/iu.test(line)) return false
+        if (check.command?.startsWith("tool:read ") &&
+          /(?:\.(?:trim|strip)\s*\(\s*\)|\b(?:isBlank|isNonBlank|isNullOrWhiteSpace|nonBlank)\s*\(|\\[sS][*+])/.test(line) &&
+          /(?:!|===?|!==?|\.length|\.test\(|\b(?:if|return|assert|throw|refine)\b)/.test(line)) return true
+        return /(?:["'](?:[ \t]|\\t)+["']|纯空白|纯空格|whitespace[- ]only|\bblank\b)/iu.test(line) &&
+          /(?:\)\.toThrow\b|assert\.throws\b|拒绝|\brejects?\b|\bthrows?\b)/iu.test(line)
+      })
+      if (!verified) report.violations.push(item.id + " needs a blank-input rejection condition or a specific whitespace rejection assertion")
+    }
     for (const check of checks) {
       if (check.kind !== "probe" || !check.command?.startsWith("tool:read ")) continue
       const source = check.outputObserved?.replace(/^\d+:\s*/, "").trim() ?? ""
@@ -716,7 +772,7 @@ function requireMessage(
               "Re-run the verification subagent and require command-level evidence: every check needs `Command run`, `Output observed`, and a `Result`, plus at least one adversarial probe, and the report must end with `VERDICT: PASS|FAIL|PARTIAL`.",
             ]
           : [
-              "Spawn the read-only verification subagent now:",
+              "Spawn the verification subagent now:",
               'task(subagent_type: "verification", background: false, description: "Verify this turn", prompt: "<the original request + exactly what changed + the commands and behaviors to check>")',
               "The verifier cannot edit files. Give it file paths, the user-visible behavior to prove, and the concrete commands to run.",
             ]
@@ -725,7 +781,11 @@ function requireMessage(
     `This turn requires independent verification of ${input.edits.length} file edit(s) (${text}). Do not report completion without a pass.`,
     "",
     ...body,
+    ...(input.edits.some((edit) => /\.(?:test|spec)\.[cm]?tsx?$/i.test(edit.path)) ? [
+      "TypeScript tests can pass at runtime with invalid types. Check fixture types against the public signatures, especially array literals inferred as number[][] when tuples are required. Use the project type check only when authorized. Otherwise inspect the declarations, report any mismatch and distinguish static inspection from a compiler pass.",
+    ] : []),
     "Preserve all user restrictions and authorized checks. The verifier already has file edits disabled. If the user authorized tests, list the exact allowed commands. Do not add a static-only restriction that conflicts with those tests. The host supplies the evidence format automatically.",
+    "用户授权测试时，委派可写成「核对指定文件和验收项，按用户授权执行指定测试并记录结果」。不要自行追加「只读验证者」「不要修改任何文件」等会禁用命令的要求。用户原有限制始终保留。",
     ...(input.screenshot ? [
       "Ask the verifier to inspect the rendered image and include a Check citing browser_screenshot or computer_screenshot with its exact JSON input and observed output. Report PARTIAL if unable to inspect it.",
       ...(input.screenshot.viewports.length ? [

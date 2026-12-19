@@ -818,6 +818,24 @@ describe("session.message-v2.toModelMessage", () => {
     ])
   })
 
+  test("malformed tool arguments cannot poison subsequent provider requests", async () => {
+    for (const raw of ['{"content":"private partial data"', "null", ["private partial data"], null, 42]) {
+      const part = {
+        ...basePart("m-assistant", "a1"), type: "tool", tool: "write", callID: "bad-call",
+        state: { status: "error", input: raw, error: "Invalid arguments", time: { start: 1, end: 2 } },
+      }
+      const history = await MessageV2.toModelMessages([{
+        info: assistantInfo("m-assistant", "m-user"), parts: [part as unknown as MessageV2.Part],
+      }], model)
+      expect(history).toMatchObject([
+        { role: "assistant", content: [{ type: "tool-call", toolCallId: "bad-call", input: {} }] },
+        { role: "tool", content: [{ type: "tool-result", toolCallId: "bad-call", output: { type: "error-text", value: "Invalid arguments" } }] },
+      ])
+      expect(JSON.stringify(history)).not.toContain("private partial data")
+      expect(part.state.input).toBe(raw)
+    }
+  })
+
   test("converts assistant tool error into error-text tool result", async () => {
     const userID = "m-user"
     const assistantID = "m-assistant"

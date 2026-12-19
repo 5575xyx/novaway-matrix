@@ -836,7 +836,7 @@ for (const nested of [false, true]) workflow.instance(
       })
       for (const call of [
         { tool: "write", input: { filePath: "welcome.txt" }, output: "written" },
-        { tool: "bash", input: { command: "bun test" }, output: "2 pass\n1 fail" },
+        { tool: "bash", input: { command: "bun test" }, output: "(fail) refund [0.13ms]\n2 pass\n1 fail" },
         { tool: "bash", input: { command: "bun test unrelated.test.ts" }, output: "1 pass\n0 fail" },
       ]) {
         yield* sessions.updatePart({
@@ -845,6 +845,17 @@ for (const nested of [false, true]) workflow.instance(
           state: {
             status: "completed", input: call.input, title: call.tool, output: call.output,
             metadata: { exit: 0 }, time: { start: at, end: at },
+          },
+        })
+      }
+      if (!nested) {
+        yield* sessions.updatePart({
+          id: PartID.ascending(), messageID: assistant.id, sessionID: writer.id, type: "tool",
+          tool: "bash", callID: PartID.ascending(),
+          state: {
+            status: "completed", input: { command: "bun test" }, title: "Tests",
+            output: "(skip) refund\n(pass) unrelated\n3 pass\n1 skip\n0 fail",
+            metadata: { exit: 0 }, time: { start: at + 1, end: at + 2 },
           },
         })
       }
@@ -872,6 +883,7 @@ for (const nested of [false, true]) workflow.instance(
       expect(JSON.stringify(hits[1].body)).toContain("<test-review>")
       expect(JSON.stringify(hits[1].body)).toContain("bun test")
       if (nested) expect(JSON.stringify(hits[1].body)).toContain("edited after retest started")
+      if (!nested) expect(JSON.stringify(hits[1].body)).toContain("previously failing test skipped")
       expect(reply.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
       const state = Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
         .where(eq(SessionWorkflowPolicyTable.session_id, session.id)).get())
@@ -952,7 +964,7 @@ workflow.instance(
       const parent = yield* sessions.create({ title: "Worker" })
       const child = yield* sessions.create({ parentID: parent.id, agent: "verification", title: "Review" })
       const filePath = path.join(instance.directory, "review.txt")
-      yield* Effect.promise(() => Bun.write(filePath, "alpha result\nbeta result"))
+      yield* Effect.promise(() => Bun.write(filePath, "alpha result\nbeta result\ntest(\"edge case\", check)"))
       const criteria = [{ id: "C1-0123456789ab", text: "Check alpha" }]
       const request = yield* user(child.id, "Acceptance list for this review.\n" + JSON.stringify(criteria))
       if (request.role !== "user") throw new Error("expected user request")
@@ -962,6 +974,8 @@ workflow.instance(
       yield* prompt.loop({ sessionID: child.id })
       const hits = yield* server.llm.hits
       expect(hits).toHaveLength(4)
+      expect(JSON.stringify(hits[1].body)).toContain("本轮已有可引用的结果")
+      expect(JSON.stringify(hits[1].body)).toContain("测试名称所在行")
       for (const hit of hits.slice(2)) {
         expect(JSON.stringify(hit.body)).toContain("验收报告无法核对")
         expect(JSON.stringify(hit.body)).toContain("Command run: REF-")
@@ -985,6 +999,35 @@ workflow.instance(
       ].join("\n"))
       yield* prompt.loop({ sessionID: child.id })
       expect(status()).toMatchObject({ delivery_status: "completed", verification_status: "passed" })
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "an unknown revision number cannot silently complete and a corrected reference unblocks delivery",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Correct reference", permissionMode: "bypassPermissions" })
+      yield* user(session.id, "请完成以下功能：\n1. 导出\n2. 导入")
+      yield* user(session.id, "第5项改为搜索")
+      yield* server.llm.text("Done.")
+      const blocked = yield* prompt.loop({ sessionID: session.id })
+      expect(blocked.info).toMatchObject({ finish: "error" })
+      expect(JSON.stringify(blocked.info)).toContain("无法确定第 5 项")
+      const amended = yield* user(session.id, "第2项改为搜索")
+      if (amended.role !== "user") throw new Error("expected user request")
+      yield* sessions.updateMessage({ ...amended, tools: { todowrite: false, todoedit: false } })
+      yield* server.llm.text("修订后的清单为导出和搜索。")
+      const corrected = yield* prompt.loop({ sessionID: session.id })
+      expect(corrected.info).toMatchObject({ role: "assistant", finish: "stop" })
+      const request = JSON.stringify((yield* server.llm.hits).at(-1)?.body)
+      expect(request).not.toContain("未能对应到当前验收清单")
+      expect(request).not.toContain("用 todowrite 建立")
+      expect(request).toContain('\\"text\\":\\"搜索\\"')
     }),
   { git: true },
   60_000,
@@ -1174,11 +1217,13 @@ learning.instance(
         })
       }
       yield* compactConversation(history.user)
+      yield* user(session.id, "补充要求：核对发票模块")
       yield* user(session.id, "继续")
       yield* server.llm.text("已核对。")
       yield* prompt.loop({ sessionID: session.id })
       const request = JSON.stringify((yield* server.llm.hits).at(-1)?.body)
       expect(request).toContain("audit-invoice-contract")
+      expect(request).toContain('\\"priorRevision\\":true')
       expect(request).toContain('\\"status\\":\\"cancelled\\"')
       expect(request).not.toContain("PRIVATE_WORKER_ERROR")
       expect(request).toContain(child.id)

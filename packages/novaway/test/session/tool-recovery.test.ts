@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import path from "node:path"
+import { tmpdir } from "../fixture/fixture"
 import { inspectionCycle, testEvidence, testFollowup, toolRecovery, unresolvedTests } from "../../src/session/tool-recovery"
 
 const input = { command: "bun test", workdir: "packages/app", description: "first" }
@@ -16,6 +18,10 @@ test("inspection cycles require unchanged consecutive read-only results", () => 
   const a = read("glob", "a.ts")
   const b = read("grep", "line 42")
   const c = read("read", "source")
+  const batch = (...items: typeof a[]) => ({ info: first.info, parts: items.flatMap((item) => item.parts) })
+  expect(inspectionCycle([batch(a, b), batch(b, a)])).toBe(true)
+  expect(inspectionCycle([batch(a, a, b), batch(a, b, b)])).toBe(false)
+  expect(inspectionCycle([batch(a, b), batch(b, read("glob", "updated"))])).toBe(false)
   expect(inspectionCycle([a, b, a, b])).toBe(true)
   expect(inspectionCycle([a, b, c, a, b, c])).toBe(true)
   expect(inspectionCycle([a, b, a, read("grep", "changed")])).toBe(false)
@@ -74,6 +80,36 @@ test("retests must follow workspace edits and diagnostic feedback excludes priva
   ])
 })
 
+test("real Bun output distinguishes a skipped failure from a repaired case", async () => {
+  await using dir = await tmpdir()
+  const run = async (mode: "fail" | "skip" | "repair", start: number) => {
+    await Bun.write(path.join(dir.path, "billing.test.ts"), [
+      'import { test, expect } from "bun:test"',
+      'test("login", () => expect(1).toBe(1))',
+      (mode === "skip" ? "test.skip" : "test") + '("refund", () => expect(1).toBe(' + (mode === "repair" ? 1 : 0) + '))',
+      mode === "fail" ? "" : 'test("unrelated", () => expect(1).toBe(1))',
+    ].join("\n"))
+    const child = Bun.spawn([process.execPath, "test"], { cwd: dir.path, stdout: "pipe", stderr: "pipe" })
+    const [out, err, exit] = await Promise.all([
+      new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+    ])
+    expect(exit).toBe(mode === "fail" ? 1 : 0)
+    const result = testEvidence({
+      type: "tool", tool: "bash", state: {
+        status: "completed", input: { command: "bun test" }, output: out + err, metadata: { exit },
+        time: { start, end: start + 1 },
+      },
+    }, dir.path)
+    if (!result) throw new Error("missing test evidence")
+    return result
+  }
+  const failed = await run("fail", 1)
+  const skipped = await run("skip", 3)
+  expect(unresolvedTests([failed, skipped])[0]?.reason).toBe("previously failing test skipped")
+  const repaired = await run("repair", 5)
+  expect(unresolvedTests([repaired, skipped, failed])).toEqual([])
+}, 30_000)
+
 test("new skips cannot conceal lost coverage on the latest retest", () => {
   const run = (output: string, start: number) => {
     const result = testEvidence({
@@ -84,6 +120,15 @@ test("new skips cannot conceal lost coverage on the latest retest", () => {
     return result
   }
   const failed = run("2 pass\n1 skip\n1 fail", 1)
+  const original = run("a\\billing.test.ts:\r\n\x1b[31m(fail) private order [2.50ms]\x1b[0m\r\n2 pass\r\n1 skip\r\n1 fail", 1)
+  const replaced = run("a/billing.test.ts:\n(skip) private order\n(pass) new case\n3 pass\n1 skip\n0 fail", 4)
+  const result = unresolvedTests([replaced, original])
+  expect(result[0]?.reason).toBe("previously failing test skipped")
+  expect(JSON.stringify(result)).not.toContain("private order")
+  expect(unresolvedTests([original, run("a/billing.test.ts:\n(todo) private order\n3 pass\n1 todo\n0 fail", 4)])).toHaveLength(1)
+  expect(unresolvedTests([original, run("b/billing.test.ts:\n(skip) private order\n3 pass\n1 skip\n0 fail", 4)])).toEqual([])
+  expect(unresolvedTests([original, run("2 pass\n1 filtered out\n0 fail", 4)])).toHaveLength(1)
+  expect(unresolvedTests([original, replaced, run("a/billing.test.ts:\n(pass) private order\n3 pass\n0 fail", 7)])).toEqual([])
   const skipped = run("2 pass\n2 skip\n0 fail", 5)
   expect(unresolvedTests([failed, skipped])).toHaveLength(1)
   expect(unresolvedTests([skipped, failed, run("3 pass\n1 skip\n0 fail", 3)])).toHaveLength(1)
@@ -108,6 +153,16 @@ test("ignores diagnostics, compound commands and incomplete results", () => {
   }, process.cwd())?.failed).toBe(true)
 })
 
+test("inspection after a failed test keeps the diagnostic until a repair", () => {
+  const failed = { ...first, parts: [{ ...failure, state: { ...failure.state, output: "13 pass\n1 fail" } }] }
+  const read = { ...first, parts: [{ ...failure, tool: "read", state: { ...failure.state, metadata: {} } }] }
+  const edit = { ...first, parts: [{ ...failure, tool: "edit" }] }
+  expect(testFollowup([failed, read])).toContain("Only inspection")
+  expect(testFollowup([failed, read, edit, read])).toContain("rerun")
+  expect(testFollowup([failed, { ...read, info: { role: "user" } }, read])).toBeUndefined()
+  expect(testFollowup([failed, { ...read, parts: [...read.parts, { type: "patch" }] }])).toBeUndefined()
+})
+
 test("test feedback distinguishes edits, failures and confirmed command results", () => {
   const run = (exit: number, output: string) => ({
     ...first,
@@ -119,6 +174,7 @@ test("test feedback distinguishes edits, failures and confirmed command results"
   expect(testFollowup([failed])).toContain("expected")
   expect(testFollowup([failed, edit, edit])).toContain("rerun")
   expect(testFollowup([failed, edit, passed])).toContain("report")
+  expect(testFollowup([run(0, "21 pass\n1 skip\n0 fail")])).toContain("previously failing")
   expect(testFollowup([passed, edit])).toBeUndefined()
   expect(testFollowup([run(1, "21 pass\n0 fail")])).toBeUndefined()
   expect(testFollowup([run(0, "0 pass\n0 fail")])).toBeUndefined()

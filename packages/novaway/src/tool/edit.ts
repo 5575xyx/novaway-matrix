@@ -8,6 +8,7 @@ import { Effect, Option, Schema, Semaphore } from "effect"
 import * as Tool from "./tool"
 import { ReadState } from "./read-state"
 import { LSP } from "@/lsp/lsp"
+import { typeHints } from "./type-hints"
 import { createTwoFilesPatch, diffLines } from "diff"
 import DESCRIPTION from "./edit.txt"
 import { File } from "../file"
@@ -260,6 +261,7 @@ export const EditTool = Tool.define(
             )) ?? {}
           const normalizedFilePath = AppFileSystem.normalizePath(filePath)
           const block = LSP.Diagnostic.report(filePath, diagnostics[normalizedFilePath] ?? [])
+          if (!block) yield* typeHints(filePath, contentNew, warnings)
           if (block) output += `\n\nLSP errors detected in this file, please fix:\n${block}`
 
           if (warnings.length) output += `\n\n${warnings.join("\n")}`

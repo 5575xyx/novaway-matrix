@@ -1,7 +1,16 @@
 import { createHash } from "node:crypto"
-import { criterionChange } from "../workflow/guard"
+import { continuesTaskScope, criterionChange } from "../workflow/guard"
 
 export type Criterion = { id: string; text: string }
+
+// Only explicit invalid-input requirements create a boundary obligation.
+export function rejectsBlank(text: string) {
+  return text.split(/[。；;\n]/u).some((clause) =>
+    !/(?:(?<!不)允许|接受|无需拒绝|不要拒绝|不抛|不报错|\ballow\b|\baccept\b|do not reject|don't reject).{0,20}(?:空白|blank|whitespace)/iu.test(clause) &&
+    /(?:(?:拒绝|禁止|不得为|不能为|不可为|不允许).{0,18}空白(?:值|字符串)?|空白(?:值|字符串)?.{0,32}(?:均抛|抛出|报错|视为无效|必须拒绝)|\b(?:reject|disallow|must not be)\b.{0,28}\b(?:blank|whitespace[- ]only)\b)/iu.test(clause))
+}
+
+export const blankReview = "明确要求拒绝空白值时，分别验证空串、纯空格、纯制表符和带首尾空格的有效输入。长度非零不能排除纯空白。若要求保留原值，只在判空时去除空白。验收时在对应项或 PROBE 引用实际判空条件或拒绝纯空白的断言，不能只引用其他错误场景。"
 
 // Examples inside quotes or code blocks are not task instructions.
 function* instructionLines(text: string) {
@@ -70,13 +79,15 @@ export function requestContract(revision: string, turns: readonly string[]) {
   const lines: string[] = []
   const unresolved: number[] = []
   for (const text of turns) {
+    if (continuesTaskScope(text)) continue
     const change = criterionChange(text)
     if (change) {
       if (change.index >= positions.length) {
         unresolved.push(change.index + 1)
-        lines.push(text)
         continue
       }
+      // A corrected reference supersedes the previous ambiguous amendment.
+      unresolved.length = 0
       lines[positions[change.index]] = change.text ?? ""
       if (!change.text) positions.splice(change.index, 1)
       continue

@@ -46,7 +46,7 @@ export function assistantRounds(history: Iterable<MessageV2.WithParts>, purpose:
     if (message.info.role === "assistant") {
       if (message.info.summary) break
       rounds.push(message)
-      if (purpose === "recovery" && rounds.length === 4) break
+      if (purpose === "recovery" && rounds.length === 6) break
       continue
     }
     if (!autoContinuation(message) || (purpose === "verification" && !rounds.length)) break

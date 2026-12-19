@@ -156,6 +156,15 @@ describe("tool.task fork", () => {
       )
       const result = yield* dispatch("在项目目录执行 `bun test` 确认全绿。不要修改文件。").pipe(Effect.exit)
       expect(Exit.isFailure(result)).toBe(true)
+      const pilot = yield* dispatch("在项目目录执行 `bun test`，记录完整输出。\n你是只读验证者，不要修改任何文件。").pipe(Effect.exit)
+      expect(Exit.isFailure(pilot)).toBe(true)
+      for (const prompt of [
+        "运行命令 `bun test`，不要运行其他命令，不要修改任何文件。",
+        "不要修改任何文件，并按用户授权执行唯一允许的测试命令：bun test（不要追加参数）。",
+        "Run bun test. Do not edit files. Do not run other commands.",
+      ]) {
+        expect(Exit.isFailure(yield* dispatch(prompt).pipe(Effect.exit))).toBe(true)
+      }
       expect(sent).toHaveLength(0)
       yield* dispatch("不要修改文件。不要运行 bun test。")
       yield* dispatch("按授权执行 bun test。")

@@ -61,4 +61,18 @@ describe("ProjectContext", () => {
     expect(context.length).toBeLessThan(33_000)
     expect(context).toContain("[内容已截断]")
   })
+
+  test("long project notes preserve architecture, recent decisions, memory and the active plan", () => {
+    const context = ProjectContext.build([
+      { title: "项目概览", source: "project.md", content: "a".repeat(50_000) },
+      { title: "架构说明", source: "architecture.md", content: "入口依赖订单模块" },
+      { title: "决策记录", source: "decisions.md", content: "b".repeat(45_000) + "最近决定保留旧接口" },
+      { title: "项目记忆", source: "memory.md", content: "只使用本地数据" },
+      { title: "当前计划", source: "plan.md", content: "c".repeat(60_000) + "下一步验证回滚" },
+    ])
+    expect(context.length).toBeLessThanOrEqual(32_000)
+    expect(context.match(/内容已截断/g)).toHaveLength(3)
+    for (const text of ["入口依赖订单模块", "最近决定保留旧接口", "只使用本地数据", "下一步验证回滚"])
+      expect(context).toContain(text)
+  })
 })

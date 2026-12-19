@@ -14,6 +14,7 @@ import { Reference } from "@/reference/reference"
 import { extractOfficeDocumentText, isOfficeDocument } from "@/util/office-document"
 import * as Bom from "@/util/bom"
 import { ReadState } from "./read-state"
+import { typeHints } from "./type-hints"
 import * as Notebook from "./notebook"
 
 const DEFAULT_READ_LIMIT = 2000
@@ -557,6 +558,10 @@ export const ReadTool = Tool.define(
         output += `\n\n(End of file - total ${file.count} lines)`
       }
       output += "\n</content>"
+      const warnings: string[] = []
+      const typeErrors = ctx.agent === "verification" && !partial && !file.raw.some((line) => line.endsWith(MAX_LINE_SUFFIX))
+        ? yield* typeHints(filepath, file.raw.join("\n"), warnings) : undefined
+      if (warnings.length) output += "\n\n" + warnings.join("\n")
 
       yield* warm(filepath)
 
@@ -569,6 +574,7 @@ export const ReadTool = Tool.define(
         output,
         metadata: {
           preview: file.raw.slice(0, 20).join("\n"),
+          ...(typeErrors?.length ? { typeErrors } : {}),
           truncated,
           partial,
           loaded: loaded.map((item) => item.filepath),

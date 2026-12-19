@@ -159,6 +159,20 @@ const asks = () => {
 }
 
 describe("tool.read external_directory permission", () => {
+  it.live("verifier reports duplicate type aliases only for complete source reads", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const filePath = path.join(dir, "types.ts")
+      yield* put(filePath, "export type Balance = number\nexport type Balance = number\n")
+      const verifier = { ...ctx, agent: "verification" }
+      const full = yield* exec(dir, { filePath }, verifier)
+      expect(full.output).toContain("TS2300")
+      expect(full.metadata).toMatchObject({ typeErrors: [2300, 2300] })
+      const partial = yield* exec(dir, { filePath, limit: 1 }, verifier)
+      expect(partial.output).not.toContain("TypeScript review")
+    }),
+  )
+
   it.live("allows reading absolute path inside project directory", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()

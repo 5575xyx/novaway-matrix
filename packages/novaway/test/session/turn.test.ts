@@ -69,10 +69,10 @@ test("automatic compaction preserves evidence but cannot supply a verdict or cro
   expect(review(final, ...bridge, input, previous)).toEqual([final])
 })
 
-test("recovery preserves four recent operations across successive automatic compactions", () => {
+test("recovery preserves six recent operations across successive automatic compactions", () => {
   const owner = user()
-  const rounds = Array.from({ length: 5 }, () => assistant(owner.info.id))
-  const history = [...compact(), rounds[4], ...compact(), ...rounds.slice(0, 4).reverse()]
+  const rounds = Array.from({ length: 7 }, () => assistant(owner.info.id))
+  const history = [...compact(), rounds[6], ...compact(), ...rounds.slice(0, 6).reverse()]
   expect(SessionTurn.assistantRounds(history, "recovery")).toEqual(rounds.slice(1))
   expect(SessionTurn.assistantRounds([...compact(false), ...rounds], "recovery")).toEqual([])
 })
