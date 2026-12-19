@@ -450,7 +450,7 @@ describe("team orchestrator", () => {
       let integrateCalls = 0
       const result = yield* orchestrator.execute({
         runID: run.id,
-        snapshot: () => Effect.succeed("snap_1"),
+        snapshot: () => Effect.succeed(integrateCalls >= 2 ? "snap_merged" : "snap_1"),
         dispatch: (input) =>
           Effect.sync(() => {
             dispatched += 1
@@ -507,8 +507,10 @@ describe("team orchestrator", () => {
 
       let mergedSnapshot: string | undefined
       let integrationRan = false
+      const commits: (string | undefined)[] = []
       const result = yield* orchestrator.execute({
         runID: run.id,
+        commit: (owner) => Effect.sync(() => { commits.push(owner?.id) }),
         // 集成前是团队快照，集成后换成分支上的提交。
         snapshot: () => Effect.succeed(integrationRan ? "snap_merged" : "snap_team"),
         dispatch: (input) => Effect.succeed(report(input.team.id)),
@@ -524,6 +526,7 @@ describe("team orchestrator", () => {
       })
 
       expect(integrationRan).toBe(true)
+      expect(commits).toEqual([team.id, undefined])
       expect(mergedSnapshot).toBe("snap_merged")
       expect(result.state).toBe("done")
       const events = yield* runs.events({ runID: run.id })
@@ -621,7 +624,7 @@ describe("team orchestrator", () => {
         snapshot: () =>
           Effect.sync(() => {
             order.push("snapshot")
-            return "snap_after_commit"
+            return order.includes("integrate") ? "snap_merged" : "snap_after_commit"
           }),
         dispatch: (input) => Effect.succeed(report(input.team.id)),
         verify: () => Effect.succeed({ outcome: "pass" as const }),
@@ -661,6 +664,31 @@ describe("team orchestrator", () => {
     }),
   )
 
+  it.effect("a workspace changed during merged review invalidates the integration", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* OrchestratorService
+      const { runs, run } = yield* setup
+      let current = "team"
+      const result = yield* orchestrator.execute({
+        runID: run.id,
+        snapshot: () => Effect.succeed(current),
+        dispatch: (input) => Effect.succeed(report(input.team.id)),
+        verify: () => Effect.sync(() => {
+          if (current === "integrated") current = "unknown"
+          return { outcome: "pass" as const }
+        }),
+        integrate: () => Effect.sync(() => {
+          current = "integrated"
+          return { kind: "merged" as const, sha: "integrated", merged: ["alpha"] }
+        }),
+      })
+      expect(result.state).toBe("partial")
+      const events = yield* runs.events({ runID: run.id })
+      expect(events.filter((event) => event.kind.startsWith("integration.")).map((event) => event.kind))
+        .toEqual(["integration.merged", "integration.failed"])
+    }),
+  )
+
   it.effect("a failed merged verification sends exactly the responsible team back once", () =>
     Effect.gen(function* () {
       const orchestrator = yield* OrchestratorService
@@ -691,6 +719,8 @@ describe("team orchestrator", () => {
       expect(result.state).toBe("done")
       expect(dispatched).toBe(2)
       const events = yield* runs.events({ runID: run.id })
+      expect(events.filter((event) => event.kind === "integration.merged").map((event) => event.payload?.sha))
+        .toEqual(["snap_1", "snap_2"])
       const reworks = events.filter(
         (event) => event.kind === "team.rework" && event.payload?.reason === "merged-verification",
       )

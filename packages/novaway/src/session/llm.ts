@@ -17,6 +17,7 @@ import { Permission } from "@/permission"
 import { PermissionID } from "@/permission/schema"
 import { Bus } from "@/bus"
 import { Wildcard } from "@/util/wildcard"
+import { shellGuidance } from "./shell-guidance"
 import { SessionID } from "@/session/schema"
 import { Auth } from "@/auth"
 import { InstallationVersion } from "@novaway/core/installation/version"
@@ -260,19 +261,12 @@ const live: Layer.Layer<
       }
       const canUse = (name: string) => input.toolChoice !== "none" && Object.hasOwn(tools, name)
       const shellRules = Permission.merge(input.agent.permission, input.permission ?? [])
-      const restrictedShell = ["bash", "powershell"].filter((name) => {
-        if (!canUse(name)) return false
-        const fallback = shellRules.findLast((rule) => rule.pattern === "*" && Wildcard.match(name, rule.permission))
-        return fallback?.action === "deny"
+      const restrictions = ["bash", "powershell"].flatMap((name) => {
+        const guidance = canUse(name) && shellGuidance(name, shellRules)
+        return guidance ? [{ name, ...guidance }] : []
       })
-      // Only advertise known test commands explicitly allowed by the effective
-      // rules. Arbitrary permission patterns can contain private arguments.
-      const allowedTests = restrictedShell.flatMap((name) =>
-        ["bun test", "npm test", "pnpm test", "yarn test", "cargo test", "go test ./...", "pytest"].flatMap((cmd) => {
-          const rule = Permission.evaluate(name, cmd, shellRules)
-          return rule.action === "allow" && rule.pattern === cmd ? [`${name}: ${cmd}`] : []
-        }),
-      )
+      const restrictedShell = restrictions.map((item) => item.name)
+      const allowedTests = restrictions.flatMap((item) => item.commands.map((cmd) => `${item.name}: ${cmd}`))
       const legacyCreovaAlias =
         (input.agent.name === "build" || input.agent.name === "plan") && !cfg.agent?.[input.agent.name]
       const workspacePrimary = input.scope !== "global" && input.agent.mode !== "subagent" && !input.small

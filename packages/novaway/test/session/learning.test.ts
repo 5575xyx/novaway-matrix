@@ -26,7 +26,9 @@ describe("session learning evidence", () => {
     const baseline = check(1, "app", false, "(fail) original\n0 pass\n1 skip\n1 fail")
     const substituted = check(0, "app", false, "(skip) original\n1 pass\n1 skip\n0 fail")
     expect(compare([baseline, skill, substituted])).toBeUndefined()
-    expect(compare([baseline, skill, substituted, check(0)])?.change).toBe("recovery")
+    expect(compare([baseline, skill, substituted, check(0)])).toBeUndefined()
+    const confirmed = check(0, "app", false, "(pass) original\n1 pass\n0 fail")
+    expect(compare([baseline, skill, substituted, confirmed])?.change).toBe("recovery")
     expect(compare([check(0), skill, check(1)])?.change).toBe("regression")
     expect(compare([check(1, "app", false, "2 pass\n1 fail"), skill, check(0)])).toBeUndefined()
     expect(compare([check(1), skill, check(0, "app", false, "2 pass\n1 skip\n0 fail")])).toBeUndefined()
@@ -196,6 +198,25 @@ describe("session learning evidence", () => {
       },
     ] as unknown as import("../../src/session/message-v2").MessageV2.WithParts[]
     expect(Learning.window(messages, "u1").toolCallCount).toBe(2)
+  })
+
+  test("automatic learning needs the original named failure to pass again", () => {
+    const run = (id: string, output: string, exit: number) => ({
+      info: { id, role: "assistant" },
+      parts: [{ type: "tool", tool: "bash", state: {
+        status: "completed", input: { command: "bun test" }, metadata: { exit }, output,
+      } }],
+    })
+    const review = (output: string) => Learning.window([
+      { info: { id: "u", role: "user" }, parts: [{ type: "text", text: "fix the build" }] },
+      run("a", "src\\billing.test.ts:\n(fail) refund [0.2ms]\n1 pass\n1 fail", 1),
+      run("b", output + "\n2 pass\n0 fail", 0),
+    ] as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "u")
+    for (const output of ["", "src/billing.test.ts:\n(pass) new case", "other.test.ts:\n(pass) refund"]) {
+      expect(review(output).signal).toBeUndefined()
+      expect(review(output).entries.at(-1)?.passedTests).toBeUndefined()
+    }
+    expect(review("src/billing.test.ts:\n(pass) refund [1.3ms]").signal).toBe("tool-recovery")
   })
 
   test("skill extraction counts only the current turn and requires a matching successful recovery", () => {

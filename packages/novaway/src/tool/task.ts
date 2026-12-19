@@ -32,7 +32,7 @@ import * as EmployeePromptAssembler from "@/team/employee-prompt"
 import * as AssignmentReport from "@/team/assignment-report"
 import * as Skill from "@/skill"
 import { Service as HookService, defaultLayer as HookLayer } from "@/hook/service"
-import { create as createWorktree } from "./worktree-helper"
+import { create as createWorktree, isSiblingWorktree } from "./worktree-helper"
 import { GlobalBus } from "@/bus/global"
 import { BusEvent } from "@/bus/bus-event"
 
@@ -117,11 +117,15 @@ function forkDirective(prompt: string) {
   ].join(String.fromCharCode(10))
 }
 
-function output(sessionID: SessionID, text: string, identity?: { assignmentID?: string; dispatchID?: string }) {
+function output(sessionID: SessionID, text: string, identity?: { assignmentID?: string; dispatchID?: string; directory?: string }) {
   return [
     `task_id: ${sessionID} (for resuming to continue this task if needed)`,
     ...(identity?.assignmentID ? [`assignment_id: ${identity.assignmentID}`] : []),
     ...(identity?.dispatchID ? [`dispatch_id: ${identity.dispatchID}`] : []),
+    ...(identity?.directory ? [
+      "worker_directory: " + JSON.stringify(identity.directory),
+      "Check changes in this directory. Verify integration in the requested destination before reporting delivery.",
+    ] : []),
     "",
     "<task_result>",
     text,
@@ -313,10 +317,16 @@ export const TaskTool = Tool.define(
         session
           ? session.directory !== parent.directory ? { directory: session.directory } : undefined
           : isolation === "worktree"
-          ? yield* Effect.promise(() =>
-              createWorktree(ctx.directory ?? parent.directory, `${next.name}-${params.description}`),
+          ? yield* Effect.tryPromise(() =>
+              createWorktree(parent.directory, `${next.name}-${params.description}`),
             ).pipe(Effect.catch(() => Effect.succeed(undefined)))
           : undefined
+      if (isolation === "worktree" && (!isolated ||
+        (session && !(yield* Effect.promise(() => isSiblingWorktree(parent.directory, session.directory)))))) {
+        return yield* Effect.fail(new Error(session
+          ? "Cannot resume this task in an isolated Git worktree. Check the original worktree or dispatch a new isolated task."
+          : "Could not create an isolated Git worktree. Check Git, HEAD and directory permissions before retrying."))
+      }
 
       // A fork keeps the parent's permissions (and therefore its exact tool
       // pool). Narrowing them would change the tools block in the request and
@@ -329,6 +339,7 @@ export const TaskTool = Tool.define(
               // prefix the parent saw, so the provider prompt cache is reused.
               sessionID: ctx.sessionID,
               parentID: ctx.sessionID,
+              directory: isolated?.directory ?? parent.directory,
               title: params.description + ` (@${next.name} fork)`,
               agent: next.name,
               permission: parent.permission ?? [],
@@ -683,6 +694,7 @@ export const TaskTool = Tool.define(
         parentSessionId: ctx.sessionID,
         sessionId: nextSession.id,
         model,
+        ...(isolated ? { separateDirectory: true } : {}),
         ...(runInBackground ? { background: true } : {}),
       }
 
@@ -919,7 +931,9 @@ export const TaskTool = Tool.define(
             return {
               title: params.description,
               metadata,
-              output: output(nextSession.id, text, { assignmentID: workerAssignment, dispatchID: workerDispatch }),
+              output: output(nextSession.id, text, {
+                assignmentID: workerAssignment, dispatchID: workerDispatch, directory: isolated?.directory,
+              }),
             }
           }),
         (_, exit) =>

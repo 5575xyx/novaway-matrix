@@ -198,6 +198,23 @@ export function parseVerificationReport(text: string): VerificationReport {
 
 export type EditRecord = { path: string; tool: string; at: number }
 
+export type DeliveryTarget = { root: string; files: Set<string> }
+
+export function deliveryTarget(root: string, edits: readonly EditRecord[], request: string): DeliveryTarget | undefined {
+  if (!edits.length) return
+  // Respect explicit branch-only delivery. The verification gate must never
+  // turn a request for an isolated artifact into authorization to merge.
+  if (/(?:只在|仅在|仅交付|只交付|保留在).{0,18}(?:worktree|独立工作区|子分支|集成分支)|(?:不要|禁止|无需|不必)合并(?=$|[，。！,\s]|到主分支|分支)|\b(?:do not merge(?=$|[.,!]| (?:into|the branch)\b)|leave (?:it |the changes )?in (?:the )?worktree)\b/iu.test(request)) return
+  const files = new Set<string>()
+  for (const edit of edits) {
+    const target = path.resolve(root, edit.path)
+    const relative = path.relative(root, target)
+    if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) continue
+    files.add(relative)
+  }
+  return { root, files }
+}
+
 const EDIT_TOOLS = new Set(["write", "edit", "multiedit", "patch", "apply_patch", "notebook_edit"])
 const FILE_KEYS = ["filePath", "file_path", "path", "notebook_path", "target_file"]
 
@@ -257,6 +274,9 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
   const executions = new Map<string, {
     command?: string
     passedTests: boolean
+    testDirectory?: string
+    readFile?: string
+    unresolvedTest?: string
     typeErrors?: number[]
     output: string
     ref?: string
@@ -317,6 +337,11 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
         : undefined
       executions.set(key, {
         passedTests,
+        testDirectory: passedTests && message.info.path?.cwd
+          ? path.resolve(message.info.path.cwd, String(directory)) : undefined,
+        readFile: part.tool === "read" && typeof state.input?.filePath === "string" &&
+          (message.info.path?.cwd || path.isAbsolute(state.input.filePath))
+          ? path.resolve(message.info.path?.cwd ?? ".", state.input.filePath) : undefined,
         typeErrors: part.tool === "read" && Array.isArray(meta.typeErrors)
           ? meta.typeErrors.filter((code): code is number => Number.isInteger(code)).slice(0, 4) : undefined,
         command: shell ? command.trim() : undefined,
@@ -328,7 +353,13 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
   }
   for (const [key, runs] of tests) {
     const latest = executions.get(key)
-    if (latest?.ok && unresolvedTests(runs).length) latest.ok = false
+    const issue = unresolvedTests(runs)[0]
+    if (!latest || !issue) continue
+    latest.ok = false
+    // A command that could not start is not necessarily a failed test.
+    // Keep genuine test failures visible even if the report omits that run.
+    if (runs.some((run) => run.failedCount > 0 || run.cases.failed.size > 0))
+      latest.unresolvedTest = issue.runner + " (" + issue.reason + ")"
   }
   return executions
 }
@@ -351,6 +382,14 @@ export function reviewEvidence(history: readonly MessageLike[]) {
   }
 }
 
+function blankCondition(line: string) {
+  if (/^(?:\/\/|\/\*|\*|#)|\.not\.|doesNotThrow/.test(line)) return false
+  if (/\.(?:trim|strip)\s*\(\s*\)\s*(?:\.length\s*(?:[!=]==?|[<>]=?)\s*[01]\b|[!=]==?\s*(?:""|''))/.test(line)) return true
+  return /(?:\b(?:if|return|assert|throw|refine)\b|&&|\|\||^!)/.test(line) &&
+    /(?:\.(?:trim|strip)\s*\(\s*\)|\b(?:isBlank|isNonBlank|isNullOrWhiteSpace|nonBlank)\s*\(|\\[sS][*+])/.test(line) &&
+    !/\breturn\s+[\w.]+\.(?:trim|strip)\(\)\s*;?$/.test(line)
+}
+
 function evidenceLocations(executions: ReturnType<typeof latestExecutions>) {
   return [...executions].reverse().flatMap(([key, item]) => {
     if (!item.ok || !item.ref) return []
@@ -358,14 +397,17 @@ function evidenceLocations(executions: ReturnType<typeof latestExecutions>) {
     if (lines.length > 400) return []
     const read = key.startsWith("tool:read ")
     if (!read && !item.passedTests) return []
+    const blanks: string[] = []
     const labels = lines.flatMap((line, index) => {
       const content = stripVTControlCharacters(line).replace(/^\d+:\s*/, "").trim()
+      if (read && blankCondition(content)) blanks.push("L" + (index + 1))
       if (read && /^(?:it|test)\s*\(\s*["'`]/.test(content)) return ["L" + (index + 1)]
       if (!read && /^\d+ pass$/.test(content)) return ["L" + (index + 1)]
       return []
     })
-    if (!labels.length) return []
-    return [item.ref + (read ? " 测试名称所在行 " : " 测试通过数所在行 ") + labels.slice(0, 16).join(" ")]
+    if (!labels.length && !blanks.length) return []
+    const tests = labels.length ? (read ? " 测试名称所在行 " : " 测试通过数所在行 ") + labels.slice(0, 16).join(" ") : ""
+    return [item.ref + tests + (blanks.length ? " 待核对的空白判定行 " + blanks.slice(0, 8).join(" ") : "")]
   }).slice(0, 6)
 }
 
@@ -441,11 +483,17 @@ export function verifyRecordedChecks(
   since: number,
   criteria: readonly Criterion[] = [],
   requireScreenshot?: ScreenshotReview,
+  target?: DeliveryTarget,
 ) {
   const compact = /^EVIDENCE\r?\n/.test(text.trim()) && text.trim().endsWith("VERDICT: PASS")
   const report = compact ? compactReport(text, criteria) : parseVerificationReport(text)
   if (report.verdict !== "PASS") return report
   const executions = latestExecutions(history, since)
+  const unresolved = [...executions.values()].flatMap((item) => item.unresolvedTest ?? [])
+  if (unresolved.length) {
+    report.violations.push("Unresolved test failures in this review: " + unresolved.slice(0, 4).join(", ") +
+      ". Inspect failures and rerun the same command in the same directory after repair.")
+  }
   const resolve = (command: string) => {
     const tool = /^(\S+)\s+(\{.*\})$/s.exec(command)
     if (tool) {
@@ -480,6 +528,16 @@ export function verifyRecordedChecks(
     }
     return { ...check, command, recorded }
   })
+  if (target && !checks.some((check) => {
+    const record = check.recorded
+    if (check.kind !== "check" || !record?.ok) return false
+    if (record.readFile && target.files.has(path.relative(target.root, record.readFile))) return true
+    if (!record.testDirectory || !record.command || /(?:--cwd|--prefix|--dir|-C)(?:\s|=)|(?:^|[\s"'=])(?:[a-z]:)?[\\/]|(?:^|[\s"'=\\/])\.\.[\\/]/i.test(record.command)) return false
+    const relative = path.relative(target.root, record.testDirectory)
+    return !relative || [...target.files].some((file) => file.startsWith(relative + path.sep))
+  })) {
+    report.violations.push("Separate worker edits require a Check citing an affected file or passing test in the delivery workspace.")
+  }
   const diagnostics = new Set(checks.flatMap((check) => check.recorded?.typeErrors ?? []))
   if (diagnostics.size) {
     report.violations.push("Cited source has unresolved TypeScript errors: " + [...diagnostics].map((n) => "TS" + n).join(", "))
@@ -537,9 +595,7 @@ export function verifyRecordedChecks(
         if (!check.recorded?.ok || (check.kind !== "probe" && check.criterion !== item.id)) return false
         const line = check.outputObserved?.replace(/^\d+:\s*/, "").trim() ?? ""
         if (/^(?:\/\/|\/\*|\*|#)|\.not\.|doesNotThrow|\b(?:not|never|doesn't)\s+(?:reject|throw)|不(?:会)?(?:拒绝|抛出)/iu.test(line)) return false
-        if (check.command?.startsWith("tool:read ") &&
-          /(?:\.(?:trim|strip)\s*\(\s*\)|\b(?:isBlank|isNonBlank|isNullOrWhiteSpace|nonBlank)\s*\(|\\[sS][*+])/.test(line) &&
-          /(?:!|===?|!==?|\.length|\.test\(|\b(?:if|return|assert|throw|refine)\b)/.test(line)) return true
+        if (check.command?.startsWith("tool:read ") && blankCondition(line)) return true
         return /(?:["'](?:[ \t]|\\t)+["']|纯空白|纯空格|whitespace[- ]only|\bblank\b)/iu.test(line) &&
           /(?:\)\.toThrow\b|assert\.throws\b|拒绝|\brejects?\b|\bthrows?\b)/iu.test(line)
       })
@@ -680,6 +736,8 @@ export function observeVerification(
   minimumBytes = 0,
   criteria: readonly Criterion[] = [],
   requireScreenshot?: ScreenshotReview,
+  lastActivityAt?: number,
+  target?: DeliveryTarget,
 ): VerificationObservation {
   const start = history.findLastIndex((message) => message.info.role === "user")
   const rounds = history.slice(start + 1).filter((message) => message.info.role === "assistant")
@@ -688,7 +746,9 @@ export function observeVerification(
   if (running || !completedAt || last?.error || (last?.finish && last.finish !== "stop")) {
     return {
       verdict: "UNVERIFIED",
-      completedAt: running ? 0 : completedAt ?? Date.now(),
+      // An abandoned reviewer must not become the newest review on every replay.
+      // With no recorded timestamp, fail closed until there is reliable ordering.
+      completedAt: running ? 0 : completedAt ?? last?.time?.created ?? lastActivityAt ?? Number.MAX_SAFE_INTEGER,
       running,
       summary: running ? "verification is still running" : "verification produced no successful final response",
     }
@@ -718,7 +778,7 @@ export function observeVerification(
   if (bytes < minimumBytes) {
     return { verdict: "UNVERIFIED", completedAt, summary: `verification report is ${bytes} bytes, below the required ${minimumBytes}` }
   }
-  const report = verifyRecordedChecks(compact && header < 0 ? "EVIDENCE\n" + text : text, rounds, since, criteria, requireScreenshot)
+  const report = verifyRecordedChecks(compact && header < 0 ? "EVIDENCE\n" + text : text, rounds, since, criteria, requireScreenshot, target)
   const failures = report.checks.filter((check) => check.result === "FAIL")
   const details = failures.length || report.violations.length
     ? [...failures.map((check) => `${check.title}: FAIL`), ...report.violations]

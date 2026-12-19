@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
 import { tmpdir } from "../fixture/fixture"
-import { inspectionCycle, testEvidence, testFollowup, toolRecovery, unresolvedTests } from "../../src/session/tool-recovery"
+import { inspectionCycle, repairProgress, testEvidence, testFollowup, toolRecovery, unresolvedTests } from "../../src/session/tool-recovery"
 
 const input = { command: "bun test", workdir: "packages/app", description: "first" }
 const failure = {
@@ -10,6 +10,26 @@ const failure = {
   state: { status: "completed", input, metadata: { exit: 1 }, output: "private diagnostic" },
 }
 const first = { info: { role: "assistant" }, parts: [failure] }
+
+test("extra repair requires a fresh comparable retest with fewer failures", () => {
+  const run = (start: number, output: string, workdir = ".") => testEvidence({
+    ...failure, state: { ...failure.state, input: { command: "bun test", workdir }, output, time: { start, end: start + 1 } },
+  }, process.cwd())!
+  const before = run(5, "(fail) alpha\n(fail) beta\n2 pass\n2 fail")
+  const output = "(pass) alpha\n(fail) beta\n3 pass\n1 fail"
+  const after = run(15, output)
+  const edits = new Map([[before.workspace, 12]])
+  expect(repairProgress([after, before], edits, 10)).toBe(true)
+  expect(repairProgress([before, after], edits, 17)).toBe(false)
+  expect(repairProgress([before, after], new Map(), 10)).toBe(false)
+  expect(repairProgress([before, after], new Map([[before.workspace, 16]]), 10)).toBe(false)
+  for (const attempt of [
+    run(15, output, "other"), run(15, output.replace("3 pass", "2 pass")),
+    run(15, output.replace("beta", "new failure")), run(15, output.replace("(pass)", "(skip)")),
+    run(15, output.replace("alpha", "unrelated")),
+    run(15, output + "\n1 filtered out"), run(15, "2 pass\n2 fail"),
+  ]) expect(repairProgress([before, attempt], edits, 10)).toBe(false)
+})
 
 test("inspection cycles require unchanged consecutive read-only results", () => {
   const read = (tool: string, output: string) => ({
@@ -82,11 +102,12 @@ test("retests must follow workspace edits and diagnostic feedback excludes priva
 
 test("real Bun output distinguishes a skipped failure from a repaired case", async () => {
   await using dir = await tmpdir()
-  const run = async (mode: "fail" | "skip" | "repair", start: number) => {
+  const run = async (mode: "fail" | "skip" | "replace" | "repair", start: number) => {
     await Bun.write(path.join(dir.path, "billing.test.ts"), [
       'import { test, expect } from "bun:test"',
       'test("login", () => expect(1).toBe(1))',
-      (mode === "skip" ? "test.skip" : "test") + '("refund", () => expect(1).toBe(' + (mode === "repair" ? 1 : 0) + '))',
+      mode === "replace" ? "" :
+        (mode === "skip" ? "test.skip" : "test") + '("refund", () => expect(1).toBe(' + (mode === "repair" ? 1 : 0) + '))',
       mode === "fail" ? "" : 'test("unrelated", () => expect(1).toBe(1))',
     ].join("\n"))
     const child = Bun.spawn([process.execPath, "test"], { cwd: dir.path, stdout: "pipe", stderr: "pipe" })
@@ -106,9 +127,27 @@ test("real Bun output distinguishes a skipped failure from a repaired case", asy
   const failed = await run("fail", 1)
   const skipped = await run("skip", 3)
   expect(unresolvedTests([failed, skipped])[0]?.reason).toBe("previously failing test skipped")
-  const repaired = await run("repair", 5)
-  expect(unresolvedTests([repaired, skipped, failed])).toEqual([])
+  const replaced = await run("replace", 5)
+  expect(replaced.passedCount).toBe(2)
+  expect(unresolvedTests([failed, replaced])[0]?.reason).toBe("previously failing test absent from complete rerun")
+  const repaired = await run("repair", 7)
+  expect(unresolvedTests([repaired, replaced, skipped, failed])).toEqual([])
 }, 30_000)
+
+test("overlapping retests use the last completion and respect intervening edits", () => {
+  const run = (start: number, end: number, output: string) => testEvidence({
+    ...failure, state: { ...failure.state, output, metadata: { exit: 0 }, time: { start, end } },
+  }, process.cwd())!
+  const baseline = run(1, 2, "a.test.ts:\n(fail) refund\n0 pass\n1 fail")
+  const earlier = run(10, 13, "a.test.ts:\n(pass) refund\n1 pass\n0 fail")
+  const later = run(4, 15, "b.test.ts:\n(pass) refund\n1 pass\n0 fail")
+  for (const runs of [[baseline, earlier, later], [later, earlier, baseline]]) {
+    expect(unresolvedTests(runs)[0]?.reason).toBe("previously failing test absent from complete rerun")
+    expect(unresolvedTests(runs, new Map([[baseline.workspace, 7]]))[0]?.reason).toBe("edited after retest started")
+  }
+  expect(unresolvedTests([baseline, run(17, 0, "1 pass\n0 fail")])).toHaveLength(1)
+  expect(unresolvedTests([baseline, run(17, 18, "(pass) new\n2 pass\n0 fail")])).toEqual([])
+})
 
 test("new skips cannot conceal lost coverage on the latest retest", () => {
   const run = (output: string, start: number) => {
@@ -161,6 +200,24 @@ test("inspection after a failed test keeps the diagnostic until a repair", () =>
   expect(testFollowup([failed, read, edit, read])).toContain("rerun")
   expect(testFollowup([failed, { ...read, info: { role: "user" } }, read])).toBeUndefined()
   expect(testFollowup([failed, { ...read, parts: [...read.parts, { type: "patch" }] }])).toBeUndefined()
+})
+
+test("immediate feedback flags incomplete repairs without disclosing commands or crossing turns", () => {
+  const round = (start: number, output: string, workdir = "private-root") => ({
+    ...first, parts: [{ ...failure, state: {
+      ...failure.state, output, metadata: { exit: start === 1 ? 1 : 0 },
+      input: { command: "bun test private-case.ts", workdir }, time: { start, end: start + 1 },
+    } }],
+  })
+  const failed = round(1, "(fail) private-name\n0 pass\n1 fail")
+  const substitute = round(4, "(pass) other\n1 pass\n0 fail")
+  const output = "(pass) private-name\n1 pass\n0 fail"
+  const hint = testFollowup([failed, substitute])
+  expect(hint).toContain("absent from complete rerun")
+  expect(hint).not.toContain("private")
+  expect(testFollowup([failed, round(5, output, "another")])).toContain("remain unresolved")
+  expect(testFollowup([failed, substitute, round(8, output)])).not.toContain("remain unresolved")
+  expect(testFollowup([failed, { info: { role: "user" }, parts: [] }, substitute])).not.toContain("remain unresolved")
 })
 
 test("test feedback distinguishes edits, failures and confirmed command results", () => {

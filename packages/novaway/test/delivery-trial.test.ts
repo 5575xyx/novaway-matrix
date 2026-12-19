@@ -37,6 +37,32 @@ const input = { source: "real", product: "fixture", version: "test", mode: "defa
 const round = { change: "c".repeat(64), retest: { passed: true, evidence: "d".repeat(64) } }
 const failure = { initial: "failed", evidence: "e".repeat(64), assisted: false, rounds: [round] }
 
+test("planned autonomous first pass keeps missing runs and excludes assisted recovery", () => {
+  const tasks = [..."12345678"].map((id) => ({ ...task, task: id.repeat(64), autonomous: id !== "8" }))
+  const runs = tasks.slice(0, 7).map((item, i) => ({
+    ...run, task: item.task, evidence: String(i + 1).repeat(64),
+    verification: { initial: "passed", evidence: String(i + 1).repeat(63) + "f" },
+  }))
+  const result = report({ ...input, tasks, runs: [
+    runs[0], { ...runs[1], attempt: 2 }, { ...runs[2], verification: undefined },
+    { ...runs[3], prompted: true }, { ...runs[4], verification: { ...failure, assisted: true } },
+    { ...runs[5], status: "timeout" }, { ...runs[6], proven: 1 },
+  ] })
+  expect(result.plannedAutonomousFirstPass).toMatchObject({ numerator: 1, denominator: 7, rate: 1 / 7 })
+  expect(result.plannedAutonomousFirstPass.outcomes.map((item) => item.reason))
+    .toEqual(["passed", "missing", "untracked", "assisted", "assisted", "timeout", "unverifiedDelivery"])
+  expect(result.first.autonomousFirstPass.denominator).toBe(6)
+  expect(result.first.autonomousDelivery.numerator).toBe(2)
+})
+
+test("Codex comparisons require Luna even on repeat attempts", () => {
+  const luna = { ...run, model: "gpt-6-luna" }
+  const trial = { ...input, product: "OpenAI Codex CLI", runs: [luna] }
+  expect(report(trial).first.success.rate).toBe(1)
+  expect(() => report({ ...trial, runs: [luna, { ...run, attempt: 2, evidence: round.change }] }))
+    .toThrow("gpt-6-luna")
+})
+
 test("three products share the same trial denominator and cannot reuse evidence", () => {
   const extra = { ...task, task: "f".repeat(64), repeat: false }
   const trial = (product: string, ids: string) => ({

@@ -23,6 +23,17 @@ const verification = (acceptanceID: string, outcome: "pass" | "fail", extra?: Pa
 })
 
 describe("verification.summarize", () => {
+  it("one unresolved requirement prevents completion even with nine passes", () => {
+    const items = Array.from({ length: 10 }, (_, index) => acceptance("a" + index))
+    const passed = items.slice(0, 9).map((item) => verification(item.id, "pass"))
+    for (const extra of [[], [verification("a9", "pass", { snapshotID: "old" })]]) {
+      expect(summarize(items, [...passed, ...extra], "snap_1")).toMatchObject({
+        pass: 9, unresolved: 1, deliverable: false, verdict: "partial",
+      })
+    }
+    expect(summarize(items, [...passed, verification("a9", "pass")], "snap_1").deliverable).toBe(true)
+  })
+
   it("does not turn a missing verification into pass", () => {
     const summary = summarize([acceptance("a")], [], "snap_1")
     expect(summary.unverified).toBe(1)

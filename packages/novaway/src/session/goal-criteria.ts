@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { continuesTaskScope, criterionChange } from "../workflow/guard"
+import { continuesTaskScope, criterionChange, refinesTaskScope } from "../workflow/guard"
 
 export type Criterion = { id: string; text: string }
 
@@ -74,6 +74,27 @@ export function requestCriteria(revision: string, text: string): Criterion[] {
   return requestContract(revision, [text]).criteria
 }
 
+// Only bind short, direct requests. Preserve conditions and negations as
+// written. Examples, alternatives and quoted instructions stay in context.
+function directRequirements(text: string, extending: boolean) {
+  const value = text.trim()
+  if (value.length > 1200 || /[\r\n?？“”"'‘’«»]|示例|例如|比如|假设|如果|或者|是否|能否|先别|暂不|仅分析|只分析|(?:吗|么)[。！!]*$|\b(?:example|if|or|could|would|instead|unless)\b/iu.test(value)) return []
+  if (/\x60/.test(value.replace(/\x60[^,\r\n，。；;\x60]+\x60/g, ""))) return []
+  if (extending && refinesTaskScope(value) &&
+    /^(?:再把|顺便把|另外还要|还需要把|新增约束[：:]|另外要求[：:]|补充一点[：:]|(?:请)?继续[，, ]+(?:但|同时|还要|不要|别)|(?:please )?also |additional constraint:)/iu.test(value)) {
+    return [value]
+  }
+  const action = /^(?:请你?|麻烦你?)?\s*(?:帮我)?\s*(?:新增|添加|增加|实现|支持|创建|修复|修改|优化|更新|完善|重构|移除|删除|把|将)/u
+  if (!action.test(value) && !/^(?:please\s+)?(?:add|implement|create|fix|update|remove|refactor|build)\s/iu.test(value)) return []
+  const parts = value.replace(/[。！!]$/, "").split(
+    /(?:[，,；;。]\s*(?:并且|并|同时|然后|还要|再|以及)?|并且|同时|然后|(?<!合)并|(?:,\s*|\s+)(?:and|then|and then)\s+)(?=新增|添加|增加|实现|支持|创建|修复|修改|优化|更新|完善|重构|移除|删除|保留|保持|验证|运行|执行|提供|拒绝|禁止|不得|不能|不要|必须|(?:add|implement|create|fix|update|remove|keep|preserve|reject|run|verify|support|do not)\b)/iu,
+  ).map((part) => part.trim())
+  if (parts.length < 2 || parts.length > 12 || parts.some((part) => /[：:]$/.test(part) ||
+    (part.match(/\x60/g)?.length ?? 0) % 2)) return []
+  if (parts.slice(0, -1).some((part) => /不要|禁止|不得|不能|无需|不必|不用|\b(?:never|not|without)\b/iu.test(part))) return []
+  return [...new Set(parts)]
+}
+
 export function requestContract(revision: string, turns: readonly string[]) {
   const positions: number[] = []
   const lines: string[] = []
@@ -90,6 +111,14 @@ export function requestContract(revision: string, turns: readonly string[]) {
       unresolved.length = 0
       lines[positions[change.index]] = change.text ?? ""
       if (!change.text) positions.splice(change.index, 1)
+      continue
+    }
+    const direct = directRequirements(text, positions.length > 0)
+    if (direct.length) {
+      for (const item of direct) {
+        positions.push(lines.length)
+        lines.push(item)
+      }
       continue
     }
     let reading = false

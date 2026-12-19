@@ -30,12 +30,24 @@ function slug(value: string) {
 export async function create(base: string, name: string) {
   const root = path.join(Global.Path.data, "worktree", "agents")
   await fs.mkdir(root, { recursive: true })
-  const candidate = `${slug(name) || "agent"}-${Date.now().toString(36)}`
+  const candidate = `${slug(name) || "agent"}-${crypto.randomUUID().slice(0, 12)}`
   const directory = path.join(root, candidate)
   const branch = `NovaWay/agent/${candidate}`
   const created = await git(base, ["worktree", "add", "-b", branch, directory, "HEAD"])
   if (created.code !== 0) return undefined
   return { directory, branch }
+}
+
+// A different directory string can name a subdirectory of the same checkout.
+// Require a distinct Git worktree of the same repository when resuming.
+export async function isSiblingWorktree(base: string, directory: string) {
+  const inspect = (cwd: string) => git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"])
+  const [parent, child] = await Promise.all([inspect(base), inspect(directory)])
+  if (parent.code || child.code) return false
+  const left = parent.stdout.trimEnd().split(/\r?\n/)
+  const right = child.stdout.trimEnd().split(/\r?\n/)
+  return left.length === 2 && right.length === 2 &&
+    path.relative(left[0], right[0]) === "" && path.relative(left[1], right[1]) !== ""
 }
 
 export type WorktreeState = {

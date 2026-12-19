@@ -72,13 +72,13 @@ export type Summary = {
   unresolved: number
   /** 未解决项占比，用于决定交付措辞是否要降级。 */
   ratio: number
-  /** 是否允许宣称「已完成」；低于阈值且无 fail 才行。 */
+  /** 只有所有验收项都在当前快照上通过才允许宣称已完成。 */
   deliverable: boolean
   /** 交付措辞的档位：complete / partial / failed。 */
   verdict: "complete" | "partial" | "failed"
 }
 
-export const UNVERIFIED_THRESHOLD = 0.3
+export const UNVERIFIED_THRESHOLD = 0
 
 /**
  * 纯函数：给定验收项、验证记录与当前快照，算出每条的有效状态与汇总。

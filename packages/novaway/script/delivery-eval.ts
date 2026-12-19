@@ -98,6 +98,27 @@ const cases = [
   ["D91", "错误工具参数不污染后续模型请求", "session/message-v2", "malformed tool arguments cannot poison subsequent provider requests"],
   ["D92", "长计划恢复当前工作和末尾集成验收，停滞时展示后续待办", "session/todo-reminder", "long plans retain active criteria and later integration checks within a bounded preview"],
   ["D93", "要求拒绝纯空白时，不接受只检查长度或金额溢出的证据", "session/verify-gate", "explicit blank rejection cannot pass on an unrelated overflow check"],
+  ["D94", "验收提示只定位最新判空条件，不泄露源码", "session/verify-gate", "reviewers get current blank condition locations without source disclosure"],
+  ["D95", "历史中断不能覆盖后续有效验收，仍在运行的验收继续阻塞", "session/verify-gate", "interrupted reviewers keep their original place when a later review succeeds"],
+  ["D96", "口语多项请求和后续补充保留验收范围", "session/verify-gate", "direct requests preserve multiple deliverables and follow-up constraints"],
+  ["D97", "重新规划时区分过时待办和未关联的要求", "session/todo-reminder", "replanning distinguishes outdated tasks from missing current requirements"],
+  ["D98", "有同范围复测进展时才能追加返修机会", "session/tool-recovery", "extra repair requires a fresh comparable retest with fewer failures"],
+  ["D99", "自动学习需要原失败用例实际通过", "session/learning", "automatic learning needs the original named failure to pass again"],
+  ["D100", "技能反馈排除跳过及缺失具名复测的假恢复", "session/learning", "only compares matching foreground tests around one skill with a current baseline"],
+  ["D101", "并发复测按结束时间排序并检查期间的编辑", "session/tool-recovery", "overlapping retests use the last completion and respect intervening edits"],
+  ["D102", "独立验收不能隐去失败测试或以无关用例替代", "session/verify-gate", "a report cannot omit failed tests or substitute an unrelated passing case"],
+  ["D103", "复测后及时提示未修复项，不跨用户轮次或暴露命令", "session/tool-recovery", "immediate feedback flags incomplete repairs without disclosing commands or crossing turns"],
+  ["D104", "创建或续用隔离工作区失败时禁止退回共享目录", "tool/task", "requested isolation never silently dispatches into a shared directory"],
+  ["D105", "分叉与续用子任务在同一独立 Git 工作区写入", "tool/task", "isolated forks and resumes use the child worktree for relative writes"],
+  ["D106", "集成重试保留未提交改动和其他目录", "team/integration", "integration retries preserve pending edits and unrelated directories"],
+  ["D107", "拒绝合并验收后移动的分支", "team/integration", "a moved integration branch cannot substitute a different commit after review"],
+  ["D108", "团队验收缺一项也不能宣布全部完成", "team/verification-pure", "one unresolved requirement prevents completion even with nine passes"],
+  ["D109", "返工后记录最新集成提交并重新验收", "team/orchestrator", "a failed merged verification sends exactly the responsible team back once"],
+  ["D110", "跨目录子任务验收必须引用交付目录证据", "session/verify-gate", "separate worker evidence must cite the destination workspace"],
+  ["D111", "集成验收过程中工作区改变必须阻止交付", "team/orchestrator", "a workspace changed during merged review invalidates the integration"],
+  ["D112", "首次自主验收保留缺测并排除人工返修", "delivery-trial", "planned autonomous first pass keeps missing runs and excludes assisted recovery"],
+  ["D113", "Codex 对照每轮只接受 GPT-6 Luna", "delivery-trial", "Codex comparisons require Luna even on repeat attempts"],
+  ["D114", "受限终端只展示可公开且明确允许的测试命令", "session/shell-guidance", "shell choices respect overrides and never narrow open permissions"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")
@@ -123,7 +144,9 @@ const results = cases.map(([id, task, suite, check]) => {
   return { id, task, suite, check, status: found.length !== 1 ? "unverified" : found[0].passed ? "pass" : "not_passed" }
 })
 const passed = results.filter((result) => result.status === "pass").length
+const ok = exit === 0 && passed === cases.length
 const output = {
+  ok,
   kind: "deterministic-regression",
   realProviderTrials: 0,
   createdAt: new Date().toISOString(),
@@ -137,5 +160,5 @@ const output = {
 }
 const destination = path.join(root, ".artifacts", "delivery-eval", "regression.json")
 await Bun.write(destination, JSON.stringify(output, null, 2) + "\n")
-console.log("Delivery regression", passed, "/", cases.length, destination)
-if (exit !== 0 || passed !== cases.length) process.exitCode = 1
+console.log("Delivery regression", ok ? "PASS" : "FAILED", passed, "/", cases.length, "mapped cases, suite exit", exit, destination)
+if (!ok) process.exitCode = 1

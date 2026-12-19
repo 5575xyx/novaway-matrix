@@ -812,7 +812,7 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
         const snapshotOf = (directory?: string) =>
           Effect.gen(function* () {
             const after = yield* Ref.get(integrated)
-            if (after) return yield* Effect.promise(() => worktreeHead(after))
+            if (after) return yield* Effect.promise(() => worktreeVerificationSnapshot(after))
             if (directory) {
               const sha = yield* Effect.promise(() => worktreeHead(directory))
               if (sha) return sha
@@ -827,9 +827,11 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
          * 集成也合不到任何改动。所以「交付」在代码里的定义是「改动已经在一个提交里」。
          * 任一团队提交失败就整体失败：无法复验的交付不能算通过。
          */
-        const commitTeams = () =>
+        const commitTeams = (owner?: RunTeam) =>
           Effect.gen(function* () {
-            const rows = yield* runs.teams(run.id)
+            // Parallel teams can still be writing. Only the integration barrier
+            // may commit all worktrees together.
+            const rows = owner ? [owner] : yield* runs.teams(run.id)
             for (const team of rows) {
               const directory = team.worktree
               if (!directory) continue
@@ -858,37 +860,35 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
         const integrate = () =>
           Effect.gen(function* () {
             const rows = yield* runs.teams(run.id)
-            const worktrees = rows.flatMap((team) => (team.worktree ? [team.worktree] : []))
-            if (worktrees.length === 0) return { kind: "skipped" as const, reason: "本次运行没有团队 worktree" }
-            const branches = yield* Effect.forEach(
-              worktrees,
-              (directory) => Effect.promise(() => worktreeBranch(directory)),
-              { concurrency: 1 },
-            )
-            const named = rows.flatMap((team, index) => {
-              const branch = branches[index]
-              return team.worktree && branch ? [{ name: team.profileID ?? team.id, branch }] : []
-            })
-            if (named.length === 0) return { kind: "skipped" as const, reason: "团队 worktree 不在任何分支上" }
+            const named: { name: string; branch: string }[] = []
+            for (const team of rows) {
+              const directory = team.worktree
+              if (!directory) continue
+              const branch = yield* Effect.promise(() => worktreeBranch(directory))
+              if (!branch) return { kind: "failed" as const, message: "无法确认团队工作区分支，已停止集成。" }
+              named.push({ name: team.profileID ?? team.id, branch })
+            }
+            if (!named.length) return { kind: "skipped" as const, reason: "本次运行没有团队 worktree" }
             // 归属持久目标：合并进目标工作区，下一次运行从这里继续；
             // 一次性任务：另建集成分支，运行结束后由用户决定合并或清理。
             const mission = run.missionID ? yield* missions.get(run.missionID) : undefined
             if (mission?.worktree) {
               const readiness = yield* missions.prepare(mission.id)
-              if (readiness.kind === "skipped") return { kind: "skipped" as const, reason: readiness.reason }
+              if (readiness.kind === "skipped") return { kind: "failed" as const, message: readiness.reason }
               const directory = readiness.mission.worktree
-              if (!directory) return { kind: "skipped" as const, reason: "目标工作区不可用" }
+              if (!directory) return { kind: "failed" as const, message: "目标工作区不可用" }
               const outcome = yield* Effect.promise(() => integrateInto({ directory, teams: named }))
               if (outcome.kind === "merged") yield* Ref.set(integrated, outcome.directory)
               return outcome
             }
-            const baseSHA = yield* Effect.promise(() =>
+            const bases = new Set(rows.map(baseOf).filter((sha) => !!sha))
+            const baseSHA = bases.size === 1 ? [...bases][0] : yield* Effect.promise(() =>
               forkPoint(
                 run.directory,
                 named.map((team) => team.branch),
               ),
             )
-            if (!baseSHA) return { kind: "skipped" as const, reason: "找不到团队分支与仓库的分岔点" }
+            if (!baseSHA) return { kind: "failed" as const, message: "找不到团队分支与仓库的分岔点" }
             const outcome = yield* Effect.promise(() =>
               integrateWorktrees({ base: run.directory, baseSHA, runID: run.id, teams: named }),
             )
@@ -899,6 +899,9 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
         // 队长派发：任务 + 验收 + 上一轮打回意见，要求结构化回报。
         const dispatch = (input: DispatchInput) =>
           Effect.gen(function* () {
+            // Rework must be checked against the worker's new files, not the
+            // previous integration that triggered the repair.
+            yield* Ref.set(integrated, undefined)
             const {
               roster,
               entry: captainEntry,
@@ -1971,31 +1974,37 @@ export const runHandlers = HttpApiBuilder.group(InstanceHttpApi, "run", (handler
               return { merged: false, message: "这次是只读运行，只交付验收报告，不需要合并。" }
             }
 
-            const merged = (yield* runs.events({ runID: run.id }))
-              .filter((event) => event.kind === "integration.merged")
-              .at(-1)
+            const latest = (yield* runs.events({ runID: run.id })).findLast((event) => event.kind.startsWith("integration."))
+            const merged = latest?.kind === "integration.merged" ? latest : undefined
             // 目标运行合并的是目标分支：它包含该目标历次运行的累计结果，而不只是这一次。
             const mission = run.missionID ? yield* missions.get(run.missionID) : undefined
             const branch =
               mission?.branch ?? (typeof merged?.payload?.branch === "string" ? merged.payload.branch : undefined)
-            if (!branch) {
+            const expectedSHA = merged?.payload?.sha
+            if (!branch || branch !== merged?.payload?.branch || typeof expectedSHA !== "string" || !expectedSHA) {
               // 没有集成分支时不说「合并成功」，也不猜用户想合什么。
               const message = "这次运行没有可合并的集成分支（集成未完成或已清理）。"
               yield* runs.appendEvent({ runID: run.id, kind: "merge.refused", payload: { reason: "no-integration" } })
               return { merged: false, message }
             }
 
-            if (mergeLocks.has(run.id)) return yield* Effect.fail(new HttpApiError.BadRequest({}))
+            const evidence = yield* verification.summary({ runID: run.id, currentSnapshot: expectedSHA })
+            if (!evidence.pass || evidence.stale || (run.state === "done" && !evidence.deliverable)) {
+              yield* runs.appendEvent({ runID: run.id, kind: "merge.refused", payload: { reason: "stale-verification" } })
+              return { merged: false, message: "当前集成提交缺少有效验收证据，请重新验收后再合并。" }
+            }
+            const destination = nodePath.resolve(run.directory)
+            if (mergeLocks.has(destination)) return yield* Effect.fail(new HttpApiError.BadRequest({}))
             // 这段检查与登记之间没有 yield，单进程内的两个请求不会同时穿过门闩。
-            mergeLocks.add(run.id)
-            const outcomeExit = yield* Effect.exit(Effect.promise(() => mergeInto({ base: run.directory, branch })))
+            mergeLocks.add(destination)
+            const outcomeExit = yield* Effect.exit(Effect.promise(() => mergeInto({ base: run.directory, branch, expectedSHA })))
             if (Exit.isFailure(outcomeExit)) {
-              mergeLocks.delete(run.id)
+              mergeLocks.delete(destination)
               return yield* Effect.failCause(outcomeExit.cause)
             }
             const outcome = outcomeExit.value
             // 锁要一直持有到 merge_state 和 merge 事件落库，不能只保护 git 命令本身。
-            const releaseMerge = () => Effect.sync(() => mergeLocks.delete(run.id))
+            const releaseMerge = () => Effect.sync(() => mergeLocks.delete(destination))
             if (outcome.kind === "conflict") {
               // 失败的结论也要落库：否则刷新后看板只会显示「未合并」，
               // 用户看不出「上次试过、冲突退回了」。

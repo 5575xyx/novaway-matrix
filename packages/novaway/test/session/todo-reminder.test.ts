@@ -69,6 +69,17 @@ describe("todoReminder", () => {
   })
 })
 
+it("replanning distinguishes outdated tasks from missing current requirements", () => {
+  const criteria = ["export", "search"].map((text, i) => ({ id: "C" + (i + 1) + "-0123456789ab", text }))
+  const old = todo("C2-aaaaaaaaaaaa obsolete", "in_progress")
+  const body = planCheckpoint([old, todo(criteria[0].id, "completed"), todo(criteria[1].id, "cancelled")], true, criteria)!
+  expect(body).toContain("旧版或未知验收项")
+  expect(body).toContain("：" + criteria[1].id + "，共 1 项")
+  const complete = planCheckpoint(criteria.map((item) => todo(item.id)), true, criteria)!
+  expect(complete).not.toContain("未关联待办")
+  expect(complete).not.toContain("旧版或未知验收项")
+})
+
 it("long plans retain active criteria and later integration checks within a bounded preview", () => {
   const criteria = Array.from({ length: 80 }, (_, index) => ({
     id: "C" + (index + 1) + "-0123456789ab", text: "x".repeat(200) + " verify CLI " + index,

@@ -570,6 +570,7 @@ export interface Interface {
   ) => Effect.Effect<Info>
   readonly fork: (input: {
     sessionID: SessionID
+    directory?: string
     messageID?: MessageID
     parentID?: SessionID
     title?: string
@@ -953,6 +954,7 @@ const rawLayer: Layer.Layer<
 
     const fork = Effect.fn("Session.fork")(function* (input: {
       sessionID: SessionID
+      directory?: string
       messageID?: MessageID
       parentID?: SessionID
       title?: string
@@ -964,9 +966,10 @@ const rawLayer: Layer.Layer<
       const ctx = yield* InstanceState.context
       const original = yield* get(input.sessionID)
       const title = input.title ?? getForkedTitle(original.title)
+      const directory = input.directory ?? ctx.directory
       const session = yield* createNext({
-        directory: ctx.directory,
-        path: sessionPath(ctx.worktree, ctx.directory),
+        directory,
+        path: sessionPath(ctx.worktree, directory),
         workspaceID: original.workspaceID,
         scope: original.scope,
         title,

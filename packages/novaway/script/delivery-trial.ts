@@ -103,6 +103,9 @@ function success(row: Row) {
 function verifiedDelivery(row: Row) {
   return success(row) && row.claimed && row.proven === row.required && row.recovered !== false
 }
+function independentFirstPass(row: Row) {
+  return row.autonomous && !row.prompted && row.verification?.initial === "passed" && verifiedDelivery(row)
+}
 function wilson95(passed: number, n: number) {
   if (!n) return null
   const z = 1.959963984540054
@@ -148,9 +151,11 @@ function metrics(rows: Row[]) {
         .length,
     },
     autonomousDelivery: ratio(
-      autonomous.filter((row) => !row.prompted && verifiedDelivery(row)).length,
+      autonomous.filter((row) => !row.prompted && verifiedDelivery(row) &&
+        !(row.verification?.initial === "failed" && row.verification.assisted)).length,
       autonomous.length,
     ),
+    autonomousFirstPass: ratio(autonomous.filter(independentFirstPass).length, autonomous.length),
     successWilson95: rows.every((r) => r.attempt === 1) ? wilson95(passed, rows.length) : null,
     failed: rows.length - passed,
     falseCompletion: ratio(falseCount, claimed.length),
@@ -209,6 +214,8 @@ function prepare(input: unknown) {
     evidence.add(digest)
   }
   const rows = data.runs.map((r) => {
+    if (/(?:^|[^a-z0-9])codex(?:$|[^a-z0-9])/i.test(data.product) && r.model !== "gpt-6-luna")
+      throw Error("Codex comparisons require gpt-6-luna for every attempt")
     if (data.mode === "controlled") {
       const condition = JSON.stringify([r.model, r.protocol, r.platform])
       if (conditions.has(r.task) && conditions.get(r.task) !== condition)
@@ -247,6 +254,22 @@ function prepare(input: unknown) {
 }
 function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
   const missing = data.tasks.filter((t) => !seen.has(t.task + "/1")).map((t) => t.task)
+  const planned = data.tasks.filter((task) => task.autonomous)
+  const initial = new Map(first.map((row) => [row.task, row]))
+  // Keep one outcome per frozen autonomous task. Later attempts cannot
+  // replace missing runs, human intervention or an unsuccessful first check.
+  const outcomes = planned.map(({ task }) => {
+    const row = initial.get(task)
+    if (!row) return { task, reason: "missing" }
+    const trace = row.verification
+    const reason = row.status !== "finished" ? row.status
+      : row.prompted || (trace?.initial === "failed" && trace.assisted) ? "assisted"
+      : !trace ? "untracked"
+      : trace.initial === "notRun" ? "notRun"
+      : trace.initial === "failed" ? "failedCheck"
+      : independentFirstPass(row) ? "passed" : "unverifiedDelivery"
+    return { task, reason, evidence: row.evidence }
+  })
   const repeat = data.tasks.filter((t) => t.repeat)
   const incomplete = repeat.filter((t) => ![1, 2, 3].every((n) => seen.has(t.task + "/" + n))).map((t) => t.task)
   const stability = repeat.flatMap(({ task }) => {
@@ -281,6 +304,10 @@ function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
     mode: data.mode,
     strata,
     missing,
+    plannedAutonomousFirstPass: {
+      ...ratio(outcomes.filter((item) => item.reason === "passed").length, planned.length),
+      outcomes,
+    },
     incomplete,
     stability: {
       consistent: ratio(stability.filter((r) => new Set(r.outcomes).size === 1).length, stability.length),

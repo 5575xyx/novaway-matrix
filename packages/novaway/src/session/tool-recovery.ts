@@ -64,7 +64,7 @@ export function testEvidence(part: Part, cwd: string) {
   const runner = match[1].toLowerCase().replace(/\s+/g, " ")
   return {
     key: JSON.stringify([path.resolve(cwd, workdir), command]),
-    cases: bunCases(state.output ?? ""),
+    cases: bunCases(state.output ?? "", !!summary.passed),
     workspace: path.resolve(cwd),
     runner,
     filtered: match[1] !== command,
@@ -79,24 +79,59 @@ export function testEvidence(part: Part, cwd: string) {
 
 type TestRun = NonNullable<ReturnType<typeof testEvidence>>
 
+// One bounded extension requires a repair after the latest reminder and a
+// comparable retest. Fewer failures alone can mean a narrower test selection.
+export function repairProgress(runs: TestRun[], edits: ReadonlyMap<string, number>, reminder: number) {
+  if (!reminder) return false
+  const latest = new Map<string, TestRun>()
+  const baseline = new Map<string, TestRun>()
+  for (const run of runs) {
+    const previous = latest.get(run.key)
+    if (!previous || previous.end < run.end) latest.set(run.key, run)
+    if (run.end <= reminder && run.end > (baseline.get(run.key)?.end ?? 0)) baseline.set(run.key, run)
+  }
+  for (const current of latest.values()) {
+    const edit = edits.get(current.workspace)
+    if (!current.failed || !current.failedCount || current.passedCount === undefined ||
+      !edit || edit <= reminder || current.start <= edit || current.end < current.start) continue
+    const before = baseline.get(current.key)
+    if (!before?.failed || before.workspace !== current.workspace ||
+      before.failedCount <= current.failedCount || before.passedCount === undefined ||
+      current.passedCount < before.passedCount + before.failedCount - current.failedCount ||
+      current.skippedCount > before.skippedCount || current.cases.filtered > before.cases.filtered ||
+      [...before.cases.failed].some((id) => current.cases.skipped.has(id) ||
+        (!current.cases.failed.has(id) && !current.cases.passed.has(id))) ||
+      [...current.cases.failed].some((id) => !before.cases.failed.has(id))) continue
+    return true
+  }
+  return false
+}
+
 export function unresolvedTests(runs: TestRun[], edits: ReadonlyMap<string, number> = new Map()) {
   const passed = new Map<string, TestRun>()
   for (const run of runs) {
-    if (!run.failed && run.start > (passed.get(run.key)?.start ?? 0)) passed.set(run.key, run)
+    if (run.failed || !run.start || run.end < run.start) continue
+    const previous = passed.get(run.key)
+    // Match the verifier's completion order, even for overlapping tool calls.
+    if (!previous || run.end > previous.end || (run.end === previous.end && run.start < previous.start))
+      passed.set(run.key, run)
   }
   const pending = new Map<string, { runner: string; filtered: boolean; reason: string; failed: number }>()
   for (const run of runs) {
     if (!run.failed) continue
     const retest = passed.get(run.key)
     const lastEdit = Math.max(edits.get(run.workspace) ?? 0, retest ? edits.get(retest.workspace) ?? 0 : 0)
-    // A named skip remains conclusive even when new tests inflate totals.
-    // A smaller suite alone is inconclusive (e.g. legitimate deduplication).
+    // Only infer absence when the reporter enumerated the entire passing
+    // suite. A summary or a truncated list cannot establish a removal.
+    const missing = retest && retest.cases.passed.size === retest.passedCount &&
+      [...run.cases.failed].some((id) => !retest.cases.passed.has(id))
     const reason = !retest || retest.start <= run.end
       ? run.passedCount === 0 && !run.failedCount ? "no effective tests" : "failed"
       : retest.start < lastEdit
         ? "edited after retest started"
         : [...run.cases.failed].some((id) => retest.cases.skipped.has(id))
           ? "previously failing test skipped"
+          : missing ? "previously failing test absent from complete rerun"
           : (retest.skippedCount > run.skippedCount || retest.cases.filtered > run.cases.filtered) &&
             run.passedCount !== undefined && retest.passedCount !== undefined &&
             retest.passedCount < run.passedCount + run.failedCount
@@ -146,7 +181,7 @@ function comparable(tool: string, input: unknown) {
 
 // Advice only. A successful command is not a delivery verdict, and an edit
 // must never prevent a legitimate rerun of a previously failing test.
-export function testFollowup(history: readonly { info: { role: string }; parts: readonly Part[] }[]) {
+export function testFollowup(history: readonly { info: { role: string }; parts: readonly Part[] }[], cwd = ".") {
   let edited = false
   let inspected = false
   for (let index = history.length - 1; index >= Math.max(0, history.length - 6); index--) {
@@ -183,6 +218,20 @@ export function testFollowup(history: readonly { info: { role: string }; parts: 
           : "Tests failed. Compare expected and actual values, including how the fixture constructs the expected value. Check the implementation against the requirement, fix the cause without weakening coverage, and rerun."
       }
       if (!edited && !inspected && tests.passed && passedExecution(state.metadata, state.output ?? "")) {
+        // Catch incomplete repairs before the assistant spends a turn claiming
+        // success. The final gate still checks the full persisted history.
+        const recent = history.slice(-6)
+        const runs = recent.slice(recent.findLastIndex((item) => item.info.role !== "assistant") + 1)
+          .flatMap((item) => item.parts.flatMap((part) => {
+            if (part.state?.time?.compacted || !part.state?.time?.end) return []
+            return testEvidence(part, cwd) ?? []
+          }))
+        const pending = unresolvedTests(runs)
+        if (pending.length) {
+          return "This command passed but earlier test failures remain unresolved: " +
+            JSON.stringify(pending.slice(0, 4)) +
+            ". Check the original test names, assertions, command and directory. Restore missing coverage before reporting completion. Reuse unrelated passing results."
+        }
         if (tests.skipped || bunCases(state.output ?? "").filtered)
           return "The selected tests passed. Check that previously failing cases ran and were not skipped, deferred or filtered out. Reuse valid results and report any coverage limits."
         return "This test command passed. If the requested work and required verification are complete, report the evidence now. Avoid redundant edits or identical reruns."

@@ -1,6 +1,25 @@
 import { describe, expect, test } from "bun:test"
+import path from "node:path"
 import { goalCriteria, rejectsBlank, requestContract, requestCriteria, screenshotReview } from "../../src/session/goal-criteria"
 import { refinesTaskScope } from "../../src/workflow/guard"
+
+test("direct requests preserve multiple deliverables and follow-up constraints", () => {
+  const first = "帮我新增订单导出，同时保留筛选条件，运行 bun test。"
+  const initial = requestCriteria("r", first)
+  expect(initial.map((item) => item.text)).toEqual(["帮我新增订单导出", "保留筛选条件", "运行 bun test"])
+  const revised = requestContract("v2", [first, "第2项改为保留排序条件", "另外还要支持空列表", "继续"])
+  expect(revised.criteria.map((item) => item.text)).toEqual([
+    "帮我新增订单导出", "保留排序条件", "运行 bun test", "另外还要支持空列表",
+  ])
+  expect(revised.criteria[0].id).not.toBe(initial[0].id)
+  expect(requestCriteria("r", "Add export and keep filters, then run tests").map((item) => item.text))
+    .toEqual(["Add export", "keep filters", "run tests"])
+  for (const text of [
+    "帮我新增订单导出，同时保留筛选条件吗？", "新增示例：修改账户，删除订单", "请修改标题，或者删除按钮",
+    "请修改导出，不要创建并删除文件", "> 新增订单，删除购物车", "修改说明为“新增订单，删除购物车”",
+    "Add export if possible and run tests", "修复合并更新逻辑", "修复 `add and remove`",
+  ]) expect(requestCriteria("r", text)).toEqual([])
+})
 
 test("numbered changes retain other deliverables and retire outdated verification targets", () => {
   const initial = "请完成以下功能：\n1. 导出订单\n2. 请截图验收 390x844\n3. 运行 bun test"
@@ -50,6 +69,7 @@ test("only explicitly listed acceptance criteria bind a normal request", () => {
 })
 import {
   collectEdits,
+  deliveryTarget,
   evidenceRef,
   currentEvidenceRefs,
   reviewLocations,
@@ -239,6 +259,25 @@ describe("verification evidence", () => {
     ]) expect(review(bad)).toBe("UNVERIFIED")
   })
 
+  test("a report cannot omit failed tests or substitute an unrelated passing case", () => {
+    const run = (output: string, start: number, exit: number, cwd = "team-private") => ({
+      ...recorded[0], state: { ...recorded[0].state, input: { command: "bun test sensitive.test.ts", cwd },
+        output, time: { start, end: start + 1 }, metadata: { exit } },
+    })
+    const failed = run("(fail) private refund\n0 pass\n1 fail", 13, 1)
+    const replaced = run("(pass) other\n1 pass\n0 fail", 16, 0)
+    const verify = (...parts: MsgPart[]) => verifyRecordedChecks(REPORT("PASS"), [msg([...recorded, ...parts])], 10)
+    for (const report of [verify(failed), verify(replaced, failed),
+      verify(failed, run("(pass) private refund\n1 pass\n0 fail", 16, 0, "other"))]) {
+      expect(report.verdict).toBe("UNVERIFIED")
+      expect(report.violations.join(" ")).toContain("Unresolved test failures")
+      expect(report.violations.join(" ")).not.toMatch(/private|sensitive/)
+    }
+    expect(verify(failed, replaced, run("(pass) private refund\n1 pass\n0 fail", 19, 0)).verdict).toBe("PASS")
+    expect(verify(run("command unavailable", 13, 1)).verdict).toBe("PASS")
+    expect(verify(run("1 fail\n0 pass", 2, 1)).verdict).toBe("PASS")
+  })
+
   test("verifier excludes skipped failures from reusable references until an effective rerun", () => {
     const check = (output: string, start: number) => ({ ...recorded[0], state: {
       ...recorded[0].state, input: { command: "bun test" }, output, time: { start, end: start + 1 },
@@ -253,6 +292,35 @@ describe("verification evidence", () => {
       expect(reviewLocations([msg(order)])).toEqual([])
       expect(reviewLocations([msg([...order, passed])])).toEqual([evidenceRef(passed) + " 测试通过数所在行 L2"])
     }
+  })
+  test("separate worker evidence must cite the destination workspace", () => {
+    const root = path.resolve("project")
+    const edits = [{ path: "src/title.ts", at: 10, tool: "write" }]
+    const target = deliveryTarget(root, edits, "不要合并重复数据")
+    expect(target?.files.has(path.join("src", "title.ts"))).toBe(true)
+    expect(deliveryTarget(root, edits, "只在独立工作区交付，不要合并")).toBeUndefined()
+    const criteria = goalCriteria({ id: "target", title: "deliver", successCriteria: ["Update the title"] })
+    const check = (filePath: string, workdir?: string, command = "bun test") => {
+      const read = { type: "tool", tool: "read", state: {
+        input: { filePath }, status: "completed", time: { start: 11, end: 12 },
+        output: '1: export const title = "new"\n2: test("edge case", check)',
+      } }
+      const run = { ...recorded[0], state: {
+        ...recorded[0].state, input: { command, workdir: workdir ?? root }, output: "(pass) updated title\n1 pass\n0 fail",
+      } }
+      return verifyRecordedChecks([
+        "EVIDENCE", criteria[0].id + " " + evidenceRef(workdir ? run : read) + " L1",
+        "PROBE " + evidenceRef(read) + " L2 edge case", "VERDICT: PASS",
+      ].join("\n"), [{ info: { role: "assistant", path: { cwd: root } }, parts: [read, run] }], 10, criteria, undefined, target).verdict
+    }
+    expect(check("src/title.ts")).toBe("PASS")
+    expect(check("other.ts", root)).toBe("PASS")
+    expect(check("other.ts", "src")).toBe("PASS")
+    expect(check("other.ts")).toBe("UNVERIFIED")
+    expect(check("../project-worker/src/title.ts")).toBe("UNVERIFIED")
+    expect(check("other.ts", "../project-worker")).toBe("UNVERIFIED")
+    expect(check("other.ts", "worker")).toBe("UNVERIFIED")
+    expect(check("other.ts", root, "bun test ../project-worker/title.test.ts")).toBe("UNVERIFIED")
   })
   test("explicit blank rejection cannot pass on an unrelated overflow check", () => {
     const rule = "账号非字符串或空白、金额非整数、任何中间余额溢出均抛 RangeError。有效字符串原样保留。"
@@ -274,10 +342,23 @@ describe("verification evidence", () => {
     }
     expect(check('if (value.length === 0) throw new RangeError()')).toBe("UNVERIFIED")
     expect(check('// if (!value.trim()) throw new RangeError()')).toBe("UNVERIFIED")
+    expect(check('return value.trim()')).toBe("UNVERIFIED")
+    expect(check('expect(value.trim().length).toBe(0)')).toBe("UNVERIFIED")
     expect(check('expect(() => parse("  ")).not.toThrow()')).toBe("UNVERIFIED")
     expect(check('if (!value.trim()) throw new RangeError()')).toBe("PASS")
+    expect(check('const blank = value.trim() === ""')).toBe("PASS")
+    expect(check('value.trim().length === 0')).toBe("PASS")
     expect(check('if (!value.trim()) throw new RangeError()', [2300])).toBe("UNVERIFIED")
     expect(check('expect(() => parse("  ")).toThrow(RangeError)')).toBe("PASS")
+  })
+  test("reviewers get current blank condition locations without source disclosure", () => {
+    const read = { type: "tool", tool: "read", state: {
+      input: { filePath: "private.ts" }, status: "completed", time: { start: 11, end: 12 },
+      output: '17: return value.trim()\n18: if (!secret.trim()) throw new RangeError()\n19: // if (!value.trim())',
+    } }
+    expect(reviewLocations([msg([read])])).toEqual([evidenceRef(read) + " 待核对的空白判定行 L2"])
+    const newer = { ...read, state: { ...read.state, output: "17: return value", time: { start: 13, end: 14 } } }
+    expect(reviewLocations([msg([read, newer])])).toEqual([])
   })
   test("Bun probes need a specific test and repair hints expose only current locations", () => {
     const criteria = goalCriteria({ id: "r", title: "ranges", successCriteria: ["执行 bun test"] })
@@ -659,6 +740,20 @@ describe("evaluateVerificationGate", () => {
     expect(decide([{ ...fail, verdict: "PASS" }])).toEqual({ action: "satisfied", verdict: "PASS" })
     expect(decide([{ verdict: "PASS", completedAt: 9 }])).toMatchObject({ action: "require", reason: "missing" })
     expect(evaluateVerificationGate({ edits: small, verifications: [fail], userText: "不用验证" }).action).toBe("skip")
+  })
+  test("interrupted reviewers keep their original place when a later review succeeds", () => {
+    const pass = { verdict: "PASS", completedAt: 40 } as const
+    const interrupted = (created: number, running = false) => observeVerification([
+      { info: { role: "assistant", time: { created } }, parts: [] },
+    ], running, 30)
+    const decide = (review: ReturnType<typeof observeVerification>) =>
+      evaluateVerificationGate({ edits, verifications: [pass, review] })
+    expect(decide(interrupted(35))).toEqual({ action: "satisfied", verdict: "PASS" })
+    expect(decide(observeVerification([], false, 30, 0, [], undefined, 35))).toEqual({ action: "satisfied", verdict: "PASS" })
+    expect(decide(interrupted(35, true))).toMatchObject({ action: "require", reason: "running" })
+    for (const review of [interrupted(40), interrupted(41), observeVerification([], false, 30)]) {
+      expect(decide(review)).toMatchObject({ action: "require", reason: "unverified" })
+    }
   })
   test("a partial report cannot erase an unresolved failure", () => {
     const fail = { verdict: "FAIL", completedAt: 31 } as const

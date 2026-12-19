@@ -27,7 +27,7 @@ import { Question } from "../../src/question"
 import { Todo } from "../../src/session/todo"
 import { SessionTurn } from "../../src/session/turn"
 import { Session } from "@/session/session"
-import { SessionMessageTable } from "../../src/session/session.sql"
+import { SessionMessageTable, SessionTable } from "../../src/session/session.sql"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
 import { AppFileSystem } from "@novaway/core/filesystem"
@@ -807,8 +807,84 @@ workflow.instance(
   60_000,
 )
 
-for (const nested of [false, true]) workflow.instance(
-  nested
+workflow.instance(
+  "restricted shell sends exact test choices without generic shell examples",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      for (const extra of [false, true]) {
+        const session = yield* sessions.create({
+          title: "Restricted shell",
+          permission: [
+            { permission: "bash", pattern: "*", action: "deny" },
+            { permission: "bash", pattern: "bun test", action: "allow" },
+            ...(extra ? [{ permission: "bash", pattern: "private-tool *", action: "allow" as const }] : []),
+          ],
+        })
+        yield* user(session.id, "Check the project")
+        yield* server.llm.text("Checked.")
+        yield* prompt.loop({ sessionID: session.id })
+        const tools = (yield* server.llm.hits).at(-1)?.body.tools
+        if (!Array.isArray(tools)) throw new Error("Missing tool declarations")
+        const shell = tools.find((item) => item.function?.name === "bash")?.function
+        expect(shell).toBeDefined()
+        expect(JSON.stringify(shell)).not.toContain("private-tool")
+        if (extra) {
+          expect(shell.parameters.properties.command.enum).toBeUndefined()
+          continue
+        }
+        expect(shell.parameters.properties.command.enum).toEqual(["bun test"])
+        expect(JSON.stringify(shell)).not.toContain("Get-ChildItem")
+        expect(JSON.stringify(shell)).not.toContain("git status")
+      }
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "a separate worker edit requires destination review before delivery",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Delivery", permissionMode: "bypassPermissions" })
+      const history = yield* seed(session.id, { finish: "tool-calls" })
+      const worker = yield* sessions.create({
+        parentID: session.id, directory: path.join(instance.directory, "worker"), agent: "general", title: "Separate",
+      })
+      const start = Date.now()
+      const writer = yield* seed(worker.id, { finish: "stop" })
+      yield* sessions.updatePart({
+        id: PartID.ascending(), messageID: writer.assistant.id, sessionID: worker.id,
+        type: "tool", tool: "write", callID: PartID.ascending(),
+        state: { status: "completed", input: { filePath: "welcome.txt" }, title: "Write", output: "written",
+          metadata: {}, time: { start, end: Date.now() } },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(), messageID: history.assistant.id, sessionID: session.id,
+        type: "tool", tool: "task", callID: PartID.ascending(),
+        state: { status: "completed", input: { subagent_type: "general" }, title: "Work", output: "done",
+          metadata: { parentSessionId: session.id, sessionId: worker.id, separateDirectory: true },
+          time: { start, end: Date.now() } },
+      })
+      for (const text of ["Done.", "Checking.", "Still checking."]) yield* server.llm.text(text)
+      const reply = yield* prompt.loop({ sessionID: session.id })
+      expect(reply.info).toMatchObject({ finish: "error" })
+      expect(JSON.stringify((yield* server.llm.hits)[1].body)).toContain("子任务在其他目录修改了文件")
+    }),
+  { git: true },
+  60_000,
+)
+
+for (const mode of ["local", "nested", "resumed"]) workflow.instance(
+  mode === "resumed"
+    ? "a resumed nested worker contributes only failures after redispatch across compaction"
+    : mode === "nested"
     ? "a nested worker failure survives compaction and only a matching parent retest clears delivery"
     : "a masked test failure survives compaction and blocks premature delivery after bounded repair",
   () =>
@@ -818,6 +894,7 @@ for (const nested of [false, true]) workflow.instance(
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
       const session = yield* sessions.create({ title: "Repair after compaction", permissionMode: "bypassPermissions" })
+      const nested = mode !== "local"
       const original = yield* user(session.id, "Update the welcome note and test it")
       const worker = nested
         ? yield* sessions.create({ parentID: session.id, agent: "general", title: "Delegate" })
@@ -825,6 +902,27 @@ for (const nested of [false, true]) workflow.instance(
       const writer = nested
         ? yield* sessions.create({ parentID: worker.id, agent: "general", title: "Implement" })
         : session
+      if (mode === "resumed") {
+        Database.use((db) => db.update(SessionTable).set({ time_created: original.time.created - 60000 })
+          .where(eq(SessionTable.id, writer.id)).run())
+        const previous = yield* seed(writer.id, { finish: "tool-calls" })
+        const at = previous.assistant.time.created
+        yield* sessions.updatePart({
+          id: PartID.ascending(), messageID: previous.assistant.id, sessionID: writer.id,
+          type: "tool", tool: "bash", callID: PartID.ascending(),
+          state: { status: "completed", input: { command: "bun test old.test.ts" }, title: "previous task",
+            output: "0 pass\n1 fail", metadata: { exit: 1 }, time: { start: at, end: at } },
+        })
+        const dispatch = yield* seed(worker.id, { finish: "tool-calls" })
+        const start = dispatch.assistant.time.created
+        yield* sessions.updateMessage({ ...previous.assistant, time: { created: start - 1, completed: start - 1 } })
+        yield* sessions.updatePart({
+          id: PartID.ascending(), messageID: dispatch.assistant.id, sessionID: worker.id,
+          type: "tool", tool: "task", callID: PartID.ascending(),
+          state: { status: "completed", input: { task_id: writer.id, subagent_type: "general" }, title: "Resume writer",
+            output: "returned", metadata: { parentSessionId: worker.id, sessionId: writer.id }, time: { start, end: start } },
+        })
+      }
       const request = nested ? yield* user(writer.id, "Write and test the note") : original
       const at = Date.now()
       const assistant = yield* sessions.updateMessage({
@@ -918,6 +1016,59 @@ for (const nested of [false, true]) workflow.instance(
 )
 
 workflow.instance(
+  "a partial repair earns only one extra review across continuation",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Partial repair", permissionMode: "bypassPermissions" })
+      const original = yield* user(session.id, "Fix the welcome note and test it")
+      const record = Effect.fnUntraced(function* (output: string) {
+        const at = Date.now()
+        const assistant = yield* sessions.updateMessage({
+          id: MessageID.ascending(), role: "assistant", sessionID: session.id, parentID: original.id,
+          ...ref, agent: "build", mode: "build", cost: 0, finish: "tool-calls",
+          path: { cwd: instance.directory, root: instance.directory },
+          time: { created: at, completed: at + 2 },
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        })
+        for (const call of [
+          { tool: "edit", input: { filePath: "welcome.txt" }, output: "edited", time: at + 1, exit: 0 },
+          { tool: "bash", input: { command: "bun test" }, output, time: at + 2, exit: 1 },
+        ]) {
+          yield* sessions.updatePart({
+            id: PartID.ascending(), messageID: assistant.id, sessionID: session.id, type: "tool",
+            tool: call.tool, callID: PartID.ascending(), state: {
+              status: "completed", input: call.input, title: call.tool, output: call.output,
+              metadata: { exit: call.exit }, time: { start: call.time, end: call.time },
+            },
+          })
+        }
+      })
+      yield* record("(fail) alpha\n(fail) beta\n(fail) gamma\n0 pass\n3 fail")
+      for (const text of ["Done.", "Retry.", "Finished."]) yield* server.llm.text(text)
+      expect((yield* prompt.loop({ sessionID: session.id })).info).toMatchObject({ finish: "error" })
+      yield* compactConversation(original)
+      yield* user(session.id, "继续")
+      yield* record("(pass) alpha\n(fail) beta\n(fail) gamma\n1 pass\n2 fail")
+      for (const text of ["Fixed one.", "Still failing."]) yield* server.llm.text(text)
+      expect((yield* prompt.loop({ sessionID: session.id })).info).toMatchObject({ finish: "error" })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(5)
+      expect(JSON.stringify(hits[4].body)).toContain("final repair round")
+      yield* user(session.id, "继续")
+      yield* record("(pass) alpha\n(pass) beta\n(fail) gamma\n2 pass\n1 fail")
+      yield* server.llm.text("Fixed another.")
+      expect((yield* prompt.loop({ sessionID: session.id })).info).toMatchObject({ finish: "error" })
+      expect(yield* server.llm.calls).toBe(6)
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
   "repeated tool refusals stop a stuck model without marking delivery complete",
   () =>
     Effect.gen(function* () {
@@ -971,7 +1122,10 @@ workflow.instance(
       yield* sessions.updateMessage({ ...request, agent: "verification" })
       yield* server.llm.tool("read", { filePath })
       for (let i = 0; i < 3; i++) yield* server.llm.text("VERDICT: PASS")
-      yield* prompt.loop({ sessionID: child.id })
+      const rejected = yield* prompt.loop({ sessionID: child.id })
+      const report = rejected.parts.findLast((part) => part.type === "text")
+      expect(report?.text).toEndWith("VERDICT: PARTIAL")
+      expect(report?.text).not.toContain("VERDICT: PASS")
       const hits = yield* server.llm.hits
       expect(hits).toHaveLength(4)
       expect(JSON.stringify(hits[1].body)).toContain("本轮已有可引用的结果")
@@ -983,6 +1137,7 @@ workflow.instance(
         expect(JSON.stringify(hit.body.tools ?? [])).not.toContain("bash")
       }
       const history = yield* sessions.messages({ sessionID: child.id })
+      expect(history.at(-1)?.parts.findLast((part) => part.type === "text")?.text).toContain("VERDICT: PASS")
       expect(history.filter((message) => message.info.role === "user")).toHaveLength(1)
       expect(history.flatMap((message) => message.parts).filter((part) => part.type === "tool")).toHaveLength(1)
       const status = () => Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
@@ -997,7 +1152,8 @@ workflow.instance(
         "### Check: alpha", "Criterion: C1-0123456789ab", command, "Output observed: alpha result", "Result: PASS",
         "### Adversarial probe: beta", command, "Output observed: beta result", "Result: PASS", "VERDICT: PASS",
       ].join("\n"))
-      yield* prompt.loop({ sessionID: child.id })
+      const accepted = yield* prompt.loop({ sessionID: child.id })
+      expect(accepted.parts.findLast((part) => part.type === "text")?.text).toEndWith("VERDICT: PASS")
       expect(status()).toMatchObject({ delivery_status: "completed", verification_status: "passed" })
     }),
   { git: true },
@@ -1074,6 +1230,11 @@ for (const scenario of [
     file: "welcome.txt",
   },
   {
+    name: "a direct multi-part request reaches planning and review after a single edit",
+    text: "帮我修改欢迎标题，同时保留原有副标题",
+    file: "greeting.txt",
+  },
+  {
     name: "explicit screenshot review blocks a single page edit without an image",
     text: "更新欢迎页面，请截图验收 390x844、1280x900，无横向溢出",
     file: "welcome.html",
@@ -1097,6 +1258,10 @@ for (const scenario of [
       expect(stored?.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
       const hits = yield* server.llm.hits
       expect(hits).toHaveLength(4)
+      if (scenario.file === "greeting.txt") {
+        expect(criteria).toHaveLength(2)
+        for (const item of criteria) expect(JSON.stringify(hits[0].body)).toContain(item.id)
+      }
       for (const item of criteria) expect(JSON.stringify(hits[2].body)).toContain(item.id)
       if (scenario.file === "welcome.html") {
         expect(JSON.stringify(hits[2].body)).toContain("required CSS viewport: 390x844, 1280x900")
@@ -1124,6 +1289,7 @@ workflow.instance(
       yield* server.llm.tool("write", { filePath: path.join(instance.directory, "welcome.txt"), content: "Hello" })
       for (const answer of ["Done.", "Checking.", "Still failing."]) yield* server.llm.text(answer)
       const reply = yield* prompt.loop({ sessionID: session.id })
+      expect(reply.parts.find((part) => part.type === "text")?.text).toContain("验收前的草稿")
       expect(reply.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
       const hits = yield* server.llm.hits
       expect(hits).toHaveLength(4)
@@ -1211,6 +1377,20 @@ learning.instance(
         id: child.id, type: "task", status: "cancelled", started_at: at, completed_at: at + 1,
         metadata: { parentSessionId: session.id, sessionId: child.id }, error: "PRIVATE_WORKER_ERROR",
       }).run())
+      for (let i = 0; i < 9; i++) {
+        const other = yield* sessions.create({ parentID: session.id, title: "Other" })
+        const metadata = { parentSessionId: session.id, sessionId: other.id, background: i === 0, separateDirectory: i === 0 }
+        yield* sessions.updatePart({
+          id: PartID.ascending(), messageID: history.assistant.id, sessionID: session.id,
+          type: "tool", tool: "task", callID: PartID.ascending(),
+          state: { status: "completed", input: { subagent_type: "general" },
+            title: i === 0 ? "active-contract-check" : "returned-" + i, output: "PRIVATE_WORKER_BODY",
+            metadata, time: { start: at, end: at } },
+        })
+        if (i === 0) Database.use((db) => db.insert(BackgroundJobTable).values({
+          id: other.id, type: "task", status: "running", started_at: at, metadata,
+        }).run())
+      }
       for (let i = 1; i <= 100; i++) {
         yield* sessions.updateMessage({
           ...history.assistant, id: MessageID.ascending(), time: { created: at + i, completed: at + i },
@@ -1223,6 +1403,11 @@ learning.instance(
       yield* prompt.loop({ sessionID: session.id })
       const request = JSON.stringify((yield* server.llm.hits).at(-1)?.body)
       expect(request).toContain("audit-invoice-contract")
+      expect(request).toContain("active-contract-check")
+      expect(request).toContain("子目录的测试通过不能证明主目录已更新")
+      expect(request).toContain("本轮共 10 个委派")
+      expect(request).not.toContain("returned-1")
+      expect(request).toContain("returned-8")
       expect(request).toContain('\\"priorRevision\\":true')
       expect(request).toContain('\\"status\\":\\"cancelled\\"')
       expect(request).not.toContain("PRIVATE_WORKER_ERROR")

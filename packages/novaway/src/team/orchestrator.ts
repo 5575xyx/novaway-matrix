@@ -155,7 +155,7 @@ export type Options = {
    * 验证会对着旧 `HEAD` 得出「通过」，而集成合不到任何东西。
    * 失败时调用方应当让该团队失败 —— 无法复验的交付不能算通过。
    */
-  commit?: () => Effect.Effect<void, unknown>
+  commit?: (team?: RunTeam) => Effect.Effect<void, unknown>
   maxRounds?: number
   maxBusinessAttempts?: number
   /** 格式重试上限（§7.2）：读不出报告的回复最多重问几次，与业务额度分开计数。 */
@@ -667,7 +667,7 @@ export const layer = Layer.effect(
           // 验收结论只来自验证器；成员报告里的 claims 只用来对照。
           // 先把工作区里的改动落成提交：快照与集成都只认提交。
           if (input.commit) {
-            const committed = yield* Effect.exit(input.commit())
+            const committed = yield* Effect.exit(input.commit(team))
             if (Exit.isFailure(committed)) {
               const failure = classify(committed.cause, "commit")
               yield* runs.updateTeam({
@@ -972,30 +972,32 @@ export const layer = Layer.effect(
         return yield* finishBlocked(teams)
       }
 
-      // 集成已经在循环里做过（全部交付时）；这里只记录最终结果。
-      // 失败不算「跑完」—— 冲突要么返工要么由人接手，绝不能落进 done。
-      if (integration && Exit.isFailure(integration)) {
-        const failure = classify(integration.cause)
-        yield* runs.appendEvent({
-          runID: input.runID,
-          kind: "integration.failed",
-          payload: { kind: failure.kind, message: failure.message },
-        })
-      } else if (integration) {
-        const outcome = integration.value
-        yield* runs.appendEvent({
-          runID: input.runID,
-          kind: "integration." + outcome.kind,
-          payload: {
-            ...(outcome.kind === "merged"
-              ? { sha: outcome.sha, merged: outcome.merged, directory: outcome.directory, branch: outcome.branch }
-              : {}),
-            ...(outcome.kind === "conflict" ? { team: outcome.team, files: outcome.files } : {}),
-            ...(outcome.kind === "skipped" ? { reason: outcome.reason } : {}),
-            ...(outcome.kind === "failed" ? { message: outcome.message } : {}),
-          },
-        })
-      }
+      // Persist each integration result, including a new commit or failure after rework.
+      const recordIntegration = Effect.fnUntraced(function* (integration: Exit.Exit<IntegrationOutcome> | undefined) {
+        if (integration && Exit.isFailure(integration)) {
+          const failure = classify(integration.cause)
+          yield* runs.appendEvent({
+            runID: input.runID,
+            kind: "integration.failed",
+            payload: { kind: failure.kind, message: failure.message },
+          })
+        } else if (integration) {
+          const outcome = integration.value
+          yield* runs.appendEvent({
+            runID: input.runID,
+            kind: "integration." + outcome.kind,
+            payload: {
+              ...(outcome.kind === "merged"
+                ? { sha: outcome.sha, merged: outcome.merged, directory: outcome.directory, branch: outcome.branch }
+                : {}),
+              ...(outcome.kind === "conflict" ? { team: outcome.team, files: outcome.files } : {}),
+              ...(outcome.kind === "skipped" ? { reason: outcome.reason } : {}),
+              ...(outcome.kind === "failed" ? { message: outcome.message } : {}),
+            },
+          })
+        }
+      })
+      yield* recordIntegration(integration)
       // 集成没成功时，后面在「未合并的快照」上得出的通过结论不具备可交付性。
       // 提交失败同理：集成合到的是旧内容，最终验证对着的不是团队写下的代码。
       let integrationBroken =
@@ -1184,6 +1186,7 @@ export const layer = Layer.effect(
           }
         }
         integration = input.integrate ? yield* Effect.exit(input.integrate()) : integration
+        if (input.integrate) yield* recordIntegration(integration)
         integrationBroken =
           commitBroken ||
           (!!integration &&
@@ -1196,7 +1199,14 @@ export const layer = Layer.effect(
       // 最后一刻的取消同样算数：不能让它被下面的最终结算覆盖成 done / partial。
       if (cancelled()) return yield* finishCancelled(yield* runs.teams(input.runID))
 
-      const snapshot = mergeSnapshot
+      const merged = integration && Exit.isSuccess(integration) && integration.value.kind === "merged"
+        ? integration.value : undefined
+      const snapshot = merged ? yield* input.snapshot() : mergeSnapshot
+      if (merged && (snapshot !== merged.sha || mergeSnapshot !== merged.sha)) {
+        integrationBroken = true
+        integration = Exit.succeed({ kind: "failed", message: "集成工作区与验收提交不一致，请检查改动并重新验收。" })
+        yield* recordIntegration(integration)
+      }
       const summary = yield* verification.summary({ runID: input.runID, currentSnapshot: snapshot })
       teams = yield* runs.teams(input.runID)
       // 有结果不明的工具操作时，不允许宣称完成——先让人核对副作用。

@@ -3,7 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
-import { integrate, integrateInto, mergeInto } from "@/team/integration"
+import { forkPoint, integrate, integrateInto, mergeInto } from "@/team/integration"
 import { commit, create as createWorktree, createMission } from "@/team/worktree"
 
 const git = (cwd: string, args: string[]) => spawnSync("git", args, { cwd, encoding: "utf8" })
@@ -41,6 +41,26 @@ async function team(base: string, root: string, name: string, file: string, cont
 }
 
 describe("team integration", () => {
+  test("integration retries preserve pending edits and unrelated directories", async () => {
+    const base = await repo()
+    const baseSHA = run(base, ["rev-parse", "HEAD"])
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "novaway-retry-"))
+    const a = await team(base, root, "alpha", "a.txt", "alpha\n", baseSHA)
+    expect(await forkPoint(base, [a.branch])).toBe(baseSHA)
+    const input = { base, baseSHA, root, runID: "retry", teams: [a] }
+    const first = await integrate(input)
+    if (first.kind !== "merged") throw new Error("initial integration failed")
+    const pending = path.join(first.directory, "notes.txt")
+    await fs.writeFile(pending, "pending")
+    expect((await integrate(input)).kind).toBe("failed")
+    expect(await fs.readFile(pending, "utf8")).toBe("pending")
+    const other = path.join(root, "other-integration")
+    await fs.mkdir(other)
+    await fs.writeFile(path.join(other, "file.txt"), "unrelated")
+    expect((await integrate({ ...input, runID: "other" })).kind).toBe("failed")
+    expect(await fs.readFile(path.join(other, "file.txt"), "utf8")).toBe("unrelated")
+  })
+
   test("merges every team branch into one integration commit on top of the base", async () => {
     const base = await repo()
     const baseSHA = run(base, ["rev-parse", "HEAD"])
@@ -108,6 +128,21 @@ describe("team integration", () => {
 })
 
 describe("team merge (explicit user action)", () => {
+  test("a moved integration branch cannot substitute a different commit after review", async () => {
+    const base = await repo()
+    const baseSHA = run(base, ["rev-parse", "HEAD"])
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "novaway-checked-"))
+    const a = await team(base, root, "alpha", "a.txt", "alpha\n", baseSHA)
+    const first = await integrate({ base, baseSHA, root, runID: "pin", teams: [a] })
+    if (first.kind !== "merged") throw new Error("initial integration failed")
+    run(first.directory, ["commit", "--allow-empty", "-m", "changed since review"])
+    expect((await mergeInto({ base, branch: first.branch, expectedSHA: first.sha })).kind).toBe("failed")
+    expect(run(base, ["rev-parse", "HEAD"])).toBe(baseSHA)
+    const expectedSHA = run(first.directory, ["rev-parse", "HEAD"])
+    expect((await mergeInto({ base, branch: first.branch, expectedSHA })).kind).toBe("merged")
+    expect(run(base, ["rev-parse", "HEAD^2"])).toBe(expectedSHA)
+  })
+
   test("lands the integration branch on the checked-out branch and names the commit", async () => {
     const base = await repo()
     const baseSHA = run(base, ["rev-parse", "HEAD"])

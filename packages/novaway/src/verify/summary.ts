@@ -22,9 +22,10 @@ export type VerifyOutcome = {
 
 // Compare only explicit Bun result lines. Missing names (e.g. a truncated
 // reporter or renamed test) do not by themselves prove a skip.
-export function bunCases(output: string) {
+export function bunCases(output: string, includePassed = false) {
   const failed = new Set<string>()
   const skipped = new Set<string>()
+  const passed = new Set<string>()
   let file = ""
   let filtered = 0
   for (const line of stripVTControlCharacters(output).split(/\r?\n/)) {
@@ -32,15 +33,16 @@ export function bunCases(output: string) {
     if (header) file = header[1].replaceAll("\\", "/")
     const omitted = /^\s*(\d+) filtered out\s*$/.exec(line)
     if (omitted) filtered += Number(omitted[1])
-    const row = /^\((fail|skip|todo)\) (.+)$/.exec(line)
-    if (!row) continue
+    const row = /^\((fail|skip|todo|pass)\) (.+)$/.exec(line)
+    if (!row || (row[1] === "pass" && !includePassed)) continue
     const name = row[2].replace(/ \[\d+(?:\.\d+)?(?:ms|s)\]$/, "")
     // Names may contain private fixture data. Keep only local comparison keys.
     const id = createHash("sha256").update(JSON.stringify([file, name])).digest("hex")
     if (row[1] === "fail") failed.add(id)
+    else if (row[1] === "pass") passed.add(id)
     else skipped.add(id)
   }
-  return { failed, skipped, filtered }
+  return { failed, skipped, passed, filtered }
 }
 
 export function parseSummary(output: string): Pick<VerifyOutcome, "passed" | "failed" | "skipped" | "failures"> {

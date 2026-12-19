@@ -55,7 +55,7 @@ export async function conflicts(directory: string) {
  */
 export async function forkPoint(base: string, branches: readonly string[]) {
   if (branches.length === 0) return undefined
-  const result = await git(base, ["merge-base", ...branches])
+  const result = await git(base, ["merge-base", "--octopus", "HEAD", ...branches])
   return result.code === 0 ? result.stdout.trim() || undefined : undefined
 }
 
@@ -82,9 +82,26 @@ export async function integrate(input: {
   const branch = "novaway/integrate/" + run
   await fs.mkdir(base, { recursive: true })
 
-  // 幂等：上一次执行可能中断在这里，留下的目录会挡住 worktree add。
-  await fs.rm(directory, { recursive: true, force: true })
-  await git(input.base, ["worktree", "prune"])
+  // A retry can encounter pending edits or an unrelated directory. Never
+  // delete it to make room, even if the branch name happens to match.
+  const present = await fs.lstat(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return undefined
+  })
+  if (present) {
+    const list = await git(input.base, ["worktree", "list", "--porcelain", "-z"])
+    const registered = list.stdout.split("\0\0").some((row) => {
+      const fields = row.split("\0")
+      return fields[0].startsWith("worktree ") && !path.relative(fields[0].slice(9), directory) &&
+        fields.includes("branch refs/heads/" + branch)
+    })
+    if (list.code !== 0 || !present.isDirectory() || !registered)
+      return { kind: "failed", message: "集成目录与本次运行的 Git 工作区不匹配，已保留原目录。" }
+    const status = await git(directory, ["status", "--porcelain", "--untracked-files=all"])
+    if (status.code !== 0 || status.stdout.trim())
+      return { kind: "failed", message: "无法确认集成工作区干净，已保留现场。请先核对未提交改动。" }
+    return integrateInto({ directory, teams: input.teams })
+  }
   const existing = await git(input.base, ["rev-parse", "--verify", "--quiet", "refs/heads/" + branch])
   const added =
     existing.code === 0
@@ -170,7 +187,7 @@ export type MergeInto =
  *    出了事没人分得清哪一半是自己的；
  * 2. 运行已经结束：跑着的时候合进去，会让后续验证对着一个正在变的目录。
  */
-export async function mergeInto(input: { base: string; branch: string }): Promise<MergeInto> {
+export async function mergeInto(input: { base: string; branch: string; expectedSHA?: string }): Promise<MergeInto> {
   const status = await git(input.base, ["status", "--porcelain"])
   if (status.code !== 0) return { kind: "failed", message: status.stderr.trim() || "无法读取工作区状态" }
   const dirty = status.stdout
@@ -180,9 +197,15 @@ export async function mergeInto(input: { base: string; branch: string }): Promis
   if (dirty.length > 0) return { kind: "dirty", files: dirty }
 
   const current = await git(input.base, ["rev-parse", "--abbrev-ref", "HEAD"])
-  if (current.code !== 0) return { kind: "failed", message: "无法确定当前分支（detached HEAD？）" }
+  if (current.code !== 0 || !current.stdout.trim() || current.stdout.trim() === "HEAD")
+    return { kind: "failed", message: "无法确定当前分支（detached HEAD？）" }
 
-  const merged = await git(input.base, ["merge", "--no-ff", "--no-edit", "-m", "merge: " + input.branch, input.branch])
+  const source = await git(input.base, ["rev-parse", "--verify", "--quiet", "refs/heads/" + input.branch])
+  const sha = source.stdout.trim()
+  if (source.code !== 0 || !sha || (input.expectedSHA !== undefined && input.expectedSHA !== sha))
+    return { kind: "failed", message: "集成分支不存在或已偏离验收版本，请重新验收后再合并。" }
+  // Pin the checked commit even if another run advances the branch now.
+  const merged = await git(input.base, ["merge", "--no-ff", "--no-edit", "-m", "merge: " + input.branch, sha])
   if (merged.code !== 0) {
     const files = await conflicts(input.base)
     const message = (merged.stderr || merged.stdout).trim()
@@ -190,7 +213,8 @@ export async function mergeInto(input: { base: string; branch: string }): Promis
     return { kind: "conflict", files, message }
   }
   const head = await git(input.base, ["rev-parse", "HEAD"])
-  return { kind: "merged", branch: current.stdout.trim(), sha: head.code === 0 ? head.stdout.trim() : "" }
+  if (head.code !== 0 || !head.stdout.trim()) return { kind: "failed", message: "无法核对合并后的提交。" }
+  return { kind: "merged", branch: current.stdout.trim(), sha: head.stdout.trim() }
 }
 
 /** 删除集成 worktree 与分支。 */

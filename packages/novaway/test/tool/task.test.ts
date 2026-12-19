@@ -1,4 +1,6 @@
 import { afterEach, describe, expect } from "bun:test"
+import path from "node:path"
+import { isSiblingWorktree, remove as removeWorktree } from "../../src/tool/worktree-helper"
 import { Effect, Exit, Fiber, Layer } from "effect"
 import { Agent } from "../../src/agent/agent"
 import { BackgroundJob } from "@/background/job"
@@ -136,6 +138,72 @@ function reply(input: SessionPrompt.PromptInput, text: string): MessageV2.WithPa
 }
 
 describe("tool.task fork", () => {
+  it.instance("requested isolation never silently dispatches into a shared directory", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const seeded = yield* seed()
+      const child = yield* sessions.create({ parentID: seeded.chat.id, title: "Shared" })
+      const tool = yield* TaskTool
+      const def = yield* tool.init()
+      const sent: SessionPrompt.PromptInput[] = []
+      for (const task_id of [undefined, child.id]) {
+        const result = yield* def.execute(
+          { description: "isolated change", prompt: "work", subagent_type: "general", isolation: "worktree", task_id },
+          {
+            sessionID: seeded.chat.id, messageID: seeded.assistant.id, agent: "build",
+            abort: new AbortController().signal, extra: { promptOps: stubOps({ onPrompt: (input) => sent.push(input) }) },
+            messages: [], metadata: () => Effect.void, ask: () => Effect.void,
+          },
+        ).pipe(Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        expect(String(result)).toContain("isolated Git worktree")
+      }
+      expect(sent).toHaveLength(0)
+      expect(yield* sessions.children(seeded.chat.id)).toHaveLength(1)
+    }),
+    { git: false },
+  )
+
+  it.instance("isolated forks and resumes use the child worktree for relative writes", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const seeded = yield* seed()
+      const parent = seeded.chat.directory
+      const tool = yield* TaskTool
+      const def = yield* tool.init()
+      const target = "isolated-worker.txt"
+      const ops = stubOps()
+      const dispatch = (task_id?: string) => def.execute(
+        { description: "isolated change", prompt: "work", subagent_type: "general", isolation: "worktree",
+          fork: !task_id, task_id },
+        {
+          sessionID: seeded.chat.id, messageID: seeded.assistant.id, agent: "build",
+          abort: new AbortController().signal, messages: [], metadata: () => Effect.void, ask: () => Effect.void,
+          extra: { promptOps: {
+            ...ops,
+            prompt: (input: SessionPrompt.PromptInput) => Effect.gen(function* () {
+              const worker = yield* sessions.get(input.sessionID)
+              yield* Effect.promise(() => Bun.write(path.join(worker.directory, target), task_id ? "resumed" : "first"))
+              return reply(input, "done")
+            }),
+          } },
+        },
+      )
+      const result = yield* dispatch()
+      const worker = yield* sessions.get(result.metadata.sessionId)
+      expect(yield* Effect.promise(() => isSiblingWorktree(parent, worker.directory))).toBe(true)
+      yield* Effect.addFinalizer(() => Effect.promise(() => removeWorktree(parent, worker.directory)))
+      expect(result.metadata).toMatchObject({ separateDirectory: true })
+      expect(result.output).toContain("worker_directory: " + JSON.stringify(worker.directory))
+      const file = Bun.file(path.join(worker.directory, target))
+      expect(yield* Effect.promise(() => file.text())).toBe("first")
+      yield* dispatch(worker.id)
+      expect(yield* Effect.promise(() => file.text())).toBe("resumed")
+      expect(yield* Effect.promise(() => Bun.file(path.join(parent, target)).exists())).toBe(false)
+    }),
+    { git: true },
+  )
+
   it.instance("verification flags conflicting static and execution requests before dispatch", () =>
     Effect.gen(function* () {
       const seeded = yield* seed()
@@ -391,6 +459,7 @@ describe("tool.task", () => {
       expect(kids[0]?.id).toBe(child.id)
       expect(result.metadata.sessionId).toBe(child.id)
       expect(result.output).toContain(`task_id: ${child.id}`)
+      expect(result.output).not.toContain("worker_directory:")
       expect(seen?.sessionID).toBe(child.id)
       expect(seen?.model).toEqual(ref)
     }),

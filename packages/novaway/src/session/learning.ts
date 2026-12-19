@@ -167,9 +167,10 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
         const skipped = summary?.skipped ?? 0
         // A narrower rerun must not teach the agent that a repair worked.
         const baseline = key ? coverage.get(key) : undefined
-        const cases = summary ? bunCases(text) : undefined
+        const cases = summary ? bunCases(text, !!baseline?.failures.size) : undefined
         const comparable = !baseline || (executed >= baseline.executed && skipped <= baseline.skipped &&
-          !!cases && cases.filtered <= baseline.filtered && ![...cases.skipped].some((id) => baseline.failures.has(id)))
+          !!cases && cases.filtered <= baseline.filtered &&
+          [...baseline.failures].every((id) => cases.passed.has(id) && !cases.skipped.has(id)))
         if (key && cases && executed && state.status === "completed" &&
           !metadata?.background && !metadata?.cancelled && !metadata?.timedOut) {
           const prior = baseline?.failures ?? new Set<string>()
