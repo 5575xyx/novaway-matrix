@@ -93,3 +93,32 @@ packages/app/office-*.log
 
 __pycache__/
 *.pyc
+
+# 本地构建 / 测试 / 浏览器缓存产物（勿提交）
+/.artifacts/
+packages/desktop/.artifacts/
+packages/app/e2e/.artifacts/
+packages/app/test-results*/
+packages/app/e2e/test-results*/
+packages/app/e2e/window3301-results/
+/.novaway/browser/
+/packages/novaway/pip/cache/
+
+# 本地临时脚本 / 构建产物 / 调试文件
+/.tmp-*
+packages/app/.tmp-*
+packages/app/public/.tmp-*
+packages/app/src/.tmp-*
+packages/app/e2e/.tmp-*
+packages/novaway/.tmp-*
+packages/sdk/js/.tmp-*
+packages/ui/.tmp-*
+packages/app/playwright.wbverify.temp.ts
+packages/novaway/vite-e2e.log
+
+# 本地 E2E 日志与临时 fixture
+/backend-e2e.log
+/backend-e2e.err
+/frontend-e2e.log
+/frontend-e2e.err
+packages/app/e2e/fixtures/office-panel-32608-edited-*.docx
