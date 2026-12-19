@@ -10,6 +10,7 @@ When NOT to use the Task tool:
 
 
 Usage notes:
+For verification, preserve all original user restrictions. A static-only instruction such as “不要修改文件” or “Do not edit files” also disables shell checks. When the user authorized tests, give the exact authorized command without adding new restrictions. File editing is already disabled for the verifier.
 1. Launch multiple agents concurrently whenever possible, to maximize performance; to do that, use a single message with multiple tool uses
    - This is the tool that actually starts AI employees. `task_create` only adds a row to the team task board and runs nothing; never substitute it for launching subagents.
    - When the user asks for parallel work or a team, issue one task call per subagent in the same message and pick a different subagent_type when different skills are needed.

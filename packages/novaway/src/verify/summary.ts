@@ -31,59 +31,59 @@ export function parseSummary(output: string): Pick<VerifyOutcome, "passed" | "fa
 
   if (/^error: regex .* matched 0 tests\./m.test(output)) return { passed: 0, failures }
   const bun = /^[ \t]*(\d+) pass[ \t]*\n((?:[ \t]*\d+ (?:skip|todo|filtered out)[ \t]*\n)*)([ \t]*\d+) fail[ \t]*(?:\n[ \t]*(\d+) errors?[ \t]*)?$/gm
-  const suites = [...output.matchAll(bun)]
-  if (suites.length) {
-    const totals = { passed: 0, skipped: 0, failed: 0, failures }
-    for (const suite of suites) {
-      totals.passed += Number(suite[1])
-      totals.failed += Number(suite[3]) + Number(suite[4] ?? 0)
-      for (const pending of suite[2].matchAll(/(\d+) (?:skip|todo)/g)) totals.skipped += Number(pending[1])
-    }
-    return totals
+  // A workspace script can invoke several different test frameworks. Read
+  // the entire output before deciding whether the run was successful.
+  const totals = { passed: 0, failed: 0, skipped: 0, failures }
+  let found = false
+  for (const suite of output.matchAll(bun)) {
+    found = true
+    totals.passed += Number(suite[1])
+    totals.failed += Number(suite[3]) + Number(suite[4] ?? 0)
+    for (const pending of suite[2].matchAll(/(\d+) (?:skip|todo)/g)) totals.skipped += Number(pending[1])
   }
-  const counts = [...output.matchAll(/^\s*Tests(?:\s*:\s*|\s+)(\d+ (?:failed|skipped|passed|todo|pending)(?:\s*[,|]\s*\d+ (?:failed|skipped|passed|todo|pending))*)/gim)]
-  if (counts.length) {
-    const count = (kind: string) => counts.reduce((total, row) =>
-      total + Number(new RegExp("(\\d+) " + kind, "i").exec(row[1])?.[1] ?? 0), 0)
-    return { passed: count("passed"), failed: count("failed") || undefined, skipped: count("skipped") + count("todo") + count("pending") || undefined, failures }
-  }
-  if (/\b(?:ran 0 tests?|no tests? (?:found|ran|collected)|collected 0 items|tests:\s*0 total)\b/i.test(output))
-    return { passed: 0, failures }
-  const cargo = [...output.matchAll(/^test result: [A-Za-z]+\.\s*([0-9]+) passed;\s*([0-9]+) failed/gm)]
-  if (cargo.length) {
-    return {
-      passed: cargo.reduce((sum, row) => sum + Number(row[1]), 0),
-      failed: cargo.reduce((sum, row) => sum + Number(row[2]), 0),
-      failures,
+  const node = /^(?:#|ℹ)[ \t]+pass[ \t]+(\d+)[ \t]*\n(?:#|ℹ)[ \t]+fail[ \t]+(\d+)[ \t]*((?:\n(?:#|ℹ)[ \t]+(?:cancelled|skipped|todo)[ \t]+\d+[ \t]*)*)$/gmu
+  for (const row of output.matchAll(node)) {
+    found = true
+    totals.passed += Number(row[1])
+    totals.failed += Number(row[2])
+    for (const pending of row[3].matchAll(/(cancelled|skipped|todo)[ \t]+(\d+)/g)) {
+      if (pending[1] === "cancelled") totals.failed += Number(pending[2])
+      else totals.skipped += Number(pending[2])
     }
   }
-  const node = /^(?:#|ℹ)\s+pass\s+(\d+)\s*\n(?:#|ℹ)\s+fail\s+(\d+)\s*$/mu.exec(output)
-  if (node) return { passed: Number(node[1]), failed: Number(node[2]), failures }
-  const skipped = /(?:^|=)\s*(\d+) skipped(?: in |\s*$)/m.exec(output)
-  if (skipped && !/\d+ passed/.test(output)) return { passed: 0, skipped: Number(skipped[1]), failures }
-  const pytest = /([0-9]+) failed,\s*([0-9]+) passed(?:,\s*([0-9]+) skipped)?/.exec(output)
-  if (pytest) {
-    return {
-      failed: Number(pytest[1]),
-      passed: Number(pytest[2]),
-      skipped: pytest[3] ? Number(pytest[3]) : undefined,
-      failures,
+  for (const row of output.matchAll(/^test result: [A-Za-z]+\.\s*(\d+) passed;\s*(\d+) failed(?:;\s*(\d+) ignored)?/gm)) {
+    found = true
+    totals.passed += Number(row[1])
+    totals.failed += Number(row[2])
+    totals.skipped += Number(row[3] ?? 0)
+  }
+  for (const line of output.split("\n")) {
+    // Avoid treating a test name or a quoted example as a pytest result.
+    const counts = /^[ \t]*Tests(?:\s*:\s*|\s+)(\d+ .*)$/i.exec(line)?.[1] ??
+      /^\s*(?:=+\s*)?(\d+ (?:passed|failed|skipped|errors?|xfailed|xpassed|deselected|warnings?)(?:,\s*\d+ \w+)*)(?: in [\d.]+s.*|\s*=*\s*)$/i.exec(line)?.[1]
+    if (!counts) continue
+    for (const match of counts.matchAll(/\b(\d+) (passed|failed|skipped|todo|pending|errors?|xfailed)\b/gi)) {
+      const kind = match[2].toLowerCase()
+      const count = Number(match[1])
+      if (kind.startsWith("error") && !count) continue
+      found = true
+      if (kind === "passed") totals.passed += count
+      else if (kind === "failed" || kind.startsWith("error")) totals.failed += count
+      else totals.skipped += count
     }
   }
-  const pytestPass = /([0-9]+) passed(?:,\s*([0-9]+) skipped)?/.exec(output)
-  if (pytestPass && !output.includes("failed")) {
-    return { passed: Number(pytestPass[1]), skipped: pytestPass[2] ? Number(pytestPass[2]) : undefined, failures }
+  const packages = [...output.matchAll(/^ok[ \t]+\S+[ \t]+(?:[\d.]+s|\(cached\))(.*)$/gm)]
+  if (packages.length || /^--- FAIL:/m.test(output)) {
+    found = true
+    totals.passed += packages.filter((row) => !row[1].includes("[no tests to run]")).length
+    totals.failed += Math.max(
+      [...output.matchAll(/^--- FAIL:/gm)].length,
+      [...output.matchAll(/^FAIL[ \t]+\S+[ \t]+[\d.]+s/gm)].length,
+    )
   }
-
-  const failedOnly = /^(?:=+\s*)?([1-9]\d*) (?:failed|errors?)(?: in |\s*=*$)/m.exec(output)
-  if (failedOnly) return { passed: 0, failed: Number(failedOnly[1]), failures }
-
-  // Go: count "ok <pkg>" / "--- FAIL"
-  if (/^(?:ok|FAIL)[ \t]+\S+[ \t]+(?:[\d.]+s|\(cached\))/m.test(output) || output.includes("--- FAIL")) {
-    const packages = [...output.matchAll(/^ok[ \t]+\S+[ \t]+(?:[\d.]+s|\(cached\))(.*)$/gm)]
-    const passed = packages.filter((row) => !row[1].includes("[no tests to run]")).length
-    return { passed, failed: failures.length, failures }
-  }
+  if (/^[ \t=]*(?:ran 0 tests?|no tests? (?:found|ran|collected)|collected 0 items|tests:\s*0 total)\b/im.test(output))
+    return { ...totals, passed: 0 }
+  if (found) return totals
 
   return { failures }
 }
@@ -94,8 +94,10 @@ export function summarize(input: { output: string; exitCode: number | null; time
   const parts: string[] = []
   if (input.timedOut) parts.push("timed out")
   if (parsed.passed !== undefined) parts.push(parsed.passed + " passed")
-  if (parsed.failed !== undefined) parts.push(parsed.failed + " failed")
-  if (parsed.skipped !== undefined) parts.push(parsed.skipped + " skipped")
+  if (parsed.failed) parts.push(parsed.failed + " failed")
+  if (parsed.skipped) parts.push(parsed.skipped + " skipped")
+  if (input.exitCode !== 0 && !input.timedOut && parts.length && !parsed.failed)
+    parts.push(input.exitCode === null ? "interrupted" : "exit " + input.exitCode)
   if (parts.length === 0) parts.push(ok ? "passed" : "failed (exit " + (input.exitCode ?? "?") + ")")
   return { ok, exitCode: input.exitCode, ...parsed, summary: parts.join(", ") }
 }

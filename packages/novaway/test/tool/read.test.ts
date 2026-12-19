@@ -760,6 +760,8 @@ describe("tool.read dedupe", () => {
       const second = yield* exec(dir, { filePath: file })
       expect(second.output).toBe(FILE_UNCHANGED_STUB)
       expect(second.output).not.toContain("alpha")
+      const review = yield* exec(dir, { filePath: file }, { ...ctx, agent: "verification" })
+      expect(review.output).toContain("alpha")
     }),
   )
 

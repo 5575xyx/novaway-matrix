@@ -74,6 +74,16 @@ const cases = [
   ["D67", "顺序清单一次切换且无效操作不改变进度", "tool/todoedit", "switches sequential steps in one call and rejects invalid transitions without partial completion"],
   ["D68", "引用有效执行记录且拒绝过期或无效行号", "session/verify-gate", "numbered evidence binds the latest successful output and rejects stale or invalid lines"],
   ["D69", "强制验收不能以部分通过收尾", "session/verify-gate", "mandatory review remains incomplete after a partial verdict"],
+  ["D70", "修正报告必须绑定当前验收项并保留失败记录", "session/verify-gate", "compact corrections bind current criteria and cannot erase a failed review"],
+  ["D71", "识别结果不变的重复只读操作", "session/tool-recovery", "inspection cycles require unchanged consecutive read-only results"],
+  ["D72", "明确要求测试时校验对应运行记录", "session/verify-gate", "explicit test criteria require the cited runner and a real Bun pass"],
+  ["D73", "测试总数不能代替具体行为及边界证据", "session/verify-gate", "suite totals cannot substitute for behavior or adversarial evidence"],
+  ["D74", "边界检查要求具体测试且修正提示仅暴露有效位置", "session/verify-gate", "Bun probes need a specific test and repair hints expose only current locations"],
+  ["D75", "跨目录同名命令必须引用对应记录", "session/verify-gate", "identical commands in different directories require a specific execution reference"],
+  ["D76", "混合测试框架不能漏报失败", "verify/summary", "combines suites across workspaces even when test runners differ"],
+  ["D77", "验证命令在子任务分配的目录中执行", "tool/verify", "detects and executes verification in the assigned worker directory"],
+  ["D78", "中途更正仅替换指定交付项和验收目标", "session/verify-gate", "numbered changes retain other deliverables and retire outdated verification targets"],
+  ["D79", "示例与疑问不能改写交付约定", "session/verify-gate", "delivery lists ignore examples, questions and quoted revisions"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")

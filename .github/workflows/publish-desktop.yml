@@ -24,12 +24,6 @@ on:
         options:
           - prod
           - beta
-      candidate_run:
-        description: "正式发布时填写已验收的构建运行 ID，留空仅生成正式候选"
-        type: string
-      evidence_run:
-        description: "正式发布时填写保存 sa-g12-review 验收材料的运行 ID"
-        type: string
 
 permissions:
   id-token: write
@@ -43,7 +37,6 @@ defaults:
 
 jobs:
   desktop:
-    if: inputs.channel != 'prod' || inputs.candidate_run == ''
     strategy:
       fail-fast: false
       matrix:
@@ -313,43 +306,18 @@ jobs:
 
   release:
     needs: desktop
-    if: >-
-      always() && !cancelled() &&
-      ((inputs.channel != 'prod' && needs.desktop.result == 'success') ||
-       (inputs.channel == 'prod' && inputs.candidate_run != '' && needs.desktop.result == 'skipped'))
+    if: needs.desktop.result == 'success'
     env:
       RELEASE_TAG: v${{ inputs.version }}
       PRERELEASE: ${{ inputs.channel != 'prod' && 'true' || 'false' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
     steps:
       - uses: actions/checkout@v4
-      - name: Check candidate source and build inputs
-        if: inputs.channel == 'prod'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_ID: ${{ inputs.candidate_run }}
-          REVIEW_ID: ${{ inputs.evidence_run }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          [[ "$BUILD_ID" =~ ^[1-9][0-9]*$ && "$REVIEW_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID" |
-            jq -e --arg sha "$GITHUB_SHA" --arg title "publish desktop $VERSION (prod)" '
-              .head_sha == $sha and .conclusion == "success" and .event == "workflow_dispatch"
-              and .path == ".github/workflows/publish-desktop.yml" and .display_title == $title'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: inputs.channel == 'prod'
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.evidence_run }}
-          name: sa-g12-review
-          path: packages/novaway/.artifacts/review
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.channel == 'prod' && inputs.candidate_run || github.run_id }}
+          run-id: ${{ github.run_id }}
           pattern: desktop-*
           path: packages/desktop/dist
       - uses: oven-sh/setup-bun@v2
@@ -359,14 +327,6 @@ jobs:
         env:
           NOVAWAY_VERSION: ${{ inputs.version }}
         run: bun packages/desktop/scripts/stage-desktop-release.ts
-      - name: Verify reviewed production assets before release
-        if: inputs.channel == 'prod'
-        env:
-          SA_G12_RECORD: .artifacts/review/record.json
-          SA_G12_BUILD: ${{ inputs.candidate_run }}
-          SA_G12_VERSION: ${{ inputs.version }}
-        run: bun packages/novaway/script/sa-g12-manual-gate.ts
-
       # 幂等:Release 可能已被 publish-npm(或上次重跑)创建,已有时也同步更新说明。
       - name: Create or update GitHub Release notes
         run: |

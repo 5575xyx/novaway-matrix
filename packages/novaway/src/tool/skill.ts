@@ -20,7 +20,7 @@ export const Parameters = Schema.Struct({
   name: Schema.String.annotate({ description: "The name of the skill from available_skills" }),
 })
 
-type Metadata = { name: string; dir?: string; fork?: boolean }
+type Metadata = { name: string; dir?: string; fork?: boolean; revision?: string }
 
 export const SkillTool = Tool.define(
   "skill",
@@ -55,9 +55,11 @@ export const SkillTool = Tool.define(
 
           // 使用账本只用于技能排序与生命周期巡检，写失败不影响本次加载。
           const instance = yield* InstanceState.context
-          yield* Effect.promise(() =>
-            SkillUsage.record({ directory: ctx.directory ?? instance.directory, name: info.name }),
-          ).pipe(Effect.ignore)
+          const revision = SkillUsage.revision(info)
+          yield* Effect.tryPromise({
+            try: () => SkillUsage.record({ directory: ctx.directory ?? instance.directory, name: info.name, revision }),
+            catch: (error) => error,
+          }).pipe(Effect.ignore)
 
           // `context: fork` runs the skill in an isolated subagent session so the
           // main conversation does not absorb its intermediate tool output.
@@ -142,7 +144,7 @@ export const SkillTool = Tool.define(
               ...(python ? ["", "<python_environment>", python, "</python_environment>"] : []),
               "</skill_content>",
             ].join("\n"),
-            metadata: { name: info.name, ...(resourceRoot ? { dir: resourceRoot } : {}) } satisfies Metadata,
+            metadata: { name: info.name, revision, ...(resourceRoot ? { dir: resourceRoot } : {}) } satisfies Metadata,
           }
         }).pipe(Effect.orDie),
     }

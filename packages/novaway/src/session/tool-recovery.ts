@@ -1,7 +1,7 @@
 import path from "node:path"
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util"
 import { interpretCommandResult } from "../tool/command-semantics"
-import { parseSummary } from "../verify/summary"
+import { parseSummary, passedExecution } from "../verify/summary"
 
 const supported = new Set([
   "read",
@@ -53,11 +53,11 @@ export function testEvidence(part: Part, cwd: string) {
   const failed = summary.failed || summary.failures.length || summary.passed === 0 ||
     meta?.ok === false || meta?.passed === 0 || meta?.failed ||
     (Array.isArray(meta?.failures) && meta.failures.length) ||
-    (summary.passed && typeof meta?.exit === "number" && meta.exit !== 0)
+    (typeof meta?.exit === "number" && meta.exit !== 0)
   const passed = meta?.exit === 0 && !meta.timedOut &&
     (summary.passed || (verification && Number(meta.passed) > 0))
   if (!failed && !passed) return
-  const workdir = state.input.workdir ?? state.input.cwd ?? "."
+  const workdir = verification ? meta?.cwd ?? "." : state.input.workdir ?? state.input.cwd ?? "."
   if (typeof workdir !== "string") return
   // Only fixed runner names may cross the session boundary. Command arguments,
   // paths, environment assignments and raw test output can contain secrets.
@@ -104,6 +104,24 @@ export function unresolvedTests(runs: TestRun[], edits: ReadonlyMap<string, numb
   return [...pending.values()]
 }
 
+// Advice only. Do not cache or reject a read, since external state may change.
+export function inspectionCycle(history: readonly { info: { role: string }; parts: readonly Part[] }[]) {
+  const rounds = []
+  for (let i = history.length - 1; i >= Math.max(0, history.length - 6); i--) {
+    const message = history[i]
+    if (message.info.role !== "assistant" || message.parts.some((part) => part.type === "patch")) break
+    const calls = message.parts.filter((part) => part.type === "tool")
+    if (!calls.length || calls.some((part) =>
+      !["read", "grep", "glob", "list"].includes(part.tool ?? "") || part.metadata?.providerExecuted ||
+      part.state?.status !== "completed" || part.state.time?.compacted || part.state.metadata?.background ||
+      part.state.metadata?.cancelled || part.state.metadata?.truncated || part.state.output === undefined)) break
+    rounds.push(calls.map((part) => [part.tool, part.state?.input, part.state?.output]))
+    if (rounds.length % 2 === 0 && isDeepStrictEqual(rounds.slice(0, rounds.length / 2), rounds.slice(rounds.length / 2)))
+      return true
+  }
+  return false
+}
+
 function comparable(tool: string, input: unknown) {
   if (!shell.has(tool) || !input || typeof input !== "object") return input
   return Object.fromEntries(Object.entries(input).filter(([key]) => key !== "description"))
@@ -122,7 +140,7 @@ export function testFollowup(history: readonly { info: { role: string }; parts: 
       const state = call.state
       if (
         !state || state.status !== "completed" || state.time?.compacted || call.metadata?.providerExecuted ||
-        state.metadata?.cancelled || state.metadata?.background
+        state.metadata?.cancelled || state.metadata?.background || state.metadata?.timedOut
       ) return
       if (["edit", "write", "multiedit", "apply_patch"].includes(call.tool ?? "")) {
         edited = true
@@ -137,7 +155,7 @@ export function testFollowup(history: readonly { info: { role: string }; parts: 
           ? "Tests failed before the latest edits. Once the targeted fix is in place, rerun the affected checks now. Do not claim success from edits alone."
           : "Tests failed. Compare expected and actual values, including how the fixture constructs the expected value. Check the implementation against the requirement, fix the cause without weakening coverage, and rerun."
       }
-      if (!edited && tests.passed && state.metadata?.exit === 0 && state.metadata.ok !== false)
+      if (!edited && tests.passed && passedExecution(state.metadata, state.output ?? ""))
         return "This test command passed. If the requested work and required verification are complete, report the evidence now. Avoid redundant edits or identical reruns."
       return
     }

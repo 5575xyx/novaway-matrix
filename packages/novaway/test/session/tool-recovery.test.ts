@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { testEvidence, testFollowup, toolRecovery, unresolvedTests } from "../../src/session/tool-recovery"
+import { inspectionCycle, testEvidence, testFollowup, toolRecovery, unresolvedTests } from "../../src/session/tool-recovery"
 
 const input = { command: "bun test", workdir: "packages/app", description: "first" }
 const failure = {
@@ -8,6 +8,21 @@ const failure = {
   state: { status: "completed", input, metadata: { exit: 1 }, output: "private diagnostic" },
 }
 const first = { info: { role: "assistant" }, parts: [failure] }
+
+test("inspection cycles require unchanged consecutive read-only results", () => {
+  const read = (tool: string, output: string) => ({
+    info: first.info, parts: [{ type: "tool", tool, state: { status: "completed", input: { pattern: "abc" }, output } }],
+  })
+  const a = read("glob", "a.ts")
+  const b = read("grep", "line 42")
+  const c = read("read", "source")
+  expect(inspectionCycle([a, b, a, b])).toBe(true)
+  expect(inspectionCycle([a, b, c, a, b, c])).toBe(true)
+  expect(inspectionCycle([a, b, a, read("grep", "changed")])).toBe(false)
+  expect(inspectionCycle([a, b, read("edit", "ok"), a, b])).toBe(false)
+  expect(inspectionCycle([a, { ...b, info: { role: "user" } }, a, b])).toBe(false)
+  expect(inspectionCycle([first, first])).toBe(false)
+})
 
 test("only a subsequent effective pass in the same project clears failed tests", () => {
   const run = (output: string, start: number, workdir = ".", metadata = {}) => {
@@ -29,6 +44,7 @@ test("only a subsequent effective pass in the same project clears failed tests",
   expect(unresolvedTests([failed, run(pass, 14), run("0 pass\n3 skip\n0 fail", 18)])).toHaveLength(1)
   expect(unresolvedTests([failed, run(pass, 14, ".", { exit: 1 })])).toHaveLength(1)
   expect(unresolvedTests([failed, run(pass, 14, ".", { failed: 1 })])).toHaveLength(1)
+  expect(unresolvedTests([failed, run(pass, 14), run("runner crashed", 18, ".", { exit: 2 })])).toHaveLength(1)
 })
 
 test("retests must follow workspace edits and diagnostic feedback excludes private data", () => {

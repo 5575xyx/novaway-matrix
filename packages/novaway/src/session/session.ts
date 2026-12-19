@@ -26,6 +26,7 @@ import { Storage } from "@/storage/storage"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import * as Log from "@novaway/core/util/log"
 import { MessageV2 } from "./message-v2"
+import { Learning } from "./learning"
 import type { InstanceContext } from "../project/instance-context"
 import { InstanceState } from "@/effect/instance-state"
 import { Snapshot } from "@/snapshot"
@@ -700,25 +701,8 @@ const rawLayer: Layer.Layer<
     const config = yield* Config.Service
     const hooks = yield* Effect.serviceOption(HookService)
 
-    const textFromParts = (parts: MessageV2.Part[]) =>
-      parts
-        .filter((part): part is MessageV2.TextPart => part.type === "text")
-        .map((part) => part.text.trim())
-        .filter(Boolean)
-        .join("\n\n")
-
-    const sessionReviewText = (items: MessageV2.WithParts[]) =>
-      items
-        .map((item) => {
-          const text = textFromParts(item.parts)
-          if (!text) return
-          return [`<${item.info.role}>`, text, `</${item.info.role}>`].join("\n")
-        })
-        .filter((item) => item !== undefined)
-        .join("\n\n")
-        .trim()
-
     const reviewSessionEnd = Effect.fn("Session.reviewSessionEnd")(function* (input: { session: Info }) {
+      if (input.session.parentID || input.session.agent === "verification") return
       const hasInstance = yield* InstanceState.directory.pipe(
         Effect.as(true),
         Effect.catchCause(() => Effect.succeed(false)),
@@ -726,25 +710,26 @@ const rawLayer: Layer.Layer<
       if (!hasInstance) return
       const cfg = yield* config.get().pipe(Effect.catch(() => Effect.succeed(undefined)))
       const items = yield* messages({ sessionID: input.session.id }).pipe(Effect.catch(() => Effect.succeed([])))
-      const text = sessionReviewText(items)
-      if (!text) return
-      if (cfg && ConfigMemory.resolve(cfg.memory).enabled && ConfigMemory.resolve(cfg.memory).review_enabled) {
+      const sources = Learning.reviewSources(items)
+      const fact = sources.find((source) => Memory.explicitMemory(source.text))
+      if (fact && cfg && ConfigMemory.resolve(cfg.memory).enabled && ConfigMemory.resolve(cfg.memory).review_enabled) {
         yield* memory
           .reviewSessionEnd({
-            messagesText: text,
+            messagesText: fact.text,
             projectID: input.session.projectID,
             sessionID: input.session.id,
-            sourceMessageID: items.at(-1)?.info.id,
+            sourceMessageID: fact.id,
           })
           .pipe(Effect.ignore)
       }
-      if (cfg && ConfigEvolution.resolve(cfg.evolution).enabled) {
+      const improvement = sources.find((source) => Evolution.explicitSessionEndProposal(source.text))
+      if (improvement && cfg && ConfigEvolution.resolve(cfg.evolution).enabled) {
         yield* evolution
           .reviewSessionEnd({
-            messagesText: text,
+            messagesText: improvement.text,
             projectID: input.session.projectID,
             sessionID: input.session.id,
-            sourceMessageID: items.at(-1)?.info.id,
+            sourceMessageID: improvement.id,
           })
           .pipe(Effect.ignore)
       }

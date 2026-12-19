@@ -1,7 +1,9 @@
 import { Option } from "effect"
+import path from "node:path"
 import { createHash } from "node:crypto"
+import { stripVTControlCharacters } from "node:util"
 import { canonicalJson } from "../dynamic-workflow/engine/hash"
-import { passedExecution } from "../verify/summary"
+import { parseSummary, passedExecution } from "../verify/summary"
 import { criterionIssues, type Criterion, type ScreenshotReview } from "./goal-criteria"
 
 /**
@@ -199,6 +201,7 @@ const EDIT_TOOLS = new Set(["write", "edit", "multiedit", "patch", "apply_patch"
 const FILE_KEYS = ["filePath", "file_path", "path", "notebook_path", "target_file"]
 
 type PartLike = {
+  metadata?: { providerExecuted?: unknown }
   text?: string
   synthetic?: boolean
   ignored?: boolean
@@ -216,7 +219,7 @@ type PartLike = {
 }
 
 type MessageLike = {
-  info: { role?: string; error?: unknown; finish?: string; time?: { created: number; completed?: number } }
+  info: { role?: string; error?: unknown; finish?: string; path?: { cwd?: string }; time?: { created: number; completed?: number } }
   parts: ReadonlyArray<PartLike>
 }
 
@@ -250,6 +253,7 @@ export function evidenceRef(part: PartLike) {
 // A later failed execution invalidates the previous output, including a tied result.
 function latestExecutions(history: readonly MessageLike[], since: number) {
   const executions = new Map<string, {
+    command?: string
     output: string
     ref?: string
     ok: boolean
@@ -261,7 +265,7 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
   for (const message of history) {
     if (message.info.role !== "assistant") continue
     for (const part of message.parts) {
-      if (part.type !== "tool" || !part.tool || !part.state) continue
+      if (part.type !== "tool" || !part.tool || !part.state || part.metadata?.providerExecuted) continue
       if (["todowrite", "todoedit", "question"].includes(part.tool)) continue
       const state = part.state
       const start = state.time?.start
@@ -270,7 +274,11 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
       const shell = ["bash", "shell", "powershell", "run_verification"].includes(part.tool)
       const command = shell ? meta.command ?? state.input?.command : part.tool + " " + canonicalJson(state.input ?? {})
       if (typeof command !== "string" || !command.trim()) continue
-      const key = (shell ? "shell:" : "tool:") + command.trim()
+      const directory = part.tool === "run_verification" ? meta.cwd ?? "." : state.input?.workdir ?? state.input?.cwd ?? "."
+      if (shell && typeof directory !== "string") continue
+      const key = shell ? "shell:" + JSON.stringify([
+        path.resolve(message.info.path?.cwd ?? ".", String(directory)), command.trim(),
+      ]) : "tool:" + command.trim()
       const at = state.time?.end ?? start
       const previous = executions.get(key)
       if (previous && previous.at > at) continue
@@ -289,6 +297,7 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
         ? `${metrics.width}x${metrics.height}`
         : undefined
       executions.set(key, {
+        command: shell ? command.trim() : undefined,
         ref: evidenceRef(part),
         output, at, screenshot, viewport, ok: ok && (previous?.at !== at || previous.ok),
         overflowX: metrics && "overflowX" in metrics && typeof metrics.overflowX === "number" ? metrics.overflowX : undefined,
@@ -300,6 +309,25 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
 
 export function currentEvidenceRefs(history: readonly MessageLike[]) {
   return new Set([...latestExecutions(history, 0).values()].flatMap((item) => item.ok && item.ref ? [item.ref] : []))
+}
+
+// Point back to the numbered tool output without copying untrusted source or
+// tool arguments into the correction prompt. These are locations, not verdicts.
+export function reviewLocations(history: readonly MessageLike[]) {
+  return [...latestExecutions(history, 0)].reverse().flatMap(([key, item]) => {
+    if (!item.ok || !item.ref) return []
+    const lines = item.output.split(/\r?\n/)
+    if (lines.length > 400) return []
+    const read = key.startsWith("tool:read ")
+    const labels = lines.flatMap((line, index) => {
+      const content = stripVTControlCharacters(line).replace(/^\d+:\s*/, "").trim()
+      if (read && /^(?:it|test)\s*\(\s*["'`]/.test(content)) return ["L" + (index + 1)]
+      if (!read && /^\d+ pass$/.test(content)) return ["L" + (index + 1)]
+      return []
+    })
+    if (!labels.length) return []
+    return [item.ref + (read ? " 测试名称所在行 " : " 测试通过数所在行 ") + labels.slice(0, 16).join(" ")]
+  }).slice(0, 6)
 }
 
 export function judgeCriterionIssues(input: {
@@ -325,6 +353,48 @@ export function judgeCriterionIssues(input: {
   return criterionIssues(input.criteria, checks)
 }
 
+const decodeCriteria = Option.liftThrowable((text: string) => JSON.parse(text) as unknown)
+
+export function reviewCriteria(text: string) {
+  const data = Option.getOrUndefined(decodeCriteria(text))
+  if (!Array.isArray(data)) return []
+  return data.filter((item): item is Criterion =>
+    typeof item?.id === "string" && /^C[1-9]\d*-[a-f0-9]{12}$/.test(item.id) && typeof item.text === "string")
+}
+
+export function reviewTemplate(criteria: readonly Criterion[]) {
+  return [
+    "EVIDENCE",
+    ...criteria.map((item) => item.id + " REF-xxxxxxxxxxxx L行号"),
+    "PROBE REF-xxxxxxxxxxxx L行号 边界测试名称",
+    "VERDICT: PASS",
+  ].join("\n")
+}
+
+// A compact submission is atomic. Never combine rows from different drafts.
+function compactReport(text: string, criteria: readonly Criterion[]): VerificationReport {
+  const rows = text.trim().split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  const checks: VerificationCheck[] = []
+  const violations: string[] = []
+  if (!criteria.length || rows.length !== criteria.length + 3 || rows.at(-1) !== "VERDICT: PASS") {
+    violations.push("expected one row per criterion, one PROBE and a final VERDICT: PASS")
+  }
+  for (const [index, item] of [...criteria, undefined].entries()) {
+    const row = /^(\S+)\s+(REF-[a-f0-9]{12})\s+(L[1-9]\d{0,5})(?:\s+(.+))?$/.exec(rows[index + 1] ?? "")
+    const id = item?.id ?? "PROBE"
+    if (!row || row[1] !== id || (item ? !!row[4] : !row[4] || /REF-|\bL\d+\b/.test(row[4]))) {
+      violations.push("invalid evidence row for " + id)
+      continue
+    }
+    checks.push({
+      kind: item ? "check" : "probe", title: item?.text ?? row[4], criterion: item?.id,
+      commandRun: row[2], outputObserved: row[3], result: "PASS",
+    })
+  }
+  return { checks, declared: "PASS", verdict: violations.length ? "UNVERIFIED" : "PASS",
+    adversarialProbes: checks.filter((check) => check.kind === "probe").length, violations }
+}
+
 /** A report alone cannot prove a command ran. Match each excerpt to the latest execution in this verifier. */
 export function verifyRecordedChecks(
   text: string,
@@ -333,7 +403,8 @@ export function verifyRecordedChecks(
   criteria: readonly Criterion[] = [],
   requireScreenshot?: ScreenshotReview,
 ) {
-  const report = parseVerificationReport(text)
+  const compact = /^EVIDENCE\r?\n/.test(text.trim()) && text.trim().endsWith("VERDICT: PASS")
+  const report = compact ? compactReport(text, criteria) : parseVerificationReport(text)
   if (report.verdict !== "PASS") return report
   const executions = latestExecutions(history, since)
   const resolve = (command: string) => {
@@ -345,7 +416,10 @@ export function verifyRecordedChecks(
         if (executions.has(key)) return key
       }
     }
-    return "shell:" + command
+    // Plain command citations are ambiguous across workspaces. A REF binds
+    // the verifier to one recorded input and its precise output.
+    const matches = [...executions].filter(([, item]) => item.command === command)
+    return matches.length === 1 ? matches[0][0] : ""
   }
   const checks = report.checks.map((check) => {
     if (check.commandRun?.startsWith("REF-")) {
@@ -367,6 +441,62 @@ export function verifyRecordedChecks(
     }
     return { ...check, command, recorded }
   })
+  if (checks.some((probe) => probe.kind === "probe" && checks.some((check) =>
+    check.kind === "check" && check.command === probe.command && check.outputObserved === probe.outputObserved))) {
+    report.violations.push("PROBE needs a distinct adversarial result")
+  }
+  // A suite total only proves execution. It cannot identify a specific behavior.
+  for (const check of checks) {
+    if (!check.command?.startsWith("shell:") || !check.outputObserved) continue
+    const line = stripVTControlCharacters(check.outputObserved).trim()
+    if (!/^(?:\d+ (?:pass|fail|skip|todo|filtered out|expect\(\) calls?)|Ran \d+ tests? across \d+ files?\..*|bun test v\d.*)$/i.test(line)) continue
+    const item = criteria.find((item) => item.id === check.criterion)
+    if (check.kind === "probe" || (item && !/(?:执行|运行|通过|测试结果|\brun\b|\bexecute\b|\btests? pass\b)/iu.test(item.text))) {
+      report.violations.push(`${check.criterion ?? "PROBE"} needs a specific test name, assertion or implementation line, not a suite total`)
+    }
+  }
+  // A named test run needs execution evidence. A source line, command echo
+  // or unrelated passing suite cannot establish that this runner succeeded.
+  const runners = new Set<string>()
+  for (const item of criteria) {
+    const requests = item.text.split(/[。；;，,\n]/).flatMap((clause) => {
+      if (/(?:无需|不必|不要|禁止|不用|不需要|不能|未执行|未运行|\b(?:not|never|without|skip|don't)\b)/iu.test(clause)) return []
+      const match = /(?:执行|运行|\brun\s+|\bexecute\s+)\s*(`?)((?:(?:bun|npm|pnpm|yarn|cargo|go|dotnet|node)\s+(?:run\s+)?(?:--)?test(?::[\w-]+)*|(?:python\d*\s+-m\s+)?pytest|vitest|jest))\b/iu.exec(clause)
+      if (!match) return []
+      const runner = match[2].toLowerCase().replace(/\s+/g, " ")
+      const rest = clause.slice(match.index + match[0].length)
+      const args = match[1] && rest.includes("`") ? rest.split("`")[0].trim()
+        : /^[.\s!]*$/.test(rest) ? ""
+        : /^\s+([\w./@-]+\.(?:[cm]?[jt]sx?|py|rs|go))(?=\s|$|[^\x00-\x7f])/u.exec(rest)?.[1]
+      return [{ runner, args }]
+    })
+    for (const request of requests) {
+      const runner = request.runner
+      runners.add(runner)
+      const verified = checks.some((check) => {
+        if (check.kind !== "check" || check.criterion !== item.id || !check.recorded?.ok ||
+          !check.command?.startsWith("shell:")) return false
+        const raw = check.recorded.command
+        if (!raw || /[;&|<>\r\n]/.test(raw)) return false
+        const command = raw.replace(/[ \t]+/g, " ")
+        if (!(command === runner || command.startsWith(runner + " "))) return false
+        const args = command.slice(runner.length).trim()
+        if (request.args !== undefined && args !== request.args.replace(/[ \t]+/g, " ")) return false
+        if (/(?:^|\s)(?:--help|-h|--version|--listTests|--collect-only|--dry-run)(?:\s|$)/iu.test(args)) return false
+        return (parseSummary(check.recorded.output).passed ?? 0) > 0
+      })
+      if (!verified) report.violations.push(`${item.id} needs a successful ${runner} execution cited in its own Check`)
+    }
+  }
+  if (runners.has("bun test")) {
+    for (const check of checks) {
+      if (check.kind !== "probe" || !check.command?.startsWith("tool:read ")) continue
+      const source = check.outputObserved?.replace(/^\d+:\s*/, "").trim() ?? ""
+      if (!/^(?:(?:it|test)\s*\(\s*["'`]|(?:await\s+)?(?:expect|assert)\s*[.(])/u.test(source)) {
+        report.violations.push("PROBE must cite a concrete test declaration or assertion, not an implementation line")
+      }
+    }
+  }
   if (requireScreenshot) {
     const captures = checks.flatMap((check) => {
       const result = check.recorded
@@ -513,12 +643,26 @@ export function observeVerification(
   if (!VERDICT_LINE.test(texts.at(-1)?.trim().split("\n").at(-1) ?? "")) {
     return { verdict: "UNVERIFIED", completedAt, summary: "missing verdict in final response" }
   }
-  const text = texts.join("\n")
+  const final = texts.at(-1)!.trim().split(/\r?\n/)
+  const header = final.findIndex((line) => line.trim() === "EVIDENCE")
+  const offset = header >= 0 ? header : final.findIndex((line) => /^C\d+-\w+ REF-/.test(line))
+  const compact = offset >= 0 && final.at(-1) === "VERDICT: PASS"
+  if (compact) {
+    const prior = [...texts.slice(0, -1), ...final.slice(0, offset)].join("\n")
+    const outcomes = prior.split(/\r?\n/).map((line) =>
+      asVerdict(VERDICT_LINE.exec(line)?.[1] ?? RESULT_VALUE.exec(trimValue(RESULT_FIELD.exec(line)?.[1] ?? ""))?.[1]),
+    )
+    if (outcomes.includes("FAIL") || outcomes.includes("PARTIAL")) {
+      return { verdict: outcomes.includes("FAIL") ? "FAIL" : "UNVERIFIED", completedAt,
+        summary: "compact submission contradicts a previous failed or partial result" }
+    }
+  }
+  const text = compact ? final.slice(offset).join("\n") : texts.join("\n")
   const bytes = new TextEncoder().encode(text).length
   if (bytes < minimumBytes) {
     return { verdict: "UNVERIFIED", completedAt, summary: `verification report is ${bytes} bytes, below the required ${minimumBytes}` }
   }
-  const report = verifyRecordedChecks(text, rounds, since, criteria, requireScreenshot)
+  const report = verifyRecordedChecks(compact && header < 0 ? "EVIDENCE\n" + text : text, rounds, since, criteria, requireScreenshot)
   const failures = report.checks.filter((check) => check.result === "FAIL")
   const details = failures.length || report.violations.length
     ? [...failures.map((check) => `${check.title}: FAIL`), ...report.violations]
@@ -581,7 +725,7 @@ function requireMessage(
     `This turn requires independent verification of ${input.edits.length} file edit(s) (${text}). Do not report completion without a pass.`,
     "",
     ...body,
-    "Preserve the user's exact restrictions and authorized checks. The verifier already has file edits disabled. If the user authorized tests, include the exact allowed commands in the task prompt and distinguish them from a static inspection.",
+    "Preserve all user restrictions and authorized checks. The verifier already has file edits disabled. If the user authorized tests, list the exact allowed commands. Do not add a static-only restriction that conflicts with those tests. The host supplies the evidence format automatically.",
     ...(input.screenshot ? [
       "Ask the verifier to inspect the rendered image and include a Check citing browser_screenshot or computer_screenshot with its exact JSON input and observed output. Report PARTIAL if unable to inspect it.",
       ...(input.screenshot.viewports.length ? [

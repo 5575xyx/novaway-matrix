@@ -1,4 +1,5 @@
 import { Effect, Exit, Stream } from "effect"
+import { InstanceRef } from "@/effect/instance-ref"
 import { ChildProcess } from "effect/unstable/process"
 import { HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { Identifier } from "@/id/id"
@@ -192,6 +193,8 @@ const monitorEffect = (
 
 export const startMonitor = (input: MonitorInput, deps: Deps): Effect.Effect<Info> =>
   Effect.gen(function* () {
+    const workspace = (yield* InstanceRef)?.directory
+    const cwd = input.cwd ?? workspace
     const regex = input.pattern ? new RegExp(input.pattern) : undefined
     const id = input.id ?? Identifier.ascending("job")
     return yield* deps.background.start({
@@ -200,6 +203,8 @@ export const startMonitor = (input: MonitorInput, deps: Deps): Effect.Effect<Inf
       title: input.label,
       metadata: {
         command: input.command,
+        workspace,
+        cwd,
         ...(input.pattern !== undefined ? { pattern: input.pattern } : {}),
         timeout: input.timeout,
         sessionID: input.sessionID,
@@ -210,7 +215,7 @@ export const startMonitor = (input: MonitorInput, deps: Deps): Effect.Effect<Inf
         resumable: true,
         ...(input.resumed ? { resumed: true } : {}),
       },
-      run: monitorEffect(input, deps, regex, id).pipe(
+      run: monitorEffect({ ...input, cwd }, deps, regex, id).pipe(
         Effect.tap((outcome) =>
           notify({
             sessionID: input.sessionID,
@@ -300,6 +305,7 @@ const subscribeEffect = (
 
 export const startSubscribe = (input: SubscribeInput, deps: Deps): Effect.Effect<Info> =>
   Effect.gen(function* () {
+    const workspace = (yield* InstanceRef)?.directory
     const regex = input.match ? new RegExp(input.match) : undefined
     const id = input.id ?? Identifier.ascending("job")
     return yield* deps.background.start({
@@ -308,6 +314,7 @@ export const startSubscribe = (input: SubscribeInput, deps: Deps): Effect.Effect
       title: input.label,
       metadata: {
         command: input.url,
+        workspace,
         url: input.url,
         ...(input.match !== undefined ? { pattern: input.match } : {}),
         every: input.every,

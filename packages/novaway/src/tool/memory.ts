@@ -66,6 +66,14 @@ export const MemoryTool = Tool.define(
             }
           }
 
+          if ((params.action === "replace" || params.action === "remove") && params.id) {
+            const visible = yield* memory.read({
+              id: params.id, projectID: session.projectID, sessionID: ctx.sessionID, includeGlobal: true,
+              scope: params.scope, target: params.target,
+            })
+            if (!visible) throw new Error("Memory not found")
+          }
+
           if (params.action === "replace") {
             if (!params.id) throw new Error("id is required for memory replace")
             if (!params.content?.trim()) throw new Error("content is required for memory replace")
@@ -94,6 +102,7 @@ export const MemoryTool = Tool.define(
           if (params.action === "relations") {
             const relations = yield* memory.listRelations({
               projectID: session.projectID,
+              visibleTo: ctx.sessionID,
               entity: params.entity,
               relation: params.relation,
               limit: 20,
@@ -127,6 +136,7 @@ export const MemoryTool = Tool.define(
 
           const items = yield* memory.list({
             projectID: session.projectID,
+            visibleTo: ctx.sessionID,
             // 全局记忆（用户画像/偏好）在任何项目里都应可检索。
             includeGlobal: true,
             target: params.target,

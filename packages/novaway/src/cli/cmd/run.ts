@@ -272,9 +272,13 @@ export const RunCommand = effectCmd({
         throw error
       }
 
-      let message = [...args.message, ...(args["--"] || [])]
-        .map((arg) => (arg.includes(" ") ? `"${arg.replace(/"/g, '\\"')}"` : arg))
-        .join(" ")
+      // Only slash commands parse positional arguments again. Quoting ordinary
+      // prompts changes literal examples, read-only instructions and criterion IDs.
+      let message = args.command
+        ? [...args.message, ...(args["--"] || [])]
+            .map((arg) => (arg.includes(" ") ? `"${arg.replace(/"/g, '\\"')}"` : arg))
+            .join(" ")
+        : rawMessage
 
       if (args.interactive && args.command) {
         die("--interactive cannot be used with --command")

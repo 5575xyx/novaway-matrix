@@ -1,5 +1,31 @@
 import { describe, expect, test } from "bun:test"
-import { goalCriteria, requestCriteria, screenshotReview } from "../../src/session/goal-criteria"
+import { goalCriteria, requestContract, requestCriteria, screenshotReview } from "../../src/session/goal-criteria"
+import { refinesTaskScope } from "../../src/workflow/guard"
+
+test("numbered changes retain other deliverables and retire outdated verification targets", () => {
+  const initial = "请完成以下功能：\n1. 导出订单\n2. 请截图验收 390x844\n3. 运行 bun test"
+  const change = "请把第2项改为请截图验收 1280x900"
+  const turns = [initial, change, "第3项改为运行 npm test", "补充要求：检查空订单", "继续"]
+  expect(refinesTaskScope(change)).toBe(true)
+  const current = requestContract("r3", turns)
+  expect(current.criteria.map((item) => item.text)).toEqual(["导出订单", "请截图验收 1280x900", "运行 npm test", "检查空订单"])
+  expect(current.screenshot?.viewports).toEqual(["1280x900"])
+  expect(current.criteria[0].id).not.toBe(requestCriteria("r1", initial)[0].id)
+  expect(requestContract("r3", turns.slice(0, -1))).toEqual(current)
+  const reduced = requestContract("r4", [...turns, "取消第2项验收要求"])
+  expect(reduced.screenshot).toBeUndefined()
+  expect(reduced.criteria.map((item) => item.text)).toEqual(["导出订单", "运行 npm test", "检查空订单"])
+  expect(requestContract("r5", [initial, "第5项改为另一个目标"]).unresolved).toEqual([5])
+})
+
+test("delivery lists ignore examples, questions and quoted revisions", () => {
+  const original = "Please implement the following features:\n- Login\n- Logout"
+  const turns = [original, "> Remove requirement 2", "~~~\n第1项改为退款\n~~~", "第2项改为导出吗？"]
+  for (const turn of turns.slice(1)) expect(refinesTaskScope(turn)).toBe(false)
+  expect(requestContract("r", turns).criteria.map((item) => item.text)).toEqual(["Login", "Logout"])
+  expect(requestContract("r", [original, "Replace requirement 2 with Sign out"]).criteria[1].text).toBe("Sign out")
+  expect(requestCriteria("r", "示例：请实现以下功能：\n- 退款\n验收要求：是否支持退款？")).toEqual([])
+})
 
 test("screenshot review ignores negation and quoted examples", () => {
   for (const text of ["请截图验收", "更新布局，附上截图", "Verify with a screenshot"]) expect(screenshotReview(text)).toBeDefined()
@@ -25,6 +51,7 @@ import {
   collectEdits,
   evidenceRef,
   currentEvidenceRefs,
+  reviewLocations,
   evaluateVerificationGate,
   judgeCriterionIssues,
   isNonTrivial,
@@ -178,6 +205,111 @@ describe("verification evidence", () => {
     },
   }))
   const image = { mime: "image/png", url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" }
+
+  test("compact corrections bind current criteria and cannot erase a failed review", () => {
+    const criteria = ["login", "logout"].map((text, i) => ({ id: `C${i + 1}-0123456789ab`, text }))
+    const run = { ...recorded[0], state: { ...recorded[0].state, output: "login passed\nlogout passed\nexpired token rejected" } }
+    const ref = evidenceRef(run)!
+    const submission = [
+      "EVIDENCE", `${criteria[0].id} ${ref} L1`, `${criteria[1].id} ${ref} L2`,
+      `PROBE ${ref} L3 expired token`, "VERDICT: PASS",
+    ].join("\n")
+    const reply = (text: string) => ({
+      info: { role: "assistant", time: { created: 13, completed: 14 }, finish: "stop" },
+      parts: [{ type: "text", text }],
+    })
+    const review = (text: string, prior = "VERDICT: PASS", since = 10) =>
+      observeVerification([msg([run]), reply(prior), reply(text)], false, since, 0, criteria).verdict
+    expect(review(submission)).toBe("PASS")
+    expect(review(submission.replace("VERDICT", "\nVERDICT"))).toBe("PASS")
+    expect(review("Checked both paths.\n" + submission)).toBe("PASS")
+    expect(review(submission.slice("EVIDENCE\n".length))).toBe("PASS")
+    expect(review("### Check: failed\nResult: FAIL\n" + submission)).not.toBe("PASS")
+    expect(review(submission, "VERDICT: FAIL")).not.toBe("PASS")
+    expect(review(submission, "### Check: error\nResult: FAIL\nVERDICT: PASS")).not.toBe("PASS")
+    expect(review(submission, "VERDICT: PARTIAL")).not.toBe("PASS")
+    expect(review(submission, "", 13)).toBe("UNVERIFIED")
+    for (const bad of [
+      submission.replace("C1-", "C2-"), submission.replace("0123456789ab", "0123456789ac"),
+      submission.replace("L2", "L1"), submission.replace("L3", "L2"), submission.replace("L1", "L9"),
+      submission.replace("L1", "L1 passed"), submission.replace(ref, "REF-000000000000"),
+      submission.replace("PROBE", "OTHER"), submission.replace("PROBE", "extra\nPROBE"),
+      submission.replace("expired token", ref + " L2 expired token"),
+    ]) expect(review(bad)).toBe("UNVERIFIED")
+  })
+
+  test("Bun probes need a specific test and repair hints expose only current locations", () => {
+    const criteria = goalCriteria({ id: "r", title: "ranges", successCriteria: ["执行 bun test"] })
+    const read = { type: "tool", tool: "read", state: {
+      input: { filePath: "private.ts" }, status: "completed", time: { start: 11, end: 12 },
+      output: '1: return sorted\n2: test("private name", () => {\n3: expect(merge([])).toEqual([])',
+    } }
+    const run = { ...recorded[0], state: { ...recorded[0].state, input: { command: "bun test" }, output: "7 pass\n0 fail" } }
+    const history = [msg([read, run])]
+    const verify = (line: number) => verifyRecordedChecks([
+      "EVIDENCE", `${criteria[0].id} ${evidenceRef(run)} L1`,
+      `PROBE ${evidenceRef(read)} L${line} empty input`, "VERDICT: PASS",
+    ].join("\n"), history, 10, criteria).verdict
+    expect(verify(1)).toBe("UNVERIFIED")
+    expect(verify(2)).toBe("PASS")
+    expect(verify(3)).toBe("PASS")
+    expect(reviewLocations(history)).toEqual([
+      evidenceRef(run) + " 测试通过数所在行 L1", evidenceRef(read) + " 测试名称所在行 L2",
+    ])
+    const newer = { ...read, state: { ...read.state, status: "error", time: { start: 13, end: 14 } } }
+    expect(reviewLocations([msg([read, newer])])).toEqual([])
+  })
+
+  test("suite totals cannot substitute for behavior or adversarial evidence", () => {
+    const criteria = goalCriteria({ id: "r", title: "ranges", successCriteria: ["保留输入", "执行 bun test"] })
+    const run = { ...recorded[0], state: { ...recorded[0].state, input: { command: "bun test" },
+      output: "8 pass\n0 fail\n27 expect() calls\nRan 8 tests across 1 file. [27.00ms]\n(pass) keeps original\n(pass) rejects NaN" } }
+    const ref = evidenceRef(run)
+    const verify = (feature: number, probe: number) => verifyRecordedChecks([
+      "EVIDENCE", `${criteria[0].id} ${ref} L${feature}`, `${criteria[1].id} ${ref} L4`,
+      `PROBE ${ref} L${probe} invalid endpoint`, "VERDICT: PASS",
+    ].join("\n"), [msg([run])], 10, criteria).verdict
+    expect(verify(5, 6)).toBe("PASS")
+    expect(verify(1, 3)).toBe("UNVERIFIED")
+    expect(verify(2, 6)).toBe("UNVERIFIED")
+    expect(verify(5, 3)).toBe("UNVERIFIED")
+  })
+
+  test("explicit test criteria require the cited runner and a real Bun pass", () => {
+    const verify = (command: string, output: string, text = "添加测试并执行 `bun test`") => {
+      const run = { ...recorded[0], state: { ...recorded[0].state, input: { command }, output } }
+      const report = REPORT("PASS").replace("session cookie", "session cookie\nCriterion: C1")
+        .replace("bun test auth", command).replace("3 pass, 0 fail", output.split("\n")[0])
+      return verifyRecordedChecks(report, [msg([run, ...recorded.slice(1)])], 10, [{ id: "C1", text }]).verdict
+    }
+    expect(verify("bun test", "3 pass\n0 fail")).toBe("PASS")
+    expect(verify("bun test other.test.ts", "3 pass\n0 fail")).toBe("UNVERIFIED")
+    expect(verify("bun test -t subset", "3 pass\n0 fail", "执行 bun test")).toBe("UNVERIFIED")
+    expect(verify("bun run test:unit", "3 pass\n0 fail", "执行 `bun run test:unit`")).toBe("PASS")
+    expect(verify("bun test other.test.ts", "3 pass\n0 fail", "运行 bun test auth.test.ts")).toBe("UNVERIFIED")
+    expect(verify("bun test auth.test.ts", "3 pass\n0 fail", "运行 `bun test auth.test.ts`")).toBe("PASS")
+    expect(verify("bun test other.test.ts", "3 pass\n0 fail", "运行 `bun test auth.test.ts`")).toBe("UNVERIFIED")
+    expect(verify("npm test", "test script loaded", "Run npm test")).toBe("UNVERIFIED")
+    expect(verify("pytest", "7 passed in 0.2s", "Run pytest")).toBe("PASS")
+    expect(verify("bun test", "test script loaded")).toBe("UNVERIFIED")
+    expect(verify("bun test --help", "usage: bun test")).toBe("UNVERIFIED")
+    expect(verify("echo bun test", "3 pass\n0 fail")).toBe("UNVERIFIED")
+    expect(verify("bun test | echo success", "3 pass\n0 fail")).toBe("UNVERIFIED")
+    expect(verify("npm test", "3 pass\n0 fail", "Run bun test")).toBe("UNVERIFIED")
+    expect(verify("npm test", "3 pass\n0 fail", "不要运行 bun test")).toBe("PASS")
+  })
+
+  test("identical commands in different directories require a specific execution reference", () => {
+    const first = recorded[0]
+    const other = { ...first, state: { ...first.state, input: { ...first.state.input, workdir: "other" },
+      time: { start: 14, end: 15 } } }
+    const history = [msg([...recorded, other])]
+    expect(verifyRecordedChecks(REPORT("PASS"), history, 10).verdict).toBe("UNVERIFIED")
+    const report = REPORT("PASS").replace("bun test auth", evidenceRef(first)!).replace("3 pass, 0 fail", "L1")
+    expect(verifyRecordedChecks(report, history, 10).verdict).toBe("PASS")
+    expect(verifyRecordedChecks(report, [msg([{ ...first, metadata: { providerExecuted: true } }, ...recorded.slice(1)])], 10).verdict)
+      .toBe("UNVERIFIED")
+  })
 
   test("numbered evidence binds the latest successful output and rejects stale or invalid lines", () => {
     const first = recorded[0]

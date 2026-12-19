@@ -11,6 +11,8 @@ import { Sandbox } from "@/sandbox/sandbox"
 import { summarize, tail, type VerifyOutcome } from "./summary"
 
 export type RunResult = VerifyOutcome & {
+  cancelled?: boolean
+  timedOut?: boolean
   command: string
   output: string
   durationMs: number
@@ -34,6 +36,7 @@ export async function run(input: {
       command: input.command,
       output: "",
       durationMs: 0,
+      cancelled: true,
       summary: "cancelled",
     }
   }
@@ -99,7 +102,8 @@ export async function run(input: {
       const outcome = summarize({ output: output + extra, exitCode: cancelled ? null : code, timedOut })
       resolve({
         ...outcome,
-        ...(cancelled ? { summary: "cancelled" } : {}),
+        ...(cancelled ? { summary: "cancelled", cancelled: true } : {}),
+        ...(timedOut ? { timedOut: true } : {}),
         command: input.command,
         output: tail(output + extra),
         durationMs: Date.now() - started,

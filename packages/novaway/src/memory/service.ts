@@ -1,6 +1,7 @@
 import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
+import { MessageTable } from "@/session/session.sql"
 import { Config } from "@/config/config"
 import { and, desc, eq, inArray, isNull, or, sql } from "@/storage/db"
 import * as Database from "@/storage/db"
@@ -37,10 +38,11 @@ import {
   DEFAULT_PREFETCH_LIMIT,
   scoreMemory,
   shouldPrefetch,
+  tokenizeQuery,
 } from "./prefetch"
-import { memoryProjectID as scopeProjectID, resolveMemoryScope, type MemoryScopeName } from "./scope"
+import { hasProjectMemoryIntent, memoryProjectID as scopeProjectID, resolveMemoryScope, type MemoryScopeName } from "./scope"
 import { domainLabel, resolveMemoryDomain, type MemoryDomain } from "./domain"
-import { deriveFactKey, resolveMemoryOperation } from "./fact"
+import { conventionKey, conventionKeys, deriveFactKey, profileKey, profileKeys, resolveMemoryOperation } from "./fact"
 import {
   addMemoryMetadataTags,
   memoryEntitiesFromTags,
@@ -51,7 +53,7 @@ import {
 import { extractRelation } from "./relations"
 import { ConfigMemory } from "@/config/memory"
 import { embedText, parseEmbeddingJson } from "./embedder"
-import { hybridScore, mergeHybridCandidates, sanitizeFtsQuery } from "./search"
+import { mergeHybridCandidates, sanitizeFtsQuery } from "./search"
 
 const DEFAULT_LIMIT = 50
 
@@ -81,8 +83,11 @@ export const Event = {
   ),
 }
 
+// Agent reads include shared knowledge plus only the caller's session facts.
+// The management API's sessionID filter still means exact provenance.
+type Visibility = { visibleTo?: SessionID }
 export interface Interface {
-  readonly list: (input?: ListInput) => Effect.Effect<Info[]>
+  readonly list: (input?: ListInput & Visibility) => Effect.Effect<Info[]>
   readonly read: (input: {
     id: MemoryID
     projectID: ProjectID
@@ -135,7 +140,7 @@ export interface Interface {
     projectID?: AddInput["projectID"]
     sessionID?: AddInput["sessionID"]
   }) => Effect.Effect<ReviewStatus>
-  readonly listRelations: (input?: RelationListInput) => Effect.Effect<Relation[]>
+  readonly listRelations: (input?: RelationListInput & Visibility) => Effect.Effect<Relation[]>
   readonly relationsForMemory: (memoryID: MemoryID) => Effect.Effect<Relation[]>
   readonly addRelation: (input: ManualRelationInput) => Effect.Effect<Relation | undefined>
   readonly removeRelation: (id: RelationID) => Effect.Effect<boolean>
@@ -264,21 +269,37 @@ function relationRowsForMemory(
   ]
 }
 
-function conditions(input?: ListInput) {
+function conditions(input?: ListInput & Visibility) {
   const now = Date.now()
   const includeExpired = input?.includeExpired || input?.includeArchived
   return [
     input?.includeArchived ? undefined : isNull(MemoryEntryTable.time_archived),
-    includeExpired ? undefined : or(isNull(MemoryEntryTable.valid_to), sql`${MemoryEntryTable.valid_to} >= ${now}`),
+    includeExpired ? undefined : or(isNull(MemoryEntryTable.valid_from), sql`${MemoryEntryTable.valid_from} <= ${now}`),
+    includeExpired ? undefined : or(isNull(MemoryEntryTable.valid_to), sql`${MemoryEntryTable.valid_to} > ${now}`),
     input?.projectID
       ? input.includeGlobal
         ? or(eq(MemoryEntryTable.project_id, input.projectID), isNull(MemoryEntryTable.project_id))
         : eq(MemoryEntryTable.project_id, input.projectID)
       : undefined,
     input?.sessionID ? eq(MemoryEntryTable.session_id, input.sessionID) : undefined,
+    input?.visibleTo ? or(
+      inArray(MemoryEntryTable.scope, ["global", "project"]),
+      and(eq(MemoryEntryTable.scope, "session"), eq(MemoryEntryTable.session_id, input.visibleTo)),
+    ) : undefined,
     input?.target ? eq(MemoryEntryTable.target, input.target) : undefined,
     input?.scope ? eq(MemoryEntryTable.scope, input.scope) : undefined,
     input?.domain ? eq(MemoryEntryTable.domain, input.domain) : undefined,
+    // Keep legacy rows without explicit kinds for inference in rowToInfo.
+    input?.kind ? sql`(instr(${MemoryEntryTable.tags}, '"memory-kind:') = 0 or
+      exists (select 1 from json_each(${MemoryEntryTable.tags}) where value = ${"memory-kind:" + input.kind}))` : undefined,
+    input?.entities?.length ? or(...input.entities.map((entity) => {
+      // SQLite lower() only folds ASCII. Defer non-ASCII case matching to JS.
+      if (entity.name.toUpperCase().match(/[^\x00-\x7f]/) && entity.name.toLowerCase() !== entity.name.toUpperCase())
+        return sql`instr(${MemoryEntryTable.tags}, '"entity:') > 0`
+      const suffix = ":" + entity.name.toLowerCase()
+      return sql`exists (select 1 from json_each(${MemoryEntryTable.tags}) where value glob 'entity:*'
+        and substr(lower(value), -length(${suffix})) = ${suffix})`
+    })) : undefined,
   ].filter((item) => item !== undefined)
 }
 
@@ -322,19 +343,64 @@ function reviewSourceCounts(items: ReviewCandidate[]): ReviewStatus["source"] {
   }, emptyReviewSourceCounts())
 }
 
-function explicitMemory(text: string) {
+// Split a single, explicitly durable request only if every clause is a known
+// preference. Keep a change of scope, quoted example or unrelated task out.
+function preferenceStatements(text: string) {
+  if (text.length > 500) return
+  const request = text.trim().replace(/^(?:请记住|记住|帮我记住|please remember(?: that)?|remember(?: that)?)[：:\s]*/iu, "")
+  if (request === text.trim() && !/^(?:(?:本项目|本仓库|当前项目|仅本会话|所有项目|全局)[，,\s]*)?(?:以后|今后|从现在起|始终|默认|我喜欢|我希望你|我偏好|always |i prefer |from now on )/iu.test(request)) return
+  const parts = request.split(/[，,；;。\n]+(?!\s*再)/u).map((part) => part.trim()).filter(Boolean)
+  if (parts.length < 2 || parts.length > 5) return
+  const byKey = new Map<string, string>()
+  for (const [index, part] of parts.entries()) {
+    if (index && /本项目|本仓库|当前项目|本会话|所有项目|全局|in this project/iu.test(part)) return
+    const key = profileKey(part)
+    if (!key) return
+    byKey.set(key, part)
+  }
+  return [...byKey.values()]
+}
+
+export function explicitMemory(text: string) {
+  return explicitStatements(text)[0]
+}
+
+function explicitStatements(text: string) {
+  // A correction can introduce a new default without repeating "remember".
+  // Keep generic free-form extraction on the original request.
+  const request = text.trim().replace(/^(?:更正一下|更正|纠正一下|纠正|correction)[，,:：\s]+/iu, "")
+  const parts = preferenceStatements(request)
+  if (parts) return parts
+  if (request !== text.trim() && (profileKey(request) || conventionKey(request)) &&
+    /^(?:本项目|当前项目|本仓库|以后|今后|从现在起|默认|全局|仅本会话|always |from now on )/iu.test(request))
+    return [request]
+  const single = singleMemory(text)
+  return single ? [single] : []
+}
+
+function singleMemory(text: string) {
+  // Example prompts and quoted documents are not instructions to persist.
+  const request = text.replace(/^[ \t]*>[^\r\n]*$/gmu, "").replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/gu, "")
+  if (/(?:不要|别|禁止|不许|无需).{0,12}(?:记住|记忆|保存)|(?:do not|don['’]t|never)\s+remember/iu.test(request)) return
+  const preference = request.trim()
+  if (/^(?:本项目|本仓库|当前项目)/u.test(preference) && conventionKey(preference)) return preference
+  if (/^(?:(?:本项目|本仓库|当前项目|仅本会话|所有项目|全局)[，,\s]*)?(?:以后|今后|从现在起|始终|默认|我喜欢|我希望你|我偏好|always |i prefer |from now on )/iu.test(preference)
+    && profileKey(preference)) return preference
   const patterns = [
     /(?:please\s+)?remember(?:\s+that)?\s+(.+)/i,
     /(?:\u8bf7\u8bb0\u4f4f|\u8bb0\u4f4f)[:\uff1a]?\s*(.+)/,
     /\u5e2e\u6211\u8bb0\u4f4f[:\uff1a]?\s*(.+)/,
-    /\u4ee5\u540e\u90fd(?:\u8981|\u7528|\u6309|\u8bb0\u4f4f)\s*(.+)/,
+    /\u4ee5\u540e\u90fd((?:\u8981|\u7528|\u6309|\u8bb0\u4f4f)\s*.+)/,
     /\u6211(?:\u7684)?\u504f\u597d(?:\u662f|\uff1a|:)\s*(.+)/,
     /\u4ece\u73b0\u5728\u8d77\s*(.+)/,
     /\u52a1\u5fc5\u8bb0\u4f4f\s*(.+)/,
   ]
   for (const pattern of patterns) {
-    const match = text.match(pattern)
-    const content = match?.[1]?.trim()
+    const match = request.match(pattern)
+    if (match && /[“「"`]|(?:例如|示例|example)\s*[:：]?\s*$/iu.test(request.slice(0, match.index).split("\n").at(-1) ?? "")) continue
+    const content = match?.[1]?.trim().replace(
+      /[。！；，]\s*(?:本轮|这次|现在)?(?:请)?只(?:需要|需)?(?:回答|回复|说|返回).+$/u, "",
+    )
     if (content && content.length >= 4) return content
   }
 }
@@ -355,7 +421,8 @@ function memoryScope(input: {
   // 写入层硬路由：没有显式 scope 时按记忆类型定默认层级，
   // 避免「用户偏好」被固化成单项目事实、「项目决策/流程」被写进全局。
   // 文本里明确说了「仅本会话」的仍以会话为准。
-  if (input.scope !== undefined || !input.projectID || resolved === "session") return resolved
+  if (input.scope !== undefined || !input.projectID || resolved === "session" ||
+    hasProjectMemoryIntent([input.userContent, input.content].join(" "))) return resolved
   if (input.kind === "preference") return "global"
   if (input.kind === "procedure" || input.kind === "decision") return "project"
   return resolved
@@ -416,18 +483,15 @@ function candidateRow(
 }
 
 function candidateRowsFromReview(input: ReviewInput, tags: string[] = []) {
-  const explicit = explicitMemory(input.userContent)
   return [
-    explicit
-      ? {
-          content: explicit,
-          tags: ["explicit", ...tags],
-          importance: 0.8,
-          confidence: 0.9,
-          operation: "add" as const,
-          reason: "User explicitly requested to remember this content",
-        }
-      : undefined,
+    ...explicitStatements(input.userContent).map((content) => ({
+      content,
+      tags: ["explicit", ...tags],
+      importance: 0.8,
+      confidence: 0.9,
+      operation: "add" as const,
+      reason: "User explicitly requested to remember this content",
+    })),
     ...(input.candidates ?? []).map((candidate) => ({
       ...candidate,
       tags: [...(candidate.tags ?? []), ...tags],
@@ -494,26 +558,21 @@ async function writeMemoryFile(row: typeof MemoryEntryTable.$inferInsert, locati
   return file
 }
 
-function searchFtsIds(query: string, limit: number) {
+function searchFtsIds(query: string, filters: ReturnType<typeof conditions>, limit: number) {
   const match = sanitizeFtsQuery(query)
-  if (!match) return [] as string[]
-  try {
-    return Database.use((db) => {
-      const raw = db as { $client?: unknown }
-      const client = (raw.$client ?? db) as {
-        query: (sqlText: string) => { all: (...args: unknown[]) => Array<{ id: string }> }
-      }
-      const safe = match.replace(/'/g, "''")
-      return client
-        .query(
-          `select id from memory_entry_fts where memory_entry_fts match '${safe}' order by bm25(memory_entry_fts) limit ${Math.max(1, Math.min(limit, 200))}`,
-        )
-        .all()
-        .map((row) => row.id)
-    })
-  } catch {
-    return [] as string[]
-  }
+  if (!match) return []
+  // Rank only eligible rows. A global top-k can be entirely occupied by other workspaces.
+  return Database.use((db) =>
+    db
+      .select({ id: MemoryEntryTable.id })
+      .from(MemoryEntryTable)
+      .innerJoin(sql`memory_entry_fts`, sql`memory_entry_fts.id = ${MemoryEntryTable.id}`)
+      .where(and(...filters, sql`memory_entry_fts match ${match}`))
+      .orderBy(sql`bm25(memory_entry_fts)`, desc(MemoryEntryTable.time_updated))
+      .limit(limit)
+      .all()
+      .map((row) => row.id),
+  )
 }
 
 async function maybeEmbedMemory(
@@ -543,6 +602,10 @@ async function maybeEmbedMemory(
     return {} as { embedding_json?: string; embedding_model?: string; embedding_dims?: number }
   }
 }
+
+// Separate sessions can finish in reverse order, including during embedding.
+// Serialize writes for the same fact across service instances in this process.
+const turnLocks = Array.from({ length: 64 }, () => Semaphore.makeUnsafe(1))
 
 export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
   Service,
@@ -600,65 +663,61 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
 
     const list: Interface["list"] = Effect.fn("Memory.list")(function* (input) {
       const search = input?.search?.trim()
-      const poolLimit = search ? Math.max(input?.limit ?? DEFAULT_LIMIT, 200) : (input?.limit ?? DEFAULT_LIMIT)
-      const rows = yield* Effect.sync(() =>
-        Database.use((db) =>
-          db
-            .select()
-            .from(MemoryEntryTable)
-            .where(and(...conditions(input)))
-            .orderBy(desc(MemoryEntryTable.time_updated))
-            .limit(poolLimit)
-            .all(),
-        ),
-      )
-      const items = rows.map(rowToInfo)
-      const filtered = items.filter((item) => {
-        if (input?.kind && item.kind !== input.kind) return false
-        if (input?.entities?.length) {
-          const names = new Set((item.entities ?? []).map((entity) => entity.name.toLowerCase()))
-          if (!input.entities.some((entity) => names.has(entity.name.toLowerCase()))) return false
+      const limit = Math.max(0, Math.floor(input?.limit ?? DEFAULT_LIMIT))
+      if (!limit) return []
+      const filters = conditions(input)
+      const poolLimit = search ? Math.max(limit, 200) : limit
+      // Legacy entries infer their kind from free-form tags. Keep that behavior
+      // while paging past unrelated rows when metadata filters are present.
+      const matches = (item: Info) =>
+        (!input?.kind || item.kind === input.kind) &&
+        (!input?.entities?.length || input.entities.some((entity) =>
+          item.entities?.some((other) => other.name.toLowerCase() === entity.name.toLowerCase())))
+      const items = yield* Effect.sync(() => Database.use((db) => {
+        const found: Info[] = []
+        const size = input?.kind || input?.entities?.length ? Math.max(poolLimit, 200) : poolLimit
+        for (let offset = 0; found.length < poolLimit; offset += size) {
+          const rows = db.select().from(MemoryEntryTable).where(and(...filters))
+            .orderBy(desc(MemoryEntryTable.time_updated), desc(MemoryEntryTable.id)).limit(size).offset(offset).all()
+          found.push(...rows.map(rowToInfo).filter(matches))
+          if (rows.length < size) break
         }
-        return true
-      })
-      if (!search) return filtered.slice(0, input?.limit ?? DEFAULT_LIMIT)
+        return found.slice(0, poolLimit)
+      }))
+      if (!search) return items
 
       const cfg = ConfigMemory.resolve(yield* memoryConfig)
       const semantic = cfg.embedding_mode === "off" ? "off" : "on"
-      const ftsIds = searchFtsIds(search, input?.limit ?? DEFAULT_LIMIT)
-      if (!ftsIds.length) {
-        const dense = yield* Effect.promise(() => embedText(cfg, search)).pipe(Effect.catch(() => Effect.succeed(null)))
-        return filtered
-          .map((item) => ({
-            item,
-            score: hybridScore(search, item, {
-              queryEmbedding: dense?.vector,
-              queryEmbeddingModel: dense?.modelId,
-              semantic,
-            }),
-          }))
-          .filter((item) => item.score >= 8)
-          .toSorted((a, b) => b.score - a.score)
-          .map((item) => item.item)
-      }
-
-      const extra = yield* Effect.sync(() =>
-        Database.use((db) =>
-          db
-            .select()
-            .from(MemoryEntryTable)
-            .where(and(...conditions(input), inArray(MemoryEntryTable.id, ftsIds as any)))
-            .all(),
-        ),
-      )
-      const byId = new Map([...filtered, ...extra.map(rowToInfo)].map((item) => [item.id, item]))
+      const ftsIds = yield* Effect.try({
+        try: () => searchFtsIds(search, filters, 200),
+        catch: (error) => error,
+      }).pipe(Effect.catch(() => Effect.succeed<MemoryID[]>([])))
+      const byId = new Map<string, Info>(items.map((item) => [item.id, item]))
+      // The trigram index cannot match two-character terms, including Chinese bigrams.
+      // Fall back to literal hits for longer terms too when FTS is unavailable or empty.
+      const literals = tokenizeQuery(search)
+        .filter((term) => !ftsIds.length || Array.from(term).length < 3)
+        .slice(0, 8)
+      const extra = yield* Effect.sync(() => Database.use((db) => {
+        const ids = ftsIds.filter((id) => !byId.has(id))
+        const indexed = ids.length ? db.select().from(MemoryEntryTable)
+          .where(and(...filters, inArray(MemoryEntryTable.id, ids))).all() : []
+        if (!literals.length) return indexed
+        const hits = literals.map((term) =>
+          sql`(instr(lower(${MemoryEntryTable.content} || ' ' || coalesce(${MemoryEntryTable.summary}, '') || ' ' || ${MemoryEntryTable.tags}), ${term}) > 0)`)
+        const literal = db.select().from(MemoryEntryTable).where(and(...filters, or(...hits)))
+          .orderBy(desc(sql.join(hits, sql` + `)), desc(MemoryEntryTable.time_updated)).limit(200).all()
+        return [...indexed, ...literal]
+      }))
+      for (const item of extra.map(rowToInfo).filter(matches)) byId.set(item.id, item)
       const dense = yield* Effect.promise(() => embedText(cfg, search)).pipe(Effect.catch(() => Effect.succeed(null)))
       return mergeHybridCandidates({
         query: search,
         keywordItems: items,
         ftsIds,
         byId,
-        limit: input?.limit ?? DEFAULT_LIMIT,
+        limit,
+        minScore: 8,
         queryEmbedding: dense?.vector,
         queryEmbeddingModel: dense?.modelId,
         semantic,
@@ -672,8 +731,10 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       return row ? rowToInfo(row) : undefined
     })
 
-    const findActiveByFactKey = Effect.fn("Memory.findActiveByFactKey")(function* (input: {
+    const findByFactKey = Effect.fn("Memory.findByFactKey")(function* (input: {
       factKey?: string
+      includeArchived: boolean
+      sessionID?: SessionID
       projectID?: AddInput["projectID"]
       scope: AddInput["scope"]
       target: AddInput["target"]
@@ -686,18 +747,22 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
             .from(MemoryEntryTable)
             .where(
               and(
-                isNull(MemoryEntryTable.time_archived),
+                input.includeArchived ? undefined : isNull(MemoryEntryTable.time_archived),
                 eq(MemoryEntryTable.fact_key, input.factKey!),
                 eq(MemoryEntryTable.scope, input.scope ?? "project"),
+                input.scope === "session"
+                  ? input.sessionID ? eq(MemoryEntryTable.session_id, input.sessionID) : isNull(MemoryEntryTable.session_id)
+                  : undefined,
                 eq(MemoryEntryTable.target, input.target ?? "memory"),
                 input.scope === "global"
                   ? isNull(MemoryEntryTable.project_id)
                   : input.projectID
                     ? eq(MemoryEntryTable.project_id, input.projectID)
-                    : undefined,
+                    : isNull(MemoryEntryTable.project_id),
               ),
             )
-            .orderBy(desc(MemoryEntryTable.version), desc(MemoryEntryTable.time_updated))
+            .orderBy(desc(isNull(MemoryEntryTable.time_archived)), desc(MemoryEntryTable.time_archived),
+              desc(MemoryEntryTable.version), desc(MemoryEntryTable.time_updated))
             .limit(1)
             .all(),
         ),
@@ -759,14 +824,36 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       const factKey = deriveFactKey(input.content, input.factKey)
       const operation = resolveMemoryOperation(input.operation)
       const cfg = yield* memoryConfig
-      const existing = yield* findActiveByFactKey({
+      const fromTurn = operation === "add" && input.source === "turn" && !!input.originMessageID
+      const latest = yield* findByFactKey({
         factKey,
+        includeArchived: fromTurn,
+        sessionID: input.sessionID,
         projectID: memoryProjectID(input.projectID, scope),
         scope,
         target: input.target ?? "memory",
       })
 
-      if (existing && operation === "confirm") {
+      // A replay must not recreate an archived default. Only an active record
+      // can be confirmed or replaced after checking the source message order.
+      const existing = latest?.time.archived === undefined ? latest : undefined
+      const turn = fromTurn && latest?.source === "turn"
+      if (turn && latest.originMessageID && input.originMessageID) {
+        const previous = latest.originMessageID
+        const incoming = input.originMessageID
+        if (previous === incoming) return latest
+        // Use the persisted request times. Custom message IDs need not sort chronologically.
+        const times = yield* Effect.sync(() => Database.use((db) => db
+          .select({ id: MessageTable.id, created: MessageTable.time_created })
+          .from(MessageTable).where(inArray(MessageTable.id, [previous, incoming])).all()))
+        const prior = times.find((row) => row.id === previous)
+        const next = times.find((row) => row.id === incoming)
+        if (prior && next && (prior.created > next.created ||
+          (prior.created === next.created && previous > incoming))) return latest
+      }
+
+      if (existing && (operation === "confirm" ||
+        (operation === "add" && input.source === "turn" && existing.content === input.content.trim()))) {
         const conf = Math.max(existing.confidence, clampUnit(input.confidence, existing.confidence))
         yield* Effect.sync(() =>
           Database.use((db) =>
@@ -774,6 +861,9 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
               .update(MemoryEntryTable)
               .set({
                 confidence: conf,
+                ...(turn && input.originMessageID ? {
+                  origin_message_id: input.originMessageID, session_id: input.sessionID,
+                } : {}),
                 last_confirmed_at: now,
                 time_updated: now,
               })
@@ -790,7 +880,6 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       }
 
       if (existing && (operation === "update" || operation === "add")) {
-        yield* archiveByID(existing.id, now)
         const row: typeof MemoryEntryTable.$inferInsert = {
           id: MemoryID.ascending(),
           project_id: memoryProjectID(input.projectID, scope),
@@ -820,7 +909,16 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         )
         const rowWithEmbed = { ...row, ...embedded }
         if (input.location) yield* Effect.promise(() => writeMemoryFile(rowWithEmbed, input.location!))
-        yield* Effect.sync(() => Database.use((db) => db.insert(MemoryEntryTable).values(rowWithEmbed).run()))
+        // Prepare embeddings and optional file output before retiring the last
+        // good fact. A failed insert must roll back the archive as well.
+        yield* Effect.sync(() => Database.transaction((db) => {
+          const previous = db.update(MemoryEntryTable)
+            .set({ time_archived: now, valid_to: now, time_updated: now })
+            .where(and(eq(MemoryEntryTable.id, existing.id), isNull(MemoryEntryTable.time_archived)))
+            .returning({ id: MemoryEntryTable.id }).get()
+          if (!previous) throw new Error("Memory changed during replacement")
+          db.insert(MemoryEntryTable).values(rowWithEmbed).run()
+        }, { behavior: "immediate" }))
         yield* replaceRelationsForMemory(row.id, input.originMessageID)
         return (yield* getByID(row.id))!
       }
@@ -862,6 +960,9 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       const now = Date.now()
       const existing = yield* getByID(input.id)
       if (!existing) return
+      const changed = input.content !== undefined && input.content.trim() !== existing.content
+      const invalidate = changed || input.summary !== undefined || input.entities !== undefined ||
+        input.kind !== undefined || input.tags !== undefined
       const nextScope =
         input.scope === undefined
           ? existing.scope
@@ -883,7 +984,8 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
             .update(MemoryEntryTable)
             .set({
               ...(input.content === undefined ? {} : { content: input.content.trim() }),
-              ...(input.summary === undefined ? {} : { summary: input.summary.trim() || null }),
+              ...(input.summary === undefined && !changed ? {} : { summary: input.summary?.trim() || null }),
+              ...(invalidate ? { embedding_json: null, embedding_model: null, embedding_dims: null } : {}),
               ...(input.tags === undefined && input.kind === undefined && input.entities === undefined
                 ? {}
                 : {
@@ -940,26 +1042,66 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       if (!shouldPrefetch(input.query)) return ""
       const cfg = yield* memoryConfig
       const resolved = ConfigMemory.resolve(cfg)
-      const candidates = (yield* list({
+      if (!resolved.enabled || (!resolved.project_enabled && !resolved.global_enabled)) return ""
+      const visibility = {
         projectID: input.projectID,
-        includeGlobal: true,
+        visibleTo: input.sessionID,
+        includeGlobal: resolved.global_enabled,
+        scope: resolved.project_enabled ? undefined : "global" as const,
+      }
+      const candidates = (yield* list({
+        ...visibility,
         search: input.query,
         limit: 200,
       })).filter((item) => scopeEnabled(cfg, item.scope))
       // 过滤太小的候选集不值得额外一次 LLM 调用；失败时保留原候选。
-      const pool =
+      const selection =
         input.relevanceFilter && candidates.length > 3
           ? yield* input.relevanceFilter(candidates).pipe(Effect.catch(() => Effect.succeed(candidates)))
           : candidates
       const relations = yield* listRelations({
         projectID: input.projectID,
+        visibleTo: input.sessionID,
         limit: 200,
       })
       const globalUsers =
         cfg?.global_enabled === false ? [] : yield* list({ scope: "global", target: "user", limit: 200 })
+      // Search and relevance filtering may await remote calls. Only retain the
+      // selected IDs, then resolve current text and visibility in one snapshot.
+      const allowed = new Set(candidates.map((item) => item.id))
+      const ids = [...new Set(selection.map((item) => item.id).filter((id) => allowed.has(id)))]
+      const current = yield* Effect.sync(() => Database.use((db) => db.select().from(MemoryEntryTable)
+        .where(and(...conditions(visibility), or(
+          inArray(MemoryEntryTable.fact_key, [...profileKeys, ...conventionKeys]),
+          inArray(MemoryEntryTable.id, [...ids, ...globalUsers.map((item) => item.id)]),
+        )))
+        .orderBy(desc(MemoryEntryTable.time_updated), desc(MemoryEntryTable.id)).all()
+        .map(rowToInfo).filter((item) => scopeEnabled(cfg, item.scope))))
+      const byID = new Map(current.map((item) => [item.id, item]))
+      const profiles = current.filter((item) => item.factKey &&
+        (profileKey(item.content) === item.factKey || (item.scope !== "global" && conventionKey(item.content) === item.factKey)))
+      const priority = { session: 3, project: 2, global: 1 }
+      // A one-off instruction wins for this request without overwriting the standing preference.
+      const overrides = new Set<string>(input.query.split(/[\n。！？；，,;!?]/u)
+        .map((part) => profileKey(part.trim()
+          .replace(/^(?:请)?(?:本次|这次|这回|本轮|仅这次|this time\s+|for this reply\s+)\s*/iu, "")))
+        .filter((key) => key !== undefined))
+      const preferred = new Map<string, Info>()
+      for (const item of profiles) {
+        const key = item.factKey!
+        if (key === "test-command" && !/测试|回归|验收|修复|重构|实现|改动|\b(?:test\w*|fix|refactor|implement|regression)\b/iu.test(input.query)) continue
+        if (key === "package-manager" && !/依赖|安装|构建|打包|包管理|\b(?:dependencies|install|package|build|npm|pnpm|yarn|bun)\b/iu.test(input.query)) continue
+        if (overrides.has(key)) continue
+        const prior = preferred.get(key)
+        if (!prior || priority[item.scope] > priority[prior.scope]) preferred.set(key, item)
+      }
+      const visible = (item: Info) => !item.factKey || (!overrides.has(item.factKey) &&
+        (!preferred.has(item.factKey) || preferred.get(item.factKey)?.id === item.id))
+      const pool = ids.flatMap((id) => byID.get(id) ?? []).filter(visible)
       return buildPrefetchText(input.query, pool, {
         source: "retrieved",
-        globalUsers,
+        preferences: [...preferred.values()].sort((a, b) => Number(b.scope !== "global") - Number(a.scope !== "global")),
+        globalUsers: globalUsers.flatMap((item) => byID.get(item.id) ?? []).filter(visible),
         limit: input.limit ?? DEFAULT_PREFETCH_LIMIT,
         maxChars: input.maxChars ?? DEFAULT_PREFETCH_BUDGET_CHARS,
         relations,
@@ -970,7 +1112,9 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
 
     const syncTurn: Interface["syncTurn"] = Effect.fn("Memory.syncTurn")(function* (input) {
       if (input.optedOut) return
-      const content = explicitMemory(input.userContent)
+      const statements = explicitStatements(input.userContent)
+      if (!statements.length) return
+      const content = statements.join("\n")
       if (
         !content ||
         /-----BEGIN (?:[A-Z ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----|\b(?:sk-(?:proj-)?[\w-]{12,}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|AKIA[A-Z0-9]{16})\b|(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|passwd|密码|密钥|口令|凭据)["'\s]*(?:[:=：]|是|为)["'\s]*[^\s,;，；"'}]{3,}/i.test(
@@ -980,20 +1124,25 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         return
       const scope = memoryScope({ projectID: input.projectID, userContent: input.userContent })
       if (!scopeEnabled(yield* memoryConfig, scope)) return
-      yield* add({
-        projectID: input.projectID,
-        sessionID: input.sessionID,
-        target: "memory",
-        scope,
-        content,
-        source: "turn",
-        originMessageID: input.originMessageID,
-        createdBy: input.agent,
-        tags: ["explicit"],
-        importance: 0.8,
-        confidence: 0.9,
-        operation: "add",
-      })
+      yield* Effect.forEach(statements, (statement) => {
+        const key = deriveFactKey(statement) ?? statement
+        const stripe = Array.from(key).reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % turnLocks.length, 0)
+        return turnLocks[stripe].withPermits(1)(add({
+          projectID: input.projectID,
+          sessionID: input.sessionID,
+          target: "memory",
+          kind: profileKey(statement) ? "preference" : conventionKey(statement) ? "decision" : undefined,
+          scope,
+          content: statement,
+          source: "turn",
+          originMessageID: input.originMessageID,
+          createdBy: input.agent,
+          tags: ["explicit"],
+          importance: 0.8,
+          confidence: 0.9,
+          operation: "add",
+        }))
+      }, { discard: true })
     })
 
     const status: Interface["status"] = Effect.fn("Memory.status")(function* (input) {
@@ -1299,6 +1448,10 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
                   ? or(eq(MemoryRelationTable.project_id, input.projectID), isNull(MemoryRelationTable.project_id))
                   : undefined,
                 input?.sessionID ? eq(MemoryRelationTable.session_id, input.sessionID) : undefined,
+                input?.visibleTo ? inArray(MemoryRelationTable.memory_id,
+                  db.select({ id: MemoryEntryTable.id }).from(MemoryEntryTable)
+                    .where(and(...conditions({ projectID: input.projectID, includeGlobal: true, visibleTo: input.visibleTo }))),
+                ) : undefined,
                 input?.entity
                   ? or(eq(MemoryRelationTable.source, input.entity), eq(MemoryRelationTable.target, input.entity))
                   : undefined,

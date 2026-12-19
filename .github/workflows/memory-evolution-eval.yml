@@ -44,3 +44,15 @@ jobs:
       - name: Run evolution eval
         working-directory: packages/novaway
         run: bun run eval:evolution
+
+      - name: Check learning evidence, session isolation and skill lifecycle
+        working-directory: packages/novaway
+        run: bun test test/session/learning.test.ts test/memory/scope-gating.test.ts test/memory/prefetch-quality.test.ts test/evolution/service.test.ts test/skill/curator.test.ts test/skill/skill.test.ts --timeout 120000
+
+      - name: Check recall after compaction and delegation
+        working-directory: packages/novaway
+        run: bun test test/session/prompt.test.ts -t "a compacted preference survives across sessions|turn learning persists skill outcomes|resuming a compacted task|verifier corrects" --timeout 120000
+
+      - name: Check background recovery and subtask isolation
+        working-directory: packages/novaway
+        run: bun test test/background test/tool/monitor.test.ts test/tool/subscribe.test.ts test/tool/task.test.ts test/tool/task_status.test.ts --timeout 120000

@@ -76,6 +76,7 @@ export function mergeHybridCandidates(input: {
   ftsIds: string[]
   byId: Map<string, Info>
   limit: number
+  minScore?: number
   queryEmbedding?: number[]
   queryEmbeddingModel?: string
   semantic?: "on" | "off"
@@ -89,6 +90,20 @@ export function mergeHybridCandidates(input: {
   }
   for (const item of input.byId.values()) pool.set(item.id, item)
 
+  // Short terms bypass trigram FTS. Give rare literal hits enough weight to
+  // compete with a common indexed token in the same query.
+  const terms = tokenizeQuery(input.query).slice(0, 12)
+  const frequencies = new Map<string, number>()
+  const matches = new Map<string, string[]>()
+  if (terms.length > 1) {
+    for (const item of pool.values()) {
+      const text = [item.content, item.summary, ...item.tags].join(" ").toLowerCase()
+      const hits = terms.filter((term) => text.includes(term))
+      matches.set(item.id, hits)
+      for (const term of hits) frequencies.set(term, (frequencies.get(term) ?? 0) + 1)
+    }
+  }
+
   const semanticRanks =
     input.semantic === "off"
       ? new Map<string, number>()
@@ -101,14 +116,20 @@ export function mergeHybridCandidates(input: {
   return Array.from(pool.values())
     .map((item) => ({
       item,
-      score: hybridScore(input.query, item, {
-        ftsRanks,
-        semanticRanks,
-        queryEmbedding: input.queryEmbedding,
-        queryEmbeddingModel: input.queryEmbeddingModel,
-        semantic: input.semantic,
-      }),
+      score:
+        (matches.get(item.id) ?? []).reduce(
+          (sum, term) => sum + Math.log((pool.size + 1) / (1 + (frequencies.get(term) ?? 0))),
+          0,
+        ) +
+        hybridScore(input.query, item, {
+          ftsRanks,
+          semanticRanks,
+          queryEmbedding: input.queryEmbedding,
+          queryEmbeddingModel: input.queryEmbeddingModel,
+          semantic: input.semantic,
+        }),
     }))
+    .filter((entry) => input.minScore === undefined || ftsRanks.has(entry.item.id) || entry.score >= input.minScore)
     .toSorted((a, b) => b.score - a.score || b.item.time.updated - a.item.time.updated)
     .slice(0, input.limit)
     .map((entry) => entry.item)

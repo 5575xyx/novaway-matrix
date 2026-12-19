@@ -47,14 +47,12 @@ export const layer = Layer.succeed(
   Service,
   Service.of({
     restore: Effect.fn("BackgroundResume.restore")(function* () {
-      const instance = Option.getOrUndefined(yield* Effect.serviceOption(InstanceRef))
-      if (instance) {
-        if (done.has(instance)) return []
-        done.add(instance)
-      }
+      const instance = yield* InstanceRef
+      if (!instance || done.has(instance)) return []
 
       const background = Option.getOrUndefined(yield* Effect.serviceOption(BackgroundJobService))
       if (!background) return []
+      done.add(instance)
       const mailbox = Option.getOrUndefined(yield* Effect.serviceOption(AgentMailboxService))
       const status = Option.getOrUndefined(yield* Effect.serviceOption(SessionStatus.Service))
       const spawner = Option.getOrUndefined(yield* Effect.serviceOption(ChildProcessSpawner))
@@ -62,7 +60,7 @@ export const layer = Layer.succeed(
 
       // BackgroundJob marks lingering `running` rows as cancelled at init; those
       // rows are ours to restart.
-      const history = yield* background.history({ limit: 50 })
+      const history = yield* background.history({ limit: 50, interruptedIn: instance.directory })
       const candidates = history.filter(
         (job: Info) => job.metadata?.resumable === true && job.status === "cancelled" && job.error === INTERRUPTED,
       )
@@ -91,6 +89,7 @@ export const layer = Layer.succeed(
               {
                 id: job.id,
                 command,
+                cwd: typeof meta.cwd === "string" ? meta.cwd : instance.directory,
                 ...(typeof meta.pattern === "string" ? { pattern: meta.pattern } : {}),
                 timeout: typeof meta.timeout === "number" ? meta.timeout : 300,
                 label: job.title ?? command,

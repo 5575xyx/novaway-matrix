@@ -2,6 +2,10 @@ import { describe, expect } from "bun:test"
 import { Deferred, Effect } from "effect"
 import { BackgroundJob } from "@/background/job"
 import { testEffect } from "../lib/effect"
+import { provideTmpdirInstance } from "../fixture/fixture"
+import { Database, inArray } from "@/storage/db"
+import { CrossSpawnSpawner } from "@novaway/core/cross-spawn-spawner"
+import { BackgroundJobTable } from "@/background/job.sql"
 
 const it = testEffect(BackgroundJob.defaultLayer)
 
@@ -205,6 +209,38 @@ describe("background.job", () => {
 })
 
 describe("background.job persistence", () => {
+  it.instance("opening another workspace preserves live jobs and old IDs bypass the history limit", () =>
+    Effect.gen(function* () {
+      const jobs = yield* BackgroundJob.Service
+      const job = yield* jobs.start({ type: "task", run: Effect.never })
+      const at = Date.now()
+      const rows = [
+        { id: "job_legacy_interrupted", type: "task", status: "running", started_at: 1 },
+        ...Array.from({ length: 55 }, (_, i) => ({
+          id: "job_recent_" + i, type: "task", status: "completed", started_at: at + i, completed_at: at + i,
+        })),
+      ]
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        Database.use((db) => db.delete(BackgroundJobTable)
+          .where(inArray(BackgroundJobTable.id, rows.map((row) => row.id))).run())
+      }))
+      Database.use((db) => db.insert(BackgroundJobTable).values(rows).run())
+      yield* provideTmpdirInstance(() => Effect.gen(function* () {
+        const history = yield* jobs.history()
+        expect(history).toHaveLength(50)
+        expect((yield* jobs.get(job.id))?.status).toBe("running")
+        expect((yield* jobs.get(job.id))?.metadata).toBeUndefined()
+        expect((yield* jobs.wait({ id: "job_legacy_interrupted" })).info?.status).toBe("cancelled")
+      })).pipe(Effect.provide(CrossSpawnSpawner.defaultLayer))
+      yield* jobs.cancel(job.id)
+      const restarted = yield* jobs.start({ id: "job_legacy_interrupted", type: "monitor", run: Effect.succeed("ok") })
+      yield* jobs.wait({ id: restarted.id })
+      const saved = (yield* jobs.history({ limit: 100 })).find((row) => row.id === restarted.id)
+      expect(saved?.started_at).toBe(restarted.started_at)
+      expect(saved?.type).toBe("monitor")
+    }),
+  )
+
   it.instance("get answers for a job that only exists as a row", () =>
     Effect.gen(function* () {
       const { Database } = yield* Effect.promise(() => import("@/storage/db"))

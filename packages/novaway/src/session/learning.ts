@@ -6,6 +6,7 @@ import { BackgroundJobTable } from "@/background/job.sql"
 import { InstanceState } from "@/effect/instance-state"
 import { Database, eq } from "@/storage/db"
 import type { MessageV2 } from "./message-v2"
+import { parseSummary, passedExecution } from "../verify/summary"
 
 const log = Log.create({ service: "session.learning" })
 
@@ -34,6 +35,22 @@ export function userText(parts: readonly MessageV2.Part[]) {
     .join("\n")
 }
 
+// Background compaction and archival must use the same consent boundary as
+// ordinary learning. Prefer the newest correction over earlier instructions.
+export function reviewSources(messages: readonly MessageV2.WithParts[]) {
+  const sources = []
+  for (const message of messages) {
+    if (message.info.role !== "user") continue
+    const text = userText(message.parts)
+    if (optedOut(text)) return []
+    if (!text || sensitive(text)) continue
+    const clean = text.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/gu, "")
+      .replace(/^[ \t]*>[^\r\n]*$/gmu, "").trim()
+    if (clean) sources.push({ id: message.info.id, text: clean })
+  }
+  return sources.reverse()
+}
+
 export type Evidence = {
   turnID: string
   messageID: string
@@ -42,6 +59,9 @@ export type Evidence = {
   tool?: string
   status?: string
   exitCode?: number
+  recovered?: boolean
+  passedTests?: boolean
+  failed?: boolean
 }
 export type Window = {
   entries: Evidence[]
@@ -55,6 +75,7 @@ export type Window = {
   repeated: boolean
   /** Tool invocations in the current turn; drives tool-activity skill extraction. */
   toolCallCount: number
+  skillObservation?: { name: string; revision: string; change: "recovery" | "regression" }
 }
 
 /** Original roles and tool states are evidence; assistant success claims are not. */
@@ -70,14 +91,17 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
     const text = message.info.role === "user" ? userText(message.parts) : ""
     if (text) turns.push({ id: message.info.id, text, messages: [] })
     // Synthetic continuation prompts do not create learnable user evidence.
-    if (message.info.role === "assistant") turns.at(-1)?.messages.push(message)
+    if (message.info.role === "assistant" && !message.info.summary && !message.info.error)
+      turns.at(-1)?.messages.push(message)
   }
   const current = turns.at(-1)
   const selected = turns.slice(-6).filter((turn) => !optedOutText(turn.text))
-  const toolCallCount = history.reduce(
-    (count, message) => count + message.parts.filter((part) => part.type === "tool").length,
+  const toolCallCount = (current?.messages ?? []).reduce(
+    (count, message) => count + message.parts.filter((part) => part.type === "tool" &&
+      !part.metadata?.providerExecuted && (part.state.status === "completed" || part.state.status === "error")).length,
     0,
   )
+  let skillObservation: Window["skillObservation"]
   const entries: Evidence[] = selected.flatMap((turn) => {
     const user: Evidence = {
       turnID: turn.id,
@@ -85,12 +109,21 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
       role: "user",
       text: sensitive(turn.text) ? "" : turn.text.slice(0, 3000),
     }
+    const failures = new Set<string>()
+    const successful = new Map<string, Evidence>()
+    type Check = { ok: boolean; executed: number; skipped: number }
+    const before = new Map<string, Check | undefined>()
+    const after = new Map<string, Check | undefined>()
+    const compare = turn === current && !hasOptedOut && !!user.text && turn.messages.length <= 24 &&
+      turn.messages.every((message) => message.parts.length <= 40) &&
+      turn.messages.flatMap((message) => message.parts).filter((part) => part.type === "tool" && part.tool === "skill").length === 1
+    let skill: { name: string; revision: string } | undefined
     const rest: Evidence[] = turn.messages.slice(-24).flatMap((message) =>
       message.parts.slice(-40).flatMap((part): Evidence[] => {
         const base = { turnID: turn.id, messageID: message.info.id }
         if (part.type === "text" && !part.synthetic && !part.ignored && !sensitive(part.text))
           return [{ ...base, role: "assistant", text: part.text.slice(0, 1600) }]
-        if (part.type !== "tool") return []
+        if (part.type !== "tool" || part.metadata?.providerExecuted) return []
         const state = part.state
         const metadata = state.status === "completed" ? state.metadata : undefined
         const exitCode =
@@ -100,18 +133,72 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
               ? metadata.exitCode
               : undefined
         const text = state.status === "error" ? state.error : state.status === "completed" ? state.output : ""
-        return [
-          {
-            ...base,
-            role: "tool",
-            tool: part.tool,
-            status: state.status,
-            exitCode,
-            text: sensitive(text) ? "" : text.slice(0, 1600),
-          },
-        ]
+        // Match failures locally. Never send command arguments or working directories
+        // as part of the learning transcript.
+        const command = part.tool === "run_verification" ? metadata?.command : state.input?.command
+        const shell = ["bash", "powershell", "run_verification"].includes(part.tool)
+        const workdir = part.tool === "run_verification" ? metadata?.cwd : state.input?.workdir ?? state.input?.cwd
+        const key = shell && typeof command === "string" && command.trim()
+          ? JSON.stringify([part.tool, command.trim(), workdir ?? "."])
+          : undefined
+        const failed = state.status === "error" || !!metadata?.cancelled || !!metadata?.timedOut ||
+          !!metadata?.background || metadata?.ok === false || (shell && !passedExecution({ ...metadata, exit: exitCode }, text))
+        if (["edit", "write", "multiedit", "apply_patch", "patch"].includes(part.tool)) {
+          const checks = skill ? after : before
+          checks.clear()
+          for (const previous of successful.values()) {
+            delete previous.recovered
+            delete previous.passedTests
+          }
+          successful.clear()
+        }
+        const previous = key ? successful.get(key) : undefined
+        const recovered = !!key && !failed && state.status === "completed" && (failures.delete(key) || !!previous?.recovered)
+        if (previous) {
+          delete previous.recovered
+          delete previous.passedTests
+        }
+        if (key && failed && !metadata?.background && !metadata?.cancelled && !metadata?.timedOut) failures.add(key)
+        const directTest = typeof command === "string" &&
+          /^(?:(?:bun|npm|pnpm|yarn|cargo|go|dotnet|node)\s+(?:run\s+)?(?:--)?test|pytest|jest|vitest)\b/i.test(command.trim()) &&
+          !/[;&|<>`$\r\n]/.test(command)
+        const summary = directTest ? parseSummary(text) : undefined
+        const passedTests = !failed && (summary?.passed ?? 0) > 0
+        if (compare && part.tool === "skill" && !failed && !metadata?.fork &&
+          typeof metadata?.name === "string" && typeof metadata.revision === "string")
+          skill = { name: metadata.name, revision: metadata.revision }
+        if (compare && key && summary) {
+          const checks = skill ? after : before
+          checks.set(key, undefined)
+          if (state.status === "completed" && !metadata?.background && !metadata?.cancelled && !metadata?.timedOut &&
+            typeof exitCode === "number" && (passedTests || (exitCode !== 0 && (summary.failed ?? 0) > 0)))
+            checks.set(key, {
+              ok: passedTests,
+              executed: (summary.passed ?? 0) + (summary.failed ?? 0),
+              skipped: summary.skipped ?? 0,
+            })
+        }
+        const evidence: Evidence = {
+          ...base, role: "tool", tool: part.tool, status: state.status, exitCode,
+          ...(failed ? { failed: true } : {}),
+          ...(recovered ? { recovered: true } : {}),
+          ...(key && passedTests ? { passedTests: true } : {}),
+          text: sensitive(text) ? "" : text.slice(0, 1600),
+        }
+        if (key && !failed) successful.set(key, evidence)
+        return [evidence]
       }),
     )
+    if (skill && before.size && before.size === after.size &&
+      [...before].every(([key, baseline]) => {
+        const result = after.get(key)
+        return baseline && result && result.executed >= baseline.executed && result.skipped <= baseline.skipped
+      })) {
+      const changes = new Set([...before].flatMap(([key, baseline]) =>
+        baseline?.ok === after.get(key)?.ok ? [] : [baseline?.ok ? "regression" as const : "recovery" as const]))
+      if (changes.size === 1 && (changes.has("regression") || [...after.values()].every((check) => check?.ok)))
+        skillObservation = { ...skill, change: changes.has("regression") ? "regression" : "recovery" }
+    }
     return [user, ...rest.slice(-24)]
   })
   const latestText = current && !optedOut(current.text) && !sensitive(current.text) ? current.text : ""
@@ -121,23 +208,9 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
     /(?:决定|以后|今后|统一使用|始终|请记住|记住|从现在起|we decided|from now on|always use|remember that)/i.test(
       latestText,
     )
-  const recovery = entries.some(
-    (entry, index) =>
-      entry.turnID === current?.id &&
-      entry.role === "tool" &&
-      entry.status === "completed" &&
-      (entry.exitCode === undefined || entry.exitCode === 0) &&
-      entries
-        .slice(0, index)
-        .some(
-          (previous) =>
-            previous.role === "tool" &&
-            previous.tool === entry.tool &&
-            (previous.status === "error" || (previous.exitCode !== undefined && previous.exitCode !== 0)),
-        ),
-  )
+  const recovery = entries.some((entry) => entry.turnID === current?.id && entry.recovered)
   const userTurns = selected.map((turn) => normalized(turn.text)).filter(Boolean)
-  const repeated = userTurns.some((text, index) => userTurns.indexOf(text) !== index)
+  const repeated = userTurns.slice(0, -1).includes(normalized(latestText))
   // Drop older non-user records first; keep source IDs and roles even when text is truncated.
   while (JSON.stringify(entries).length > Math.max(2, maxChars) && entries.length) {
     const nonUser = entries.findIndex((entry) => entry.role !== "user")
@@ -163,6 +236,7 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
     signal: correction ? "correction" : decision ? "decision" : recovery ? "tool-recovery" : undefined,
     repeated,
     toolCallCount,
+    ...(skillObservation ? { skillObservation } : {}),
   }
 }
 
@@ -249,7 +323,12 @@ export function reconcile<T extends MemoryDraft>(draft: T, existing: readonly Ex
 
 export function autoApply(draft: MemoryDraft, context: Window, existing: readonly ExistingMemory[]) {
   if (context.optedOut || sensitive(draft) || (draft.confidence ?? 0) < 0.9 || draft.basis !== "explicit") return false
-  if (!cited(draft, context).some((entry) => entry.role === "user")) return false
+  if (context.sensitive || !cited(draft, context).some((entry) =>
+    entry.role === "user" && entry.turnID === context.sourceMessageID &&
+    normalized(entry.text).includes(normalized(draft.content)) &&
+    draft.evidence?.some((citation) => citation.messageID === entry.messageID &&
+      entry.text.includes(citation.quote.trim()) && normalized(citation.quote).includes(normalized(draft.content))),
+  )) return false
   if (draft.operation === "confirm")
     return existing.some(
       (item) =>
@@ -265,23 +344,29 @@ export function autoApply(draft: MemoryDraft, context: Window, existing: readonl
 export function evolutionEvidence(
   draft: Grounding & { content: string; expectedOutcomes?: readonly string[] },
   context: Window,
+  skillFocus = false,
 ) {
   if (
-    context.optedOut ||
+    context.optedOut || context.sensitive ||
     sensitive(draft) ||
     !draft.expectedOutcomes?.length ||
     draft.expectedOutcomes.some((item) => item.trim().length < 8)
   )
     return false
-  const evidence = cited(draft, context).filter((entry) => entry.role === "user" || entry.role === "tool")
+  const evidence = cited(draft, context).filter((entry) => entry.role === "user" ||
+    (entry.role === "tool" && entry.status === "completed" && !entry.failed &&
+      (entry.exitCode === undefined || entry.exitCode === 0)))
+  if (!evidence.some((entry) => entry.role === "user" && entry.turnID === context.sourceMessageID)) return false
+  if (skillFocus) return evidence.some((entry) => entry.turnID === context.sourceMessageID && entry.passedTests)
   const explicit = evidence.some(
     (entry) =>
-      entry.role === "user" &&
+      entry.role === "user" && entry.turnID === context.sourceMessageID &&
       /(?:纠正|更正|以后|今后|始终|每次|流程|习惯|不对|应该|always|from now on|correction|instead|workflow)/i.test(
         entry.text,
       ),
   )
-  return explicit || new Set(evidence.map((entry) => entry.turnID)).size >= 2
+  return explicit || evidence.some((entry) => entry.turnID === context.sourceMessageID && entry.recovered) ||
+    new Set(evidence.map((entry) => entry.turnID)).size >= 2
 }
 
 /** Bounded, relevant records, not an unbounded second conversation transcript. */

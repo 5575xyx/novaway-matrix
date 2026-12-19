@@ -171,6 +171,9 @@ export const TaskStatusTool = Tool.define(
         )
       }
 
+      if (session.parentID !== ctx.sessionID)
+        return reject(taskID, "Only a direct subtask of this session can be inspected.")
+
       const waited =
         params.wait === true
           ? yield* jobs.wait({ id: taskID, timeout: params.timeout_ms ?? DEFAULT_TIMEOUT })

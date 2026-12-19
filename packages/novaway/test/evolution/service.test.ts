@@ -756,6 +756,11 @@ describe("evolution candidate service", () => {
       Evolution.Service.use((evolution) => evolution.rollback(candidateID, { directory: worktree, worktree })),
     )
     expect(rolledBack?.lifecycle?.applications[0]?.state).toBe("rolled_back")
+    expect(rolledBack?.status).toBe("dismissed")
+    expect(rolledBack?.time.applied).toBeUndefined()
+    expect(await runEvolution(Evolution.Service.use((evolution) =>
+      evolution.feedback(candidateID, { success: true, note: "late feedback after rollback" }),
+    ))).toBeUndefined()
     expect(await Bun.file(target).exists()).toBe(false)
   })
 
@@ -946,6 +951,18 @@ describe("evolution candidate service", () => {
       Evolution.Service.use((evolution) => evolution.list({ status: "pending", limit: 200 })),
     )
     expect(pending.filter((item) => item.target === target)).toHaveLength(1)
+    await runEvolution(Evolution.Service.use((evolution) => evolution.dismiss(first[0].id)))
+    const again = await runEvolution(Evolution.Service.use((evolution) =>
+      evolution.review({ sessionID: seedSession("ses-dedupe-3"), proposals: [proposal] }),
+    ))
+    expect(again).toEqual([])
+    const revised = await runEvolution(Evolution.Service.use((evolution) =>
+      evolution.review({ sessionID: seedSession("ses-dedupe-4"), proposals: [
+        { ...proposal, content: "Run the scoped tests and verify that no checks were skipped." },
+      ] }),
+    ))
+    expect(revised).toHaveLength(1)
+    expect(revised[0].status).toBe("pending")
   })
 
   test("auto-skill write-once refuses to overwrite a human-authored skill", async () => {

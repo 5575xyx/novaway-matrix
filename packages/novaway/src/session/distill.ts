@@ -305,6 +305,7 @@ export const layer = Layer.effect(
       applyMemories: Effect.fn("DistillService.applyMemories")(function* (input) {
         const existing = yield* memory.list({
           projectID: input.projectID,
+          visibleTo: input.sessionID,
           includeGlobal: input.includeGlobal ?? true,
           limit: 500,
         })

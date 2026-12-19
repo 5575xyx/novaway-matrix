@@ -74,20 +74,26 @@ const BUILT_IN_SKILLS = [
   builtInSkillFromMarkdown(DYNAMIC_WORKFLOWS_BODY),
 ]
 
-export function usageScore(usage: { count: number; lastUsed: number } | undefined, now = Date.now()) {
+export function usageScore(usage: SkillUsage.Usage | undefined, now = Date.now()) {
   if (!usage) return 0
   const ageDays = Math.max(0, (now - usage.lastUsed) / (24 * 60 * 60 * 1000))
-  return usage.count * 0.5 ** (ageDays / 7)
+  const balance = usage.observations?.reduce((sum, item) => sum + (item.change === "recovery" ? 1 : -1), 0) ?? 0
+  // Repeated regressions move a skill behind unused ones. Explicit invocation stays available.
+  const weight = balance <= -2 ? -1 : balance >= 2 ? 1.25 : 1
+  return weight * usage.count * 0.5 ** (ageDays / 7)
 }
 
-export function rankByUsage<T extends { name: string }>(
+export function rankByUsage<T extends { name: string; content?: string; version?: string }>(
   items: readonly T[],
   ledger: SkillUsage.Ledger,
   now = Date.now(),
 ) {
-  return items.toSorted(
-    (a, b) => usageScore(ledger[b.name], now) - usageScore(ledger[a.name], now) || a.name.localeCompare(b.name),
-  )
+  return items.map((item) => {
+    const usage = Object.hasOwn(ledger, item.name) ? ledger[item.name] : undefined
+    const changed = usage?.observations && item.content !== undefined &&
+      usage.revision !== SkillUsage.revision({ content: item.content, version: item.version })
+    return { item, score: usageScore(changed ? { ...usage, observations: undefined } : usage, now) }
+  }).toSorted((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name)).map(({ item }) => item)
 }
 
 export function fitListingBudget(text: string, budget: number) {

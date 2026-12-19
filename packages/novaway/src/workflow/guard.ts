@@ -1,8 +1,21 @@
 export type TaskAccess = "normal" | "read-only" | "verification"
 
+/** Only an entire, explicit request may revise a numbered requirement. */
+export function criterionChange(text: string) {
+  const value = text.trim()
+  if (/[？?\r\n]|(?:吗|么)[。！!]*$/u.test(value)) return
+  const replacement = /^(?:请)?(?:把|将)?第\s*([1-9]\d{0,2})\s*项(?:验收标准|验收要求|需求|要求)?\s*(?:改为|改成|换成|更正为)[：:\s]*(.+)$/u.exec(value) ??
+    /^(?:please )?(?:replace|change) (?:requirement|criterion) #?([1-9]\d{0,2}) (?:with|to) (.+)$/iu.exec(value)
+  if (replacement?.[2].trim()) return { index: Number(replacement[1]) - 1, text: replacement[2].trim() }
+  const removal = /^(?:请)?(?:取消|去掉|删除)第\s*([1-9]\d{0,2})\s*项(?:验收标准|验收要求|需求|要求)[。！!]*$/u.exec(value) ??
+    /^(?:please )?(?:remove|drop) (?:requirement|criterion) #?([1-9]\d{0,2})[.!]*$/iu.exec(value)
+  if (removal) return { index: Number(removal[1]) - 1, text: undefined }
+}
+
 /** Explicit follow-up constraints refine the same task, without granting permissions. */
 export function refinesTaskScope(text: string) {
   return continuesTaskScope(text) ||
+    !!criterionChange(text) ||
     /^(?:(?:请)?(?:重新验证|重新验收|再验证一次|重新跑一遍验证)|(?:please\s+)?(?:verify again|rerun verification))[.。!！\s]*$/iu.test(text.trim()) ||
     /^(?:请)?(?:继续(?:优化|完善|做|完成)?[，, ]+(?:但|同时|还要|不要|别|记得)|再把|顺便把|另外还要|还需要把|在此基础上|在原有基础上|沿用之前的要求|补充一点[：:])/u.test(text.trim()) ||
     /^(?:please\s+)?(?:also\s+(?:add|fix|update|include|make|keep|check)|continue[, ]+but|in addition to (?:that|the above)|one more requirement)\b/iu.test(text.trim()) ||

@@ -143,6 +143,13 @@ describe("tool.task_status", () => {
 
       expect(result.output).toContain("state: error")
       expect(result.output).toContain("root session, not a subagent")
+      const foreign = yield* sessions.create({ parentID: other.id, title: "Other worker" })
+      const denied = yield* def.execute({ task_id: foreign.id }, {
+        sessionID: chat.id, messageID: MessageID.ascending(), agent: "build", abort: new AbortController().signal,
+        messages: [], metadata: () => Effect.void, ask: () => Effect.void,
+      })
+      expect(denied.metadata.state).toBe("error")
+      expect(denied.output).toContain("direct subtask")
     }),
   )
 

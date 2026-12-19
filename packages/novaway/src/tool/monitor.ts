@@ -69,7 +69,8 @@ export const MonitorTool = Tool.define<
         Effect.gen(function* () {
           // Resuming reuses the persisted metadata, so a monitor that died with
           // the previous process can be restarted without retyping the command.
-          const previous = params.resume ? yield* background.get(params.resume) : undefined
+          const saved = params.resume ? yield* background.get(params.resume) : undefined
+          const previous = saved?.type === "monitor" && saved.metadata?.sessionID === ctx.sessionID ? saved : undefined
           const command = params.command ?? (previous?.metadata?.command as string | undefined)
           if (!command) {
             return {

@@ -79,6 +79,8 @@ it("restores active work before queued steps without renumbering or reopening cl
   ], false)!
   const data = JSON.parse(body.split("\n").at(-1)!)
   expect(data.remaining).toBe(11)
+  expect(data.closedItems).toEqual([{ position: 0, content: "done" }])
+  expect(data.completed).toBe(1)
   expect(data.items).toHaveLength(8)
   expect(data.items[0]).toEqual({ position: 12, status: "in_progress", content: "x".repeat(200) })
   expect(data.items[1].position).toBe(2)

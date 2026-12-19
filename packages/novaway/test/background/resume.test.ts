@@ -9,6 +9,8 @@ import { defaultLayer as BackgroundResumeLayer, Service as ResumeService } from 
 import { BackgroundJobTable } from "@/background/job.sql"
 import { Database } from "@/storage/db"
 import { testEffect } from "../lib/effect"
+import { TestInstance } from "../fixture/fixture"
+import path from "node:path"
 
 const it = testEffect(
   Layer.mergeAll(
@@ -25,7 +27,8 @@ const it = testEffect(
 const clearJobs = () => Effect.sync(() => Database.use((db) => db.delete(BackgroundJobTable).run()))
 
 const insertInterrupted = (input: { id: string; type: string; title?: string; metadata: Record<string, unknown> }) =>
-  Effect.sync(() =>
+  Effect.gen(function* () {
+    const workspace = (yield* TestInstance).directory
     Database.use((db) =>
       db
         .insert(BackgroundJobTable)
@@ -37,13 +40,40 @@ const insertInterrupted = (input: { id: string; type: string; title?: string; me
           started_at: Date.now() - 60_000,
           completed_at: Date.now() - 59_000,
           error: "interrupted by restart",
-          metadata: input.metadata,
+          metadata: { workspace, ...input.metadata },
         })
         .run(),
-    ),
-  )
+    )
+  })
 
 describe("background resume", () => {
+  it.instance("restores a monitor in its original cwd behind newer jobs from another workspace", () =>
+    Effect.gen(function* () {
+      const background = yield* BackgroundService
+      const resume = yield* ResumeService
+      const directory = (yield* TestInstance).directory
+      const cwd = path.join(directory, "nested")
+      yield* clearJobs()
+      yield* Effect.promise(() => Bun.write(path.join(cwd, "marker.txt"), "ready"))
+      yield* insertInterrupted({
+        id: "job_here", type: "monitor",
+        metadata: {
+          command: `node -e "process.exit(require('fs').existsSync('marker.txt') ? 0 : 1)"`,
+          cwd, sessionID: "ses_here", resumable: true, timeout: 10,
+        },
+      })
+      Database.use((db) => db.insert(BackgroundJobTable).values(Array.from({ length: 55 }, (_, i) => ({
+        id: "job_foreign_" + i, type: "subscribe", status: "cancelled", started_at: Date.now(),
+        error: "interrupted by restart",
+        metadata: { workspace: directory + "-other", sessionID: "ses_other", resumable: true, auth: true },
+      }))).run())
+      expect((yield* resume.restore()).map((item) => item.jobID)).toEqual(["job_here"])
+      const job = yield* background.wait({ id: "job_here", timeout: 15_000 })
+      expect(job.info?.status).toBe("completed")
+      expect(job.info?.metadata?.cwd).toBe(cwd)
+    }),
+  )
+
   it.instance("restarts a resumable monitor with its recorded command", () =>
     Effect.gen(function* () {
       const background = yield* BackgroundService

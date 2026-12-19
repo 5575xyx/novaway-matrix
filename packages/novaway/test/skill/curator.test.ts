@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Curator from "../../src/skill/curator"
 import * as Usage from "../../src/skill/usage"
+import { tmpdir } from "../fixture/fixture"
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -73,6 +74,23 @@ describe("skill curator", () => {
 })
 
 describe("skill usage ledger", () => {
+  test("concurrent CLI processes preserve every load and leave a corrupt ledger intact", async () => {
+    await using dir = await tmpdir()
+    const code = `
+      import { record } from "./src/skill/usage"
+      for (let i = 0; i < 5; i++) await record({ directory: process.argv.at(-1), name: "fix" })
+    `
+    const workers = Array.from({ length: 3 }, () =>
+      Bun.spawn([process.execPath, "-e", code, dir.path], { stderr: "inherit" }))
+    expect(await Promise.all(workers.map((worker) => worker.exited))).toEqual([0, 0, 0])
+    expect((await Usage.read(dir.path)).fix.count).toBe(15)
+    const file = path.join(dir.path, Usage.USAGE_FILE)
+    await writeFile(file, "{broken")
+    expect(await Usage.read(dir.path)).toEqual({})
+    await expect(Usage.record({ directory: dir.path, name: "fix" })).rejects.toThrow()
+    expect(await readFile(file, "utf8")).toBe("{broken")
+  })
+
   test("accumulates counts and last use per skill", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "novaway-usage-"))
     await Usage.record({ directory, name: "alpha", now: 1000 })

@@ -6,6 +6,24 @@ import { parseSummary, passedExecution, summarize, tail } from "@/verify/summary
 import { run } from "@/verify/runner"
 
 describe("verify.summary", () => {
+  test("combines suites across workspaces even when test runners differ", () => {
+    const suites = [
+      "2 pass\n0 fail",
+      "Tests: 3 passed, 3 total",
+      "test result: ok. 4 passed; 0 failed; 1 ignored",
+      "# pass 1\n# fail 0",
+      "# pass 2\n# fail 1",
+      "=== 2 passed, 1 skipped, 1 error in 0.05s ===",
+    ]
+    for (const output of [suites.join("\n"), suites.toReversed().join("\n")]) {
+      expect(summarize({ output, exitCode: 0 })).toMatchObject({ passed: 14, failed: 2, skipped: 2, ok: false })
+    }
+    expect(passedExecution({ exit: 0 }, "2 pass\n0 fail\nTests: 1 failed, 1 total")).toBe(false)
+    expect(parseSummary("example: 12 passed in 0.02s").passed).toBeUndefined()
+    expect(parseSummary("(pass) handles no tests found\n1 pass\n0 fail").passed).toBe(1)
+    expect(parseSummary("# pass 1\n# fail 0\n# cancelled 0\n# skipped 3\n# todo 2").skipped).toBe(5)
+    expect(passedExecution({ exit: 0 }, "ℹ pass 1\nℹ fail 0\nℹ cancelled 1")).toBe(false)
+  })
   test("a passing suite cannot hide a later failure", () => {
     for (const output of [
       "Tests: 4 passed, 4 total\nTests: 1 failed, 1 total",
@@ -37,7 +55,7 @@ describe("verify.summary", () => {
   })
   test("an already cancelled verification cannot start a child", async () => {
     const result = await run({ command: "echo unexpected", cwd: process.cwd(), signal: AbortSignal.abort() })
-    expect(result).toMatchObject({ exitCode: null, ok: false, summary: "cancelled", output: "" })
+    expect(result).toMatchObject({ exitCode: null, ok: false, summary: "cancelled", cancelled: true, output: "" })
   })
   test("never coerces an interrupted, cancelled or missing exit into a pass", () => {
     for (const meta of [{}, { exit: null }, { exit: "0" }, { exit: 0, cancelled: true }, { exit: 0, background: true }, { exit: 0, passed: 0 }, { exit: 0, ok: false }]) {

@@ -136,6 +136,34 @@ function reply(input: SessionPrompt.PromptInput, text: string): MessageV2.WithPa
 }
 
 describe("tool.task fork", () => {
+  it.instance("verification flags conflicting static and execution requests before dispatch", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seed()
+      const tool = yield* TaskTool
+      const def = yield* tool.init()
+      const sent: SessionPrompt.PromptInput[] = []
+      const dispatch = (prompt: string) => def.execute(
+        { description: "review", prompt, subagent_type: "verification" },
+        {
+          sessionID: seeded.chat.id, messageID: seeded.assistant.id, agent: "build",
+          abort: new AbortController().signal,
+          extra: {
+            promptOps: stubOps({ onPrompt: (input) => sent.push(input) }),
+            verificationCriteria: JSON.stringify([{ id: "C1-0123456789ab", text: "执行 bun test" }]),
+          },
+          messages: [], metadata: () => Effect.void, ask: () => Effect.void,
+        },
+      )
+      const result = yield* dispatch("在项目目录执行 `bun test` 确认全绿。不要修改文件。").pipe(Effect.exit)
+      expect(Exit.isFailure(result)).toBe(true)
+      expect(sent).toHaveLength(0)
+      yield* dispatch("不要修改文件。不要运行 bun test。")
+      yield* dispatch("按授权执行 bun test。")
+      expect(sent).toHaveLength(2)
+      expect(JSON.stringify(sent[0].parts)).toContain("不要运行 bun test")
+    }),
+  )
+
   it.instance("only the verification agent receives the bound acceptance list", () =>
     Effect.gen(function* () {
       const seeded = yield* seed()

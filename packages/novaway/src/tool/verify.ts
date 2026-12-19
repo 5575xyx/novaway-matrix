@@ -25,6 +25,8 @@ type Metadata = {
   count?: number
   commands?: unknown
   ok?: boolean
+  cancelled?: boolean
+  timedOut?: boolean
   exit?: number | null
   passed?: number
   failed?: number
@@ -32,6 +34,7 @@ type Metadata = {
   failures?: string[]
   durationMs?: number
   command?: string
+  cwd?: string
 }
 
 export const VerifyTool = Tool.define<typeof Parameters, Metadata, Config.Service>(
@@ -48,7 +51,8 @@ export const VerifyTool = Tool.define<typeof Parameters, Metadata, Config.Servic
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
-          const commands = yield* Effect.promise(() => detect(instance.directory))
+          const cwd = ctx.directory ?? instance.directory
+          const commands = yield* Effect.promise(() => detect(cwd))
 
           if (params.action === "list") {
             return {
@@ -89,14 +93,14 @@ export const VerifyTool = Tool.define<typeof Parameters, Metadata, Config.Servic
             permission: "shell",
             patterns: [target.command],
             always: ["*"],
-            metadata: { description: target.label, command: target.command },
+            metadata: { description: target.label, command: target.command, cwd },
           })
 
           const sandbox = ConfigSandbox.resolve((yield* config.get()).sandbox)
           const result = yield* Effect.promise(() =>
             run({
               command: target.command,
-              cwd: instance.directory,
+              cwd,
               timeoutMs: params.timeout_ms,
               signal: ctx.abort,
               sandbox,
@@ -109,6 +113,9 @@ export const VerifyTool = Tool.define<typeof Parameters, Metadata, Config.Servic
               count: commands.length,
               commands,
               ok: result.ok,
+              cwd,
+              cancelled: result.cancelled,
+              timedOut: result.timedOut,
               exit: result.exitCode,
               passed: result.passed,
               failed: result.failed,

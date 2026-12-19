@@ -251,7 +251,7 @@ function normalizeProposal(
   }
 }
 
-function explicitSessionEndProposal(text: string): CandidateProposal | undefined {
+export function explicitSessionEndProposal(text: string): CandidateProposal | undefined {
   const patterns = [
     /(?:please\s+)?(?:improve|evolve|self[-\s]?evolve)(?:\s+that)?\s+(.+)/i,
     /(?:remember\s+to\s+improve|next\s+time\s+improve)\s+(.+)/i,
@@ -665,43 +665,37 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         .filter(
           (row, index, rows) =>
             rows.findIndex(
-              (item) => item.kind === row.kind && item.target === row.target && item.content === row.content,
+              (item) => item.project_id === row.project_id && item.content_hash === row.content_hash,
             ) === index,
         )
       if (!rows.length) return []
-      const existing = yield* list({
-        projectID: input.projectID,
-        includeGlobal: true,
-        sessionID: input.sessionID,
-        status: "pending",
-        limit: DEFAULT_LIMIT,
-      })
-      // Auto-extracted skills are deduplicated across sessions (write-once by
-      // kind+target+content) so the same skill is not re-proposed each session.
-      const crossSession = rows.some((row) => row.origin === "auto-skill")
-      const existingAny = crossSession
-        ? yield* list({ projectID: input.projectID, includeGlobal: true, status: "pending", limit: DEFAULT_LIMIT })
-        : existing
-      const matches = (row: (typeof rows)[number], item: Candidate) =>
-        item.contentHash && row.content_hash
-          ? item.contentHash === row.content_hash
-          : item.kind === row.kind &&
-            item.target === row.target &&
-            item.content === row.content &&
-            (row.origin === "auto-skill" ? true : item.sourceMessageID === input.sourceMessageID)
-      const poolFor = (row: (typeof rows)[number]) => (row.origin === "auto-skill" ? existingAny : existing)
-      const pending = rows.filter((row) => !poolFor(row).some((item) => matches(row, item)))
-      const duplicates = rows
-        .map((row) => poolFor(row).find((item) => matches(row, item)))
-        .filter((item) => item !== undefined)
-      if (pending.length) {
-        yield* Effect.sync(() => Database.use((db) => db.insert(EvolutionCandidateTable).values(pending).run()))
-        yield* publishUpdated(input)
-      }
-      return [
-        ...duplicates,
-        ...pending.map((row) => rowToCandidate(row as typeof EvolutionCandidateTable.$inferSelect)),
-      ]
+      // Match the exact scope and content across the entire history, including
+      // dismissed skills. Serialize the lookup and insert across parallel workers.
+      const result = yield* Effect.sync(() => Database.transaction((db) => {
+        const table = EvolutionCandidateTable
+        const pending: Candidate[] = []
+        const duplicates: Candidate[] = []
+        for (const row of rows) {
+          const auto = row.origin === "auto-skill"
+          const match = db.select().from(table).where(and(
+            row.project_id ? eq(table.project_id, row.project_id) : isNull(table.project_id),
+            auto || !input.sessionID ? undefined : eq(table.session_id, input.sessionID),
+            auto ? undefined : eq(table.status, "pending"),
+            or(
+              eq(table.content_hash, row.content_hash!),
+              and(isNull(table.content_hash), eq(table.kind, row.kind), eq(table.target, row.target), eq(table.content, row.content)),
+            ),
+          )).orderBy(desc(table.time_updated)).limit(1).get()
+          if (match) {
+            if (match.status === "pending") duplicates.push(rowToCandidate(match))
+            continue
+          }
+          pending.push(rowToCandidate(db.insert(table).values(row).returning().get()))
+        }
+        return { pending, duplicates }
+      }, { behavior: "immediate" }))
+      if (result.pending.length) yield* publishUpdated(input)
+      return [...result.duplicates, ...result.pending]
     })
 
     const reviewSessionEnd: Interface["reviewSessionEnd"] = Effect.fn("Evolution.reviewSessionEnd")(function* (input) {
@@ -801,6 +795,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       if (!candidate || !applications?.length) return
       const index = applications.length - 1
       const application = applications[index]!
+      if (application.state !== "applied") return
       const now = Date.now()
       const next = applications.slice()
       next[index] = {
@@ -858,7 +853,11 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         Database.use((db) =>
           db
             .update(EvolutionCandidateTable)
-            .set({ lifecycle: { ...candidate.lifecycle, applications: next }, time_updated: now })
+            .set({
+              lifecycle: { ...candidate.lifecycle, applications: next },
+              ...(next.some((item) => item.state === "applied") ? {} : { status: "dismissed" as const, time_applied: null }),
+              time_updated: now,
+            })
             .where(eq(EvolutionCandidateTable.id, id))
             .run(),
         ),

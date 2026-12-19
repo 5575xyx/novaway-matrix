@@ -312,7 +312,10 @@ export const ReadTool = Tool.define(
       const offset = params.offset || 1
       const limit = params.limit ?? DEFAULT_READ_LIMIT
       // Standalone tasks can share a session without sharing earlier tool results.
-      const previous = ctx.extra?.standaloneRead ? undefined : yield* readState.get(ctx.sessionID, filepath)
+      // Verifiers must cite actual lines from the current review, never a cache stub.
+      const previous = ctx.extra?.standaloneRead || ctx.agent === "verification"
+        ? undefined
+        : yield* readState.get(ctx.sessionID, filepath)
       if (
         previous &&
         previous.offset !== undefined &&

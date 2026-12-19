@@ -1,6 +1,6 @@
 import { InstanceState } from "@/effect/instance-state"
 import { Database } from "@/storage/db"
-import { desc, eq } from "drizzle-orm"
+import { and, desc, eq, sql } from "drizzle-orm"
 import { BackgroundJobTable } from "./job.sql"
 import { Identifier } from "@/id/id"
 import { Cause, Clock, Context, Deferred, Effect, Fiber, Layer, Schema, Scope, SynchronizedRef } from "effect"
@@ -110,7 +110,7 @@ export interface Interface {
    * Persisted rows only, newest first. Used by restore logic that must look at
    * jobs which are no longer in memory (a previous process wrote them).
    */
-  readonly history: (input?: { limit?: number }) => Effect.Effect<Info[]>
+  readonly history: (input?: { limit?: number; interruptedIn?: string }) => Effect.Effect<Info[]>
   readonly get: (id: string) => Effect.Effect<Info | undefined>
   readonly start: (input: StartInput) => Effect.Effect<Info>
   readonly update: (id: string, input: UpdateInput) => Effect.Effect<Info | undefined>
@@ -121,6 +121,7 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@novaway/BackgroundJob") {}
 
 function persist(info: Info) {
+  const metadata = info.status === "running" ? { ...info.metadata, __novawayOwnerPid: process.pid } : info.metadata ?? null
   try {
     Database.use((db) => {
       db.insert(BackgroundJobTable)
@@ -133,16 +134,18 @@ function persist(info: Info) {
           completed_at: info.completed_at ?? null,
           output: info.output ?? null,
           error: info.error ?? null,
-          metadata: info.metadata ?? null,
+          metadata,
         })
         .onConflictDoUpdate({
           target: BackgroundJobTable.id,
           set: {
+            type: info.type,
+            started_at: info.started_at,
             status: info.status,
             completed_at: info.completed_at ?? null,
             output: info.output ?? null,
             error: info.error ?? null,
-            metadata: info.metadata ?? null,
+            metadata,
             title: info.title ?? null,
           },
         })
@@ -159,6 +162,8 @@ function persist(info: Info) {
 const LIST_LIMIT = 50
 
 function toInfo(row: typeof BackgroundJobTable.$inferSelect): Info {
+  const metadata = { ...row.metadata }
+  delete metadata.__novawayOwnerPid
   return {
     id: row.id,
     type: row.type,
@@ -168,7 +173,7 @@ function toInfo(row: typeof BackgroundJobTable.$inferSelect): Info {
     completed_at: row.completed_at ?? undefined,
     output: row.output ?? undefined,
     error: row.error ?? undefined,
-    metadata: row.metadata ?? undefined,
+    metadata: Object.keys(metadata).length ? metadata : undefined,
   }
 }
 
@@ -196,13 +201,29 @@ export const layer = Layer.effect(
       Effect.fn("BackgroundJob.state")(function* () {
         yield* Effect.sync(() => {
           try {
-            Database.use((db) =>
-              db
-                .update(BackgroundJobTable)
-                .set({ status: "cancelled", completed_at: Date.now(), error: "interrupted by restart" })
-                .where(eq(BackgroundJobTable.status, "running"))
-                .run(),
-            )
+            // Every workspace initializes its own instance. Only retire jobs
+            // left behind by a previous process, never a live desktop/CLI peer.
+            Database.use((db) => {
+              const table = BackgroundJobTable
+              const owner = sql<number | null>`json_extract(${table.metadata}, '$.__novawayOwnerPid')`
+              const running = db.select({ id: table.id, start: table.started_at, pid: owner })
+                .from(table).where(eq(table.status, "running")).all()
+              for (const job of running) {
+                if (job.pid !== null) {
+                  if (job.pid === process.pid || !Number.isSafeInteger(job.pid) || job.pid <= 0) continue
+                  try {
+                    process.kill(job.pid, 0)
+                    continue
+                  } catch (error) {
+                    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) continue
+                  }
+                }
+                db.update(table)
+                  .set({ status: "cancelled", completed_at: Date.now(), error: "interrupted by restart" })
+                  .where(and(eq(table.id, job.id), eq(table.status, "running"), eq(table.started_at, job.start),
+                    sql`${owner} is ${job.pid}`)).run()
+              }
+            })
           } catch (error) {
             // 清理失败时 DB 里会留下过期的 running 行：面板与 resume 都会读到谎话。
             log.error("failed to mark stale background jobs as cancelled", { error: String(error) })
@@ -255,10 +276,19 @@ export const layer = Layer.effect(
      * persisted history. Newest first, capped: the panel wants recent context,
      * not the whole audit log.
      */
-    const persisted = (limit: number): Info[] => {
+    const persisted = (limit: number, interruptedIn?: string): Info[] => {
       try {
         return Database.use((db) =>
-          db.select().from(BackgroundJobTable).orderBy(desc(BackgroundJobTable.started_at)).limit(limit).all(),
+          db.select().from(BackgroundJobTable)
+            .where(interruptedIn ? and(
+              eq(BackgroundJobTable.status, "cancelled"),
+              eq(BackgroundJobTable.error, "interrupted by restart"),
+              sql`json_extract(${BackgroundJobTable.metadata}, '$.resumable') = 1`,
+              sql`coalesce(json_extract(${BackgroundJobTable.metadata}, '$.workspace'),
+                (select directory from session where id = json_extract(${BackgroundJobTable.metadata}, '$.sessionID'))
+              ) = ${interruptedIn}`,
+            ) : undefined)
+            .orderBy(desc(BackgroundJobTable.started_at)).limit(limit).all(),
         ).map(toInfo)
       } catch {
         return []
@@ -266,12 +296,13 @@ export const layer = Layer.effect(
     }
 
     const list: Interface["list"] = Effect.fn("BackgroundJob.list")(function* (input) {
+      const live = yield* SynchronizedRef.get((yield* InstanceState.get(state)).jobs)
       const merged = new Map<string, Info>()
       if (input?.includePersisted) {
         for (const job of persisted(input.limit ?? LIST_LIMIT)) merged.set(job.id, job)
       }
       // Live entries win: their output/metadata is fresher than the last write.
-      for (const job of (yield* SynchronizedRef.get((yield* InstanceState.get(state)).jobs)).values()) {
+      for (const job of live.values()) {
         merged.set(job.info.id, snapshot(job))
       }
       return [...merged.values()].toSorted((a, b) => b.started_at - a.started_at)
@@ -281,7 +312,11 @@ export const layer = Layer.effect(
       const job = (yield* SynchronizedRef.get((yield* InstanceState.get(state)).jobs)).get(id)
       if (job) return snapshot(job)
       // A job that finished in a previous process is still answerable.
-      return persisted(LIST_LIMIT).find((item) => item.id === id)
+      const row = yield* Effect.try({
+        try: () => Database.use((db) => db.select().from(BackgroundJobTable).where(eq(BackgroundJobTable.id, id)).get()),
+        catch: (error) => error,
+      }).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      return row ? toInfo(row) : undefined
     })
 
     // 长任务（例如后台 shell）运行期间持续写回实时输出；
@@ -391,7 +426,11 @@ export const layer = Layer.effect(
 
     const wait: Interface["wait"] = Effect.fn("BackgroundJob.wait")(function* (input) {
       const job = (yield* SynchronizedRef.get((yield* InstanceState.get(state)).jobs)).get(input.id)
-      if (!job) return { timedOut: false }
+      if (!job) {
+        const info = yield* get(input.id)
+        // Remote running jobs have no local Deferred. Let task_status poll them.
+        return info && info.status !== "running" ? { info, timedOut: false } : { timedOut: false }
+      }
       if (job.info.status !== "running") return { info: snapshot(job), timedOut: false }
       if (input.timeout === undefined) return { info: yield* Deferred.await(job.done), timedOut: false }
       if (input.timeout <= 0) return { info: snapshot(job), timedOut: true }
@@ -418,7 +457,8 @@ export const layer = Layer.effect(
 
     return Service.of({
       list,
-      history: (input) => Effect.sync(() => persisted(input?.limit ?? LIST_LIMIT)),
+      history: (input) => InstanceState.get(state).pipe(Effect.map(() =>
+        persisted(input?.limit ?? LIST_LIMIT, input?.interruptedIn))),
       get,
       start,
       update,

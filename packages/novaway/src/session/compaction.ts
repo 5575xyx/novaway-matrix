@@ -6,6 +6,7 @@ import * as Session from "./session"
 import { SessionID, MessageID, PartID } from "./schema"
 import { Provider } from "@/provider/provider"
 import { MessageV2 } from "./message-v2"
+import { Learning } from "./learning"
 import { SessionTurn } from "./turn"
 import { Token } from "@/util/token"
 import * as Log from "@novaway/core/util/log"
@@ -131,18 +132,6 @@ function summaryText(message: MessageV2.WithParts) {
     .join("\n\n")
     .trim()
   return text || undefined
-}
-
-function reviewText(messages: MessageV2.WithParts[]) {
-  return messages
-    .map((message) => {
-      const text = summaryText(message)
-      if (!text) return
-      return [`<${message.info.role}>`, text, `</${message.info.role}>`].join("\n")
-    })
-    .filter((item) => item !== undefined)
-    .join("\n\n")
-    .trim()
 }
 
 function completedCompactions(messages: MessageV2.WithParts[]) {
@@ -709,15 +698,16 @@ export const layer = Layer.effect(
         return { head, tail: visible[start]!.info.id, summary: truncated.text, truncated: truncated.truncated }
       })
       if (ConfigMemory.resolve(cfg.memory).enabled && ConfigMemory.resolve(cfg.memory).review_enabled) {
-        const text = reviewText(smPlan ? smPlan.head : selected.head)
-        if (text) {
-          const info = yield* session.get(input.sessionID).pipe(Effect.option)
+        const source = Learning.reviewSources(smPlan ? smPlan.head : selected.head)
+          .find((item) => Memory.explicitMemory(item.text))
+        const info = yield* session.get(input.sessionID).pipe(Effect.option)
+        if (source && Option.isSome(info) && !info.value.parentID && info.value.agent !== "verification") {
           yield* memory
             .reviewCompaction({
-              messagesText: text,
-              projectID: Option.getOrUndefined(info)?.projectID,
+              messagesText: source.text,
+              projectID: info.value.projectID,
               sessionID: input.sessionID,
-              sourceMessageID: selected.head.at(-1)?.info.id,
+              sourceMessageID: source.id,
             })
             .pipe(Effect.ignore)
         }

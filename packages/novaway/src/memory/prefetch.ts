@@ -69,6 +69,7 @@ export type PrefetchSelectOptions = {
   /** Retrieved candidates are already filtered and ranked by hybrid search. */
   source?: "pool" | "retrieved"
   globalUsers?: Info[]
+  preferences?: Info[]
   /** 陈旧条目标注「N 天前，使用前先核实」。默认开启。 */
   staleness?: boolean
   /** 当前请求已带工具 schema 时，跳过「怎么用工具」这类说明型记忆。 */
@@ -110,7 +111,7 @@ export type RelationClue = {
 /** 相关排序 + 全局画像保底 + 字符预算 */
 export function selectPrefetchItems(query: string, pool: Info[], options: PrefetchSelectOptions = {}) {
   const limit = Math.max(1, options.limit ?? DEFAULT_PREFETCH_LIMIT)
-  const maxChars = Math.max(200, options.maxChars ?? DEFAULT_PREFETCH_BUDGET_CHARS)
+  const maxChars = Math.max(0, options.maxChars ?? DEFAULT_PREFETCH_BUDGET_CHARS)
   const globalUserSlots = Math.max(0, options.globalUserSlots ?? DEFAULT_GLOBAL_USER_SLOTS)
 
   const candidates = options.hasLiveToolSchema ? pool.filter((item) => !isToolGuide(item)) : pool
@@ -128,19 +129,28 @@ export function selectPrefetchItems(query: string, pool: Info[], options: Prefet
     if (seen.has(item.id)) return false
     if (selected.length >= limit) return false
     const line = formatIndexLine(item, { staleness: options.staleness })
-    if (used + line.length > maxChars && selected.length > 0) return false
+    if (used + line.length > maxChars) return false
     selected.push(item)
     seen.add(item.id)
     used += line.length + 1
     return true
   }
 
+  // Reserve a slot for task evidence when a query has matches.
+  const slots = Math.max(0, limit - (ranked.some(({ item }) => !options.preferences?.some((p) => p.id === item.id)) ? 1 : 0))
+  for (const item of options.preferences ?? []) {
+    if (selected.length >= slots) break
+    tryAdd(item)
+  }
   // 全局用户画像保底（高重要性优先）
   const globalUser = (options.globalUsers ?? ranked.map((x) => x.item))
     .filter((item) => item.scope === "global" && item.target === "user")
     .toSorted((a, b) => b.importance - a.importance || b.time.updated - a.time.updated)
     .slice(0, globalUserSlots)
-  for (const item of globalUser) tryAdd(item)
+  for (const item of globalUser) {
+    if (selected.length >= slots) break
+    tryAdd(item)
+  }
 
   // 相关命中（分数需有一定信号，或无 query 时靠画像/重要性）
   const terms = tokenizeQuery(query)
@@ -183,17 +193,19 @@ export function formatMemoryIndex(items: Info[], options?: { staleness?: boolean
 export function buildPrefetchText(query: string, pool: Info[], options?: PrefetchSelectOptions) {
   if (!shouldPrefetch(query)) return ""
   const selected = selectPrefetchItems(query, pool, options)
-  const index = formatMemoryIndex(selected, { staleness: options?.staleness })
+  const maxChars = Math.max(0, options?.maxChars ?? DEFAULT_PREFETCH_BUDGET_CHARS)
+  const full = formatMemoryIndex(selected, { staleness: options?.staleness })
+  const index = full.length <= maxChars ? full : selected
+    .map((item) => formatIndexLine(item, { staleness: options?.staleness })).join("\n")
   const relations = (options?.relations ?? []).filter((relation) =>
     selected.some((item) => item.id === relation.memoryID),
   )
   if (!relations.length) return index
-  const relationLines = [
-    "",
-    "## 关系线索",
-    ...relations
-      .slice(0, 8)
-      .map((relation) => `- ${relation.source} ${relation.relation} ${relation.target}（${relation.memoryID}）`),
-  ].join("\n")
-  return `${index}${relationLines}`
+  let result = index
+  for (const relation of relations.slice(0, 8)) {
+    const header = result === index ? "\n## 关系线索" : ""
+    const line = `${header}\n- ${relation.source} ${relation.relation} ${relation.target}（${relation.memoryID}）`
+    if (result.length + line.length <= maxChars) result += line
+  }
+  return result
 }

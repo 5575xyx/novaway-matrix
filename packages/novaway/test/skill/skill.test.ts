@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect, Layer } from "effect"
 import { Skill, fitListingBudget, rankByUsage, usageScore } from "../../src/skill"
+import * as Usage from "../../src/skill/usage"
 import { Discovery } from "../../src/skill/discovery"
 import { RuntimeFlags } from "../../src/effect/runtime-flags"
 import { Bus } from "../../src/bus"
@@ -75,6 +76,31 @@ const withHome = <A, E, R>(home: string, self: Effect.Effect<A, E, R>) =>
   )
 
 describe("skill ranking and prompt budget", () => {
+  test("skill feedback is bounded, session-deduplicated and scoped to the loaded revision", async () => {
+    await using dir = await tmpdir()
+    const skill = { name: "fix", content: "v1" }
+    const other = { name: "other", content: "" }
+    const input = { directory: dir.path, name: skill.name, revision: Usage.revision(skill) }
+    await Usage.record({ ...input, now: 10 })
+    const regress = (sessionID: string) => Usage.observe({ ...input, sessionID, change: "regression" })
+    await Promise.all([regress("one"), regress("one")])
+    expect(usageScore((await Usage.read(dir.path)).fix, 10)).toBe(1)
+    await regress("two")
+    const ledger = await Usage.read(dir.path)
+    expect(rankByUsage([skill, other], ledger, 10)[0]).toBe(other)
+    const updated = { ...skill, content: "v2" }
+    expect(rankByUsage([updated, other], ledger, 10)[0]).toBe(updated)
+    await Promise.all(Array.from({ length: 10 }, (_, i) =>
+      Usage.observe({ ...input, sessionID: "session-" + i, change: "recovery" })))
+    const usage = (await Usage.read(dir.path)).fix
+    expect(usage.observations).toHaveLength(8)
+    expect(usageScore(usage, 10)).toBe(1.25)
+    expect(JSON.stringify(usage)).not.toContain("session-")
+    await Usage.record({ ...input, revision: Usage.revision(updated) })
+    await regress("late")
+    expect((await Usage.read(dir.path)).fix.observations).toBeUndefined()
+  })
+
   test("decays usage by half each week and uses name as a stable tie-breaker", () => {
     const now = 100 * 24 * 60 * 60 * 1000
     expect(usageScore({ count: 8, lastUsed: now - 7 * 24 * 60 * 60 * 1000 }, now)).toBe(4)

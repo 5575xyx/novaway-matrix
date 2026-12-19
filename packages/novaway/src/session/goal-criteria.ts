@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
+import { criterionChange } from "../workflow/guard"
 
 export type Criterion = { id: string; text: string }
 
-// Only an explicit acceptance heading followed by a list establishes structured
-// criteria. Examples inside quotes or code blocks are not task instructions.
+// Examples inside quotes or code blocks are not task instructions.
 function* instructionLines(text: string) {
   let fence = ""
   for (const line of text.split(/\r?\n/)) {
@@ -62,22 +62,50 @@ export function screenshotReview(text: string): ScreenshotReview | undefined {
 }
 
 export function requestCriteria(revision: string, text: string): Criterion[] {
-  const items: string[] = []
-  let reading = false
-  for (const value of instructionLines(text)) {
-    if (/^(?:#{1,6}\s*)?(?:\*\*)?(?:验收标准|验收条件|验收要求|acceptance criteria|definition of done)(?:\*\*)?[:：]?(?:\*\*)?$/iu.test(value)) {
-      reading = true
+  return requestContract(revision, [text]).criteria
+}
+
+export function requestContract(revision: string, turns: readonly string[]) {
+  const positions: number[] = []
+  const lines: string[] = []
+  const unresolved: number[] = []
+  for (const text of turns) {
+    const change = criterionChange(text)
+    if (change) {
+      if (change.index >= positions.length) {
+        unresolved.push(change.index + 1)
+        lines.push(text)
+        continue
+      }
+      lines[positions[change.index]] = change.text ?? ""
+      if (!change.text) positions.splice(change.index, 1)
       continue
     }
-    if (!reading || !value) continue
-    const item = /^(?:[-*+]\s+|\d{1,3}[.)、]\s*)(?:\[[ xX]\]\s*)?(.+)$/.exec(value)
-    if (!item) {
+    let reading = false
+    for (const value of instructionLines(text)) {
+      if (!value) continue
+      if (/^(?:#{1,6}\s*)?(?:\*\*)?(?:验收标准|验收条件|验收要求|交付要求|补充要求|(?:请)?(?:帮我)?(?:完成|实现|交付)以下(?:全部|所有)?(?:需求|功能|任务|要求|改动)|acceptance criteria|definition of done|(?:please )?(?:implement|deliver|complete) the following(?: requirements| features| tasks)?)(?:\*\*)?[:：]?(?:\*\*)?$/iu.test(value)) {
+        reading = true
+        continue
+      }
+      const item = reading && /^(?:[-*+]\s+|\d{1,3}[.)、]\s*)(?:\[[ xX]\]\s*)?(.+)$/.exec(value)
+      if (item) {
+        positions.push(lines.length)
+        lines.push(item[1])
+        continue
+      }
       reading = false
-      continue
+      const inline = /^(?:验收标准|验收条件|验收要求|交付要求|补充要求|acceptance criteria|additional requirement)\s*[:：]\s*(.+)$/iu.exec(value)
+      if (inline && !/[?？]$/u.test(value)) {
+        positions.push(lines.length)
+        lines.push(inline[1])
+        continue
+      }
+      if (!/^(?:\x60{3,}|~{3,})$/.test(value)) lines.push(value)
     }
-    items.push(item[1])
   }
-  return goalCriteria({ id: revision, title: "request", successCriteria: items })
+  const criteria = goalCriteria({ id: revision, title: "request", successCriteria: positions.map((i) => lines[i]) })
+  return { criteria, unresolved, screenshot: screenshotReview(lines.join("\n")) }
 }
 
 // Bind labels to the goal and the ordered definition, not just its list offsets.

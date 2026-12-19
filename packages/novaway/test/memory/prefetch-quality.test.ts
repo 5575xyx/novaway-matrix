@@ -152,6 +152,24 @@ describe("memory prefetch relevance filter", () => {
     expect(context).not.toContain("dropped-one")
   })
 
+  test("rechecks edits, archives and deletions made while selecting memories", async () => {
+    const projectID = seed()
+    for (const name of ["edited", "archived", "deleted", "current"]) await add(projectID, name + " zpending")
+    const context = await runMemory(Memory.Service.use((memory) => memory.prefetch({
+      query: "zpending", projectID, sessionID: SessionID.make("ses_pending"), limit: 10,
+      relevanceFilter: (items) => Effect.gen(function* () {
+        const id = (name: string) => items.find((item) => item.content.startsWith(name))!.id
+        yield* memory.update({ id: id("edited"), content: "revised zpending" })
+        yield* memory.update({ id: id("archived"), archived: true })
+        yield* memory.remove(id("deleted"))
+        return items
+      }),
+    })))
+    expect(context).toContain("revised zpending")
+    expect(context).toContain("current zpending")
+    for (const name of ["archived", "deleted", "edited"]) expect(context).not.toContain(name + " zpending")
+  })
+
   test("falls back to the unfiltered pool when the selector fails", async () => {
     const projectID = seed()
     for (const name of ["alpha", "beta", "gamma", "delta"]) {
