@@ -211,6 +211,7 @@ namespace NovaWay.Setup
             {
                 directory = engine.ValidateLocation(PathBox.Text, machine);
                 if (chooseDataLocation && dataPath != null) selectedData = engine.ValidateDataLocation(dataPath, directory);
+                if (!engine.IsRemoval) engine.ValidateDiskSpace(directory);
             }
             catch (Exception error)
             {

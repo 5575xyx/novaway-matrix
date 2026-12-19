@@ -19,6 +19,10 @@
   !insertmacro NovaWaySetupEnv VERSION "${VERSION}"
   !insertmacro NovaWaySetupEnv FOLDER "${APP_FILENAME}"
   !insertmacro NovaWaySetupEnv GUID "${APP_GUID}"
+  !ifdef APP_64_UNPACKED_SIZE
+    # KiB，SetupEngine 用于安装前检查磁盘空间
+    !insertmacro NovaWaySetupEnv APP_SIZE "${APP_64_UNPACKED_SIZE}"
+  !endif
   InitPluginsDir
   # Do not hold a working-directory lock on the tree the worker may remove.
   SetOutPath "$TEMP"

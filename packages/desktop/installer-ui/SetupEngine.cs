@@ -23,6 +23,8 @@ namespace NovaWay.Setup
         internal readonly string DirectoryHint = Read("DIR");
         internal readonly bool ForceRun = Read("FORCE_RUN") == "1";
         internal readonly bool CreateShortcut = Read("NO_SHORTCUT") != "1";
+        // electron-builder 以 KiB 传入未压缩应用体积（APP_64_UNPACKED_SIZE）。
+        private readonly long unpackedBytes = ParseUnpackedSize(Read("APP_SIZE"));
 
         internal bool IsRemoval { get { return Mode == "remove"; } }
         internal bool IsUpdate { get { return Mode == "update"; } }
@@ -33,6 +35,12 @@ namespace NovaWay.Setup
         private static bool Chinese { get { return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"; } }
         internal static string Text(string chinese, string english) { return Chinese ? chinese : english; }
         private static string Read(string key) { return Environment.GetEnvironmentVariable("NOVAWAY_SETUP_" + key) ?? ""; }
+
+        private static long ParseUnpackedSize(string value)
+        {
+            long kib;
+            return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out kib) && kib > 0 ? kib * 1024L : 0;
+        }
 
         internal bool Ready { get { return File.Exists(exe) && regKey.StartsWith(@"Software\", StringComparison.Ordinal) && Guid.Length > 0 && FolderName.Length > 0; } }
 
@@ -194,6 +202,38 @@ namespace NovaWay.Setup
                 return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
         }
 
+        internal void ValidateDiskSpace(string directory)
+        {
+            if (unpackedBytes <= 0) return;
+            // NSIS 先把 app-*.7z 解到 %TEMP%\7z-out，再复制进安装目录；同盘时两者同时存在。
+            const long margin = 256L * 1024 * 1024;
+            var installRoot = Path.GetPathRoot(Path.GetFullPath(directory));
+            var tempRoot = Path.GetPathRoot(Path.GetFullPath(Path.GetTempPath()));
+            if (String.IsNullOrEmpty(installRoot) || String.IsNullOrEmpty(tempRoot)) return;
+            var same = SamePath(installRoot, tempRoot);
+            RequireFreeSpace(installRoot, unpackedBytes + margin + (same ? unpackedBytes + margin : 0));
+            if (!same) RequireFreeSpace(tempRoot, unpackedBytes + margin);
+        }
+
+        private static void RequireFreeSpace(string root, long required)
+        {
+            long free;
+            try { free = new DriveInfo(root).AvailableFreeSpace; }
+            catch (ArgumentException) { return; }
+            catch (IOException) { return; }
+            catch (UnauthorizedAccessException) { return; }
+            if (free >= required) return;
+            var drive = root.TrimEnd('\\');
+            throw new InvalidOperationException(Text(
+                "磁盘空间不足：" + drive + " 盘需要至少 " + Gigabytes(required) + " GB 可用空间，当前仅剩 " + Gigabytes(free) + " GB。请清理磁盘后再重试。",
+                "Not enough disk space: drive " + drive + " needs at least " + Gigabytes(required) + " GB free, but only " + Gigabytes(free) + " GB is available. Free up space and try again."));
+        }
+
+        private static string Gigabytes(long bytes)
+        {
+            return (bytes / 1024.0 / 1024.0 / 1024.0).ToString("0.0", CultureInfo.InvariantCulture);
+        }
+
         internal void OpenApp(string directory, bool machine)
         {
             var application = Path.Combine(directory, appExe);
@@ -274,7 +314,9 @@ namespace NovaWay.Setup
                 return null;
             }
             if (!filePresent)
-                return Text("安装后未找到程序文件：", "The application executable was not found after setup: ") + appPath;
+                return Text("安装后未找到程序文件：", "The application executable was not found after setup: ") + appPath
+                    + Text("。可能是安装过程中磁盘空间不足或安全软件拦截，导致文件没有写完整。请确认磁盘剩余空间后重试，并检查安全软件是否隔离了 NovaWay。",
+                        ". Disk space exhaustion or security software may have left the installation incomplete. Check free disk space and whether security software quarantined NovaWay, then retry.");
             if (!registered)
                 return Text("安装目录注册不一致。选择的目录：", "The registered installation folder does not match. Selected: ") + directory
                     + Text("；注册目录：", "; registered: ") + (registeredLocation == "" ? Text("未注册", "not registered") : registeredLocation);
