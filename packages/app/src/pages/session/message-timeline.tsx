@@ -35,6 +35,7 @@ import {
   mergeReasoningParts,
   Part as MessagePart,
   partDefaultOpen,
+  renderable,
   type MessagePartProps,
   type UserActions,
 } from "@novaway/ui/message-part"
@@ -118,7 +119,7 @@ import { createRowIndex, findTimelinePart, reuseKeyedRows } from "./message-time
 import { collectEvidenceImages, isVerificationTool } from "./message-timeline.evidence"
 import type { WorkingActivity } from "./working-status"
 import { useWorkingPhrase } from "./use-working-phrase"
-import type { EvidenceImage, PreviewTarget } from "./message-timeline.data"
+import { turnOwners, type EvidenceImage, type PreviewTarget } from "./message-timeline.data"
 import { ProviderAvatar } from "@/components/provider-avatar"
 import { MessageCommentCard } from "./message-comment-card"
 import { canRenderOfficeArtifact, extractOfficeArtifact, visibleOfficeMessage } from "./office-artifact"
@@ -1068,22 +1069,36 @@ export function MessageTimeline(props: {
     if (assets.length) untrack(() => indexMaterialsAssets(assets))
   })
   const messageByID = createMemo(() => new Map(sessionMessages().map((message) => [message.id, message] as const)))
+  const owners = createMemo(() => turnOwners(props.userMessages, (id) => sync.data.part[id] ?? emptyParts))
+  const ownerOf = (id: string) => owners().get(id) ?? id
+  const roots = createMemo(() => props.userMessages.filter((user) => ownerOf(user.id) === user.id))
+  const continuations = createMemo(() => {
+    const result = new Map<string, UserMessage[]>()
+    for (const user of props.userMessages) {
+      const owner = ownerOf(user.id)
+      if (owner === user.id) continue
+      const group = result.get(owner)
+      if (group) group.push(user)
+      else result.set(owner, [user])
+    }
+    return result
+  })
   const assistantMessagesByParent = createMemo(() => {
     const result = new Map<string, AssistantMessage[]>()
     for (const message of sessionMessages()) {
       if (message.role !== "assistant") continue
-      const messages = result.get(message.parentID)
+      const messages = result.get(ownerOf(message.parentID))
       if (messages) {
         messages.push(message)
         continue
       }
-      result.set(message.parentID, [message])
+      result.set(ownerOf(message.parentID), [message])
     }
     return result
   })
   const latestAssistantIDForMessage = (message: MessageType) => {
     if (message.role !== "assistant") return
-    return assistantMessagesByParent().get(message.parentID)?.at(-1)?.id
+    return assistantMessagesByParent().get(ownerOf(message.parentID))?.at(-1)?.id
   }
   const pending = createMemo(() =>
     sessionMessages().findLast(
@@ -1188,14 +1203,14 @@ export function MessageTimeline(props: {
       const messages = sessionMessages()
       const result = Binary.search(messages, parentID, (message) => message.id)
       const message = result.found ? messages[result.index] : messages.find((item) => item.id === parentID)
-      if (message && message.role === "user") return message.id
+      if (message && message.role === "user") return ownerOf(message.id)
     }
 
     const status = sessionStatus()
     if (status.type !== "idle") {
       const messages = sessionMessages()
       for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === "user") return messages[i].id
+        if (messages[i].role === "user") return ownerOf(messages[i].id)
       }
     }
 
@@ -1222,7 +1237,7 @@ export function MessageTimeline(props: {
   const contextualTurn = (id?: string) => {
     const message = id ? messageByID().get(id) : undefined
     if (!message) return
-    const userMessage = message.role === "user" ? message : messageByID().get(message.parentID)
+    const userMessage = message.role === "user" ? message : messageByID().get(ownerOf(message.parentID))
     if (userMessage?.role !== "user") return
     return {
       userMessage,
@@ -1339,14 +1354,24 @@ export function MessageTimeline(props: {
   // 网页端/移动端照旧。--session-title-height/--sticky-accordion-top 已随 showHeader() 一并归零。
   const showHeader = createMemo(() => platform.platform !== "desktop" && !!(titleValue() || parentID()))
 
-  const lastUserMessageID = createMemo(() => props.userMessages.at(-1)?.id)
+  const lastUserMessageID = createMemo(() => roots().at(-1)?.id)
   const [verifiedPreviewPaths, setVerifiedPreviewPaths] = createStore<Record<string, ReadonlySet<string> | undefined>>(
     {},
   )
   const messageTurns = createMemo(
     mapArray(
-      () => props.userMessages,
+      roots,
       (userMessage, indexAccessor) => {
+        const merged = createMemo(() => {
+          const extra = continuations().get(userMessage.id)
+          if (!extra) return userMessage
+          const all = [userMessage, ...extra].flatMap((item) => item.summary?.diffs ?? [])
+          const id = sessionID()
+          const net = id && roots().length === 1 && sessionMessages()[0]?.id === userMessage.id
+            ? sync.data.session_diff[id] : undefined
+          const diffs = uniqueSummaryDiffs(net?.length ? net : all)
+          return { ...userMessage, summary: { ...userMessage.summary, diffs } }
+        })
         const active = createMemo(() => activeMessageID() === userMessage.id)
         const last = createMemo(() => lastUserMessageID() === userMessage.id)
         const assistants = createMemo(
@@ -1354,12 +1379,23 @@ export function MessageTimeline(props: {
           emptyAssistantMessages,
           { equals: (a, b) => a.length === b.length && a.every((message, index) => message === b[index]) },
         )
+        // Text deltas update the mounted part directly. Only regroup the turn if a
+        // part appears/disappears, e.g. when the first nonblank token arrives.
+        const visible = mapArray(assistants, (message) => {
+          const parts = createMemo(
+            () => getMsgParts(message.id).filter((part) => renderable(part, settings.general.showReasoningSummaries())),
+            emptyParts,
+            { equals: (a, b) => a.length === b.length && a.every((part, i) => part === b[i]) },
+          )
+          return [message.id, parts] as const
+        })
+        const byMessage = createMemo(() => new Map(visible()))
         const rows = createMemo((previous: TimelineRow.TimelineRow[] | undefined) => {
           // Status only affects the active turn and the last turn's resume action. A new assistant
           // message or a busy/idle transition should not rebuild every historical turn.
           const status = active() || last() ? sessionStatus().type : "idle"
           const rows = Timeline.constructMessageRows(
-            userMessage,
+            merged(),
             getMsgParts,
             assistants(),
             indexAccessor(),
@@ -1367,17 +1403,21 @@ export function MessageTimeline(props: {
             status,
             active(),
             last(),
+            (id) => byMessage().get(id)?.() ?? emptyParts,
           )
 
           return reuseTimelineRows(previous, rows)
         })
         const preview = createMemo(
-          () =>
-            previewCandidatesForTurn(userMessage, assistants(), sdk.directory, getMsgParts, runningBackgroundJobIDs()),
+          () => {
+            if (active() && sessionStatus().type !== "idle") return
+            return previewCandidatesForTurn(merged(), assistants(), sdk.directory, getMsgParts, runningBackgroundJobIDs())
+          },
           undefined,
           { equals: (a, b) => a?.signature === b?.signature },
         )
         const evidence = createMemo(() => {
+          if (active() && sessionStatus().type !== "idle") return
           const limit = 12
           const messages = assistants()
           const images: ReturnType<typeof collectEvidenceImages> = []
@@ -1405,6 +1445,7 @@ export function MessageTimeline(props: {
         })
         const withArtifacts = createMemo(() => {
           const body = rows()
+          if (active() && sessionStatus().type !== "idle") return body
           const previewRow = artifact()
           const evidenceRow = evidence()
           if (!previewRow && !evidenceRow) return body
@@ -1422,7 +1463,7 @@ export function MessageTimeline(props: {
             isTurnActive: () => isActive && working(),
           })
         })
-        return { id: userMessage.id, timing, rows, preview, withArtifacts, hasTodoTool, foldedRows }
+        return { id: userMessage.id, timing, rows, merged, preview, withArtifacts, hasTodoTool, foldedRows }
       },
     ),
   )
@@ -1487,7 +1528,7 @@ export function MessageTimeline(props: {
   // 时,用会话维度的 diff 在最底下补一张"文件更改"卡。
   const sessionDiffFallback = createMemo(() => {
     const id = sessionID()
-    const last = props.userMessages.at(-1)
+    const last = roots().at(-1)
     if (!id || !last) return []
     if (sessionStatus().type !== "idle" && activeMessageID() === last.id) return []
     const turnRows = messageTurns().at(-1)?.rows() ?? []
@@ -1527,7 +1568,7 @@ export function MessageTimeline(props: {
       const body = hasTodoTool ? turn.withArtifacts() : turn.foldedRows()
       for (const row of body) rows.push(row)
     }
-    const last = props.userMessages.at(-1)
+    const last = roots().at(-1)
     const fallback = sessionDiffFallback()
     if (last && fallback.length > 0) {
       rows.push(new TimelineRow.DiffSummary({ userMessageID: last.id, diffs: fallback, fallback: true }))
@@ -1934,12 +1975,19 @@ export function MessageTimeline(props: {
     connectListRoot(root)
   }
 
-  const handleListWheel = (event: WheelEvent & { currentTarget: HTMLDivElement }) => {
-    const root = event.currentTarget
+  createEffect(() => {
+    const root = scrollRoot()
+    if (!root) return
+    const wheel = (event: WheelEvent) => handleListWheel(root, event)
+    root.addEventListener("wheel", wheel, { passive: true })
+    onCleanup(() => root.removeEventListener("wheel", wheel))
+  })
+
+  const handleListWheel = (root: HTMLDivElement, event: WheelEvent) => {
     const delta = normalizeWheelDelta({
       deltaY: event.deltaY,
       deltaMode: event.deltaMode,
-      rootHeight: root.clientHeight,
+      rootHeight: event.deltaMode === 2 ? root.clientHeight : 0,
     })
     if (!delta) return
     markBoundaryGesture({ root, target: event.target, delta, onMarkScrollGesture: props.onMarkScrollGesture })
@@ -2614,6 +2662,16 @@ export function MessageTimeline(props: {
           </TimelineRowFrame>
         )
       }
+      case "VerificationResult": {
+        const result = row as Accessor<TimelineRowByTag<"VerificationResult">>
+        return (
+          <TimelineRowFrame row={result}>
+            <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
+              <p class="text-text-strong">{result().text}</p>
+            </div>
+          </TimelineRowFrame>
+        )
+      }
       case "Error": {
         const errorRow = row as Accessor<TimelineRowByTag<"Error">>
         // 意外中断也要把报错原样留在聊天区：输入框上方的琥珀色提示条只说"中断了 + 继续"，
@@ -2664,7 +2722,7 @@ export function MessageTimeline(props: {
                   <DeliveryCard
                     sessionID={id()}
                     turnID={actionsRow().userMessageID}
-                    files={uniqueSummaryDiffs(props.userMessages.at(-1)?.summary?.diffs).map((diff) => diff.file)}
+                    files={uniqueSummaryDiffs(messageTurns().at(-1)?.merged().summary?.diffs).map((diff) => diff.file)}
                     review={props.onReviewTurn}
                     previewRevert={props.onPreviewRevert}
                   />
@@ -3473,7 +3531,6 @@ export function MessageTimeline(props: {
             viewportRef={bindListRoot}
             hideScrollbar
             data-tool-density="compact"
-            onWheel={handleListWheel}
             onTouchStart={handleListTouchStart}
             onTouchMove={handleListTouchMove}
             onTouchEnd={handleListTouchEnd}
@@ -3686,7 +3743,7 @@ export function MessageTimeline(props: {
                     const root = () => scrollRoot()!
                     return (
                       <Virtualizer
-                        bufferSize={100}
+                        bufferSize={480}
                         data={timelineRowKeys()}
                         cache={virtualCache()}
                         itemSize={virtualCache() ? undefined : timelineFallbackItemSize}

@@ -5,6 +5,17 @@
  * 需要能被单测直接覆盖。上游报错的形态太杂，分类规则必须能被回归测试锁住。
  */
 
+/** The server persists blocked verification as UnknownError, including in older sessions. */
+export function verificationResult(error: unknown) {
+  if (!error || typeof error !== "object" || !("name" in error) || error.name !== "UnknownError") return
+  const data = "data" in error && error.data
+  if (!data || typeof data !== "object" || !("message" in data) || typeof data.message !== "string") return
+  const text = data.message.trim()
+  if (/^(?:\d+ 个文件的)?独立验收未通过(?:，|。|$)/.test(text)) return "独立验收未通过。"
+  if (/^(?:\d+ 个文件的)?独立验收(?:尚未完成|未完成|未确认)(?:，|。|$)/.test(text) ||
+    text.startsWith("当前权限禁止调用独立验收代理，")) return "独立验收未完成。"
+}
+
 /** 会话错误的归类，文案层按它取用户可读的说明。 */
 export type ErrorKind = "aborted" | "rateLimit" | "auth" | "upstream" | "model" | "network" | "context" | "unknown"
 

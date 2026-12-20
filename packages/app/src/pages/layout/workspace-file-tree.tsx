@@ -100,8 +100,6 @@ export function WorkspaceFileTree(props: {
   }
   const [scrollOffset, setScrollOffset] = createSignal(0)
   let scrollFrame = 0
-  let queuedScrollTop = 0
-  let scrollMetricsElement: HTMLDivElement | undefined
   const [refreshing, setRefreshing] = createSignal(false)
   const [searchNonce, setSearchNonce] = createSignal(0)
   const [installedEditors, setInstalledEditors] = createSignal<InstalledEditor[]>([])
@@ -1271,23 +1269,22 @@ export function WorkspaceFileTree(props: {
               ? { "mask-image": "linear-gradient(to bottom, black calc(100% - 24px), transparent)" }
               : undefined
           }
-          onScroll={(event: UIEvent & { currentTarget: HTMLDivElement }) => {
-            queuedScrollTop = event.currentTarget.scrollTop
+          onScroll={() => {
             if (scrollFrame) return
             scrollFrame = requestAnimationFrame(() => {
               scrollFrame = 0
-              const element = scrollMetricsElement
+              const element = scrollElement
               if (!element) return
-              setScrollOffset((previous) => (Math.abs(previous - queuedScrollTop) < 1 ? previous : queuedScrollTop))
-              const hasOverflow = element.scrollHeight > element.clientHeight + 1
-              setHasOverflow((previous) => (previous === hasOverflow ? previous : hasOverflow))
-              const atBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 1
-              setAtBottom((previous) => (previous === atBottom ? previous : atBottom))
+              const height = element.clientHeight
+              const total = element.scrollHeight
+              const top = element.scrollTop
+              setScrollOffset(top)
+              setHasOverflow(total > height + 1)
+              setAtBottom(top + height >= total - 1)
             })
           }}
           ref={(element: HTMLDivElement) => {
             scrollElement = element
-            scrollMetricsElement = element
           }}
         >
           <Show
@@ -1312,7 +1309,6 @@ export function WorkspaceFileTree(props: {
               bufferSize={420}
               scrollRef={scrollElement}
               ref={(handle) => (virtualizer = handle)}
-              onScroll={(offset) => setScrollOffset(offset)}
             >
               {(row, index) => (
                 <EntryRow entry={row.entry} depth={row.depth} index={index()} compactedPaths={row.compactedPaths} />
@@ -1356,14 +1352,7 @@ export function WorkspaceFileTree(props: {
               <Icon name="refresh" size="small" />
               {language.t("git.refresh")}
             </ContextMenu.Item>
-            <ContextMenu.Item
-              class="novaway-remote-menu__key"
-              onSelect={() => {
-                for (const directory of Object.keys(files.openDirs()).sort((a, b) => a.length - b.length)) {
-                  if (files.openDirs()[directory]) files.toggleDir(directory)
-                }
-              }}
-            >
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={files.collapseAll}>
               <Icon name="arrow-up" size="small" />
               {language.t("session.contextMenu.collapseFolders")}
             </ContextMenu.Item>

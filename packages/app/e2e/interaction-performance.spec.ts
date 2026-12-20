@@ -317,6 +317,63 @@ async function openFixture(
   return { archiveCalls: () => archiveCalls }
 }
 
+test("scrolling both ways keeps streamed text attached without measuring each wheel", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 960 })
+  await openFixture(page, true)
+  await measureStreamingScroll(page)
+})
+
+async function measureStreamingScroll(page: Page) {
+  await expect(page.getByText("An answer in progress", { exact: true })).toBeVisible()
+  const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
+  await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(8)
+  const sample = await viewport.evaluate(async (el, ids) => {
+    const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
+    const gaps: number[] = []
+    // Virtualization replaces estimated heights above the viewport. Measure travel
+    // relative to the end so those corrections don't count as user movement.
+    await document.fonts.ready
+    for (let i = 0; i < 20; i++) await frame()
+    const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop
+    const start = gap()
+    let peak = start
+    let previous = await frame()
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!.get!
+    let wheelReads = 0
+    let wheel = false
+    Object.defineProperty(el, "clientHeight", { configurable: true, get() {
+      if (wheel) wheelReads++
+      return height.call(el)
+    } })
+    try {
+      for (let i = 0; i < 120; i++) {
+        const deltaY = i < 60 ? -72 : 48
+        wheel = true
+        el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY }))
+        wheel = false
+        el.scrollTop += deltaY
+        if (i === 59) peak = gap()
+        window.interactionFixture!.push({
+          type: "message.part.delta",
+          properties: { ...ids, field: "text", delta: " streaming-" + i },
+        })
+        const now = await frame()
+        gaps.push(now - previous)
+        previous = now
+      }
+    } finally {
+      Reflect.deleteProperty(el, "clientHeight")
+    }
+    gaps.sort((a, b) => a - b)
+    return { wheelReads, up: peak - start, down: peak - gap(),
+      p95: gaps[113], max: gaps.at(-1), slow: gaps.filter((ms) => ms > 34).length }
+  }, { messageID: lastAssistant, partID: textPart })
+  console.info("stream-scroll", sample)
+  expect(sample.up).toBeGreaterThan(2000)
+  expect(sample.down).toBeGreaterThan(1000)
+  await expect(page.getByText(/streaming-119/).first()).toBeAttached()
+}
+
 test("isolated Electron window renders all three columns and restores a file", async ({ baseURL }, info) => {
   const executablePath = process.env.NOVAWAY_TEST_ELECTRON
   test.skip(!executablePath, "Set NOVAWAY_TEST_ELECTRON to the local Electron executable")
@@ -329,9 +386,10 @@ test("isolated Electron window renders all three columns and restores a file", a
     app.whenReady().then(() => {
       const win = new BrowserWindow({
         show: false, width: 1600, height: 960,
-        webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true }
+        webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true }
       })
-      win.loadURL("about:blank")
+      win.webContents.setFrameRate(60)
+    win.loadURL("about:blank")
     })
   `,
   )
@@ -353,6 +411,7 @@ test("isolated Electron window renders all three columns and restores a file", a
     )
     await expect(page.locator('[data-slot="task-title"]').first()).toBeVisible()
     await expect(page.locator('[data-component="prompt-input"]').first()).toBeVisible()
+    await measureStreamingScroll(page)
     const panel = page.locator("#side-pane")
     await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
     await panel.getByRole("treeitem", { name: "desktop.txt", exact: true }).click()
@@ -2853,6 +2912,7 @@ test("file watcher skips evicted previews and refreshes the current file", async
   }, [first, last])
   await expect.poll(() => reads.get(last)).toBe(2)
   expect(reads.get(first)).toBe(1)
+  await pane.getByRole("treeitem", { name: last, exact: true }).press("Home")
   await pane.getByRole("treeitem", { name: first, exact: true }).click()
   await expect(line).toHaveText(first + " version 2")
 })

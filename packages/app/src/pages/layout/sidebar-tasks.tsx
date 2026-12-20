@@ -857,12 +857,18 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
   ]
   let version = 0
   let disposed = false
+  let queued: AbortController | undefined
+  const lifetime = new AbortController()
   onCleanup(() => {
     disposed = true
+    queued?.abort()
+    lifetime.abort()
     version++
   })
 
   const load = (priority: "foreground" | "background" | "more" = "foreground") => {
+    queued?.abort()
+    queued = undefined
     const current = ++version
     const directories = directoriesForProjects()
     const retry = priority === "more" && directories.some((dir) => failedPages.has(dir))
@@ -874,7 +880,7 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
       if (priority === "more" && !cursor && !failures()[directory]) return
       setPending((count) => count + 1)
       const request = globalSDK.client.experimental.session
-        .list({ directory, archived: true, roots: true, limit: 500, cursor }, { throwOnError: true })
+        .list({ directory, archived: true, roots: true, limit: 500, cursor }, { throwOnError: true, signal: lifetime.signal })
         .then((result) => {
           if (disposed) return
           const next = Number(result.response.headers.get("x-next-cursor"))
@@ -887,19 +893,21 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
           })
         })
         .catch(() => {
+          if (disposed) return
           failedPages.set(directory, cursor)
-          if (!disposed) setFailures((prev) => ({ ...prev, [directory]: true }))
+          setFailures((prev) => ({ ...prev, [directory]: true }))
         })
         .finally(() => {
           requests.delete(directory)
-          setPending((count) => count - 1)
+          if (!disposed) setPending((count) => count - 1)
         })
       requests.set(directory, request)
       return request
     }
     if (priority === "background") {
+      queued = new AbortController()
       for (const directory of directories) {
-        void globalSync.background.run(() => (current === version ? run(directory) : undefined), 5)
+        void globalSync.background.run(() => (current === version ? run(directory) : undefined), 5, queued.signal)
       }
     } else {
       // Explicit selection never waits for the idle budget; publish each result

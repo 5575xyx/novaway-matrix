@@ -37,6 +37,7 @@ import { getFileIconDataUrl, getInstalledEditors, getOfficeApps, openInEditor } 
 
 import type {
   InitStep,
+  StoreOperation,
   ServerReadyData,
   TitlebarTheme,
   WindowConfig,
@@ -370,25 +371,37 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("window:toggle-maximize", () => deps.toggleMaximizeWindow())
   ipcMain.handle("window:close", () => deps.closeWindow())
   ipcMain.handle("window:is-maximized", () => deps.isWindowMaximized())
-  ipcMain.handle("store-get", (_event: IpcMainInvokeEvent, name: string, key: string) => {
+  ipcMain.handle("store-batch", (_event: IpcMainInvokeEvent, name: string, operations: StoreOperation[]) => {
+    const results = new Array<string | null>(operations.length).fill(null)
     try {
       const store = getStore(name)
-      const value = store.get(key)
-      if (value === undefined || value === null) return null
-      return typeof value === "string" ? value : JSON.stringify(value)
-    } catch {
-      return null
-    }
-  })
-  ipcMain.handle("store-set", (_event: IpcMainInvokeEvent, name: string, key: string, value: string) => {
-    try {
-      getStore(name).set(key, value)
+      // electron-store 的每次 get/set 都会同步读取整个文件。仅在本次调用内复用快照。
+      const data = store.store
+      let changed = false
+      for (const [index, operation] of operations.entries()) {
+        const key = operation[0]
+        if (operation.length === 1) {
+          const value = data[key]
+          if (value != null) results[index] = typeof value === "string" ? value : JSON.stringify(value)
+          continue
+        }
+        const value = operation[1]
+        if (value === null) {
+          if (!Object.hasOwn(data, key)) continue
+          delete data[key]
+        } else {
+          if (data[key] === value) continue
+          data[key] = value
+        }
+        changed = true
+      }
+      if (changed) store.store = data
     } catch (error) {
-      console.warn(`设置持久化失败，已保留本次运行状态: ${name}/${key}`, error)
+      console.warn(`设置存取失败: ${name}`, error)
+      // 保持删除失败可被调用方感知，读取和普通保存沿用原来的容错行为。
+      return { results, failed: true }
     }
-  })
-  ipcMain.handle("store-delete", (_event: IpcMainInvokeEvent, name: string, key: string) => {
-    getStore(name).delete(key)
+    return { results, failed: false }
   })
   ipcMain.handle("store-clear", (_event: IpcMainInvokeEvent, name: string) => {
     getStore(name).clear()

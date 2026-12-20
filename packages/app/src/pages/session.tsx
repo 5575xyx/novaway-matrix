@@ -562,7 +562,6 @@ export default function Page(props: { embedded?: boolean } = {}) {
   const [ui, setUi] = createStore({
     pendingMessage: undefined as string | undefined,
     reviewSnap: false,
-    scrollGesture: 0,
     scroll: {
       overflow: false,
       bottom: true,
@@ -1256,6 +1255,8 @@ export default function Page(props: { embedded?: boolean } = {}) {
 
   onCleanup(clearComposerDrop)
 
+  // Read only in event handlers. Wheel input should not invalidate reactive consumers.
+  let lastGesture = 0
   const scrollGestureWindowMs = 250
 
   const markScrollGesture = (target?: EventTarget | null) => {
@@ -1266,7 +1267,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     const nested = el?.closest("[data-scrollable]")
     if (nested && nested !== root) return
 
-    setUi("scrollGesture", Date.now())
+    lastGesture = Date.now()
   }
 
   const [recoveryAttempt, setRecoveryAttempt] = createSignal(0)
@@ -1381,7 +1382,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     ),
   )
 
-  const hasScrollGesture = () => Date.now() - ui.scrollGesture < scrollGestureWindowMs
+  const hasScrollGesture = () => Date.now() - lastGesture < scrollGestureWindowMs
 
   createResource(
     () => [sdk.directory, params.id] as const,

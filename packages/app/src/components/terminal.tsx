@@ -182,6 +182,9 @@ export const Terminal = (props: TerminalProps) => {
   let sizeTimer: ReturnType<typeof setTimeout> | undefined
   let pendingSize: { cols: number; rows: number } | undefined
   let lastSize: { cols: number; rows: number } | undefined
+  let syncingSize = false
+  const lifetime = new AbortController()
+  const bindings: VoidFunction[] = []
   let disposed = false
   const cleanups: VoidFunction[] = []
   let cursor = 0
@@ -193,9 +196,9 @@ export const Terminal = (props: TerminalProps) => {
   let reconnect: (() => void) | undefined
   const [connectError, setConnectError] = createSignal<string | undefined>()
 
-  const cleanup = () => {
-    if (!cleanups.length) return
-    const fns = cleanups.splice(0).reverse()
+  const cleanup = (list = cleanups) => {
+    if (!list.length) return
+    const fns = list.splice(0).reverse()
     for (const fn of fns) {
       try {
         fn()
@@ -205,14 +208,26 @@ export const Terminal = (props: TerminalProps) => {
     }
   }
 
-  const pushSize = (cols: number, rows: number) => {
-    return client.pty
-      .update({
-        ptyID: id,
-        size: { cols, rows },
-      })
+  // 后端较慢时只保留最后一次拖动的尺寸，避免旧请求乱序覆盖新尺寸。
+  const pushSize = () => {
+    if (disposed || syncingSize || sizeTimer !== undefined || !pendingSize) return
+    const size = pendingSize
+    pendingSize = undefined
+    if (lastSize?.cols === size.cols && lastSize.rows === size.rows) return
+    syncingSize = true
+    lastSize = size
+    void client.pty
+      .update(
+        { ptyID: id, size },
+        { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]), throwOnError: true },
+      )
       .catch((err) => {
-        debugTerminal("failed to sync terminal size", err)
+        lastSize = undefined
+        if (!disposed) debugTerminal("failed to sync terminal size", err)
+      })
+      .finally(() => {
+        syncingSize = false
+        pushSize()
       })
   }
 
@@ -258,22 +273,11 @@ export const Terminal = (props: TerminalProps) => {
 
     pendingSize = { cols, rows }
 
-    if (!lastSize) {
-      lastSize = pendingSize
-      void pushSize(cols, rows)
-      return
-    }
-
+    if (!lastSize) return pushSize()
     if (sizeTimer !== undefined) return
     sizeTimer = setTimeout(() => {
       sizeTimer = undefined
-      const next = pendingSize
-      if (!next) return
-      pendingSize = undefined
-      if (disposed) return
-      if (lastSize?.cols === next.cols && lastSize?.rows === next.rows) return
-      lastSize = next
-      void pushSize(next.cols, next.rows)
+      pushSize()
     }, 100)
   }
 
@@ -303,6 +307,9 @@ export const Terminal = (props: TerminalProps) => {
     scheduleFit()
   })
 
+  const toggleKeys = createMemo(() =>
+    parseKeybind(settings.keybinds.get(TOGGLE_TERMINAL_ID) ?? DEFAULT_TOGGLE_TERMINAL_KEYBIND),
+  )
   const focusTerminal = () => {
     const t = term
     if (!t) return
@@ -410,10 +417,7 @@ export const Terminal = (props: TerminalProps) => {
         }
 
         // allow for toggle terminal keybinds in parent
-        const config = settings.keybinds.get(TOGGLE_TERMINAL_ID) ?? DEFAULT_TOGGLE_TERMINAL_KEYBIND
-        const keybinds = parseKeybind(config)
-
-        return matchKeybind(keybinds, event)
+        return matchKeybind(toggleKeys(), event)
       })
 
       const fit = new mod.FitAddon()
@@ -428,7 +432,7 @@ export const Terminal = (props: TerminalProps) => {
       useTerminalUiBindings({
         container,
         term: t,
-        cleanups,
+        cleanups: bindings,
         handlePointerDown,
         handleLinkClick,
       })
@@ -442,23 +446,23 @@ export const Terminal = (props: TerminalProps) => {
       const onResize = t.onResize((size) => {
         scheduleSize(size.cols, size.rows)
       })
-      cleanups.push(() => disposeIfDisposable(onResize))
+      bindings.push(() => disposeIfDisposable(onResize))
       const onData = t.onData((data) => {
         if (ws?.readyState === WebSocket.OPEN) ws.send(data)
       })
-      cleanups.push(() => disposeIfDisposable(onData))
+      bindings.push(() => disposeIfDisposable(onData))
       const onKey = t.onKey((key) => {
         if (key.key == "Enter") {
           props.onSubmit?.()
         }
       })
-      cleanups.push(() => disposeIfDisposable(onKey))
+      bindings.push(() => disposeIfDisposable(onKey))
 
       const startResize = () => {
         const observer = new ResizeObserver(scheduleFit)
         observer.observe(container)
         document.addEventListener("visibilitychange", scheduleFit)
-        cleanups.push(() => {
+        bindings.push(() => {
           observer.disconnect()
           document.removeEventListener("visibilitychange", scheduleFit)
         })
@@ -505,7 +509,7 @@ export const Terminal = (props: TerminalProps) => {
 
       const gone = () =>
         client.pty
-          .get({ ptyID: id }, { throwOnError: false })
+          .get({ ptyID: id }, { throwOnError: false, signal: lifetime.signal })
           .then((result) => result.response.status === 404)
           .catch((err) => {
             debugTerminal("failed to inspect terminal session", err)
@@ -518,6 +522,7 @@ export const Terminal = (props: TerminalProps) => {
             { ptyID: id, directory },
             {
               throwOnError: false,
+              signal: lifetime.signal,
               headers: { "x-novaway-ticket": "1" },
             },
           )
@@ -664,6 +669,8 @@ export const Terminal = (props: TerminalProps) => {
 
   onCleanup(() => {
     disposed = true
+    lifetime.abort()
+    cleanup(bindings)
     if (fitFrame !== undefined) cancelAnimationFrame(fitFrame)
     if (sizeTimer !== undefined) clearTimeout(sizeTimer)
     if (reconn !== undefined) clearTimeout(reconn)

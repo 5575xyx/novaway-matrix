@@ -1,17 +1,30 @@
-import { classifyError, type ErrorKind } from "./session-error"
+import { classifyError, verificationResult, type ErrorKind } from "./session-error"
 import { workingActivity, type WorkingActivity } from "./working-status"
 import { parseCommentNote, readCommentMetadata, type PromptComment } from "@/utils/comment-note"
 import { AssistantMessage, Part, SessionStatus, SnapshotFileDiff, UserMessage } from "@novaway/sdk/v2"
 import { groupParts, PartGroup, renderable } from "@novaway/ui/message-part"
 import { Data, Equal } from "effect"
 import { uniqueSummaryDiffs } from "./message-timeline.summary-diffs"
-import { visibleAssistantMessages } from "./message-timeline.visibility"
 import { projectCitationText } from "./preview-card-extract"
 import type { EvidenceImage } from "./message-timeline.evidence"
 
 export type { EvidenceImage } from "./message-timeline.evidence"
 
 export type SummaryDiff = SnapshotFileDiff & { file: string }
+
+export function turnOwners(users: readonly UserMessage[], parts: (id: string) => readonly Part[]) {
+  const owners = new Map<string, string>()
+  let owner: string | undefined
+  for (const user of users) {
+    const content = parts(user.id)
+    const internal = content.some((p) => p.type === "text" && p.synthetic &&
+      /^(?:<task-notification>|<verification-gate>|<completion-reminder>|<checklist-review>|<test-review>|<question-tool-gate>|<system-reminder>\s*Your previous response was cut off|Stop hook feedback:)/.test(p.text.trimStart()))
+    if (!owner || !internal || content.some((p) => p.type === "file" || p.type === "agent" ||
+      (p.type === "text" && !p.synthetic && !p.ignored && p.text.trim()))) owner = user.id
+    owners.set(user.id, owner)
+  }
+  return owners
+}
 
 export interface PreviewTarget {
   /**
@@ -71,6 +84,7 @@ export type TimelineRowMap = {
    * - `detail`：原始报错文本，折叠展示。上游返回的经常是一整段 JSON，
    *   直接铺在聊天区既是噪音又看不懂。
    */
+  VerificationResult: { userMessageID: string; text: string }
   Error: { userMessageID: string; kind: ErrorKind; detail: string; resumable?: boolean }
   BottomSpacer: {}
   /**
@@ -156,6 +170,10 @@ export namespace TimelineRow {
     userMessageID: string
     images: EvidenceImage[]
   }> {}
+  export class VerificationResult extends Data.TaggedClass("VerificationResult")<{
+    userMessageID: string
+    text: string
+  }> {}
   export class Error extends Data.TaggedClass("Error")<{
     userMessageID: string
     kind: ErrorKind
@@ -232,6 +250,7 @@ export namespace TimelineRow {
     | DiffSummary
     | PreviewCard
     | ToolEvidence
+    | VerificationResult
     | Error
     | Retry
     | BottomSpacer
@@ -258,6 +277,8 @@ export namespace TimelineRow {
         return `preview-card:${row.userMessageID}`
       case "ToolEvidence":
         return `tool-evidence:${row.userMessageID}`
+      case "VerificationResult":
+        return `verification-result:${row.userMessageID}`
       case "Error":
         return `error:${row.userMessageID}`
       case "Retry":
@@ -291,6 +312,7 @@ export namespace Timeline {
     isActive: boolean,
     /** 是否是会话里的最后一轮：只有最后一轮的中断才提供「继续」。 */
     isLastTurn = false,
+    visibleParts?: (messageID: string) => readonly Part[],
   ) {
     const rows: TimelineRow.TimelineRow[] = []
 
@@ -311,11 +333,11 @@ export namespace Timeline {
     const error =
       latestAssistant?.error && latestAssistant.error.name !== "MessageAbortedError" ? latestAssistant.error : undefined
 
-    const assistantPartRefs = visibleAssistantMessages(assistantMessages).flatMap((message) =>
-      getMessageParts(message.id)
-        .filter((part) => renderable(part, showReasoning))
-        .map((part) => ({ messageID: message.id, messageIndex: assistantMessages.indexOf(message), part })),
-    )
+    const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) => {
+      if (message.summary) return []
+      const parts = visibleParts?.(message.id) ?? getMessageParts(message.id).filter((part) => renderable(part, showReasoning))
+      return parts.map((part) => ({ messageID: message.id, messageIndex, part }))
+    })
     const assistantItems =
       interrupted && !compaction
         ? [
@@ -410,6 +432,11 @@ export namespace Timeline {
 
     if (isActive && status === "retry") rows.push(new TimelineRow.Retry({ userMessageID: userMessage.id }))
 
+    const result = verificationResult(error)
+    if (result && (!isActive || status === "idle")) {
+      rows.push(new TimelineRow.VerificationResult({ userMessageID: userMessage.id, text: result }))
+    }
+
     const diffs = uniqueSummaryDiffs(userMessage.summary?.diffs)
     if (diffs.length > 0 && (status === "idle" || !isActive)) {
       rows.push(
@@ -422,7 +449,7 @@ export namespace Timeline {
 
     // 正在续跑（本轮 active 且仍在运行）时不显示上一轮的报错：界面上应当看到"任务正在进行",
     // 而不是一张和当前状态矛盾的错误卡。
-    if (error && !(isActive && status !== "idle")) {
+    if (error && !result && !(isActive && status !== "idle")) {
       const data = error.data?.message
       const raw = typeof data === "string" ? data : data === undefined || data === null ? "" : String(data)
       rows.push(
@@ -436,13 +463,11 @@ export namespace Timeline {
     }
 
     // 轮尾操作行:本轮已有完成的 assistant 正文、没有出错/中断且已经收尾才挂上。
-    const hasAssistantText = assistantMessages.some((message) =>
-      getMessageParts(message.id).some(
-        (part) => part.type === "text" && !part.synthetic && part.text.trim().length > 0,
-      ),
-    )
-    if (hasAssistantText && !interrupted && !error && (status === "idle" || !isActive)) {
-      const copyText = assistantMessages
+    if (!interrupted && !error && (status === "idle" || !isActive)) {
+      const answer = assistantMessages.findLast((message) => getMessageParts(message.id).some(
+        (part) => part.type === "text" && !part.synthetic && !part.ignored && part.text.trim(),
+      ))
+      const copyText = (answer ? [answer] : [])
         .flatMap((message) => getMessageParts(message.id))
         .filter((part) => part.type === "text" && !part.synthetic && !(part as { ignored?: boolean }).ignored)
         .map((part) => projectCitationText((part as { text: string }).text.trim(), { streaming: false }))
@@ -541,7 +566,7 @@ export namespace TurnFold {
 
   const PROCESS_TAGS = new Set(["AssistantPart", "Retry"])
   /** 产物卡与兜底件:始终在正文之后,实时工作指示也别插到它们下面。 */
-  const TAIL_TAGS = new Set(["DiffSummary", "PreviewCard", "ToolEvidence", "Error", "BottomSpacer", "TurnActions"])
+  const TAIL_TAGS = new Set(["VerificationResult", "DiffSummary", "PreviewCard", "ToolEvidence", "Error", "BottomSpacer", "TurnActions"])
 
   const partsOf = (group: PartGroup, options: FoldOptions): Part[] => {
     const refs = group.type === "part" ? [group.ref] : group.refs
@@ -777,14 +802,24 @@ export namespace TurnFold {
       const thinking = body.find((row): row is TimelineRow.Thinking => row._tag === "Thinking")
       const rows = body.map((row) => (row._tag === "TodoOverview" ? foldSections(row, userMessageID, options) : row))
       const segments = foldRows(rows, userMessageID, active, options, thinking) ?? rows
-      if (active || segments.some((row) => row._tag === "Error")) return remember(segments)
+      if (active) return remember(segments)
 
       // Keep all trailing answer parts and artifacts outside the history disclosure.
       let end = segments.length
       while (end > 0 && TAIL_TAGS.has(segments[end - 1]!._tag)) end--
       let result = end
-      while (result > 0 && narration(segments[result - 1]!, options)) result--
-      if (result === end) return remember(segments)
+      const answer = segments[end - 1]
+      const messageID = answer?._tag === "AssistantPart" && answer.group.type === "part"
+        ? answer.group.ref.messageID : undefined
+      while (result > 0 && narration(segments[result - 1]!, options)) {
+        const row = segments[result - 1]!
+        if (row._tag === "AssistantPart" && row.group.type === "part" && row.group.ref.messageID !== messageID) break
+        result--
+      }
+      if (segments.some((row) => row._tag === "Error")) return remember(segments)
+      // A rejected draft may claim PASS. Only the host's verification result stays outside.
+      if (segments.some((row) => row._tag === "VerificationResult")) result = end
+      else if (result === end) return remember(segments)
       const history: TimelineRow.TimelineRow[] = []
       const outside: TimelineRow.TimelineRow[] = []
       for (const row of segments.slice(0, result)) {
@@ -829,7 +864,7 @@ export namespace TurnFold {
  * - 分区内的行就是原时间线行,渲染层原样复用消息流组件。
  */
 export namespace TodoGrouping {
-  const TAIL_OUTPUTS = new Set(["Error", "ToolEvidence", "PreviewCard", "DiffSummary"])
+  const TAIL_OUTPUTS = new Set(["VerificationResult", "Error", "ToolEvidence", "PreviewCard", "DiffSummary"])
   const TODO_TOOL_IDS = new Set(["todowrite", "todoedit"])
   // 计入"产出"的工具:写文件类。按去重后的 filePath 计数。
   const OUTPUT_TOOLS = new Set(["write", "edit", "multiedit", "patch"])

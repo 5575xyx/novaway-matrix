@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { AssistantMessage, Part, UserMessage } from "@novaway/sdk/v2"
-import { Timeline, TodoGrouping, TurnFold, TimelineRow, type SummaryDiff } from "./message-timeline.data"
+import { turnOwners, Timeline, TodoGrouping, TurnFold, TimelineRow, type SummaryDiff } from "./message-timeline.data"
 
 type TimelineRowByTag<T extends TimelineRow.TimelineRow["_tag"]> = Extract<TimelineRow.TimelineRow, { _tag: T }>
 
@@ -23,6 +23,15 @@ const assistant = {
 } as AssistantMessage
 
 const parts = (input: Part[]) => input
+
+test("background notifications and verification retries belong to the same user request", () => {
+  const users = ["request", "background", "review", "retry", "next"].map((id) => ({ ...user, id }))
+  const owners = turnOwners(users, (id) => [{
+    type: "text", synthetic: !["request", "next"].includes(id),
+    text: id === "background" ? "<task-notification>" : "<verification-gate>",
+  } as Part])
+  expect([...owners.values()]).toEqual(["request", "request", "request", "request", "next"])
+})
 
 describe("TodoGrouping.latestSnapshot", () => {
   const snapshot = (content: string): Part =>
@@ -441,6 +450,17 @@ describe("TurnFold.fold", () => {
     expect(lookups).toBe(firstPassLookups)
   })
 
+  test("a rejected verification draft folds with the process, leaving the final blocker visible", () => {
+    const parts = [[toolPart(1000, 2000)], [textPart("VERDICT: PASS")]]
+    const out = TurnFold.fold([
+      assistantPartRow(parts[0]!),
+      assistantPartRow(parts[1]!),
+      new TimelineRow.VerificationResult({ userMessageID: "msg_user", text: "独立验收未完成。" }),
+    ], { getPart: fixtureMap(parts), turnTime: () => ({ start: 1000, end: 6000 }) })
+    expect(out.map((row) => row._tag)).toEqual(["TurnFold", "VerificationResult"])
+    expect((out[0] as TimelineRowByTag<"TurnFold">).completedTurn).toBe(true)
+  })
+
   test("error row stays visible after the process is folded", () => {
     const parts = [[toolPart(1000, 2000)], [textPart("partial")]]
     const rows = [
@@ -695,6 +715,20 @@ describe("Timeline.constructMessageRows turn actions", () => {
       options.status ?? "idle",
       options.isActive ?? false,
     )
+
+  test("verification outcomes replace interruptions and disappear after a successful retry", () => {
+    for (const [message, text] of [
+      ["2 个文件的独立验收尚未完成，已达到 2 次自动复核提醒上限。", "独立验收未完成。"],
+      ["独立验收未确认，报告引用的命令或输出与执行记录不符。继续可重新核验。", "独立验收未完成。"],
+      ["独立验收未通过，请检查失败项并修复后继续。", "独立验收未通过。"],
+    ] as const) {
+      const blocked = { ...assistant, error: { name: "UnknownError", data: { message } } } as AssistantMessage
+      const rows = buildRows({ assistant: [blocked] })
+      expect(rows.filter((row) => row._tag === "VerificationResult").map((row) => row.text)).toEqual([text])
+      expect(rows.some((row) => row._tag === "Error")).toBe(false)
+      expect(buildRows({ assistant: [blocked, assistant] }).some((row) => row._tag === "VerificationResult")).toBe(false)
+    }
+  })
 
   test("appends a turn actions row for a completed turn, merging all assistant text", () => {
     const rows = buildRows()

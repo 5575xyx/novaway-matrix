@@ -53,6 +53,8 @@ export function replayTaskMutations(graph: TaskGraph, mutations: readonly TaskMu
   for (const mutation of [...mutations].sort((a, b) => a.graphVersion - b.graphVersion)) {
     if (!Number.isSafeInteger(mutation.graphVersion) || mutation.graphVersion < 1)
       throw new InvalidTaskGraph(`mutation version must be a positive integer: ${mutation.graphVersion}`)
+    // Compare with the original snapshot, since several nodes can share a revision.
+    if (mutation.graphVersion <= graph.version) continue
     if (!mutation.after || typeof mutation.after !== "object")
       throw new InvalidTaskGraph(`mutation ${mutation.taskID} has no task snapshot`)
     const task = mutation.after as TaskGraph["nodes"][number]

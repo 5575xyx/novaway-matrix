@@ -1943,7 +1943,9 @@ for (const mode of ["before", "rewrite", "replace", "delete", "unrelated", "rest
   60_000,
 )
 
-for (const mode of ["failed", "repaired", "unrelated", "churn", "revised-pass", "revised-repair"] as const) it.instance(
+for (const mode of [
+  "failed", "repaired", "unrelated", "churn", "revised-pass", "revised-repair", "added-pass", "added-repair",
+] as const) it.instance(
   "goal review handles concurrent evidence changes: " + mode,
   () => Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -1959,9 +1961,14 @@ for (const mode of ["failed", "repaired", "unrelated", "churn", "revised-pass", 
     yield* sessions.updatePart({ ...part, type: "text", text: "original" })
     yield* llm.text("The greeting is ready.")
     const revised = mode === "revised-pass" || mode === "revised-repair"
-    const gates = Array.from({ length: mode === "churn" ? 3 : mode === "repaired" || revised ? 2 : 1 }, () => defer<void>())
+    const added = mode === "added-pass" || mode === "added-repair"
+    const todo = yield* Todo.Service
+    const resume = defer<void>()
+    if (added) yield* llm.pushMatch((hit) => hit.body.response_format === undefined,
+      reply().wait(resume.promise).text("Checked the new item.").stop())
+    const gates = Array.from({ length: mode === "churn" ? 3 : mode === "repaired" || revised || added ? 2 : 1 }, () => defer<void>())
     for (const [index, gate] of gates.entries()) {
-      const pass = (mode !== "repaired" && mode !== "revised-repair") || index > 0
+      const pass = (mode !== "repaired" && mode !== "revised-repair" && mode !== "added-repair") || index > 0
       yield* llm.pushMatch((hit) => hit.body.response_format !== undefined, {
         type: "json", wait: gate.promise,
         body: {
@@ -1979,8 +1986,17 @@ for (const mode of ["failed", "repaired", "unrelated", "churn", "revised-pass", 
       parts: [{ type: "text", text: "Review greeting" }],
     }).pipe(Effect.forkChild)
     for (const [index, gate] of gates.entries()) {
-      yield* awaitWithTimeout(llm.wait(index + 2), "judge did not start", "15 seconds")
-      if (revised) {
+      yield* awaitWithTimeout(llm.wait(index + 2 + (added ? index : 0)), "judge did not start", "15 seconds")
+      if (added) {
+        if (!index) {
+          yield* todo.add({ sessionID: chat.id, goalId: created.id, content: "Check greeting punctuation" })
+          gate.resolve(undefined)
+          yield* awaitWithTimeout(llm.wait(3), "new work did not start", "15 seconds")
+          yield* todo.updateSingle({ sessionID: chat.id, position: 0, status: "completed" })
+          resume.resolve(undefined)
+          continue
+        }
+      } else if (revised) {
         if (!index) yield* goal.update({
           sessionId: chat.id, goalId: created.id, description: "Keep the existing greeting unchanged",
         })
@@ -2005,8 +2021,12 @@ for (const mode of ["failed", "repaired", "unrelated", "churn", "revised-pass", 
     if (mode === "failed") expect(saved?.stop?.detail).toContain("复测")
     if (mode === "churn") expect(saved?.stop?.detail).toContain("持续变化")
     const hits = yield* llm.hits
-    expect(hits).toHaveLength(gates.length + 1)
-    expect(hits.filter((hit) => hit.body.response_format === undefined)).toHaveLength(1)
+    expect(hits).toHaveLength(gates.length + (added ? 2 : 1))
+    expect(hits.filter((hit) => hit.body.response_format === undefined)).toHaveLength(added ? 2 : 1)
+    if (added) {
+      expect(JSON.stringify(hits[2].body)).toContain("Check greeting punctuation")
+      expect(JSON.stringify(hits)).not.toContain("Rewrite greeting")
+    }
     if (revised) {
       expect(JSON.stringify(hits.at(-1)?.body)).toContain("Keep the existing greeting unchanged")
       expect(JSON.stringify(hits)).not.toContain("Rewrite greeting")

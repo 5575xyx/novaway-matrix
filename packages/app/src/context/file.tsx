@@ -109,16 +109,14 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
     }
 
     const openPaths = createMemo(pinnedPaths)
-    const contents = createFileContentCache(
-      (file) => openPaths().has(file) || !!store.file[file]?.loading,
-      (file) =>
-        setStore(
-          "file",
-          produce((files) => {
-            delete files[file]
-          }),
-        ),
-    )
+    const evict = (file: string) =>
+      setStore(
+        "file",
+        produce((files) => {
+          delete files[file]
+        }),
+      )
+    const contents = createFileContentCache((file) => openPaths().has(file) || !!store.file[file]?.loading, evict)
     createEffect(
       on(
         openPaths,
@@ -146,7 +144,10 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
     )
 
     let controller = new AbortController()
+    const refreshes = new Map<string, ReturnType<typeof setTimeout> | undefined>()
     const reset = () => {
+      for (const timer of refreshes.values()) if (timer !== undefined) clearTimeout(timer)
+      refreshes.clear()
       controller.abort()
       inflight.clear()
       contents.clear()
@@ -217,7 +218,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       })
     }
 
-    const load = (input: string, options?: { force?: boolean }) => {
+    const load = (input: string, options?: { force?: boolean; background?: boolean }) => {
       const file = path.normalize(input)
       if (!file) return Promise.resolve()
 
@@ -229,7 +230,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       const current = store.file[file]
       if (getFileMediaPreviewFormat(file)) {
         setLoaded(file, { type: "binary", content: "", encoding: "base64" })
-        rememberRecent(file)
+        if (!options?.background) rememberRecent(file)
         return Promise.resolve()
       }
       if (!options?.force && current?.loaded) return Promise.resolve()
@@ -251,7 +252,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
               return
             }
             setLoaded(file, { type: "text", content })
-            rememberRecent(file)
+            if (!options?.background) rememberRecent(file)
           })
           .catch((error) => {
             if (!signal.aborted && scope() === directory && inflight.get(key) === promise)
@@ -276,7 +277,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
           }
           const content = x.data
           setLoaded(file, content)
-          rememberRecent(file)
+          if (!options?.background) rememberRecent(file)
         })
         .catch((e) => {
           if (signal.aborted || scope() !== directory || inflight.get(key) !== promise) return
@@ -326,28 +327,42 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
         () => [],
       )
 
+    const discardClosed = (file: string) => {
+      if (openPaths().has(file) || store.file[file]?.loading) return false
+      contents.remove(file)
+      evict(file)
+      return true
+    }
+    const refreshFile = (file: string) => {
+      if (refreshes.has(file) || discardClosed(file)) return
+      const signal = controller.signal
+      const key = scope() + "\n" + file
+      // 合并连续写入。读取过程中收到的新通知需要在本次读取结束后再处理一次。
+      const flush = () => {
+        if (signal.aborted) return
+        const pending = inflight.get(key)
+        if (pending) {
+          refreshes.set(file, undefined)
+          void pending.then(flush, flush)
+          return
+        }
+        refreshes.delete(file)
+        if (discardClosed(file)) return
+        if (getFileMediaPreviewFormat(file)) setRevision(file, nextMediaRevision(revision[file] ?? 0, true))
+        if (isPreviewRefreshPath(file, officeFormatOf, isImagePreviewPath))
+          setPreviewRevision(file, nextPreviewRevision(previewRevision[file] ?? 0, true))
+        void load(file, { force: true, background: true })
+      }
+      refreshes.set(file, setTimeout(flush, 80))
+    }
+
     const stop = sdk.event.listen((e) => {
       if (e.details.type !== "file.watcher.updated") return
-      const props =
-        typeof e.details.properties === "object" && e.details.properties
-          ? (e.details.properties as Record<string, unknown>)
-          : undefined
-      const changedPath = typeof props?.file === "string" ? path.normalize(props.file) : undefined
-      if (changedPath && openPaths().has(changedPath)) {
-        if (getFileMediaPreviewFormat(changedPath)) {
-          setRevision(changedPath, nextMediaRevision(revision[changedPath] ?? 0, true))
-        }
-        if (isPreviewRefreshPath(changedPath, officeFormatOf, isImagePreviewPath)) {
-          setPreviewRevision(changedPath, nextPreviewRevision(previewRevision[changedPath] ?? 0, true))
-        }
-      }
       invalidateFromWatcher(e.details, {
         normalize: path.normalize,
         hasFile: (file) => Boolean(store.file[file]),
         isOpen: (file) => openPaths().has(file),
-        loadFile: (file) => {
-          void load(file, { force: true })
-        },
+        loadFile: refreshFile,
         node: tree.node,
         isDirLoaded: tree.isLoaded,
         refreshDir: (dir) => {

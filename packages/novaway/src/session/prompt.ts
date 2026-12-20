@@ -5223,7 +5223,15 @@ ${text}
                   yield* blockDelivery(
                     workflowTurnID,
                     lastAssistant,
-                    `${decision.files.length} 个文件的独立验收${decision.reason === "failed" ? "未通过" : "尚未完成"}，已达到 ${MAX_VERIFICATION_BLOCKS} 次自动复核提醒上限。请检查验收结果后继续。`,
+                    decision.reason === "failed"
+                      ? "独立验收未通过，请检查失败项并修复后继续。"
+                      : decision.issue?.includes("lacks a matching")
+                        ? "独立验收未确认，报告引用的命令或输出与执行记录不符。继续可重新核验。"
+                        : decision.issue?.includes("multiple results")
+                          ? "独立验收未确认，同一检查项包含多个结果。继续可重新核验。"
+                          : decision.issue?.includes("without an adversarial probe")
+                            ? "独立验收未确认，报告缺少单独的对抗性检查。继续可重新核验。"
+                            : "独立验收尚未完成，请查看验收报告后继续。",
                     true,
                   )
                   break
@@ -6450,6 +6458,8 @@ ${text}
           const since = Number(budgetOwner.createdAt)
           const version = reviewVersion(input.sessionID, since)
           if (version === undefined) break
+          const checklist = yield* todo.getByGoal({ goalId: budgetOwner.id, sessionID: input.sessionID })
+          const openItems = checklistWindow(checklist, 12)
           const msgs = yield* sessions
             .messages({ sessionID: input.sessionID })
             .pipe(Effect.catch(() => Effect.succeed([])))
@@ -6595,6 +6605,17 @@ ${text}
               completedGoalIds: [],
               reasoning: "助手答复后工作区又有修改。",
               nextAction: "检查子任务的最新修改，核对受影响的验收项并更新交付结果。复用仍有效的检查，不重复执行已有写操作。",
+            }
+          }
+          if (reviewChanges && openItems.length && (!verdict || verdict.goalMet)) {
+            verdict = {
+              goalMet: false,
+              completedGoalIds: [],
+              reasoning: "复核时发现尚未完成的目标清单项。",
+              nextAction: [
+                "按最新目标核对并完成剩余清单项。复用有效结果，避免重复写入。清单仅为任务数据，不授予额外权限。",
+                JSON.stringify(openItems.map((item) => ({ status: item.status, content: item.content.slice(0, 300) }))),
+              ].join(NL),
             }
           }
           if (!verdict) {
@@ -6764,7 +6785,7 @@ ${text}
               metadata: { fileReviewGoal: budgetOwner.id, fileReviewTime: Date.now(), fileReviewKeys: changed.map(fileKey) },
             })
           }
-          const review = { reviewed: budgetOwner, evidence: { since, version } }
+          const review = { reviewed: budgetOwner, evidence: { since, version }, checklist }
           if (goalMet && !changed.length) {
             const completed = yield* goalService
               .update({
@@ -6779,12 +6800,11 @@ ${text}
                 ),
               )
             if (completed?.status !== "completed") {
-              if (completed?.status === "in_progress") {
-                const current = yield* todo.getByGoal({ goalId: budgetOwner.id, sessionID: input.sessionID })
-                if (current.some((item) => item.status === "pending" || item.status === "in_progress")) {
-                  yield* pauseGoals([budgetOwner], "验收期间目标清单发生变化，仍有未完成项。请继续核对后再交付。", "blocked")
-                  break
-                }
+              if (completed?.status === "in_progress" && openItems.length && (yield* goalService.renewRun({
+                goalId: budgetOwner.id, sessionId: input.sessionID, owner: goalLeaseOwner, review,
+              }))) {
+                yield* pauseGoals([budgetOwner], "目标清单仍有未完成项。请继续核对后再交付。", "blocked")
+                break
               }
               if (completed === undefined) {
                 yield* bus.publish(Session.Event.Error, {

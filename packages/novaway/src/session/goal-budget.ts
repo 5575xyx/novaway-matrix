@@ -1,4 +1,14 @@
 /** 单个目标的持久预算与续跑许可。 */
+import type { GoalTable } from "./goal.sql"
+
+export function activeDuration(
+  row: Pick<typeof GoalTable.$inferSelect, "status" | "created_at" | "updated_at" | "paused_at" | "paused_duration_ms" | "run_lease_until">,
+  startedAt?: Date,
+) {
+  const end = row.paused_at ?? (row.status === "in_progress" ? Date.now() : row.updated_at)
+  return Math.max(0, Math.min(Number(end), Number(row.run_lease_until ?? end)) -
+    Number(startedAt ?? row.created_at) - row.paused_duration_ms)
+}
 
 export type Budget = {
   readonly turns: number

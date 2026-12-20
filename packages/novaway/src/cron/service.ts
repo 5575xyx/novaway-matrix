@@ -178,27 +178,7 @@ export const layer = Layer.effect(
           if (active.executionConfig?.mode !== "durable") continue
           const runID = active.executionConfig.superAgentRunId
           if (superAgentService && runID) {
-            const run = yield* superAgentService.get(runID).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (run?.status === "completed") {
-              yield* goalService
-                .update({ goalId: active.id, sessionId: session.id as SessionID, status: "completed" })
-                .pipe(Effect.ignore)
-            } else if (run?.status === "cancelled") {
-              yield* goalService
-                .update({ goalId: active.id, sessionId: session.id as SessionID, status: "cancelled" })
-                .pipe(Effect.ignore)
-            } else if (
-              run &&
-              ["paused", "waiting_approval", "waiting_input", "waiting_external", "needs_review"].includes(run.status)
-            ) {
-              yield* goalService
-                .update({ goalId: active.id, sessionId: session.id as SessionID, status: "paused" })
-                .pipe(Effect.ignore)
-            } else if (run?.status === "failed") {
-              yield* goalService
-                .update({ goalId: active.id, sessionId: session.id as SessionID, status: "paused" })
-                .pipe(Effect.ignore)
-            }
+            yield* superAgentService.reconcileGoal({ runID, goalId: active.id, sessionId: session.id })
           }
         }
 

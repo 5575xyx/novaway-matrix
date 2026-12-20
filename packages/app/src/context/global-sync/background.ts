@@ -30,22 +30,38 @@ export function createBackgroundQueue(input: { concurrency: number; schedule: (r
       }
       pump()
     },
-    run<T>(task: () => Promise<T> | T, priority = 1) {
+    run<T>(task: () => Promise<T> | T, priority = 1, signal?: AbortSignal) {
       return new Promise<T | undefined>((resolve, reject) => {
-        if (disposed) return resolve(undefined)
+        if (disposed || signal?.aborted) return resolve(undefined)
+        // 已开始的任务自行处理取消；尚未开始的任务不再占用后续空闲帧。
+        const abort = () => {
+          const index = jobs.indexOf(job)
+          if (index < 0) return
+          jobs.splice(index, 1)
+          job.cancel()
+          if (!jobs.length) {
+            cancelTick?.()
+            cancelTick = undefined
+          }
+        }
         const job: Job = {
           priority,
           start: () => {
+            signal?.removeEventListener("abort", abort)
             void Promise.resolve()
-              .then(task)
+              .then(() => (signal?.aborted ? undefined : task()))
               .then(resolve, reject)
               .finally(() => {
                 running--
                 pump()
               })
           },
-          cancel: () => resolve(undefined),
+          cancel: () => {
+            signal?.removeEventListener("abort", abort)
+            resolve(undefined)
+          },
         }
+        signal?.addEventListener("abort", abort, { once: true })
         const index = jobs.findIndex((item) => item.priority > priority)
         jobs.splice(index < 0 ? jobs.length : index, 0, job)
         pump()

@@ -175,6 +175,12 @@ const cases = [
   ["D168", "行为复验重新加载依赖且必须完成全部检查", "delivery-pilot", "behavior reruns reload transitive changes and require completed checks"],
   ["D169", "预定三轮自主交付不接受返工、协助或补跑替代", "delivery-trial", "planned stability requires three autonomous first checks without substituting later runs"],
   ["D170", "两方和三方稳定性对照保留缺测与漏排任务", "delivery-trial", "planned stability comparisons retain incomplete and unscheduled repeats"],
+  ["D171", "清单改写同时撤销旧验收和返工结论且隔离其他目标", "session/goal", "checklist revisions invalidate both completion and repair only for the reviewed goal"],
+  ["D172", "长期任务换绑后隔离旧事件和过期恢复请求", "session/goal", "durable retries and recovery reject superseded runs and conflicting goal identities"],
+  ["D173", "后台执行预算和目标计时均扣除暂停与审批等待", "session/goal", "durable goals exclude time spent paused and waiting for approval after reload"],
+  ["D174", "执行权到期时拒绝原进程续租并允许新进程接管", "super-agent/store", "atomically claims, renews, and transfers an expired worker lease"],
+  ["D175", "重载最新计划不恢复已删除的任务", "super-agent/store", "reloading a revised plan never restores a removed task from the mutation log"],
+  ["D176", "并发合并保留已删除步骤的删除结果并拒绝过期写入", "super-agent/graph", "concurrent plan changes preserve removals and reject conflicting worker results"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")

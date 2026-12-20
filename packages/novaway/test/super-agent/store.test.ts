@@ -16,6 +16,7 @@ import type { Goal } from "../../src/super-agent"
 import { SuperAgentVerificationCoordinator } from "../../src/super-agent/verification-coordinator"
 import { VerifierRegistry } from "../../src/super-agent/verification"
 import { currentVerificationEnvironment } from "../../src/super-agent/validity"
+import { SuperAgentRunTable } from "../../src/super-agent/super-agent.sql"
 
 const goal: Goal = {
   text: "persist a super-agent run",
@@ -320,7 +321,14 @@ describe("SuperAgentStore", () => {
     expect(
       await run(
         SuperAgentStore.use((store) =>
-          store.claimRunLease({ runID: created.id, owner: "worker-b", leaseMs: 1_000, now: 11_001 }),
+          store.renewRunLease({ runID: created.id, owner: "worker-a", leaseMs: 1_000, now: 11_000 }),
+        ),
+      ),
+    ).toBe(false)
+    expect(
+      await run(
+        SuperAgentStore.use((store) =>
+          store.claimRunLease({ runID: created.id, owner: "worker-b", leaseMs: 1_000, now: 11_000 }),
         ),
       ),
     ).toBe(true)
@@ -396,6 +404,24 @@ describe("SuperAgentStore", () => {
     )
     const completed = await run(SuperAgentStore.use((store) => store.transition(created.id, "completed")))
     expect(completed?.status).toBe("completed")
+  })
+  test("reloading a revised plan never restores a removed task from the mutation log", async () => {
+    const id = `sa_plan_revision_${Date.now()}`
+    await run(SuperAgentStore.use((store) => Effect.gen(function* () {
+      const created = yield* store.create({ id, directory: "/tmp/super-agent", goal })
+      const graph = created.graph
+      const child = { ...graph.nodes[0], id: id + ":discarded", title: "Obsolete work" }
+      yield* store.updateGraph(id, { ...graph, nodes: [...graph.nodes, child] }, 1)
+      // Simulate a legacy snapshot behind the persisted graph revision.
+      Database.use((db) => db.update(SuperAgentRunTable).set({ graph_json: graph })
+        .where(eq(SuperAgentRunTable.id, id)).run())
+      expect((yield* store.get(id))?.graph.nodes).toContainEqual(child)
+      yield* store.updateGraph(id, graph, 2)
+      expect(yield* store.taskMutations(id)).toHaveLength(1)
+      expect((yield* store.get(id))?.graph.nodes).toEqual(graph.nodes)
+      expect((yield* store.transition(id, "planning"))?.graph.nodes).toEqual(graph.nodes)
+      expect((yield* store.list("/tmp/super-agent")).find((row) => row.id === id)?.graph.version).toBe(3)
+    })))
   })
   test("versions task graph updates and rejects stale writers", async () => {
     const created = await run(

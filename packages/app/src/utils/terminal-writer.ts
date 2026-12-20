@@ -41,33 +41,36 @@ export function terminalWriter(
       return
     }
     // Bound each terminal parse without joining the entire backlog or splitting a surrogate pair.
-    const items: string[] = []
+    let data = ""
     let remaining = batchSize
     while (head < chunks.length && remaining > 0) {
       const chunk = chunks[head]!
       if (chunk.length > remaining) {
         const last = chunk.charCodeAt(remaining - 1)
         if (last >= 0xd800 && last <= 0xdbff) remaining--
-        items.push(chunk.slice(0, remaining))
+        data += chunk.slice(0, remaining)
         chunks[head] = chunk.slice(remaining)
         break
       }
-      items.push(chunk)
+      data += chunk
       remaining -= chunk.length
       chunks[head++] = ""
     }
-    if (head === chunks.length || (head >= 1024 && head * 2 >= chunks.length)) {
+    if (head === chunks.length) {
+      chunks.length = 0
+      head = 0
+    } else if (head >= 1024 && head * 2 >= chunks.length) {
       chunks = chunks.slice(head)
       head = 0
     }
     const backlog = chunks.length > 0
     writing = true
-    write(items.join(""), () => {
+    write(data, () => {
       writing = false
       if (chunks.length) {
         if (scheduled) return
         scheduled = true
-        if (backlog) yieldToUI(run)
+        if (backlog || data.length >= batchSize) yieldToUI(run)
         else schedule(run)
         return
       }
@@ -77,7 +80,10 @@ export function terminalWriter(
 
   const push = (data: string) => {
     if (stopped || !data) return
-    chunks.push(data)
+    // 高频小片段先合并，限制一次解析需要遍历的数组项数，保留完整输出。
+    const tail = chunks.length - 1
+    if (tail >= head && chunks[tail]!.length + data.length <= 1024) chunks[tail] += data
+    else chunks.push(data)
 
     if (scheduled || writing) return
     scheduled = true

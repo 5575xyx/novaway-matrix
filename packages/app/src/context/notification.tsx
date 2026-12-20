@@ -1,3 +1,4 @@
+import { verificationResult } from "@/pages/session/session-error"
 import { createStore, reconcile } from "solid-js/store"
 import { batch, createEffect, createMemo, onCleanup } from "solid-js"
 import { useParams } from "@solidjs/router"
@@ -378,6 +379,7 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
       time: number,
     ) => {
       const sessionID = event.properties.sessionID
+      if (verificationResult(event.properties.error)) return
       // 同一个错误在一次收尾里也会重复广播；同一会话的报错一轮只提醒一次。
       const id = identity(directory, sessionID ?? "global")
       const key = `error:${id}`

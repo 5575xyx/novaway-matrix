@@ -293,7 +293,7 @@ export const layer = Layer.effect(
             .select()
             .from(TodoTable)
             .where(and(eq(TodoTable.goal_id, input.goalId), eq(TodoTable.session_id, input.sessionID)))
-            .orderBy(asc(TodoTable.position))
+            .orderBy(asc(TodoTable.position), asc(TodoTable.scope_id))
             .all(),
         ),
       )

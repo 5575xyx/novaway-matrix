@@ -3,6 +3,7 @@ import { Bus } from "@/bus"
 import { Snapshot } from "@/snapshot"
 import { Storage } from "@/storage/storage"
 import * as Session from "./session"
+import { SessionTurn } from "./turn"
 import { MessageV2 } from "./message-v2"
 import { SessionID, MessageID } from "./schema"
 
@@ -117,11 +118,14 @@ export const layer = Layer.effect(
       yield* storage.write(["session_diff", input.sessionID], diffs).pipe(Effect.ignore)
       yield* bus.publish(Session.Event.Diff, { sessionID: input.sessionID, diff: diffs })
 
-      const messages = all.filter(
-        (m) => m.info.id === input.messageID || (m.info.role === "assistant" && m.info.parentID === input.messageID),
-      )
-      const target = messages.find((m) => m.info.id === input.messageID)
+      const target = all.find((m) => m.info.id === input.messageID)
       if (!target || target.info.role !== "user") return
+      // Continuations edit the same deliverable. Diff from the original request's
+      // snapshot so a second edit doesn't replace the file totals with its own delta.
+      const anchor = SessionTurn.isUserTurn(target) ? target :
+        all.findLast((m) => m.info.id < input.messageID && SessionTurn.isUserTurn(m)) ?? target
+      const messages = all.filter((m) => m.info.role === "assistant" &&
+        m.info.parentID >= anchor.info.id && m.info.parentID <= input.messageID)
       const msgDiffs = yield* computeDiff({ messages })
       target.info.summary = { ...target.info.summary, diffs: msgDiffs }
       yield* sessions.updateMessage(target.info)

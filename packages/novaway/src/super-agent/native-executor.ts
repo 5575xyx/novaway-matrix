@@ -93,6 +93,7 @@ export function createNativeToolExecutorEffect(input: NativeToolExecutorInput) {
         }
       const operation = input.store
         ? yield* input.store.beginOperation({
+            owner: input.runOwner,
             id: operationID,
             runID: run.id,
             instructionID: instruction.instructionID,

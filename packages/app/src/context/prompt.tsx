@@ -2,7 +2,7 @@ import { useParams } from "@solidjs/router"
 import { createSimpleContext } from "@novaway/ui/context"
 import { checksum } from "@novaway/core/util/encode"
 import { useSessionIdentity } from "@/context/session-identity"
-import { batch, createMemo, createRoot, getOwner, onCleanup, onMount } from "solid-js"
+import { createMemo, createRoot, getOwner, onCleanup, onMount } from "solid-js"
 import { createStore, type SetStoreFunction } from "solid-js/store"
 import type { FileSelection } from "@/context/file"
 import { useSDK } from "@/context/sdk"
@@ -157,16 +157,12 @@ function createPromptActions(
   return {
     set(prompt: Prompt, cursorPosition?: number) {
       const next = clonePrompt(prompt)
-      batch(() => {
-        setStore("prompt", next)
-        if (cursorPosition !== undefined) setStore("cursor", cursorPosition)
-      })
+      // 持久化按 setter 调用序列化，内容与光标一起提交，避免每次输入写两份草稿。
+      if (cursorPosition === undefined) setStore("prompt", next)
+      else setStore({ prompt: next, cursor: cursorPosition })
     },
     reset() {
-      batch(() => {
-        setStore("prompt", clonePrompt(DEFAULT_PROMPT))
-        setStore("cursor", 0)
-      })
+      setStore({ prompt: clonePrompt(DEFAULT_PROMPT), cursor: 0 })
     },
   }
 }

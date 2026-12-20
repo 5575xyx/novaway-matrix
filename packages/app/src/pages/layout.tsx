@@ -433,19 +433,24 @@ export default function Layout(props: ParentProps) {
   const colorSchemeLabel = (scheme: ColorScheme) => language.t(colorSchemeKey[scheme])
   const currentDir = createMemo(() => route().dir)
   const [extensionUpdateCount, setExtensionUpdateCount] = createSignal(0)
-  const refreshExtensionUpdates = () => {
-    const directory = currentDir()
-    if (!directory) {
-      setExtensionUpdateCount(0)
-      return
-    }
-    return globalSDK.client.extension
-      .marketplaceCatalog({ directory })
-      .then((result) => {
-        const updates = (result.data as unknown as { updates?: Array<{ state?: string }> } | undefined)?.updates ?? []
-        setExtensionUpdateCount(updates.filter((item) => item.state === "outdated").length)
-      })
-      .catch(() => undefined)
+  const [windowVisible, setWindowVisible] = createSignal(!document.hidden)
+  makeEventListener(document, "visibilitychange", () => setWindowVisible(!document.hidden))
+
+  // 短暂切换窗口不重查，长时间隐藏后最多补一次。上一次检查完成后再计时。
+  const scheduleUpdateChecks = (check: (signal: AbortSignal) => Promise<unknown>, immediate: boolean) => {
+    const interval = 10 * 60 * 1000
+    const controller = new AbortController()
+    const [due, setDue] = createSignal(immediate ? 0 : Date.now() + interval)
+    onCleanup(() => controller.abort())
+    createEffect(() => {
+      if (!windowVisible() || due() === Infinity) return
+      const timer = setTimeout(async () => {
+        setDue(Infinity)
+        const result = await check(controller.signal).catch(() => undefined)
+        if (!controller.signal.aborted) setDue(result === "deferred" ? 0 : Date.now() + interval)
+      }, Math.max(0, due() - Date.now()))
+      onCleanup(() => clearTimeout(timer))
+    })
   }
   const [interactionIdle, setInteractionIdle] = createSignal(true)
   let interactionTimer: ReturnType<typeof setTimeout> | undefined
@@ -604,20 +609,22 @@ export default function Layout(props: ParentProps) {
   }
   const isBusy = (directory: string) => state.busyWorkspaces[pathKey(directory)]
   const sortNow = () => state.sortNow
-  let sortNowInterval: ReturnType<typeof setInterval> | undefined
-  const sortNowTimeout = setTimeout(
-    () => {
-      setState("sortNow", Date.now())
-      sortNowInterval = setInterval(() => setState("sortNow", Date.now()), 60_000)
-    },
-    60_000 - (Date.now() % 60_000),
-  )
+  createEffect(() => {
+    if (!windowVisible()) return
+    const now = Date.now()
+    if (Math.floor(untrack(sortNow) / 60_000) !== Math.floor(now / 60_000)) setState("sortNow", now)
+    const tick = () => {
+      const time = Date.now()
+      setState("sortNow", time)
+      timer = setTimeout(tick, 60_000 - (time % 60_000))
+    }
+    let timer = setTimeout(tick, 60_000 - (now % 60_000))
+    onCleanup(() => clearTimeout(timer))
+  })
 
   onCleanup(() => {
     dialogDead = true
     dialogRun += 1
-    clearTimeout(sortNowTimeout)
-    if (sortNowInterval) clearInterval(sortNowInterval)
   })
 
   onMount(() => {
@@ -812,7 +819,6 @@ export default function Layout(props: ParentProps) {
     onMount(() => {
       if (!canCheckUpdate()) return
 
-      let interval: ReturnType<typeof setInterval> | undefined
       // 本次会话是否已经有过一次「开机检查」。开机那次由主进程负责（见
       // desktop/main/index.ts 的 autoUpdateEnabled 分支），渲染层再查一遍就是
       // 同一个 latest.yml 打两次 —— 还会把正在后台下载的状态短暂覆盖成「有新版本」。
@@ -825,22 +831,12 @@ export default function Layout(props: ParentProps) {
         // 开关状态同步给主进程：启动检查在主进程里跑，只关渲染进程的轮询等于没关。
         void platform.setAutoUpdate?.(settings.updates.startup())
 
-        if (!settings.updates.startup()) {
-          if (interval === undefined) return
-          clearInterval(interval)
-          interval = undefined
-          return
-        }
-
-        if (interval !== undefined) return
-        if (checkedOnLaunch) void checkForUpdate()
+        if (!settings.updates.startup()) return
+        scheduleUpdateChecks(async () => {
+          if (updateState.checking || updateState.stage === "downloading") return
+          await checkForUpdate()
+        }, checkedOnLaunch)
         checkedOnLaunch = true
-        interval = setInterval(() => void checkForUpdate(), 10 * 60 * 1000)
-      })
-
-      onCleanup(() => {
-        if (interval === undefined) return
-        clearInterval(interval)
       })
     })
 
@@ -2179,7 +2175,7 @@ export default function Layout(props: ParentProps) {
           )
       })
       createEffect(() => {
-        if (!visible().some((item) => item.job.status === "running")) return
+        if (!windowVisible() || !visible().some((item) => item.job.status === "running")) return
         setNow(Date.now())
         const timer = window.setInterval(() => setNow(Date.now()), 1000)
         onCleanup(() => window.clearInterval(timer))
@@ -3205,16 +3201,25 @@ export default function Layout(props: ParentProps) {
     }
   })
 
-  onMount(() => {
-    const timer = setInterval(() => void globalSync.background.run(refreshExtensionUpdates, 3), 10 * 60 * 1000)
-    onCleanup(() => clearInterval(timer))
-  })
   createEffect(
     on(currentDir, (directory) => {
+      setExtensionUpdateCount(0)
       if (!directory) return
-      void globalSync.background.run(() => {
-        if (untrack(currentDir) === directory) return refreshExtensionUpdates()
-      }, 3)
+      scheduleUpdateChecks(
+        (signal) =>
+          globalSync.background.run(async () => {
+            if (signal.aborted || currentDir() !== directory) return
+            if (document.hidden) return "deferred"
+            const result = await globalSDK.client.extension.marketplaceCatalog(
+              { directory },
+              { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) },
+            )
+            if (!result.data || signal.aborted || currentDir() !== directory) return
+            const updates = (result.data as unknown as { updates?: Array<{ state?: string }> }).updates ?? []
+            setExtensionUpdateCount(updates.filter((item) => item.state === "outdated").length)
+          }, 3, signal),
+        true,
+      )
     }),
   )
 
@@ -3678,10 +3683,12 @@ export default function Layout(props: ParentProps) {
         setStore("projectExpanded", directory, !isExpanded())
       }
       let warmPending = false
+      const warmLifetime = new AbortController()
+      onCleanup(() => warmLifetime.abort())
       const warmProject = () => {
         if (!firstScreenReady() || warmPending) return
         warmPending = true
-        void globalSync.background.run(loadProjectSessions, 2).finally(() => {
+        void globalSync.background.run(loadProjectSessions, 2, warmLifetime.signal).finally(() => {
           warmPending = false
         })
       }

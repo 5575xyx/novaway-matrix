@@ -8,6 +8,7 @@ import { writeClipboard } from "@novaway/ui/util/clipboard"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
+import { verificationResult } from "../session-error"
 import { useSessionKey } from "@/pages/session/session-layout"
 
 const errorMessage = (error: unknown) => {
@@ -51,6 +52,7 @@ export function SessionInterruptedBar() {
     const last = messages.findLast((message) => message.role === "assistant" && message.parentID === user.id)
     if (!last || last.role !== "assistant" || last.error?.name === "MessageAbortedError") return
     if (!last.error && typeof last.time.completed === "number") return
+    if (verificationResult(last.error)) return
     return { id: last.id, reason: errorMessage(last.error) }
   })
 

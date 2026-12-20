@@ -6,8 +6,10 @@ import { TodoTable as GoalTodoTable } from "./session.sql"
 import { NotFoundError } from "@/storage/storage"
 import { SessionID } from "./schema"
 import type { Budget, Limits } from "./goal-budget"
+import { activeDuration } from "./goal-budget"
 import { SessionUsage } from "./usage"
 import { reviewVersionSQL } from "./goal-review"
+import type { Info as TodoInfo } from "./todo"
 
 export type GoalExecutionConfig = {
   readonly maxIterations: number
@@ -52,14 +54,23 @@ type RunGuard = {
   owner?: string
   reviewed?: Pick<Goal, "title" | "description" | "successCriteria">
   evidence?: { since: number; version: string }
+  checklist?: readonly TodoInfo[]
 }
 
-type ReviewGuard = Required<Pick<RunGuard, "reviewed" | "evidence">>
+type ReviewGuard = Required<Pick<RunGuard, "reviewed" | "evidence" | "checklist">>
 
-function reviewMatches(sessionId: SessionID, guard?: RunGuard) {
+function reviewMatches(sessionId: SessionID, goalId: string, guard?: RunGuard) {
   const reviewed = guard?.reviewed
   const evidence = guard?.evidence
   return and(
+    // Compare the same ordered rows seen by getByGoal, including same-millisecond edits.
+    guard?.checklist ? eq(sql<string>`(
+      select json_group_array(json_array(content, status, priority)) from (
+        select content, status, priority from ${GoalTodoTable}
+        where session_id = ${sessionId} and goal_id = ${goalId}
+        order by position, scope_id
+      )
+    )`, JSON.stringify(guard.checklist.map((item) => [item.content, item.status, item.priority]))) : undefined,
     evidence ? eq(reviewVersionSQL(sessionId, evidence.since), evidence.version) : undefined,
     reviewed ? and(
       eq(GoalTable.title, reviewed.title),
@@ -178,13 +189,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const toGoal = (row: any): Goal => {
       // Durable runs have no interactive budget row. Both clocks exclude paused intervals.
-      const end = row.paused_at ?? (row.status === "in_progress" ? Date.now() : row.updated_at)
-      const activeMs = Math.max(
-        0,
-        Math.min(Number(end), Number(row.run_lease_until ?? end)) -
-          Number(row.budget?.started_at ?? row.created_at) -
-          row.paused_duration_ms,
-      )
+      const activeMs = activeDuration(row, row.budget?.started_at)
       return {
         activeMs,
         id: row.id,
@@ -409,7 +414,7 @@ export const layer = Layer.effect(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
                 input.status && inArray(GoalTable.status, ["pending", "in_progress", "paused", "blocked"]),
-                input.status === "completed" ? reviewMatches(input.sessionId, input.runGuard) : undefined,
+                input.status === "completed" ? reviewMatches(input.sessionId, input.goalId, input.runGuard) : undefined,
                 // A checklist may change while the judge is running. Guard the
                 // automated completion write itself without changing manual updates.
                 input.runGuard && input.status === "completed"
@@ -730,7 +735,7 @@ export const layer = Layer.effect(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
                 input.review ? eq(GoalTable.status, "in_progress") : inArray(GoalTable.status, ["in_progress", "paused", "blocked"]),
-                reviewMatches(input.sessionId, input.review),
+                reviewMatches(input.sessionId, input.goalId, input.review),
                 eq(GoalTable.run_owner, input.owner),
                 gt(GoalTable.run_lease_until, new Date(now)),
               ),

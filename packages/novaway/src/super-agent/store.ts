@@ -14,7 +14,8 @@ import {
   SuperAgentRunTable,
   SuperAgentVerificationTable,
 } from "./super-agent.sql"
-import { GoalTable } from "@/session/goal.sql"
+import { GoalBudgetTable, GoalTable } from "@/session/goal.sql"
+import { activeDuration } from "@/session/goal-budget"
 import { transitionRun, canCompleteRun } from "./state"
 import { nextTaskGraph, replayTaskMutations, validateTaskGraph } from "./graph"
 import { addBudget, assertWithinBudget } from "./budget"
@@ -102,6 +103,8 @@ export interface Interface {
     executionConfig: Record<string, unknown>
   }) => Effect.Effect<StoredSuperAgentRun | undefined>
   readonly get: (id: string) => Effect.Effect<StoredSuperAgentRun | undefined>
+  readonly reconcileGoal: (input: { runID: string; goalId: string; sessionId: string }) => Effect.Effect<void>
+  readonly goalActiveMs: (goalId: string, sessionId: string) => Effect.Effect<number | undefined>
   /** Atomically claims the durable worker lease, allowing takeover only after expiry. */
   readonly claimRunLease: (input: {
     runID: string
@@ -130,6 +133,7 @@ export interface Interface {
   readonly checkpoint: (runID: string, reason: string) => Effect.Effect<SuperAgentCheckpoint | undefined>
   readonly getCheckpoint: (id: string) => Effect.Effect<SuperAgentCheckpoint | undefined>
   readonly beginOperation: (input: {
+    owner?: string
     id: string
     runID: string
     instructionID: string
@@ -210,6 +214,33 @@ function fromRow(row: typeof SuperAgentRunTable.$inferSelect): StoredSuperAgentR
     createdAt: row.time_created,
     updatedAt: row.time_updated,
   }
+}
+
+// Correlate the worker's run with the live goal inside each conditional write.
+// Standalone runs have no goalId and remain independently schedulable.
+function currentAssignment() {
+  const run = SuperAgentRunTable
+  return sql`(
+    json_extract(${run}.goal_json, '$.goalId') is null or exists (
+      select 1 from ${GoalTable} g
+      where g.id = json_extract(${run}.goal_json, '$.goalId')
+        and g.session_id = coalesce(json_extract(${run}.goal_json, '$.sessionId'), g.session_id)
+        and (g.status = 'in_progress' or (g.status = 'paused' and ${run}.status in ('waiting_approval', 'needs_review')))
+        and case when g.execution_config is null then 1
+          when json_valid(g.execution_config) then
+            coalesce(json_extract(g.execution_config, '$.mode'), 'durable') = 'durable'
+            and coalesce(json_extract(g.execution_config, '$.superAgentRunId'), ${run}.id) = ${run}.id
+          else 0 end
+    )
+  )`
+}
+
+function existingLink(row: typeof SuperAgentRunTable.$inferSelect, input: { goalId: string; sessionId: string; directory: string }) {
+  const run = fromRow(row)
+  if (run.directory !== input.directory) return
+  if (run.goal.goalId && run.goal.goalId !== input.goalId) return
+  if (run.goal.sessionId && run.goal.sessionId !== input.sessionId) return
+  return run
 }
 
 function fromEventRow(row: typeof SuperAgentEventTable.$inferSelect): SuperAgentEvent {
@@ -314,11 +345,13 @@ function fromReservationRow(row: typeof SuperAgentBudgetReservationTable.$inferS
  * reconciles old rows, but terminal state must not depend on a scheduler being
  * alive: HTTP handlers, workers, and recovery all enter this store transition.
  *
- * The explicit goalId is preferred. The execution_config lookup is retained as a
- * compatibility path for runs created by older clients that linked the run after
- * creation (and for persisted rows from before Goal metadata was added).
+ * Older clients may have stored the link on just one side. An explicit
+ * conflicting assignment on either side always supersedes that legacy link.
  */
-function synchronizeLinkedGoal(db: TxOrDb, run: StoredSuperAgentRun, at: number, plannerFailed = false) {
+function synchronizeLinkedGoal(
+  db: TxOrDb, run: StoredSuperAgentRun, at: number, plannerFailed = false,
+  recovery?: { goalId: string; sessionId: string },
+) {
   const nextStatus =
     run.status === "completed"
       ? "completed"
@@ -339,138 +372,119 @@ function synchronizeLinkedGoal(db: TxOrDb, run: StoredSuperAgentRun, at: number,
             : undefined
   if (!nextStatus) return
 
-  const rows = run.goal.goalId
-    ? db
-        .select({ id: GoalTable.id, status: GoalTable.status, executionConfig: GoalTable.execution_config })
-        .from(GoalTable)
-        .where(
-          run.goal.sessionId
-            ? and(eq(GoalTable.id, run.goal.goalId), eq(GoalTable.session_id, run.goal.sessionId))
-            : eq(GoalTable.id, run.goal.goalId),
-        )
-        .all()
-    : db
-        .select({ id: GoalTable.id, status: GoalTable.status, executionConfig: GoalTable.execution_config })
-        .from(GoalTable)
-        .all()
+  if (recovery && nextStatus === "in_progress") return
+  // A legacy run can identify the goal from either side. Once both sides
+  // specify an identity they must agree, even for delayed terminal events.
+  const config = GoalTable.execution_config
+  const binding = sql`case when json_valid(${config}) then json_extract(${config}, '$.superAgentRunId') end`
+  const mode = sql`case when json_valid(${config}) then json_extract(${config}, '$.mode') end`
+  const linked = and(
+    recovery ? eq(mode, "durable") : or(isNull(mode), eq(mode, "durable")),
+    run.goal.goalId ? eq(GoalTable.id, run.goal.goalId) : undefined,
+    run.goal.sessionId ? eq(GoalTable.session_id, run.goal.sessionId) : undefined,
+    recovery ? and(
+      eq(GoalTable.id, recovery.goalId), eq(GoalTable.session_id, recovery.sessionId),
+      eq(GoalTable.status, "in_progress"),
+    ) : undefined,
+    run.goal.goalId && !recovery
+      ? or(isNull(config), and(sql`json_valid(${config})`, or(isNull(binding), eq(binding, run.id))))
+      : eq(binding, run.id),
+  )
 
-  for (const row of rows) {
-    let linked = row.id === run.goal.goalId
-    if (!linked && typeof row.executionConfig === "string") {
-      try {
-        linked = (JSON.parse(row.executionConfig) as { superAgentRunId?: unknown }).superAgentRunId === run.id
-      } catch {
-        // Ignore malformed unrelated Goal rows; GoalService handles them safely.
-      }
-    }
-    if (!linked) continue
+  const totalTasks = run.graph.nodes.length
+  const progress =
+    nextStatus === "completed"
+      ? 100
+      : totalTasks === 0
+        ? 0
+        : Math.round(
+            (run.graph.nodes.reduce((sum, task) => {
+              if (["completed", "succeeded"].includes(task.status)) return sum + 1
+              if (task.status === "verifying") return sum + 0.9
+              if (task.status === "running" || task.status === "waiting") return sum + 0.35
+              if (task.status === "ready" || task.status === "retrying") return sum + 0.1
+              return sum
+            }, 0) /
+              totalTasks) *
+              100,
+          )
 
-    const totalTasks = run.graph.nodes.length
-    const progress =
-      nextStatus === "completed"
-        ? 100
-        : totalTasks === 0
-          ? 0
-          : Math.round(
-              (run.graph.nodes.reduce((sum, task) => {
-                if (["completed", "succeeded"].includes(task.status)) return sum + 1
-                if (task.status === "verifying") return sum + 0.9
-                if (task.status === "running" || task.status === "waiting") return sum + 0.35
-                if (task.status === "ready" || task.status === "retrying") return sum + 0.1
-                return sum
-              }, 0) /
-                totalTasks) *
-                100,
-            )
-
-    const allowedStatuses =
-      nextStatus === "completed"
-        ? ["in_progress"]
-        : nextStatus === "cancelled"
-          ? ["in_progress", "paused"]
-          : nextStatus === "paused"
-            ? ["in_progress"]
-            : ["in_progress", "paused"]
-    db.update(GoalTable)
-      .set({
-        status: nextStatus,
-        // Persist the clock in the same transaction as the run transition. Repeated graph
-        // projections must never restart a pause or account for the same interval twice.
-        ...(nextStatus === "paused"
-          ? { paused_at: new Date(at) }
-          : {
-              paused_duration_ms: sql`${GoalTable.paused_duration_ms} + coalesce(max(0, ${at} - ${GoalTable.paused_at}), 0)`,
-              paused_at: null,
-            }),
-        progress,
-        stop:
-          nextStatus === "paused" && plannerFailed
-            ? { reason: "error", detail: "Planning failed. Check the configured model and resume to retry." }
-            : null,
-        updated_at: new Date(at),
-      })
-      .where(and(eq(GoalTable.id, row.id), inArray(GoalTable.status, allowedStatuses)))
-      .run()
-  }
+  const allowedStatuses =
+    nextStatus === "completed"
+      ? ["in_progress"]
+      : nextStatus === "cancelled"
+        ? ["in_progress", "paused"]
+        : nextStatus === "paused"
+          ? ["in_progress"]
+          : ["in_progress", "paused"]
+  db.update(GoalTable)
+    .set({
+      status: nextStatus,
+      // Persist the clock in the same transaction as the run transition. Repeated graph
+      // projections must never restart a pause or account for the same interval twice.
+      ...(nextStatus === "paused"
+        ? { paused_at: new Date(at) }
+        : {
+            paused_duration_ms: sql`${GoalTable.paused_duration_ms} + coalesce(max(0, ${at} - ${GoalTable.paused_at}), 0)`,
+            paused_at: null,
+          }),
+      progress: recovery && nextStatus !== "completed" ? GoalTable.progress : progress,
+      stop:
+        nextStatus === "paused" && plannerFailed
+          ? { reason: "error", detail: "Planning failed. Check the configured model and resume to retry." }
+          : null,
+      updated_at: new Date(at),
+    })
+    .where(and(linked, inArray(GoalTable.status, allowedStatuses)))
+    .run()
 }
 
 export const defaultLayer = Layer.effect(
   Service,
   Effect.sync(() => {
-    const get: Interface["get"] = Effect.fn("SuperAgentStore.get")(function* (runID) {
-      const rows = yield* Effect.sync(() =>
-        Database.use((db) =>
-          db.select().from(SuperAgentRunTable).where(eq(SuperAgentRunTable.id, runID)).limit(1).all(),
-        ),
-      )
-      const row = rows[0]
-      if (!row) return undefined
+    const hydrate = (row: typeof SuperAgentRunTable.$inferSelect) => {
       const run = fromRow(row)
-      const mutationRows = yield* Effect.sync(() =>
-        Database.use((db) =>
-          db
-            .select({
-              taskID: SuperAgentTaskMutationTable.task_id,
-              graphVersion: SuperAgentTaskMutationTable.graph_version,
-              after: SuperAgentTaskMutationTable.after_json,
-            })
-            .from(SuperAgentTaskMutationTable)
-            .where(eq(SuperAgentTaskMutationTable.run_id, runID))
-            .orderBy(asc(SuperAgentTaskMutationTable.id))
-            .all(),
-        ),
+      // New writes commit the complete graph with its version. Only older
+      // snapshots need replay, bounded by the revision read with this row.
+      if (run.graph.version >= row.graph_version) return run
+      const mutationRows = Database.use((db) =>
+        db
+          .select({
+            taskID: SuperAgentTaskMutationTable.task_id,
+            graphVersion: SuperAgentTaskMutationTable.graph_version,
+            after: SuperAgentTaskMutationTable.after_json,
+          })
+          .from(SuperAgentTaskMutationTable)
+          .where(and(
+            eq(SuperAgentTaskMutationTable.run_id, row.id),
+            gt(SuperAgentTaskMutationTable.graph_version, run.graph.version),
+            lte(SuperAgentTaskMutationTable.graph_version, row.graph_version),
+          ))
+          .orderBy(asc(SuperAgentTaskMutationTable.id))
+          .all(),
       )
-      if (mutationRows.length === 0) return run
-      const graph = replayTaskMutations(
-        run.graph,
-        mutationRows.map((mutation) => ({
-          taskID: mutation.taskID,
-          graphVersion: mutation.graphVersion,
-          after: mutation.after,
-        })),
-      )
-      return { ...run, graph }
+      return { ...run, graph: replayTaskMutations(run.graph, mutationRows) }
+    }
+    const get: Interface["get"] = Effect.fn("SuperAgentStore.get")(function* (runID) {
+      const row = yield* Effect.sync(() => Database.use((db) =>
+        db.select().from(SuperAgentRunTable).where(eq(SuperAgentRunTable.id, runID)).get(),
+      ))
+      return row ? hydrate(row) : undefined
     })
 
-    const persist = (run: StoredSuperAgentRun) =>
-      Effect.sync(() =>
-        Database.transaction((db) => {
-          db.update(SuperAgentRunTable)
-            .set({
-              status: run.status,
-              graph_json: run.graph,
-              graph_version: run.graph.version,
-              usage_json: run.usage,
-              checkpoint_id: run.checkpointID,
-              ...(run.failure ? { failure_json: run.failure } : { failure_json: null }),
-              ...(run.completion ? { completion_json: run.completion } : { completion_json: null }),
-              time_updated: run.updatedAt,
-            })
-            .where(eq(SuperAgentRunTable.id, run.id))
-            .run()
-          synchronizeLinkedGoal(db, run, run.updatedAt)
-        }),
-      )
+    // A status change owns neither the worker's usage nor a concurrent checkpoint.
+    const persistTransition = (db: TxOrDb, current: StoredSuperAgentRun, next: StoredSuperAgentRun, plannerFailed = false) => {
+      const written = db.update(SuperAgentRunTable)
+        .set({ status: next.status, time_updated: next.updatedAt })
+        .where(and(
+          eq(SuperAgentRunTable.id, current.id),
+          eq(SuperAgentRunTable.status, current.status),
+          eq(SuperAgentRunTable.graph_version, current.graph.version),
+        ))
+        .returning({ id: SuperAgentRunTable.id }).get()
+      if (!written) throw new Error(`run status or graph version conflict for run ${current.id}`)
+      synchronizeLinkedGoal(db, next, next.updatedAt, plannerFailed)
+    }
 
     const completionVerifications = (runID: string) =>
       Effect.gen(function* () {
@@ -570,7 +584,7 @@ export const defaultLayer = Layer.effect(
         if (!guard.ok) throw new Error(`cannot complete Super-Agent run: ${guard.reason}`)
       }
       const next = { ...transitioned, directory: current.directory }
-      yield* persist(next)
+      yield* Effect.sync(() => Database.transaction((db) => persistTransition(db, current, next)))
       return next
     })
 
@@ -644,7 +658,7 @@ export const defaultLayer = Layer.effect(
                   .where(eq(SuperAgentRunTable.id, existingRunID))
                   .limit(1)
                   .all()[0]
-                if (existing) return fromRow(existing)
+                if (existing) return existingLink(existing, input)
               }
               if (goalRow.status !== "pending" && goalRow.status !== "in_progress") return undefined
 
@@ -723,7 +737,7 @@ export const defaultLayer = Layer.effect(
                   .where(eq(SuperAgentRunTable.id, existingRunID))
                   .limit(1)
                   .all()[0]
-                return existing ? fromRow(existing) : undefined
+                return existing ? existingLink(existing, input) : undefined
               }
 
               const executionConfig = {
@@ -771,6 +785,26 @@ export const defaultLayer = Layer.effect(
         return linked
       }),
       get,
+      goalActiveMs: Effect.fn("SuperAgentStore.goalActiveMs")(function* (goalId, sessionId) {
+        const row = yield* Effect.sync(() => Database.use((db) => db
+          .select({ goal: GoalTable, startedAt: GoalBudgetTable.started_at })
+          .from(GoalTable)
+          .leftJoin(GoalBudgetTable, eq(GoalBudgetTable.goal_id, GoalTable.id))
+          .where(and(eq(GoalTable.id, goalId), eq(GoalTable.session_id, sessionId)))
+          .get()))
+        return row ? activeDuration(row.goal, row.startedAt ?? undefined) : undefined
+      }),
+      reconcileGoal: Effect.fn("SuperAgentStore.reconcileGoal")(function* (input) {
+        yield* Effect.sync(() => Database.transaction((db) => {
+          const row = db.select().from(SuperAgentRunTable).where(and(
+            eq(SuperAgentRunTable.id, input.runID),
+            inArray(SuperAgentRunTable.status, [
+              "completed", "cancelled", "failed", "paused", "waiting_approval", "waiting_input", "waiting_external", "needs_review",
+            ]),
+          )).get()
+          if (row) synchronizeLinkedGoal(db, fromRow(row), Date.now(), false, input)
+        }))
+      }),
       claimRunLease: Effect.fn("SuperAgentStore.claimRunLease")(function* (input) {
         const at = input.now ?? now()
         const leaseUntil = at + Math.max(1_000, input.leaseMs)
@@ -782,9 +816,10 @@ export const defaultLayer = Layer.effect(
               .where(
                 and(
                   eq(SuperAgentRunTable.id, input.runID),
+                  currentAssignment(),
                   or(
                     isNull(SuperAgentRunTable.run_owner),
-                    lt(SuperAgentRunTable.run_lease_until, at),
+                    lte(SuperAgentRunTable.run_lease_until, at),
                     eq(SuperAgentRunTable.run_owner, input.owner),
                   ),
                 ),
@@ -802,7 +837,10 @@ export const defaultLayer = Layer.effect(
             db
               .update(SuperAgentRunTable)
               .set({ run_lease_until: at + Math.max(1_000, input.leaseMs), time_updated: at })
-              .where(and(eq(SuperAgentRunTable.id, input.runID), eq(SuperAgentRunTable.run_owner, input.owner)))
+              .where(and(
+                eq(SuperAgentRunTable.id, input.runID), eq(SuperAgentRunTable.run_owner, input.owner),
+                gt(SuperAgentRunTable.run_lease_until, at), currentAssignment(),
+              ))
               .returning({ id: SuperAgentRunTable.id })
               .all(),
           ),
@@ -834,7 +872,7 @@ export const defaultLayer = Layer.effect(
               .all(),
           ),
         )
-        return yield* Effect.forEach(rows, (row) => get(row.id).pipe(Effect.map((run) => run ?? fromRow(row))))
+        return rows.map(hydrate)
       }),
       listAll: Effect.fn("SuperAgentStore.listAll")(function* (limit = 10_000) {
         const rows = yield* Effect.sync(() =>
@@ -847,7 +885,7 @@ export const defaultLayer = Layer.effect(
               .all(),
           ),
         )
-        return yield* Effect.forEach(rows, (row) => get(row.id).pipe(Effect.map((run) => run ?? fromRow(row))))
+        return rows.map(hydrate)
       }),
       appendEvent: Effect.fn("SuperAgentStore.appendEvent")(function* (event) {
         const result = yield* Effect.sync(() =>
@@ -1089,6 +1127,18 @@ export const defaultLayer = Layer.effect(
         const startedAt = now()
         return yield* Effect.sync(() =>
           Database.transaction((db) => {
+            const authorized = db.select({ id: SuperAgentRunTable.id }).from(SuperAgentRunTable).where(and(
+              eq(SuperAgentRunTable.id, input.runID), currentAssignment(),
+              input.owner === undefined ? undefined : and(
+                eq(SuperAgentRunTable.run_owner, input.owner), gt(SuperAgentRunTable.run_lease_until, startedAt),
+                inArray(SuperAgentRunTable.status, ["running", "waiting_approval", "needs_review"]),
+              ),
+            )).get()
+            if (!authorized) return {
+              id: input.id, runID: input.runID, instructionID: input.instructionID, idempotencyKey: input.idempotencyKey,
+              status: "cancelled" as const, leaseUntil: startedAt, startedAt, updatedAt: startedAt, acquired: false,
+              reason: "Worker lease or goal assignment changed",
+            }
             const existing = db
               .select()
               .from(SuperAgentOperationTable)
@@ -1189,7 +1239,8 @@ export const defaultLayer = Layer.effect(
               .where(eq(SuperAgentBudgetReservationTable.id, input.reservationID))
               .get()
             if (!current || !reservation) return undefined
-            const run = db.select().from(SuperAgentRunTable).where(eq(SuperAgentRunTable.id, current.run_id)).get()
+            const run = db.select().from(SuperAgentRunTable)
+              .where(and(eq(SuperAgentRunTable.id, current.run_id), currentAssignment())).get()
             if (
               !run ||
               run.id !== reservation.run_id ||
@@ -1740,20 +1791,7 @@ export const defaultLayer = Layer.effect(
         const next = { ...transitioned, directory: current.directory }
         const persistedEvent = yield* Effect.sync(() =>
           Database.transaction((db) => {
-            db.update(SuperAgentRunTable)
-              .set({
-                status: next.status,
-                graph_json: next.graph,
-                graph_version: next.graph.version,
-                usage_json: next.usage,
-                checkpoint_id: next.checkpointID,
-                ...(next.failure ? { failure_json: next.failure } : { failure_json: null }),
-                ...(next.completion ? { completion_json: next.completion } : { completion_json: null }),
-                time_updated: next.updatedAt,
-              })
-              .where(eq(SuperAgentRunTable.id, runID))
-              .run()
-            synchronizeLinkedGoal(db, next, next.updatedAt, event.payload.code === "planner_failed")
+            persistTransition(db, current, next, event.payload.code === "planner_failed")
             const sequence =
               (db
                 .select({ value: max(SuperAgentEventTable.sequence) })
@@ -1801,27 +1839,22 @@ export const defaultLayer = Layer.effect(
           const before = current.graph.nodes.find((item) => item.id === task.id)
           return !before || JSON.stringify(before) !== JSON.stringify(task) ? [{ task, before }] : []
         })
-        yield* Effect.sync(() =>
+        const committed = yield* Effect.sync(() =>
           Database.transaction((db) => {
-            db.update(SuperAgentRunTable)
+            const written = db.update(SuperAgentRunTable)
               .set({ graph_json: nextGraph, graph_version: nextGraph.version, time_updated: updatedAt })
               .where(
                 and(
                   eq(SuperAgentRunTable.id, runID),
                   eq(SuperAgentRunTable.graph_version, expectedVersion),
+                  eq(SuperAgentRunTable.status, current.status),
                   ...(owner
-                    ? [eq(SuperAgentRunTable.run_owner, owner), gt(SuperAgentRunTable.run_lease_until, updatedAt)]
+                    ? [eq(SuperAgentRunTable.run_owner, owner), gt(SuperAgentRunTable.run_lease_until, updatedAt), currentAssignment()]
                     : []),
                 ),
               )
-              .run()
-            const persistedGraphVersion = db
-              .select({ version: SuperAgentRunTable.graph_version })
-              .from(SuperAgentRunTable)
-              .where(eq(SuperAgentRunTable.id, runID))
-              .limit(1)
-              .all()[0]?.version
-            if (persistedGraphVersion !== nextGraph.version) return false
+              .returning({ id: SuperAgentRunTable.id }).get()
+            if (!written) return false
             synchronizeLinkedGoal(db, { ...current, graph: nextGraph, updatedAt } as StoredSuperAgentRun, updatedAt)
             for (const mutation of mutations) {
               db.insert(SuperAgentTaskMutationTable)
@@ -1841,18 +1874,7 @@ export const defaultLayer = Layer.effect(
             return true
           }),
         )
-        const persistedVersion = yield* Effect.sync(() =>
-          Database.use(
-            (db) =>
-              db
-                .select({ version: SuperAgentRunTable.graph_version })
-                .from(SuperAgentRunTable)
-                .where(eq(SuperAgentRunTable.id, runID))
-                .limit(1)
-                .all()[0]?.version,
-          ),
-        )
-        if (persistedVersion !== nextGraph.version) throw new Error(`task graph version conflict for run ${runID}`)
+        if (!committed) throw new Error(`task graph version conflict for run ${runID}`)
         return { ...current, graph: nextGraph, updatedAt }
       }),
       rebuildTaskProjection: Effect.fn("SuperAgentStore.rebuildTaskProjection")(function* (runID) {

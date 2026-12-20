@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { replayTaskMutations, InvalidTaskGraph } from "../../src/super-agent"
 import { SuperAgentRuntime } from "../../src/super-agent"
 import type { Goal, TaskNode } from "../../src/super-agent"
+import { mergeGraphAfterConcurrentMutation } from "../../src/super-agent/host-service"
 
 const goal: Goal = {
   text: "replay a durable graph",
@@ -12,6 +13,29 @@ const goal: Goal = {
 }
 
 describe("Super-Agent task mutation replay", () => {
+  test("concurrent plan changes preserve removals and reject conflicting worker results", () => {
+    const graph = SuperAgentRuntime.create({ id: "sa_graph_merge", goal }).runtime.snapshot().graph
+    const root = graph.nodes[0]
+    const child = { ...root, id: "obsolete" }
+    const base = {
+      ...graph, nodes: [root, child],
+      edges: [{ from: root.id, to: child.id, kind: "delegates_to" as const }],
+    }
+    const result = { ...root, status: "succeeded" as const }
+    const desired = { ...base, nodes: [result, child] }
+    const current = { ...graph, version: 3 }
+    expect(mergeGraphAfterConcurrentMutation(base, desired, current)).toEqual({ ...current, nodes: [result] })
+    expect(mergeGraphAfterConcurrentMutation(base, desired, {
+      ...current, nodes: [{ ...root, objective: "Revised task" }],
+    })).toBeUndefined()
+    expect(mergeGraphAfterConcurrentMutation(base, {
+      ...base, nodes: [root, { ...child, status: "completed" }],
+    }, current)).toBeUndefined()
+    expect(replayTaskMutations(current, [
+      { taskID: child.id, graphVersion: 2, after: child },
+      { taskID: root.id, graphVersion: 3, after: result },
+    ])).toEqual(current)
+  })
   test("replays ordered updates and inserts new task snapshots", () => {
     const run = SuperAgentRuntime.create({ id: "sa_graph_replay", goal }).runtime.snapshot()
     const root = run.graph.nodes[0]!

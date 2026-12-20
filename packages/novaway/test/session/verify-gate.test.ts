@@ -1063,3 +1063,21 @@ describe("evaluateVerificationGate", () => {
     expect(evaluateVerificationGate({ edits, verifications: [], userText: "不用验证" }).action).toBe("skip")
   })
 })
+
+test("a Chinese probe can cite different post-edit states of the same browser snapshot", () => {
+  const snapshot = (start: number, output: string) => ({
+    type: "tool", tool: "browser_snapshot",
+    state: { input: {}, status: "completed", time: { start, end: start + 1 }, output },
+  })
+  const report = [
+    "### Check: menu", "- **Command run:** browser_snapshot {}", "- **Output observed:** mode selection",
+    "- **Result:** PASS", "### Check: 对抗性探测——连按两次", "- **Command run:** browser_snapshot {}",
+    "- **Output observed:** input locked", "- **Result:** PASS", "VERDICT: PASS",
+  ].join("\n")
+  const verify = (since: number, text = report) => verifyRecordedChecks(text, [{
+    info: { role: "assistant" }, parts: [snapshot(11, "mode selection"), snapshot(13, "input locked")],
+  }], since).verdict
+  expect(verify(10)).toBe("PASS")
+  expect(verify(12)).toBe("UNVERIFIED")
+  expect(verify(10, report.replace("input locked", "made up"))).toBe("UNVERIFIED")
+})

@@ -102,32 +102,30 @@ function configuredExternalPublisher() {
  * model planning remains explicit, while a persisted task can resume after a
  * process restart or an approval gate without another UI request.
  */
-function mergeGraphAfterConcurrentMutation(base: TaskGraph, desired: TaskGraph, current: TaskGraph): TaskGraph {
+export function mergeGraphAfterConcurrentMutation(base: TaskGraph, desired: TaskGraph, current: TaskGraph): TaskGraph | undefined {
+  if (base.id !== current.id || base.id !== desired.id) return
   const baseByID = new Map(base.nodes.map((node) => [node.id, node]))
-  const desiredByID = new Map(desired.nodes.map((node) => [node.id, node]))
-  const nodes = current.nodes.map((node) => {
-    const original = baseByID.get(node.id)
-    const changed = desiredByID.get(node.id)
-    return original && changed && JSON.stringify(original) !== JSON.stringify(changed) ? changed : node
-  })
+  const nodes = new Map(current.nodes.map((node) => [node.id, node]))
+  // Apply only the worker's delta, never resurrect deleted tasks or overwrite revised inputs.
   for (const node of desired.nodes) {
-    if (!current.nodes.some((item) => item.id === node.id)) nodes.push(node)
+    const original = JSON.stringify(baseByID.get(node.id))
+    const changed = JSON.stringify(node)
+    if (original === changed) continue
+    const live = JSON.stringify(nodes.get(node.id))
+    if (live !== original && live !== changed) return
+    nodes.set(node.id, node)
   }
-  const edgeKeys = new Set<string>()
-  const edges = [...current.edges, ...desired.edges].filter((edge) => {
+  const edges = [...current.edges]
+  const edgeKeys = new Set([...base.edges, ...current.edges].map((edge) => JSON.stringify(edge)))
+  for (const edge of desired.edges) {
     const key = JSON.stringify(edge)
-    if (edgeKeys.has(key)) return false
+    if (edgeKeys.has(key)) continue
+    if (!nodes.has(edge.from) || !nodes.has(edge.to)) return
     edgeKeys.add(key)
-    return true
-  })
-  return {
-    ...current,
-    nodes,
-    edges,
-    rootTaskID: current.rootTaskID || desired.rootTaskID,
-    planHash: current.planHash || desired.planHash,
-    version: current.version,
+    edges.push(edge)
   }
+  if ([...nodes.values()].some((node) => node.dependencies.some((id) => !nodes.has(id)))) return
+  return { ...current, nodes: [...nodes.values()], edges }
 }
 
 async function persistGraphWithRetry(
@@ -146,9 +144,11 @@ async function persistGraphWithRetry(
       if (!String(error).includes("version conflict")) throw error
     }
     const latest = await Effect.runPromise(store.get(run.id))
-    if (!latest) return undefined
+    if (!latest || latest.status !== run.status || latest.graph.version === current.graph.version) return undefined
+    const merged = mergeGraphAfterConcurrentMutation(run.graph, desired, latest.graph)
+    if (!merged) return undefined
     current = latest
-    candidate = mergeGraphAfterConcurrentMutation(run.graph, desired, latest.graph)
+    candidate = merged
   }
   log.warn("durable worker graph update exhausted retries", { runID: run.id })
   return undefined
@@ -335,9 +335,15 @@ class SuperAgentExecutionHost {
       await stopForBudget("durable Goal token budget exhausted")
       return
     }
-    if (executionConfig?.maxActiveMs !== undefined && Date.now() - run.createdAt >= executionConfig.maxActiveMs) {
-      await stopForBudget("durable Goal wall-time budget exhausted")
-      return
+    if (executionConfig?.maxActiveMs !== undefined) {
+      const elapsed = run.goal.goalId
+        ? await Effect.runPromise(this.store.goalActiveMs(run.goal.goalId, run.goal.sessionId))
+        : Date.now() - run.createdAt
+      if (elapsed === undefined) return
+      if (elapsed >= executionConfig.maxActiveMs) {
+        await stopForBudget("durable Goal active-time budget exhausted")
+        return
+      }
     }
     if (
       executionConfig?.maxIterations !== undefined &&
@@ -361,6 +367,7 @@ class SuperAgentExecutionHost {
     const permission = this.options.permission
     const sessionID = SessionID.make(run.goal.sessionId)
     const operationID = `${run.id}:tool:${instruction.instructionID}`
+    const owner = this.owner
     const directory = this.context.directory
     const workerPermission = (request: Parameters<PermissionInterface["ask"]>[0]) =>
       Effect.gen(function* () {
@@ -374,6 +381,7 @@ class SuperAgentExecutionHost {
         const resume = Effect.gen(function* () {
           const before = yield* store.get(run.id)
           if (leaseLost() || before?.status !== "waiting_approval" || before.graph.version !== run.graph.version) return
+          if (!(yield* store.renewRunLease({ runID: run.id, owner, leaseMs: runLeaseMs() }))) return
           yield* store.resolveOperation(operationID, "started")
           yield* store.heartbeatOperation(operationID, operationLeaseMs())
           const latest = yield* store.get(run.id)

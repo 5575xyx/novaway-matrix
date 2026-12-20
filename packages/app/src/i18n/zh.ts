@@ -2516,7 +2516,7 @@ export const dict = {
   "session.turnDiffs.editedSession": "当前已编辑 {{count}} 个文件",
   "session.turnDiffs.review": "审阅",
   "session.turnDiffs.reviewHint": "打开改动对照，查看文件差异并添加意见",
-  "session.turnDiffs.approve": "通过",
+  "session.turnDiffs.approve": "审阅通过",
   "session.turnDiffs.approveHint": "在本机记录审阅通过；不会提交代码或改变工具执行权限",
   "session.turnDiffs.approved": "已审阅",
   "session.turnDiffs.approvedToast": "已在本机记录审阅通过",

@@ -1,6 +1,41 @@
 import { contextBridge, ipcRenderer } from "electron"
 import { toLocalFileUrl } from "../shared/protocol"
-import type { ElectronAPI, InitStep } from "./types"
+import type { ElectronAPI, InitStep, StoreOperation } from "./types"
+
+// 同一轮对同一存储文件的访问按调用顺序交给主进程，不跨轮缓存工作区数据。
+type StoreBatch = {
+  operations: StoreOperation[]
+  result: PromiseWithResolvers<{ results: (string | null)[]; failed: boolean }>
+}
+const pendingStores = new Map<string, StoreBatch>()
+
+function flushStore(name: string) {
+  const batch = pendingStores.get(name)
+  if (!batch) return
+  pendingStores.delete(name)
+  batch.result.resolve(ipcRenderer.invoke("store-batch", name, batch.operations))
+}
+
+function storeOperation(name: string, operation: StoreOperation) {
+  let batch = pendingStores.get(name)
+  if (!batch) {
+    batch = { operations: [], result: Promise.withResolvers() }
+    pendingStores.set(name, batch)
+    queueMicrotask(() => {
+      if (pendingStores.get(name) === batch) flushStore(name)
+    })
+  }
+  const last = batch.operations.at(-1)
+  if (typeof last?.[1] === "string" && typeof operation[1] === "string" && last[0] === operation[0]) {
+    last[1] = operation[1]
+    return batch.result.promise.then(() => null)
+  }
+  const index = batch.operations.push(operation) - 1
+  return batch.result.promise.then(({ results, failed }) => {
+    if (failed && operation[1] === null) throw new Error("Failed to delete stored item")
+    return results[index] ?? null
+  })
+}
 
 const api: ElectronAPI = {
   androidEmulatorStatus: () => ipcRenderer.invoke("android-emulator:status"),
@@ -79,12 +114,25 @@ const api: ElectronAPI = {
   checkAppExists: (appName) => ipcRenderer.invoke("check-app-exists", appName),
   wslPath: (path, mode) => ipcRenderer.invoke("wsl-path", path, mode),
   resolveAppPath: (appName) => ipcRenderer.invoke("resolve-app-path", appName),
-  storeGet: (name, key) => ipcRenderer.invoke("store-get", name, key),
-  storeSet: (name, key, value) => ipcRenderer.invoke("store-set", name, key, value),
-  storeDelete: (name, key) => ipcRenderer.invoke("store-delete", name, key),
-  storeClear: (name) => ipcRenderer.invoke("store-clear", name),
-  storeKeys: (name) => ipcRenderer.invoke("store-keys", name),
-  storeLength: (name) => ipcRenderer.invoke("store-length", name),
+  storeGet: (name, key) => storeOperation(name, [key]),
+  storeSet: async (name, key, value) => {
+    await storeOperation(name, [key, value])
+  },
+  storeDelete: async (name, key) => {
+    await storeOperation(name, [key, null])
+  },
+  storeClear: (name) => {
+    flushStore(name)
+    return ipcRenderer.invoke("store-clear", name)
+  },
+  storeKeys: (name) => {
+    flushStore(name)
+    return ipcRenderer.invoke("store-keys", name)
+  },
+  storeLength: (name) => {
+    flushStore(name)
+    return ipcRenderer.invoke("store-length", name)
+  },
   marketplaceDownload: (url) => ipcRenderer.invoke("marketplace-download", url),
   marketplaceInstall: (input) => ipcRenderer.invoke("marketplace-install", input),
   marketplaceRemove: (dir) => ipcRenderer.invoke("marketplace-remove", dir),

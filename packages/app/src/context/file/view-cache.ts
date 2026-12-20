@@ -1,5 +1,5 @@
 import { createEffect, createRoot } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createStore, produce, unwrap } from "solid-js/store"
 import { Persist, persisted } from "@/utils/persist"
 import { createScopedCache } from "@/utils/scoped-cache"
 import type { FileViewState, SelectedLineRange } from "./types"
@@ -47,65 +47,53 @@ function createViewSession(dir: string, id: string | undefined) {
 
   const meta = { pruned: false }
 
-  const pruneView = (keep?: string) => {
-    const keys = Object.keys(view.file)
-    if (keys.length <= MAX_VIEW_FILES) return
-
-    const drop = keys.filter((key) => key !== keep).slice(0, keys.length - MAX_VIEW_FILES)
-    if (drop.length === 0) return
-
-    setView(
-      produce((draft) => {
-        for (const key of drop) {
-          delete draft.file[key]
-        }
-      }),
-    )
+  const pruneView = (files: Record<string, FileViewState>, keep?: string) => {
+    const keys = Object.keys(files)
+    let excess = keys.length - MAX_VIEW_FILES
+    for (const key of keys) {
+      if (excess <= 0) break
+      if (key === keep) continue
+      delete files[key]
+      excess--
+    }
   }
 
   createEffect(() => {
     if (!ready()) return
     if (meta.pruned) return
     meta.pruned = true
-    pruneView()
+    if (Object.keys(view.file).length > MAX_VIEW_FILES) setView(produce((draft) => pruneView(draft.file)))
   })
 
   const scrollTop = (path: string) => view.file[path]?.scrollTop
   const scrollLeft = (path: string) => view.file[path]?.scrollLeft
   const selectedLines = (path: string) => view.file[path]?.selectedLines
 
-  const setScrollTop = (path: string, top: number) => {
+  const updateFile = (path: string, patch: Partial<FileViewState>) => {
     setView(
       produce((draft) => {
-        const file = draft.file[path] ?? (draft.file[path] = {})
-        if (file.scrollTop === top) return
-        file.scrollTop = top
+        const file = draft.file[path]
+        if (file) return void Object.assign(file, patch)
+        draft.file[path] = patch
+        pruneView(draft.file, path)
       }),
     )
-    pruneView(path)
+  }
+
+  const setScrollTop = (path: string, top: number) => {
+    if (unwrap(view).file[path]?.scrollTop === top) return
+    updateFile(path, { scrollTop: top })
   }
 
   const setScrollLeft = (path: string, left: number) => {
-    setView(
-      produce((draft) => {
-        const file = draft.file[path] ?? (draft.file[path] = {})
-        if (file.scrollLeft === left) return
-        file.scrollLeft = left
-      }),
-    )
-    pruneView(path)
+    if (unwrap(view).file[path]?.scrollLeft === left) return
+    updateFile(path, { scrollLeft: left })
   }
 
   const setSelectedLines = (path: string, range: SelectedLineRange | null) => {
     const next = range ? normalizeSelectedLines(range) : null
-    setView(
-      produce((draft) => {
-        const file = draft.file[path] ?? (draft.file[path] = {})
-        if (equalSelectedLines(file.selectedLines, next)) return
-        file.selectedLines = next
-      }),
-    )
-    pruneView(path)
+    if (equalSelectedLines(unwrap(view).file[path]?.selectedLines, next)) return
+    updateFile(path, { selectedLines: next })
   }
 
   return {

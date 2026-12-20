@@ -1,3 +1,5 @@
+export type StoreOperation = [key: string] | [key: string, value: string | null]
+
 export type InitStep =
   | { phase: "server_waiting"; stage?: "starting" | "runtime" | "database" | "http" }
   | { phase: "sqlite_waiting"; progress?: number }

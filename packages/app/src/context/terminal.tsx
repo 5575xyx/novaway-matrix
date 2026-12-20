@@ -195,6 +195,12 @@ function createWorkspaceTerminalSession(
   }
 
   const [createError, setCreateError] = createSignal<string | undefined>()
+  const recovering = new Set<string>()
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+    recovering.clear()
+  })
 
   const snapshots = createTerminalSnapshots(
     (id) => store.all.some((pty) => pty.id === id),
@@ -246,9 +252,10 @@ function createWorkspaceTerminalSession(
   }
 
   const clone = async (client: ReturnType<typeof useSDK>["client"], id: string) => {
-    const index = store.all.findIndex((x) => x.id === id)
-    const pty = store.all[index]
+    if (disposed || recovering.has(id)) return
+    const pty = store.all.find((x) => x.id === id)
     if (!pty) return
+    recovering.add(id)
     const next = await client.pty
       .create({
         title: pty.title,
@@ -257,9 +264,18 @@ function createWorkspaceTerminalSession(
         console.error("Failed to clone terminal", error)
         return undefined
       })
+    recovering.delete(id)
     if (!next?.data) return
 
-    const active = store.active === pty.id
+    // 等待创建期间标签可能被移动、关闭，或已由另一个视图恢复。
+    const index = store.all.findIndex((item) => item.id === id)
+    if (disposed || index < 0) {
+      await client.pty.remove({ ptyID: next.data.id }).catch((error: unknown) => {
+        console.error("Failed to release unused terminal", error)
+      })
+      return
+    }
+    const active = store.active === id
     snapshots.cancel(id)
 
     batch(() => {

@@ -40,7 +40,7 @@ export type VerificationReport = {
   violations: string[]
 }
 
-const SECTION_HEADER = /^#{2,4}\s*(Check|Adversarial probe|检查|对抗性验证|对抗验证)\s*[:：]\s*(.*)$/i
+const SECTION_HEADER = /^#{2,4}\s*(Check|Adversarial probe|检查|对抗性验证|对抗验证|对抗性探测)\s*[:：]\s*(.*)$/i
 const VERDICT_LINE = /^\s*(?:\*\*)?VERDICT\s*:\s*(PASS|FAIL|PARTIAL)(?:\*\*)?\s*$/i
 const FIELD = (names: string[]) =>
   new RegExp(`^\\s*(?:[-*+]\\s+)?(?:\\*\\*)?(?:${names.join("|")})(?:\\*\\*)?\\s*[:：]\\s*(.*)$`, "i")
@@ -102,7 +102,8 @@ export function parseVerificationReport(text: string): VerificationReport {
     if (header) {
       flushSection()
       current = {
-        kind: /^(adversarial probe|对抗性验证|对抗验证)$/i.test(header[1] ?? "") ? "probe" : "check",
+        kind: /^(adversarial probe|对抗性验证|对抗验证|对抗性探测)$/i.test(header[1] ?? "") ||
+          /^(?:对抗性探测|对抗性验证|adversarial probe)\s*(?:——|[:：-])\s*\S/i.test(header[2] ?? "") ? "probe" : "check",
         title: header[2]?.trim() ?? "",
       }
       continue
@@ -282,6 +283,7 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
     typeErrors?: number[]
     launchLine?: number
     output: string
+    snapshots?: string[]
     ref?: string
     ok: boolean
     at: number
@@ -323,10 +325,13 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
         }
       }
       const previous = executions.get(key)
-      if (previous && previous.at > at) continue
       const output = state.output ?? ""
       const ok = state.status === "completed" && state.time?.end !== undefined && meta.background !== true &&
         meta.ok !== false && !meta.cancelled && !meta.timedOut && (!shell || passedExecution(meta, output))
+      // Identical snapshot inputs capture different screens during an interaction.
+      const snapshots = previous?.snapshots ?? []
+      if (ok && (part.tool === "browser_snapshot" || part.tool === "browser_accessibility")) snapshots.push(output)
+      if (previous && previous.at > at) continue
       const screenshot = (part.tool === "browser_screenshot" || part.tool === "computer_screenshot") &&
         state.attachments?.some((file) =>
           (file.mime === "image/png" && file.url.startsWith("data:image/png;base64,iVBORw0KGgo")) ||
@@ -355,7 +360,7 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
         workspace: message.info.path?.cwd,
         ref: !screenshot && (part.tool === "browser_screenshot" || part.tool === "computer_screenshot")
           ? undefined : evidenceRef(part),
-        output, at, screenshot, viewport, ok: ok && (previous?.at !== at || previous.ok),
+        snapshots, output, at, screenshot, viewport, ok: ok && (previous?.at !== at || previous.ok),
         overflowX: metrics && "overflowX" in metrics && typeof metrics.overflowX === "number" ? metrics.overflowX : undefined,
       })
     }
@@ -576,7 +581,9 @@ export function verifyRecordedChecks(
     }
     const command = resolve(check.commandRun ?? "")
     const recorded = executions.get(command)
-    if (!recorded?.ok || !matchesObservation(recorded.output, check.outputObserved ?? "", 2)) {
+    const quote = check.outputObserved ?? ""
+    if (!recorded?.ok || !(matchesObservation(recorded.output, quote, 2) ||
+      recorded.snapshots?.some((output) => matchesObservation(output, quote, 2)))) {
       report.violations.push(`"${check.title}" lacks a matching successful execution and output after the last edit`)
     }
     return { ...check, command, recorded }
@@ -842,6 +849,7 @@ export type GateDecision =
   | {
       action: "require"
       reason: "missing" | "running" | "failed" | "unverified"
+      issue?: string
       message: string
       edits: number
       files: string[]
@@ -879,7 +887,7 @@ function requireMessage(
         : reason === "unverified"
           ? [
               `The verification report was rejected: ${input.latest?.summary ?? "no usable evidence"}`,
-              "Re-run the verification subagent and require command-level evidence: every check needs `Command run`, `Output observed`, and a `Result`, plus at least one adversarial probe, and the report must end with `VERDICT: PASS|FAIL|PARTIAL`.",
+              "Re-run the verification subagent. Use ### Adversarial probe: for a separate negative test. Cite one exact contiguous output per check without ellipses or commentary. Require command-level evidence: every check needs `Command run`, `Output observed`, and a `Result`, plus at least one adversarial probe, and the report must end with `VERDICT: PASS|FAIL|PARTIAL`.",
             ]
           : [
               "Spawn the verification subagent now:",
@@ -957,6 +965,7 @@ export function evaluateVerificationGate(input: {
   return {
     action: "require",
     reason,
+    issue: latest.summary,
     message: requireMessage(reason, { edits: input.edits, latest, screenshot: input.screenshot }),
     edits: input.edits.length,
     files: describeFiles(input.edits).files,

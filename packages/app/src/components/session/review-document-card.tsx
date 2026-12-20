@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
+import { createAdaptivePoll } from "@/utils/adaptive-poll"
 import { Button } from "@novaway/ui/button"
 import { Icon } from "@novaway/ui/icon"
 import type { ToolProps } from "@novaway/ui/message-part"
@@ -85,8 +86,12 @@ export function ReviewDocumentCard(props: ToolProps) {
 
   // 代理停在这里等用户：卡片上显示已经等了多久，用户能判断是不是该处理了。
   const [now, setNow] = createSignal(Date.now())
-  const timer = setInterval(() => setNow(Date.now()), 15_000)
-  onCleanup(() => clearInterval(timer))
+  createEffect(() => {
+    if (!awaiting()) return
+    const start = props.timing?.start
+    if (typeof start !== "number" || start <= 0) return
+    createAdaptivePoll(() => setNow(Date.now()), { fast: 15_000, active: () => true })
+  })
   const waited = createMemo(() => {
     if (!awaiting()) return undefined
     const start = props.timing?.start

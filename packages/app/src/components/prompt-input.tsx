@@ -1782,13 +1782,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   createEffect(() => {
-    params.id
-    if (params.id) return
-    if (!suggest()) return
-    const interval = setInterval(() => {
-      setStore("placeholder", (prev) => (prev + 1) % EXAMPLES.length)
-    }, 6500)
-    onCleanup(() => clearInterval(interval))
+    if (params.id || !suggest() || prompt.dirty() || store.mode !== "normal") return
+    if (commentCount() || officeUnavailable() || officeWorkbenchMode()) return
+    createAdaptivePoll(
+      () => setStore("placeholder", (prev) => (prev + 1) % EXAMPLES.length),
+      { fast: 6500, active: () => true, immediate: false },
+    )
   })
 
   const [composing, setComposing] = createSignal(false)

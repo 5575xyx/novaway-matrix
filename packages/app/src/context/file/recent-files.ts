@@ -43,7 +43,9 @@ export function recent(dir: string): string[] {
 
 export function rememberRecent(dir: string, file: string) {
   if (!dir || !file) return
-  const next = [file, ...recent(dir).filter((item) => item !== file)].slice(0, LIMIT)
+  const current = recent(dir)
+  if (current[0] === file) return
+  const next = [file, ...current.filter((item) => item !== file)].slice(0, LIMIT)
   setStore(dir, next)
   persist(dir, next)
 }

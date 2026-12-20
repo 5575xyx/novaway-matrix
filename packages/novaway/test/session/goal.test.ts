@@ -50,6 +50,38 @@ function seedGoal(sessionId: SessionID, id: string, status: "in_progress" | "pau
 }
 
 describe("GoalService", () => {
+  test("checklist revisions invalidate both completion and repair only for the reviewed goal", async () => {
+    const sessionId = seedSession("ses_checklist_revision")
+    const key = { sessionId, goalId: "goal-checklist-revision" }
+    const worker = { ...key, owner: "reviewer" }
+    seedGoal(sessionId, key.goalId, "in_progress")
+    const since = Date.now()
+    const item = { content: '检查 "A"\n结果', status: "completed", priority: "medium" }
+    Database.use((db) => db.insert(TodoTable).values({
+      ...item, session_id: sessionId, goal_id: key.goalId, position: 0, time_updated: since,
+    }).run())
+    await runGoal(Effect.gen(function* () {
+      const goal = yield* Goal.Service
+      expect(yield* goal.claimRun(worker)).toBe(true)
+      const reviewed = yield* goal.get(key)
+      if (!reviewed) throw new Error("Missing goal")
+      const review = { reviewed, evidence: { since, version: reviewVersion(sessionId, since)! }, checklist: [item] }
+      Database.use((db) => db.insert(TodoTable).values({
+        ...item, session_id: sessionId, goal_id: "unrelated", position: 1, status: "pending",
+      }).run())
+      expect(yield* goal.renewRun({ ...worker, review })).toBe(true)
+      const content = item.content.replace("A", "B")
+      Database.use((db) => db.update(TodoTable).set({ content, time_updated: since })
+        .where(eq(TodoTable.goal_id, key.goalId)).run())
+      expect(yield* goal.renewRun({ ...worker, review })).toBe(false)
+      const finish = (checklist: typeof item[]) => goal.update({
+        ...key, status: "completed", runGuard: { owner: worker.owner, ...review, checklist },
+      })
+      expect((yield* finish(review.checklist)).status).toBe("in_progress")
+      expect((yield* finish([{ ...item, content }])).status).toBe("completed")
+      yield* goal.releaseRun(worker)
+    }))
+  })
   test("repair authorization rejects changed goals, late evidence, paused runs and lost ownership", async () => {
     const sessionId = seedSession("ses_repair_authorization")
     const key = { sessionId, goalId: "goal-repair-authorization" }
@@ -62,7 +94,7 @@ describe("GoalService", () => {
       const reviewed = yield* goal.get(key)
       if (!reviewed) throw new Error("Missing goal")
       const evidence = { since, version: reviewVersion(sessionId, since)! }
-      const prior = { ...worker, review: { reviewed, evidence } }
+      const prior = { ...worker, review: { reviewed, evidence, checklist: [] } }
       expect(yield* goal.renewRun(prior)).toBe(true)
       const revised = yield* goal.update({ ...key, successCriteria: ["Preserve the original document"] })
       expect(yield* goal.renewRun(prior)).toBe(false)
@@ -71,8 +103,8 @@ describe("GoalService", () => {
         data: { role: "user", time: { created: since + 1 }, agent: "build",
           model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") } },
       }).run())
-      expect(yield* goal.renewRun({ ...worker, review: { reviewed: revised, evidence } })).toBe(false)
-      const review = { reviewed: revised, evidence: { since, version: reviewVersion(sessionId, since)! } }
+      expect(yield* goal.renewRun({ ...worker, review: { reviewed: revised, evidence, checklist: [] } })).toBe(false)
+      const review = { reviewed: revised, evidence: { since, version: reviewVersion(sessionId, since)! }, checklist: [] }
       expect(yield* goal.renewRun({ ...worker, review })).toBe(true)
       yield* goal.update({ ...key, status: "paused" })
       expect(yield* goal.renewRun(worker)).toBe(true)
@@ -185,6 +217,77 @@ describe("GoalService", () => {
       yield* goal.releaseRun({ ...key, owner: "reviewer" })
     }))
   })
+  test("durable retries and recovery reject superseded runs and conflicting goal identities", async () => {
+    const sessionId = seedSession("ses_durable_binding")
+    const key = { sessionId, goalId: "goal-durable-binding" }
+    const input = {
+      ...key, title: "Binding", directory: "/tmp/binding", executionConfig: { maxIterations: 5 },
+      goal: { text: "Binding", constraints: [], source: "user" as const, requestedBy: "tester",
+        acceptanceCriteria: [{ id: "check", text: "passed", required: true }] },
+    }
+    await Effect.runPromise(Effect.gen(function* () {
+      const runs = yield* Runs.Service
+      const goals = yield* Goal.Service
+      const original = "sa_binding_original"
+      const replacement = "sa_binding_replacement"
+      yield* runs.createGoalLinked({ ...input, id: original })
+      yield* runs.create({ id: replacement, directory: input.directory, goal: input.goal })
+      yield* runs.transition(original, "planning")
+      yield* runs.transition(original, "ready")
+      yield* runs.transition(original, "running")
+      const lease = { runID: original, owner: "original-worker", leaseMs: 60_000 }
+      expect(yield* runs.claimRunLease(lease)).toBe(true)
+      const operation = { ...lease, id: "op-original", instructionID: "check", idempotencyKey: "original" }
+      expect((yield* runs.beginOperation(operation)).acquired).toBe(true)
+      const reservationID = "reservation-original"
+      yield* runs.reserveBudget(original, reservationID, { toolCalls: 1 })
+      const bind = (superAgentRunId: string) => goals.update({
+        ...key, executionConfig: { maxIterations: 5, mode: "durable", superAgentRunId },
+      })
+      yield* bind(replacement)
+      expect(yield* runs.renewRunLease(lease)).toBe(false)
+      expect(yield* runs.claimRunLease(lease)).toBe(false)
+      expect((yield* runs.beginOperation({ ...operation, id: "op-new", idempotencyKey: "new" })).acquired).toBe(false)
+      expect(yield* runs.operations(original)).toHaveLength(1)
+      expect(yield* runs.completeOperation({
+        operationID: operation.id, owner: lease.owner, reservationID, settled: { toolCalls: 1 }, result: "late",
+      })).toBeUndefined()
+      expect((yield* runs.get(original))?.usage.toolCalls).toBe(0)
+      yield* runs.transition(original, "cancelling")
+      yield* runs.transition(original, "cancelled")
+      expect((yield* goals.get(key))?.status).toBe("in_progress")
+      yield* runs.reconcileGoal({ ...key, runID: original })
+      expect((yield* goals.get(key))?.status).toBe("in_progress")
+      const foreign = "sa_binding_foreign"
+      yield* runs.create({
+        id: foreign, directory: input.directory,
+        goal: { ...input.goal, goalId: key.goalId, sessionId: "ses_foreign" },
+      })
+      yield* bind(foreign)
+      expect(yield* runs.createLinked({ ...input, id: "sa_foreign_retry" })).toBeUndefined()
+      yield* runs.transition(foreign, "cancelled")
+      yield* runs.reconcileGoal({ ...key, runID: foreign })
+      expect((yield* goals.get(key))?.status).toBe("in_progress")
+      const other = { ...input, goalId: "goal-binding-other", id: "sa_binding_other" }
+      yield* runs.createGoalLinked(other)
+      yield* bind(other.id)
+      expect(yield* runs.createLinked({ ...input, id: "sa_retry" })).toBeUndefined()
+      expect(yield* runs.createGoalLinked({ ...input, id: "sa_retry" })).toBeUndefined()
+      yield* runs.transition(other.id, "cancelled")
+      yield* runs.reconcileGoal({ ...key, runID: other.id })
+      expect((yield* goals.get(key))?.status).toBe("in_progress")
+      yield* goals.update({
+        ...key, executionConfig: { maxIterations: 5, mode: "interactive", superAgentRunId: replacement },
+      })
+      yield* runs.transition(replacement, "cancelled")
+      yield* runs.reconcileGoal({ ...key, runID: replacement })
+      expect((yield* goals.get(key))?.status).toBe("in_progress")
+      yield* bind(replacement)
+      yield* runs.reconcileGoal({ ...key, runID: replacement })
+      expect((yield* goals.get(key))?.status).toBe("cancelled")
+    }).pipe(Effect.provide(Runs.defaultLayer), Effect.provide(Goal.layer)))
+  })
+
   test("durable goals exclude time spent paused and waiting for approval after reload", async () => {
     const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V2Z")
     const key = { sessionId, goalId: "goal-durable-clock" }
@@ -222,11 +325,13 @@ describe("GoalService", () => {
           }).where(eq(GoalTable.id, key.goalId)).run())
           const paused = yield* Goal.Service.use((goals) => goals.get(key))
           expect(paused).toMatchObject({ status: "paused", activeMs: 3000 })
+          expect(yield* runs.goalActiveMs(key.goalId, sessionId)).toBe(3000)
           yield* runs.transition(id, "running")
           const resumed = yield* Goal.Service.use((goals) => goals.get(key))
           expect(resumed?.status).toBe("in_progress")
           expect(resumed?.activeMs).toBeGreaterThanOrEqual(3000)
           expect(resumed?.activeMs).toBeLessThan(10_000)
+          expect(yield* runs.goalActiveMs(key.goalId, sessionId)).toBeLessThan(10_000)
         }
       }).pipe(Effect.provide(Runs.defaultLayer), Effect.provide(Goal.layer)),
     )

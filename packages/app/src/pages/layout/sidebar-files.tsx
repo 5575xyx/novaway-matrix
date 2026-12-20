@@ -19,7 +19,7 @@ import { createWorkspaceFiles } from "./workspace-files-store"
 export function SidebarFiles(props: { directory: string; sessionKey: () => string; active?: () => boolean }) {
   const language = useLanguage()
   const layout = useLayout()
-  const files = createWorkspaceFiles(() => props.directory, { active: props.active })
+  const files = createWorkspaceFiles(() => props.directory, { active: props.active, changesOnly: true })
   const recent = () => RecentFiles.recent(props.directory)
   const [showRecent, setShowRecent] = createSignal(true)
 

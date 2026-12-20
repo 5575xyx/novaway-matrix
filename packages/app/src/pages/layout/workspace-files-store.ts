@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { useQueryClient } from "@tanstack/solid-query"
 import { loadPathQuery } from "@/context/global-sync/bootstrap"
 import type { GitSnapshotResponses } from "@novaway/sdk/v2"
@@ -207,6 +207,7 @@ const colorForStatus = (status: GitStatus) => ({
 const REFRESH_INTERVAL = 5000
 /** watcher 事件通常成串到达（保存一次可能 add+change），合并成一帧再刷。 */
 const WATCH_DEBOUNCE_MS = 120
+const DIRECTORY_LIMIT = 200
 const SEARCH_REQUEST_TIMEOUT_MS = 30_000
 type FsFindResult = { data?: Array<{ path: string; type: "file" | "directory" }>; partial?: boolean }
 const fsFindInFlight = new Map<string, Promise<FsFindResult>>()
@@ -225,7 +226,7 @@ const mergeKind = (a: ChangeKind | undefined, b: ChangeKind): ChangeKind => (!a 
  */
 export function createWorkspaceFiles(
   directory: () => string,
-  options?: { active?: () => boolean; prewarmRoot?: boolean },
+  options?: { active?: () => boolean; prewarmRoot?: boolean; changesOnly?: boolean },
 ) {
   const globalSync = useGlobalSync()
   const globalSDK = useGlobalSDK()
@@ -272,7 +273,7 @@ export function createWorkspaceFiles(
     return request
   }
   let requestGen = 0
-  const dirRequestGen = new Map<string, number>()
+  const dirRequestGen = new Map<string, symbol>()
 
   /**
    * `fresh` 跳过共享缓存的 TTL：watcher 的 `.git/` 事件是「刚刚发生了 git 操作」的
@@ -348,30 +349,68 @@ export function createWorkspaceFiles(
       return { ...prev, [dir]: state }
     })
 
+  // 一次清理整个子树，包括还没返回的请求和加载失败的行。根目录始终保留。
+  const pruneDirs = (matches: (path: string) => boolean) => {
+    for (const path of dirRequestGen.keys()) {
+      if (path && matches(path)) dirRequestGen.delete(path)
+    }
+    const prune = <T>(prev: Record<string, T>) => {
+      const paths = Object.keys(prev).filter((path) => path && matches(path))
+      if (!paths.length) return prev
+      const next = { ...prev }
+      for (const path of paths) delete next[path]
+      return next
+    }
+    batch(() => {
+      setDirStates(prune)
+      setOpenDirs(prune)
+    })
+  }
+
   const syncDir = (dir: string) => {
     if (!directory()) return
     const gen = requestGen
-    const dirGen = (dirRequestGen.get(dir) ?? 0) + 1
+    const dirGen = Symbol()
     dirRequestGen.set(dir, dirGen)
     if (dir && !openDirs()[dir] && dirStates()[dir] !== "error") setDirState(dir, "loading")
-    return requestFsFind({ path: dir, query: "", recursive: "false", limit: 200 })
+    return requestFsFind({ path: dir, query: "", recursive: "false", limit: DIRECTORY_LIMIT })
       .then((r) => {
         if (gen !== requestGen || dirGen !== dirRequestGen.get(dir)) return
-        const entries = (r.data ?? []).map((entry) => {
-          const path = entry.path.replaceAll("\\", "/")
-          return stableEntry(entry.type === "directory" ? "dir" : "file", path, path.split("/").pop() ?? path)
-        })
-        setOpenDirs((prev) => {
-          const existing = prev[dir]
-          if (existing?.length === entries.length && existing.every((entry, index) => entry === entries[index]))
-            return prev
-          return { ...prev, [dir]: entries }
-        })
-        if (dir) setDirState(dir, undefined)
-        if (dir === "") {
-          setRootError(undefined)
-          setRootLoaded(true)
+        const existing = openDirs()[dir]
+        // 单层读取失败时服务端可能返回空的部分结果，保留上次成功读取的目录。
+        if (existing && (r.partial || !Array.isArray(r.data))) return
+        const rows = r.data ?? []
+        // 展开条目超过共享缓存容量时，仍按路径和类型复用当前目录的行。
+        let entries = existing?.length === rows.length ? existing : existing?.slice(0, rows.length) ?? []
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i]
+          const entry = existing?.[i]
+          const path = row.path.includes("\\") ? row.path.replaceAll("\\", "/") : row.path
+          const type = row.type === "directory" ? "dir" : "file"
+          if (entry?.path === path && entry.type === type) continue
+          if (entries === existing) entries = existing.slice()
+          entries[i] = stableEntry(type, path, path.slice(path.lastIndexOf("/") + 1))
         }
+        batch(() => {
+          if (entries !== existing) {
+            // 达到返回上限时，缺席的目录可能只是被截断。只从完整列表判断删除。
+            if (existing && entries.length < DIRECTORY_LIMIT) {
+              const present = new Set(entries.filter((entry) => entry.type === "dir").map((entry) => entry.path))
+              const prefix = dir ? dir + "/" : ""
+              pruneDirs((path) => {
+                if (!path.startsWith(prefix)) return false
+                const end = path.indexOf("/", prefix.length)
+                return !present.has(end < 0 ? path : path.slice(0, end))
+              })
+            }
+            setOpenDirs((prev) => ({ ...prev, [dir]: entries }))
+          }
+          if (dir) setDirState(dir, undefined)
+          if (dir === "") {
+            setRootError(undefined)
+            setRootLoaded(true)
+          }
+        })
       })
       .catch((error: unknown) => {
         if (gen !== requestGen || dirGen !== dirRequestGen.get(dir)) return
@@ -380,6 +419,9 @@ export function createWorkspaceFiles(
           setRootError(error instanceof Error ? error.message : String(error))
           setRootLoaded(true)
         }
+      })
+      .finally(() => {
+        if (dirRequestGen.get(dir) === dirGen) dirRequestGen.delete(dir)
       })
   }
 
@@ -409,16 +451,8 @@ export function createWorkspaceFiles(
 
   const toggleDir = (dir: string) => {
     if (openDirs()[dir]) {
-      const collapsed = [dir, ...Object.keys(openDirs()).filter((path) => path.startsWith(`${dir}/`))]
-      for (const path of collapsed) {
-        dirRequestGen.set(path, (dirRequestGen.get(path) ?? 0) + 1)
-        setDirState(path, undefined)
-      }
-      setOpenDirs((prev) => {
-        const next = { ...prev }
-        for (const path of collapsed) delete next[path]
-        return next
-      })
+      const prefix = dir + "/"
+      pruneDirs((path) => path === dir || path.startsWith(prefix))
       return
     }
     loadDir(dir)
@@ -438,11 +472,15 @@ export function createWorkspaceFiles(
     let git = false
     const schedule = (file: string | undefined) => {
       if (!polling()) return
-      if (file === undefined || file === "") all = true
-      else if (file === ".git" || file.startsWith(".git/")) git = true
-      else {
-        dirty.add(file.slice(0, Math.max(0, file.lastIndexOf("/"))))
-        dirty.add(file)
+      if (file === ".git" || file?.startsWith(".git/")) git = true
+      else if (options?.changesOnly) return
+      else if (file === undefined || file === "") all = true
+      else if (!all) {
+        const loaded = openDirs()
+        const parent = file.slice(0, Math.max(0, file.lastIndexOf("/")))
+        if (!parent || Object.hasOwn(loaded, parent) || dirRequestGen.has(parent)) dirty.add(parent)
+        if (Object.hasOwn(loaded, file) || dirRequestGen.has(file)) dirty.add(file)
+        if (!dirty.size) return
       }
       if (timer) return
       timer = setTimeout(() => {
@@ -464,7 +502,7 @@ export function createWorkspaceFiles(
     }
 
     const unsub = globalSDK.event.listen((event) => {
-      if (norm(event.name) !== normalized || event.details.type !== "file.watcher.updated") return
+      if (event.details.type !== "file.watcher.updated" || norm(event.name) !== normalized) return
       lastWatchAt = Date.now()
       const file = event.details.properties?.file
       schedule(typeof file === "string" ? workspaceWatchPath(root, file) : undefined)
@@ -485,6 +523,10 @@ export function createWorkspaceFiles(
     const value = directory()
     if (!value || value !== activeDirectory) return
     refresh()
+    if (options?.changesOnly) {
+      loadedFor = value
+      return
+    }
     if (loadedFor === value) {
       reloadDirs()
       return
@@ -496,7 +538,7 @@ export function createWorkspaceFiles(
     fast: REFRESH_INTERVAL,
     idle: 15_000,
     active: () => Date.now() - lastWatchAt < 15_000,
-    visible: () => polling(),
+    visible: () => !!directory() && polling(),
     immediate: false,
   })
   onCleanup(() => poll.stop())
@@ -513,12 +555,11 @@ export function createWorkspaceFiles(
     // 状态下两个 createWorkspaceFiles 实例同时抢占主线程和后端资源。
     const value = directory()
     const visible = polling()
-    if (!value) return
-
     // 目录切换时立即作废旧请求，即使新目录当前不可见，也不能让旧响应污染新树。
     if (value !== activeDirectory) {
       activeDirectory = value
       loadedFor = undefined
+      lastWatchAt = 0
       requestGen++
       freshGitRefreshPending = false
       dirRequestGen.clear()
@@ -528,7 +569,7 @@ export function createWorkspaceFiles(
       setRootLoaded(false)
       setChanges([])
       setGitStatusAvailable(false)
-      if (options?.prewarmRoot && !visible) {
+      if (value && !options?.changesOnly && options?.prewarmRoot && !visible) {
         const generation = requestGen
         void globalSync.background.run(() => {
           if (disposed || generation !== requestGen || directory() !== value || rootError()) return
@@ -537,7 +578,7 @@ export function createWorkspaceFiles(
       }
     }
 
-    if (!visible || loadedFor === value) return
+    if (!value || !visible || loadedFor === value) return
     refreshVisible()
   })
 
@@ -675,6 +716,7 @@ export function createWorkspaceFiles(
     statusColor,
     loadDir,
     toggleDir,
+    collapseAll: () => pruneDirs(() => true),
     reloadDirs,
     refresh,
     rootEntries: () => entriesForDir(""),
