@@ -9,10 +9,12 @@ import { Icon } from "@novaway/ui/icon"
 export function TurnFoldView(props: {
   label: string
   open: boolean
+  count?: string
   duration?: string
   failure?: string
   working?: boolean
-  bare?: boolean
+  completed?: boolean
+  icon?: "edit-small-2" | "terminal" | "lu-wrench"
   onToggle?: () => void
   children: JSX.Element
 }): JSX.Element {
@@ -20,59 +22,55 @@ export function TurnFoldView(props: {
   const rows = () => props.children
 
   return (
-    <Show
-      when={!props.bare}
-      fallback={
-        <div data-component="turn-fold" data-open="true" class="w-full">
-          {rows()}
-        </div>
-      }
-    >
-      <div data-component="turn-fold" data-open={props.open} class="w-full">
-        <button
-          type="button"
-          data-component="turn-fold-trigger"
-          class="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-hover"
-          title={[props.label, props.failure, props.duration].filter(Boolean).join(" · ")}
-          aria-expanded={props.open}
-          aria-controls={detailID}
-          data-working={props.working ? "true" : undefined}
-          onClick={() => props.onToggle?.()}
-        >
-          <span class="grid size-4 shrink-0 place-items-center text-foreground-subtle">
-            <Icon
-              name={props.working ? "lu-loader" : "lu-wrench"}
-              size="small"
-              classList={{ "animate-spin": props.working }}
-            />
+    <div data-component="turn-fold" data-open={props.open} data-history={props.completed || undefined} class="w-full">
+      <button
+        type="button"
+        data-component="turn-fold-trigger"
+        class="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-hover"
+        title={[props.label, props.count, props.failure, props.duration].filter(Boolean).join(" · ")}
+        aria-expanded={props.open}
+        aria-controls={detailID}
+        data-working={props.working ? "true" : undefined}
+        onClick={() => props.onToggle?.()}
+      >
+        <span class="grid size-4 shrink-0 place-items-center text-foreground-subtle">
+          <Icon
+            name={props.working ? "lu-loader" : (props.icon ?? "lu-wrench")}
+            size="small"
+            classList={{ "animate-spin": props.working }}
+          />
+        </span>
+        <span class="min-w-0 truncate text-13-regular text-foreground-subtle">{props.label}</span>
+        <Show when={props.count}>
+          <span data-slot="fold-count" class="shrink-0 whitespace-nowrap text-12-regular tabular-nums text-foreground-subtle">
+            · {props.count}
           </span>
-          <span class="min-w-0 truncate text-13-regular text-foreground-subtle">{props.label}</span>
-          <Show when={props.failure}>
-            <span data-slot="fold-failure">{props.failure}</span>
-          </Show>
-          <Show when={props.duration}>
-            <span data-slot="fold-duration" class="shrink-0 tabular-nums text-ui-xs text-foreground-subtle">
-              {props.duration}
-            </span>
-          </Show>
-          <span
-            class="grid size-4 shrink-0 place-items-center text-foreground-subtlest transition-transform duration-200"
-            classList={{ "rotate-180": props.open }}
-          >
-            <Icon name="lu-chevron-down" size="small" />
+        </Show>
+        <Show when={props.failure}>
+          <span data-slot="fold-failure">{props.failure}</span>
+        </Show>
+        <Show when={props.duration}>
+          <span data-slot="fold-duration" class="shrink-0 tabular-nums text-ui-xs text-foreground-subtle">
+            {props.duration}
           </span>
-        </button>
-        <div
-          id={detailID}
-          data-component="turn-fold-detail"
-          class="grid transition-[grid-template-rows] duration-200 ease-out"
-          style={{ "grid-template-rows": props.open ? "1fr" : "0fr" }}
-          inert={!props.open}
-          aria-hidden={!props.open}
+        </Show>
+        <span
+          class="grid size-4 shrink-0 place-items-center text-foreground-subtlest motion-safe:transition-transform duration-150"
+          classList={{ "rotate-180": props.open }}
         >
-          <div class="overflow-hidden">{rows()}</div>
-        </div>
+          <Icon name="lu-chevron-down" size="small" />
+        </span>
+      </button>
+      <div
+        id={detailID}
+        data-component="turn-fold-detail"
+        class="grid motion-safe:transition-[grid-template-rows] duration-150 ease-out"
+        style={{ "grid-template-rows": props.open ? "1fr" : "0fr" }}
+        inert={!props.open}
+        aria-hidden={!props.open}
+      >
+        <div class="overflow-hidden">{rows()}</div>
       </div>
-    </Show>
+    </div>
   )
 }

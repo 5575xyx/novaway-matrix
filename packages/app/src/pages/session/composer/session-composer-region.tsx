@@ -341,7 +341,8 @@ export function SessionComposerRegion(props: {
                   <Show when={!props.state.blocked()}>
                     <Show when={live()}>
                       <div
-                        class="flex flex-wrap items-center gap-2 px-3 py-1 text-12-regular"
+                        data-component="followup-mode"
+                        class="text-12-regular"
                         role="group"
                         aria-label={language.t("settings.general.row.followup.title")}
                       >
@@ -350,10 +351,8 @@ export function SessionComposerRegion(props: {
                             <button
                               type="button"
                               aria-pressed={queueNext() === queued}
-                              class="rounded-md px-2 py-1 text-foreground-subtle aria-pressed:bg-surface-raised-base aria-pressed:text-foreground-strong"
                               onClick={() => setQueueOverride(queued)}
                             >
-                              {queueNext() === queued ? "✓ " : ""}
                               {language.t(queued ? "session.followupDock.next" : "session.followupDock.adjust")}
                             </button>
                           )}

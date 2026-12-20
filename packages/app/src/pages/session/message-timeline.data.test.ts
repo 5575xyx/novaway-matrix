@@ -270,11 +270,10 @@ describe("TurnFold.fold", () => {
 
     expect(out.map((row) => row._tag)).toEqual(["UserMessage", "TurnFold", "AssistantPart"])
     const folded = out.at(1)! as TimelineRowByTag<"TurnFold">
-    expect(folded.rows.map((row) => row._tag)).toEqual(["AssistantPart"])
+    expect(folded.completedTurn).toBe(true)
+    expect(folded.rows.map((row) => row._tag)).toEqual(["TurnFold"])
     expect(folded.userMessageID).toBe("msg_user")
-    // 跑完的大容器报整轮耗时,不是某一段的。
     expect(folded.durationMs).toBe(5000)
-    expect(folded.bare).toBeUndefined()
     expect(folded.active).toBeUndefined()
     expect(
       TurnFold.fold(rows, {
@@ -398,7 +397,7 @@ describe("TurnFold.fold", () => {
     expect(out.map((row) => row._tag)).toEqual(["Thinking", "AssistantPart"])
   })
 
-  test("turn without trailing result text is left unfolded", () => {
+  test("a single tool without trailing text still gets a summary", () => {
     const parts = [[toolPart(1000, 2000)]]
     const rows = [assistantPartRow(parts[0]!, { last: true })]
 
@@ -407,7 +406,7 @@ describe("TurnFold.fold", () => {
       turnTime: () => ({ start: 1000, end: 6000 }),
     })
 
-    expect(out.some((row) => row._tag === "TurnFold")).toBe(false)
+    expect(out.map((row) => row._tag)).toEqual(["TurnFold"])
   })
 
   test("turn without process rows (text only) is left unfolded", () => {
@@ -508,7 +507,7 @@ describe("TurnFold.fold", () => {
     expect(out.map((row) => row._tag)).toEqual(["TurnFold", "AssistantPart", "DiffSummary"])
   })
 
-  test("completed turn keeps narration and work in one ordered container", () => {
+  test("completed turn hides intermediate narration but keeps the final answer", () => {
     const parts = [[textPart("narration")], [toolPart(1000, 2000)], [textPart("result")]]
     const rows = [assistantPartRow(parts[0]!), assistantPartRow(parts[1]!), assistantPartRow(parts[2]!, { last: true })]
 
@@ -517,19 +516,14 @@ describe("TurnFold.fold", () => {
       turnTime: () => ({ start: 1000, end: 6000 }),
     })
 
-    // 一张容器保留全部过程和旁白，避免层层折叠。
     expect(out.map((row) => row._tag)).toEqual(["TurnFold", "AssistantPart"])
-    const folded = out.at(0)! as TimelineRowByTag<"TurnFold">
-    expect(folded.rows.map((row) => row._tag)).toEqual(["AssistantPart", "AssistantPart"])
-    expect(folded.durationMs).toBe(5000)
-    expect(folded.bare).toBeUndefined()
-    // 大容器头部数的是步数,不是子项数(切段后子项里还夹着正文)。
-    expect(folded.stepCount).toBe(1)
-
-    expect(folded.rows.at(1)?._tag).toBe("AssistantPart")
+    expect(out[1]).toBe(rows[2])
+    const history = out[0] as TimelineRowByTag<"TurnFold">
+    expect(history.rows[0]).toBe(rows[0])
+    expect((history.rows[1] as TimelineRowByTag<"TurnFold">).rows).toEqual([rows[1]!])
   })
 
-  test("narration inside the container stays between its work rows", () => {
+  test("narration separates independent folds with stable keys through completion", () => {
     const parts = [
       [toolPart(1000, 1400)],
       [toolPart(1500, 2000)],
@@ -544,15 +538,18 @@ describe("TurnFold.fold", () => {
       turnTime: () => ({ start: 1000, end: 6000 }),
     })
 
-    const folded = out.at(0)! as TimelineRowByTag<"TurnFold">
-    expect(folded.rows.map((row) => row._tag)).toEqual([
-      "AssistantPart",
-      "AssistantPart",
-      "AssistantPart",
-      "AssistantPart",
-    ])
-    // 步数只统计工具和过程行，夹在其中的正文不计为步骤。
-    expect(folded.stepCount).toBe(3)
+    expect(out.map((row) => row._tag)).toEqual(["TurnFold", "AssistantPart"])
+    const history = out[0] as TimelineRowByTag<"TurnFold">
+    expect(history.rows.map((row) => row._tag)).toEqual(["TurnFold", "AssistantPart", "TurnFold"])
+    const folds = history.rows.filter((row) => row._tag === "TurnFold")
+    expect(folds.map((row) => row.rows)).toEqual([rows.slice(0, 2), [rows[3]!]])
+    expect(folds.map((row) => row.durationMs)).toEqual([1000, 500])
+    const live = TurnFold.fold(rows.slice(0, 4), {
+      getPart: fixtureMap(parts),
+      turnTime: () => ({ start: 1000 }),
+      isTurnActive: () => true,
+    })
+    expect(live.map(TimelineRow.key)).toEqual(history.rows.map(TimelineRow.key))
   })
 
   test("todo sections fold their own tool runs and keep the step narration outside", () => {

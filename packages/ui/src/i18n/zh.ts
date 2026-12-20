@@ -246,5 +246,5 @@ export const dict = {
   "ui.message.duration.minutesSeconds": "{{minutes}}分 {{seconds}}秒",
   "ui.messagePart.reasoning.title": "思考",
   "ui.messagePart.reasoning.streaming": "思考中",
-  "ui.messagePart.reasoning.duration": "· 持续了 {{duration}}",
+  "ui.messagePart.reasoning.duration": "{{duration}}",
 } satisfies Partial<Record<Keys, string>>

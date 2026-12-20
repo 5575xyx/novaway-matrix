@@ -4375,7 +4375,7 @@ export const dict = {
   "session.todo.grouped.locked": "开始后可展开",
   "session.todo.grouped.showProcess": "展开过程",
   "session.todo.grouped.hideProcess": "收起过程",
-  "session.turn.fold.summary": "已执行 {{duration}}",
+  "session.turn.fold.summary": "用时 {{duration}}",
   "session.turn.fold.runningCommandsOne": "正在运行 {{count}} 条命令",
   "session.turn.fold.runningCommands": "正在运行 {{count}} 条命令",
   "session.turn.fold.ranCommandsOne": "已运行 {{count}} 条命令",

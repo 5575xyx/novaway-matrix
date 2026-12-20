@@ -2,6 +2,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  createUniqueId,
   For,
   Index,
   lazy,
@@ -52,8 +53,6 @@ import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { InlineInput } from "@novaway/ui/inline-input"
 import { SessionRetry } from "@novaway/ui/session-retry"
 import { ScrollView, scrollKey } from "@novaway/ui/scroll-view"
-import { TextReveal } from "@novaway/ui/text-reveal"
-import { TextShimmer } from "@novaway/ui/text-shimmer"
 import type {
   AssistantMessage,
   Message as MessageType,
@@ -92,6 +91,7 @@ import { approveTurn, isTurnApproved, undoTurnApproval } from "@/pages/session/m
 import { previewCandidatesForTurn } from "./message-timeline.artifacts"
 import { isBareFileName, matchUniqueFileName } from "./output-file-path"
 import type { createSavedTurns } from "./conversation-search"
+import { processCount, processSummary } from "./process-summary"
 import { TurnFoldView } from "./turn-fold-view"
 import { normalizePathForCompare, PREVIEW_CARD_VISIBLE_LIMIT, projectCitationText } from "./preview-card-extract"
 import { usePreview } from "@/context/preview"
@@ -433,9 +433,8 @@ function TimelineThinkingRow(props: {
   const language = useLanguage()
   const mountedAt = Date.now()
   const activityPhrase = useWorkingPhrase(() => props.activity)
-  const label = createMemo(() => {
-    const phrase = activityPhrase() || language.t("session.turn.fold.working")
-    if (props.hideElapsed) return phrase
+  const elapsed = createMemo(() => {
+    if (props.hideElapsed) return ""
     const start = props.startedAt ?? mountedAt
     const seconds = Math.max(0, Math.floor(((props.now?.() ?? mountedAt) - start) / 1000))
     const duration =
@@ -445,7 +444,7 @@ function TimelineThinkingRow(props: {
             minutes: Math.floor(seconds / 60),
             seconds: seconds % 60,
           })
-    return `${phrase} · ${duration}`
+    return duration
   })
 
   return (
@@ -454,10 +453,11 @@ function TimelineThinkingRow(props: {
         <Icon name="lu-loader" size="small" class="animate-spin" />
       </span>
       <Show when={!props.hideElapsed}>
-        <TextShimmer text={label()} class="text-foreground-subtle" />
+        <span class="min-w-0 truncate">{activityPhrase() || language.t("session.turn.fold.working")}</span>
+        <span data-slot="activity-elapsed">{elapsed()}</span>
       </Show>
       <Show when={!props.showReasoningSummaries}>
-        <TextReveal text={props.reasoningHeading} class="session-turn-thinking-heading" travel={25} duration={700} />
+        <span class="min-w-0 truncate text-foreground-subtlest">{props.reasoningHeading}</span>
       </Show>
     </div>
   )
@@ -2873,7 +2873,7 @@ export function MessageTimeline(props: {
               size="small"
               class={live() ? "shrink-0 text-interactive-base novaway-spinner" : "shrink-0 text-foreground-subtlest"}
             />
-            <span class="min-w-0 flex-1 truncate" classList={{ "novaway-breathe": live() }}>
+            <span class="min-w-0 flex-1 truncate">
               {progressSummary()}
             </span>
             <Show when={total() > 1}>
@@ -2886,13 +2886,13 @@ export function MessageTimeline(props: {
             </span>
           </button>
           <Show when={expanded()}>
-            <div data-slot="task-list" class="ml-3 border-l border-border py-1 pl-3">
-              <div class="mb-1 flex items-center justify-between gap-2 px-1.5">
+            <div data-slot="task-list" class="py-1">
+              <div data-slot="task-list-heading" class="flex items-center gap-2">
                 <span class="text-12-medium text-foreground-subtle">{language.t("session.todo.grouped.overview")}</span>
                 <Show when={anyDetail()}>
                   <button
                     type="button"
-                    class="rounded-full border border-border px-2 py-0.5 text-12-regular text-foreground-subtle transition-colors hover:border-border-hover hover:text-foreground"
+                    class="rounded-md px-2 py-1 text-12-regular text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground"
                     aria-pressed={allOpen()}
                     onClick={toggleAll}
                   >
@@ -2930,7 +2930,7 @@ export function MessageTimeline(props: {
     const visit = (rows: TimelineRow.TimelineRow[]) => {
       for (const row of rows) {
         if (row._tag === "TurnFold") {
-          if (!row.bare) keys.add(TimelineRow.key(row))
+          keys.add(TimelineRow.key(row))
           visit(row.rows)
           continue
         }
@@ -2960,6 +2960,7 @@ export function MessageTimeline(props: {
    * 一轮里的多段各自独立开合(键锚在段首,段与段不共用展开状态)。 */
   type TurnToolKind = "search" | "fetch" | "read" | "command" | "edit" | "other"
   type TurnToolSummary = {
+    tools: ToolPart[]
     calls: number
     kinds: Record<TurnToolKind, number>
     commands: number
@@ -2976,6 +2977,7 @@ export function MessageTimeline(props: {
     const seen = new Set<string>()
     const editedFiles = new Set<string>()
     const summary: TurnToolSummary = {
+      tools: [],
       calls: 0,
       kinds: { search: 0, fetch: 0, read: 0, command: 0, edit: 0, other: 0 },
       commands: 0,
@@ -2990,6 +2992,7 @@ export function MessageTimeline(props: {
             const part = getMsgPart(ref.messageID, ref.partID)
             if (!part || part.type !== "tool" || seen.has(part.id)) continue
             seen.add(part.id)
+            summary.tools.push(part)
             summary.calls += 1
             const kind: TurnToolKind = /search|grep|lookup|discover|query/i.test(part.tool)
               ? "search"
@@ -3003,7 +3006,7 @@ export function MessageTimeline(props: {
                       ? "edit"
                       : "other"
             summary.kinds[kind] += 1
-            if (part.tool === "bash") summary.commands += 1
+            if (part.tool === "bash" || part.tool === "shell") summary.commands += 1
             if (
               part.state.status !== "error" &&
               (part.tool === "edit" ||
@@ -3013,8 +3016,13 @@ export function MessageTimeline(props: {
             ) {
               const input = part.state.input as Record<string, unknown> | undefined
               const path = input?.filePath ?? input?.path ?? input?.file
-              const normalizedPath = typeof path === "string" && path ? path.replaceAll("\\", "/") : undefined
-              editedFiles.add(normalizedPath ?? part.id)
+              const files = part.tool === "apply_patch" && "metadata" in part.state ? part.state.metadata?.files : undefined
+              const paths = Array.isArray(files)
+                ? files.flatMap((file) => (typeof file?.filePath === "string" ? [file.filePath] : []))
+                : []
+              for (const name of paths.length ? paths : [path]) {
+                editedFiles.add(typeof name === "string" && name ? name.replaceAll("\\", "/") : part.id)
+              }
               summary.edited = editedFiles.size
             }
             if (
@@ -3042,7 +3050,8 @@ export function MessageTimeline(props: {
 
   function TimelineTurnFold(props: { row: Accessor<TimelineRowByTag<"TurnFold">> }) {
     const foldKey = createMemo(() => TimelineRow.key(props.row()))
-    const toolSummary = createMemo(() => summarizeTurnTools(props.row().rows))
+    const completed = () => props.row().completedTurn
+    const toolSummary = createMemo(() => summarizeTurnTools(completed() ? [] : props.row().rows))
     const open = createMemo(() => {
       if (turnFoldTouched[foldKey()]) return turnFoldOpen[foldKey()] ?? false
       const mode = settings.appearance.toolDetails()
@@ -3071,11 +3080,23 @@ export function MessageTimeline(props: {
       const count = toolSummary().failed
       return count ? language.t("session.turn.fold.failed", { count }) : undefined
     })
-    const label = createMemo(() => {
+    const intent = createMemo(() => processSummary(toolSummary().tools, language.locale()))
+    const countLabel = createMemo(() => {
       const summary = toolSummary()
+      if (!intent() || !summary.calls) return
+      return processCount(summary.tools, language.locale(), summary.edited) ??
+        language.t("session.turn.fold.toolCalls", { count: summary.calls })
+    })
+    const label = createMemo(() => {
+      if (completed()) {
+        const elapsed = duration()
+        return elapsed ? language.t("session.turn.fold.summary", { duration: elapsed }) : language.t("session.turn.fold.done")
+      }
+      const summary = toolSummary()
+      if (intent()) return stillWorking() ? [foldActivityPhrase(), intent()].filter(Boolean).join(" · ") : intent()
       if (stillWorking() && summary.calls < 4) {
         const activity = foldActivityPhrase()
-        const steps = props.row().stepCount ?? props.row().rows.length
+        const steps = props.row().rows.length
         if (activity) {
           const stepLabel = language.t(steps === 1 ? "session.turn.fold.stepsOne" : "session.turn.fold.steps", {
             count: steps,
@@ -3083,7 +3104,7 @@ export function MessageTimeline(props: {
           return `${activity} · ${stepLabel}`
         }
       }
-      if (summary.calls >= 4) {
+      if (summary.calls >= 4 && summary.commands + summary.kinds.edit !== summary.calls) {
         const kinds = (Object.keys(summary.kinds) as TurnToolKind[])
           .filter((kind) => summary.kinds[kind] > 0)
           .sort((left, right) => summary.kinds[right] - summary.kinds[left])
@@ -3096,24 +3117,27 @@ export function MessageTimeline(props: {
         return [...(stillWorking() ? [foldActivityPhrase()] : []), ...details, count].filter(Boolean).join(" · ")
       }
       const items: string[] = []
-      if (summary.commands > 0) {
-        const key = stillWorking() ? "runningCommands" : "ranCommands"
-        const count = summary.commands
-        items.push(language.t(`session.turn.fold.${key}${count === 1 ? "One" : ""}`, { count }))
-      }
       if (summary.edited > 0) {
         const key = stillWorking() ? "editingFiles" : "editedFiles"
         const count = summary.edited
         items.push(language.t(`session.turn.fold.${key}${count === 1 ? "One" : ""}`, { count }))
       }
-      if (items.length) return items.join(` ${language.t("session.turn.fold.and")} `)
+      if (summary.commands > 0) {
+        const key = stillWorking() ? "runningCommands" : "ranCommands"
+        const count = summary.commands
+        items.push(language.t(`session.turn.fold.${key}${count === 1 ? "One" : ""}`, { count }))
+      }
+      if (items.length) {
+        const separator = language.locale() === "zh" ? "，" : ` ${language.t("session.turn.fold.and")} `
+        return items.join(separator)
+      }
       if (stillWorking()) return foldActivityPhrase() || language.t("session.turn.fold.working")
-      const count = props.row().stepCount ?? props.row().rows.length
+      const count = props.row().rows.length
       return language.t(count === 1 ? "session.turn.fold.stepsOne" : "session.turn.fold.steps", { count })
     })
     // 紧凑过程容器:一条左侧引导线 + 一行一条过程记录,不再框套框。
     const rail = () => (
-      <div data-component="turn-fold-rows" data-tool-density="compact">
+      <div data-component="turn-fold-rows" data-variant={completed() ? "history" : undefined} data-tool-density="compact">
         <Index each={props.row().rows}>
           {(row) => (
             <div data-slot="fold-step" data-step-kind={row()._tag} class="min-w-0 w-full">
@@ -3132,18 +3156,13 @@ export function MessageTimeline(props: {
         </Show>
       </div>
     )
-    // 只有一行的收尾段:直接把这一行摆在引导线上,不给折叠头 —— 点一下才能看见一步,比不折叠还累。
-    if (props.row().bare) {
-      return (
-        <TurnFoldView label={label()} open={true} bare>
-          {rail()}
-        </TurnFoldView>
-      )
-    }
     return (
       <TurnFoldView
         label={label()}
-        duration={duration()}
+        icon={toolSummary().edited ? "edit-small-2" : toolSummary().commands ? "terminal" : "lu-wrench"}
+        count={countLabel()}
+        completed={completed()}
+        duration={completed() ? undefined : duration()}
         failure={failure()}
         open={open()}
         working={stillWorking()}
@@ -3290,6 +3309,7 @@ export function MessageTimeline(props: {
   }) {
     const started = createMemo(() => !!props.detail && props.detail.rows.length > 0)
     let root: HTMLDivElement | undefined
+    const detailID = createUniqueId()
     const openKey = createMemo(() => `${props.status}:${props.id}`)
     const open = createMemo(() => {
       if (todoSectionTouched[openKey()]) return todoSectionOpen[openKey()] ?? false
@@ -3338,12 +3358,12 @@ export function MessageTimeline(props: {
           </Show>
         </span>
         <span
-          class="min-w-0 flex-1 truncate text-13-regular"
+          data-slot="todo-item-title"
+          class="min-w-0 flex-1 text-13-regular"
           classList={{
             "text-foreground-subtle line-through decoration-foreground-subtlest":
               props.status === "completed" || props.status === "cancelled",
             "text-foreground font-medium": props.status === "in_progress",
-            "novaway-breathe": props.status === "in_progress" && !!props.live,
             "text-foreground": props.status === "pending",
           }}
         >
@@ -3365,7 +3385,7 @@ export function MessageTimeline(props: {
         </Show>
         <Show when={started()}>
           <span
-            class="grid size-4 shrink-0 place-items-center text-foreground-subtlest transition-transform duration-200"
+            class="grid size-4 shrink-0 place-items-center text-foreground-subtlest motion-safe:transition-transform duration-150"
             classList={{ "rotate-180": open() }}
           >
             <Icon name="lu-chevron-down" size="small" />
@@ -3383,6 +3403,7 @@ export function MessageTimeline(props: {
             type="button"
             class="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-hover"
             aria-expanded={open()}
+            aria-controls={detailID}
             onClick={() => {
               // 手动点击优先生效(此后不被自动规则覆盖)。
               const next = !open()
@@ -3396,8 +3417,9 @@ export function MessageTimeline(props: {
         </Show>
         <Show when={started()}>
           <div
+            id={detailID}
             data-component="todo-grouped-detail"
-            class="grid transition-[grid-template-rows] duration-300 ease-out"
+            class="grid motion-safe:transition-[grid-template-rows] duration-150 ease-out"
             style={{ "grid-template-rows": open() ? "1fr" : "0fr" }}
             aria-hidden={!open()}
             inert={!open()}
@@ -3428,9 +3450,9 @@ export function MessageTimeline(props: {
         disabled={!props.scroll.overflow || !props.scroll.jump}
         aria-hidden={!props.scroll.overflow || !props.scroll.jump}
         aria-label={language.t("session.messages.jumpToLatest")}
-        title={language.t("session.messages.jumpToLatest")}
         onClick={resumeTimelineScroll}
       >
+        <span aria-hidden="true">{language.t("session.messages.jumpToLatest")}</span>
         <Icon name="arrow-down-to-line" size="small" />
       </button>
       <ContextMenu>

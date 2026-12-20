@@ -200,6 +200,8 @@ export namespace TimelineRow {
     userMessageID: string
     rows: TimelineRow.TimelineRow[]
     durationMs?: number
+    /** 完成后覆盖整轮过程的外层摘要。 */
+    completedTurn?: boolean
     /**
      * 本段第一个过程行的稳定 key。一轮会被旁白切成多段,只用 userMessageID 会让段与段撞 key
      * (行表按 key 建 Map,撞了就直接丢行),所以锚在段首。
@@ -207,22 +209,12 @@ export namespace TimelineRow {
     anchorKey?: string
     /** 本轮开始时间;运行中的折叠卡用它继续走"正在执行中 · X"的计时。 */
     startedAt?: number
-    /** 该段仍在运行:容器默认展开、头部实时计时,模型开始讲正文后自动收成"已执行 X"。 */
+    /** 该段仍在运行，头部显示实时计时。 */
     active?: boolean
     /** 运行中折叠卡底部那行思考摘要(原本挂在 Thinking 行上的标题)。 */
     reasoningHeading?: string
     /** 运行中折叠卡头部的实时状态(原本挂在 Thinking 行上的 activity)。 */
     activity?: WorkingActivity
-    /**
-     * 只有一行的收尾段:不给折叠头,直接把这一行显示在引导线上。
-     * 一行也要点开才能看,太累。
-     */
-    bare?: boolean
-    /**
-     * 大容器头部那句"执行 N 步"的 N。容器里再按旁白切段后,`rows.length` 数的是子项
-     * (段 + 正文),不再等于步数,所以步数单独带过来。
-     */
-    stepCount?: number
   }> {}
   /** 轮尾操作行。 */
   export class TurnActions extends Data.TaggedClass("TurnActions")<{
@@ -537,34 +529,17 @@ export namespace MessageComment {
   }
 }
 
-/**
- * 按轮折叠过程,两种形态:
- * - 运行中:按"连续过程行"切段,一段一张容器,与正文一一对应 —— 模型"调工具 → 讲一段 →
- *   再调工具"时,讲正文那一刻前一段收尾,后面新开一段;只有末段是常驻容器(展开 + 实时计时)。
- * - 跑完:整轮过程(思考、工具、中间旁白)收成**一张**大容器,头部"已执行 X",
- *   外面只留收尾正文、提问/评审卡和产物卡 —— 用户要的是"执行完就收起来"。
- * 出错、被中断的轮次不折叠;跑完却没有收尾正文的轮次保持原样,让用户看到最后一次动作。
- * 待办清单卡留在大容器外当进度面板,分区内部走同一套折叠(见 foldSections)。
- */
+/** 连续的过程行共用一条摘要。正文、交互卡和错误提示保持在原位置，完成后再把各段与中间说明收进总耗时摘要。 */
 export namespace TurnFold {
   export type FoldOptions = {
     getPart: (messageID: string, partID: string) => Part | undefined
     /** 该轮的起止时间,取自助手消息的 time.created / time.completed;缺一项就出不了耗时。 */
     turnTime: (userMessageID: string) => { start?: number; end?: number }
-    /**
-     * 该轮是否仍在运行。运行中把末段留成常驻容器(默认展开、头部实时计时),
-     * 前面的段按已收尾折叠。
-     */
+    /** 只有正在运行的末段显示实时计时。 */
     isTurnActive?: (userMessageID: string) => boolean
   }
 
-  /** 属于"过程"的行:可被折进 TurnFold 容器。 */
-  const PROCESS_TAGS = new Set(["AssistantPart", "Thinking", "Retry", "TodoOverview"])
-  /**
-   * 运行中的轮次只折真正在跑的过程行:工具调用组、重试。
-   * 待办清单卡是用户盯着看的进度面板,轮次跑完再折进去。
-   */
-  const ACTIVE_PROCESS_TAGS = new Set(["AssistantPart", "Retry"])
+  const PROCESS_TAGS = new Set(["AssistantPart", "Retry"])
   /** 产物卡与兜底件:始终在正文之后,实时工作指示也别插到它们下面。 */
   const TAIL_TAGS = new Set(["DiffSummary", "PreviewCard", "ToolEvidence", "Error", "BottomSpacer", "TurnActions"])
 
@@ -627,7 +602,7 @@ export namespace TurnFold {
 
   /**
    * 一段过程行自己的耗时:段内最早的开始到最晚的结束,折叠头部报"已执行 X"用的是它,
-   * 不是整轮耗时 —— 一轮里有好几段,只有最后一段该用整轮时间。
+   * 每段的耗时独立计算。
    * 只要有一行还没跑完或没带时间就出不了耗时,渲染层退到"已完成"。
    */
   const segmentDuration = (rows: TimelineRow.TimelineRow[], options: FoldOptions) => {
@@ -667,80 +642,16 @@ export namespace TurnFold {
     return pieces
   }
 
-  /**
-   * 跑完的轮次统一收进一组摘要。正文、思考和工具按原始顺序作为组内行展示。
-   * 提问/评审卡始终露在外面(用户随时要点),待办清单卡也留在外面当进度面板。
-   * `allowIncomplete` 用于被中断的尝试：即使模型没有来得及输出收尾正文，
-   * 过程仍然要聚合成 Orca 风格的摘要，不能因为中断就退回一条工具卡一条工具卡。
-   * `undefined` = 保持原样:压根没有过程可折。
-   */
-  const foldCompletedRows = (
+  // Streaming and completed turns share segment keys so manual expansion survives completion.
+  const foldRows = (
     rows: TimelineRow.TimelineRow[],
     userMessageID: string,
-    options: FoldOptions,
-    allowIncomplete = false,
-  ): TimelineRow.TimelineRow[] | undefined => {
-    let cut = rows.length
-    while (cut > 0 && TAIL_TAGS.has(rows[cut - 1]!._tag)) cut -= 1
-    const isInside = (row: TimelineRow.TimelineRow) =>
-      PROCESS_TAGS.has(row._tag) && row._tag !== "TodoOverview" && !interactive(row, options)
-
-    // 再往前的连续纯文本组 = 这一轮给用户看的那句结论。
-    let start = cut
-    while (start > 0 && narration(rows[start - 1]!, options)) start -= 1
-    // 正常完成的轮次需要一段收尾正文来界定过程；中断尝试没有这个正文，
-    // 但仍应把已有的过程行折起来。这里让 start 保持在 cut，下面会收集整段过程。
-    if (start === cut && !allowIncomplete) return undefined
-
-    const inside = rows.slice(0, start).filter(isInside)
-    if (inside.length === 0) return undefined
-
-    const body = rows.slice(0, start).filter(isInside)
-
-    const time = options.turnTime(userMessageID)
-    const turnMs =
-      time.start !== undefined && time.end !== undefined && time.end >= time.start ? time.end - time.start : undefined
-    // 大容器头部报的是"步数",切段后容器里的子项数量不再等于步数,单独数一遍过程行。
-    const steps = inside.reduce((count, row) => count + (narration(row, options) ? 0 : 1), 0)
-
-    const out: TimelineRow.TimelineRow[] = []
-    let folded = false
-    rows.forEach((row, index) => {
-      // 过程行在第一个位置合成一张容器,其余从流里拿走 —— 它们已经在那张容器里了。
-      if (index < start && isInside(row)) {
-        if (folded) return
-        folded = true
-        out.push(
-          new TimelineRow.TurnFold({
-            userMessageID,
-            rows: body,
-            durationMs: turnMs ?? segmentDuration(inside, options),
-            stepCount: steps,
-          }),
-        )
-        return
-      }
-      out.push(row)
-    })
-    return out
-  }
-
-  /**
-   * 运行中的轮次:按"连续过程行"切段,一段一张容器 —— 正文一出现就收尾上一段,
-   * 只有末段是常驻展开的实时容器。
-   */
-  const foldActiveRows = (
-    rows: TimelineRow.TimelineRow[],
-    userMessageID: string,
+    active: boolean,
     options: FoldOptions,
     thinking?: TimelineRow.Thinking,
   ): TimelineRow.TimelineRow[] | undefined => {
-    const isProcess = (row: TimelineRow.TimelineRow) => {
-      // 纯文本旁白 = 模型在说话,永远留在容器外,并由它收尾前一段。
-      if (narration(row, options) || interactive(row, options)) return false
-      // 运行中只折真正在跑的行;待办清单卡是进度面板,跑完再折进去。
-      return ACTIVE_PROCESS_TAGS.has(row._tag)
-    }
+    const isProcess = (row: TimelineRow.TimelineRow) =>
+      PROCESS_TAGS.has(row._tag) && !narration(row, options) && !interactive(row, options)
     const pieces = splitPieces(
       rows.filter((row) => row._tag !== "Thinking"),
       isProcess,
@@ -748,8 +659,7 @@ export namespace TurnFold {
     if (!pieces.some((piece) => piece._tag === "Process")) return undefined
 
     const last = pieces[pieces.length - 1]!
-    // 还在跑且末段是过程行:那一段就是当前动作,收成常驻容器(展开 + 实时计时)。
-    const live = last._tag === "Process"
+    const live = active && last._tag === "Process"
 
     const time = options.turnTime(userMessageID)
     const out: TimelineRow.TimelineRow[] = []
@@ -769,30 +679,17 @@ export namespace TurnFold {
           active: isLive || undefined,
           reasoningHeading: isLive ? thinking?.reasoningHeading : undefined,
           activity: isLive ? thinking?.activity : undefined,
-          bare: !isLive && piece.rows.length === 1 ? true : undefined,
         }),
       )
     }
     // 模型正在写正文、没有常驻容器接走计时时,工作指示还得留在外面,否则运行中没人报进度。
     // 插在最后一句正文之后、产物卡之前:进度跟着用户正在看的那段走,不会掉到预览卡下面。
-    if (!live && thinking) {
+    if (active && !live && thinking) {
       const at = out.findIndex((row) => TAIL_TAGS.has(row._tag))
       out.splice(at === -1 ? out.length : at, 0, thinking)
     }
     return out
   }
-
-  const foldRows = (
-    rows: TimelineRow.TimelineRow[],
-    userMessageID: string,
-    active: boolean,
-    options: FoldOptions,
-    thinking?: TimelineRow.Thinking,
-    allowIncomplete = false,
-  ): TimelineRow.TimelineRow[] | undefined =>
-    active
-      ? foldActiveRows(rows, userMessageID, options, thinking)
-      : foldCompletedRows(rows, userMessageID, options, allowIncomplete)
 
   /**
    * 待办分区内部走同一套切段:讲一句、跑一段,正文和过程一一对应,而不是整段过程堆在清单项里。
@@ -877,30 +774,42 @@ export namespace TurnFold {
         return folded
       }
 
-      // Error and retry dividers are hard boundaries; fold each attempt independently.
-      if (body.some((row) => row._tag === "Error" || row._tag === "TurnDivider")) {
-        const folded: TimelineRow.TimelineRow[] = []
-        let segment: TimelineRow.TimelineRow[] = []
-        const flush = () => {
-          if (segment.length === 0) return
-          folded.push(...(foldRows(segment, userMessageID, false, options, undefined, true) ?? segment))
-          segment = []
-        }
-        for (const row of body) {
-          if (row._tag === "Error" || row._tag === "TurnDivider") {
-            flush()
-            folded.push(row)
-          } else {
-            segment.push(row)
-          }
-        }
-        flush()
-        return remember(folded)
-      }
-
       const thinking = body.find((row): row is TimelineRow.Thinking => row._tag === "Thinking")
       const rows = body.map((row) => (row._tag === "TodoOverview" ? foldSections(row, userMessageID, options) : row))
-      return remember(foldRows(rows, userMessageID, active, options, thinking) ?? rows)
+      const segments = foldRows(rows, userMessageID, active, options, thinking) ?? rows
+      if (active || segments.some((row) => row._tag === "Error")) return remember(segments)
+
+      // Keep all trailing answer parts and artifacts outside the history disclosure.
+      let end = segments.length
+      while (end > 0 && TAIL_TAGS.has(segments[end - 1]!._tag)) end--
+      let result = end
+      while (result > 0 && narration(segments[result - 1]!, options)) result--
+      if (result === end) return remember(segments)
+      const history: TimelineRow.TimelineRow[] = []
+      const outside: TimelineRow.TimelineRow[] = []
+      for (const row of segments.slice(0, result)) {
+        if (row._tag === "TurnFold" || row._tag === "TodoOverview" || narration(row, options)) {
+          history.push(row)
+          continue
+        }
+        // Answered questions are part of the record. Pending actions must remain reachable.
+        if (
+          row._tag === "AssistantPart" &&
+          interactive(row, options) &&
+          partsOf(row.group, options).every((part) => part.type === "tool" && part.state.status === "completed")
+        ) {
+          history.push(row)
+          continue
+        }
+        outside.push(row)
+      }
+      if (!history.length) return remember(segments)
+      const durationMs =
+        turnTime.start !== undefined && turnTime.end !== undefined && turnTime.end >= turnTime.start
+          ? turnTime.end - turnTime.start
+          : undefined
+      const summary = new TimelineRow.TurnFold({ userMessageID, rows: history, durationMs, completedTurn: true })
+      return remember([...outside, summary, ...segments.slice(result)])
     }
 
     return buckets.flatMap((bucket) => foldBucket(bucket))
@@ -920,6 +829,7 @@ export namespace TurnFold {
  * - 分区内的行就是原时间线行,渲染层原样复用消息流组件。
  */
 export namespace TodoGrouping {
+  const TAIL_OUTPUTS = new Set(["Error", "ToolEvidence", "PreviewCard", "DiffSummary"])
   const TODO_TOOL_IDS = new Set(["todowrite", "todoedit"])
   // 计入"产出"的工具:写文件类。按去重后的 filePath 计数。
   const OUTPUT_TOOLS = new Set(["write", "edit", "multiedit", "patch"])
@@ -1152,6 +1062,12 @@ export namespace TodoGrouping {
           out.push(row)
           continue
         }
+        // A final answer must stay accessible even if the last todo was never checked off.
+        if (row.lastAssistantPart && parts.length && parts.every((part) => part.type === "text")) {
+          flush()
+          out.push(row)
+          continue
+        }
         const todoCall = parts.find(isTodoToolPart)
         if (todoCall) {
           // 待办快照:解析并更新标题/状态映射后**再** flush —— 区间状态必须反映
@@ -1271,7 +1187,7 @@ export namespace TodoGrouping {
       }
       // 中断/报错面板也必须留在区间外:它是对整轮的提示(还要点「继续」),
       // 收进待办区间里会被折叠、还排在清单卡中间,用户根本看不出来任务断了。
-      if (row._tag === "Error" || row._tag === "ToolEvidence") {
+      if (TAIL_OUTPUTS.has(row._tag)) {
         flush()
         out.push(row)
         continue

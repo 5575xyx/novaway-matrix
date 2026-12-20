@@ -489,9 +489,38 @@ function setupCodeCopy(root: HTMLDivElement, getLabels: () => CopyLabels) {
     if (button instanceof HTMLButtonElement) updateLabel(button)
   }
 
+  const navigateOutline = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    const outline = target.parentElement
+    if (!(outline instanceof HTMLDetailsElement) || !outline.open || outline.dataset.slot !== "reply-outline") return
+    const summary = outline.querySelector("summary")
+    if (event.key === "Escape") {
+      event.preventDefault()
+      event.stopPropagation()
+      outline.open = false
+      summary?.focus()
+      return
+    }
+    const destinations: Record<string, Element | null> = {
+      ArrowDown: target.nextElementSibling,
+      ArrowUp: target.previousElementSibling,
+      Home: summary,
+      End: outline.lastElementChild,
+    }
+    const next = destinations[event.key]
+    if (!(next instanceof HTMLElement)) return
+    event.preventDefault()
+    event.stopPropagation()
+    next.focus()
+  }
+
+  root.addEventListener("keydown", navigateOutline)
   root.addEventListener("click", handleClick)
 
   return () => {
+    root.removeEventListener("keydown", navigateOutline)
     root.removeEventListener("click", handleClick)
     for (const timeout of timeouts.values()) {
       clearTimeout(timeout)

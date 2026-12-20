@@ -4473,6 +4473,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 >
                   <IconButton
                     data-action="prompt-submit"
+                    data-stopping={stopping() ? "true" : undefined}
                     type="submit"
                     disabled={
                       stopping()

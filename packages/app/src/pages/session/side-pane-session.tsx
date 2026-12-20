@@ -21,6 +21,7 @@ import { useSettings } from "@/context/settings"
 import { usePermission } from "@/context/permission"
 import { base64Encode } from "@novaway/core/util/encode"
 import type { AssistantMessage, Part, UserMessage } from "@novaway/sdk/v2"
+import { processCount, processSummary } from "./process-summary"
 import { TurnFoldView } from "./turn-fold-view"
 import { workingActivity } from "./working-status"
 import { useWorkingPhrase } from "./use-working-phrase"
@@ -127,11 +128,16 @@ function SidePaneAssistantTurn(props: {
       .filter((index) => index >= 0),
   )
 
+  const settings = useSettings()
   const processLabel = (block: SidePaneBlock, index: number) => {
-    const toolCount = block.entries.filter((entry) => entry.part.type === "tool").length
-    const count = toolCount || block.entries.length
+    const tools = block.entries.flatMap(({ part }) => (part.type === "tool" ? [part] : []))
+    const count = tools.length || block.entries.length
     const active = props.working && index === processIndexes().at(-1)
-    if (active && props.workingLabel) return props.workingLabel
+    const intent = active && props.workingLabel ? props.workingLabel : processSummary(tools, language.locale())
+    if (intent) {
+      const quantity = processCount(tools, language.locale())
+      return { label: intent, count: quantity ?? (tools.length ? language.t("session.turn.fold.toolCalls", { count }) : undefined) }
+    }
     const times = block.entries.map((entry) => partTime(entry.part, entry.message))
     const start = times.reduce<number | undefined>(
       (value, time) =>
@@ -147,7 +153,7 @@ function SidePaneAssistantTurn(props: {
       language,
     )
     const steps = language.t("session.turn.fold.steps", { count })
-    return duration ? `${steps} · ${duration}` : steps
+    return { label: duration ? `${steps} · ${duration}` : steps, count: undefined }
   }
 
   const renderEntries = (entries: SidePaneEntry[]) => (
@@ -164,37 +170,77 @@ function SidePaneAssistantTurn(props: {
     </div>
   )
 
+  const completed = createMemo(() => {
+    const last = props.turn.assistants.at(-1)
+    if (props.working || last?.error || !last?.time.completed) return
+    const result = blocks().at(-1)
+    if (!result || result.kind !== "outside" || !processIndexes().length) return
+    const pending = entries().some(
+      ({ part }) => part.type === "tool" && isInteractivePart(part) && part.state.status !== "completed",
+    )
+    if (pending) return
+    const start = props.turn.user?.time.created ?? props.turn.assistants[0]?.time.created ?? last.time.created
+    const duration = formatSidePaneDuration(last.time.completed - start, language)
+    return {
+      key: props.turn.key + ":history",
+      label: duration ? language.t("session.turn.fold.summary", { duration }) : language.t("session.turn.fold.done"),
+      result,
+    }
+  })
+  const renderBlocks = (items: () => SidePaneBlock[]) => (
+    <For each={items()}>
+      {(block, index) => {
+        const isProcess = () => block.kind === "process"
+        const heading = createMemo(() => isProcess() ? processLabel(block, index()) : undefined)
+        const key = () => block.entries[0]?.part.id ?? `${props.turn.key}:${index()}`
+        const active = () => props.working && index() === processIndexes().at(-1)
+        const open = () => touched()[key()] ?? (settings.appearance.toolDetails() === "expanded")
+        return (
+          <Show
+            when={isProcess()}
+            fallback={block.entries.map((entry) => (
+              <SidePaneAssistantPart
+                entry={entry}
+                shellToolDefaultOpen={props.shellToolDefaultOpen}
+                editToolDefaultOpen={props.editToolDefaultOpen}
+              />
+            ))}
+          >
+            <TurnFoldView
+              label={heading()?.label ?? ""}
+              count={heading()?.count}
+              open={open()}
+              working={active()}
+              onToggle={() => setTouched((current) => ({ ...current, [key()]: !open() }))}
+            >
+              {renderEntries(block.entries)}
+            </TurnFoldView>
+          </Show>
+        )
+      }}
+    </For>
+  )
+
   return (
     <div data-component="side-pane-turn" class="min-w-0 w-full">
-      <For each={blocks()}>
-        {(block, index) => {
-          const isProcess = () => block.kind === "process"
-          const key = () => block.entries[0]?.part.id ?? `${props.turn.key}:${index()}`
-          const active = () => props.working && index() === processIndexes().at(-1)
-          const open = () => touched()[key()] ?? active()
+      <Show when={completed()} keyed fallback={renderBlocks(blocks)}>
+        {(history) => {
+          const open = () => touched()[history.key] ?? (settings.appearance.toolDetails() === "expanded")
           return (
-            <Show
-              when={isProcess()}
-              fallback={block.entries.map((entry) => (
-                <SidePaneAssistantPart
-                  entry={entry}
-                  shellToolDefaultOpen={props.shellToolDefaultOpen}
-                  editToolDefaultOpen={props.editToolDefaultOpen}
-                />
-              ))}
-            >
+            <>
               <TurnFoldView
-                label={processLabel(block, index())}
+                completed
+                label={history.label}
                 open={open()}
-                working={active()}
-                onToggle={() => setTouched((current) => ({ ...current, [key()]: !open() }))}
+                onToggle={() => setTouched((current) => ({ ...current, [history.key]: !open() }))}
               >
-                {renderEntries(block.entries)}
+                {renderBlocks(() => blocks().slice(0, -1))}
               </TurnFoldView>
-            </Show>
+              {renderBlocks(() => [history.result])}
+            </>
           )
         }}
-      </For>
+      </Show>
     </div>
   )
 }

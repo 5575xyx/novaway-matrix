@@ -1246,6 +1246,10 @@ test("split chat keeps answered questions, checklist and turn actions usable", a
       }),
   )
   await page.goto(`/${workspaceSlug()}/session/${sessionID}`, { waitUntil: "commit" })
+  const history = page.locator('[data-history] > [data-component="turn-fold-trigger"]')
+  await expect(history).toHaveAttribute("aria-expanded", "false")
+  await history.press("Enter")
+  await expect(history).toHaveAttribute("aria-expanded", "true")
   const answers = page.locator('[data-component="question-answers"]')
   await expect(answers).toContainText("Desktop")
   await expect.poll(() => answers.evaluate((el) => el.clientWidth)).toBeGreaterThan(240)
@@ -1268,6 +1272,8 @@ test("split chat keeps answered questions, checklist and turn actions usable", a
   await expect(checklist.locator('[data-slot="task-list"]')).toContainText("Verify output")
   await toggle.press("Enter")
   await expect(checklist.locator('[data-slot="task-list"]')).toBeHidden()
+  await history.click()
+  await expect(history).toHaveAttribute("aria-expanded", "false")
   const actions = page.locator('[data-component="turn-actions"]')
   await expect(actions).toHaveCSS("opacity", "1")
   const save = actions.locator('[data-icon="pin"]')
@@ -1435,9 +1441,29 @@ test("assistant code wraps independently and copies the original source", async 
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("fixture-copy"))).toBe(code)
   const reply = first.locator("xpath=..")
   await expect(reply.locator("table")).toBeVisible()
+  await expect(reply.locator("table")).toHaveCSS("overflow-x", "auto")
+  const controls = first.locator(":scope > button")
+  await expect(controls).toHaveCount(4)
+  expect(
+    await controls.evaluateAll((buttons) => {
+      const boxes = buttons.map((button) => button.getBoundingClientRect())
+      return boxes.every((box, i) => box.width > 0 && (!i || boxes[i - 1].right <= box.left))
+    }),
+  ).toBe(true)
   const outline = reply.locator('[data-slot="reply-outline"]')
   await outline.locator("summary").click()
   await expect(outline.getByRole("button")).toHaveCount(3)
+  const entries = outline.getByRole("button")
+  await outline.locator("summary").press("ArrowDown")
+  await expect(entries.first()).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(entries.last()).toBeFocused()
+  await page.keyboard.press("ArrowUp")
+  await expect(entries.nth(1)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(outline.locator("summary")).toBeFocused()
+  await expect(entries.first()).toBeHidden()
+  await page.keyboard.press("Enter")
   await outline.getByRole("button", { name: "Module status" }).click()
   await expect(reply.getByRole("heading", { name: "Module status" })).toBeFocused()
   await expect(reply.getByRole("heading", { name: "Module status" })).toBeInViewport()
@@ -2333,6 +2359,129 @@ test("background output bounds long logs and resumes following on demand", async
   await expect(follow).toBeHidden()
 })
 
+test("completed process hides narration and preserves independent operation summaries", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("novaway.global.dat:language", JSON.stringify({ locale: "zh" })))
+  const script = `python -c "from pptx import Presentation; from pptx.util import Inches, Pt
+report = Presentation()
+report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
+  const id = "ses_fold_fixture"
+  await prepareDock(page, id)
+  const created = Date.now() - 537000
+  const user = {
+    id: "msg_001",
+    sessionID: id,
+    role: "user",
+    time: { created },
+    agent: "build",
+    model: { providerID: "fixture", modelID: "fixture" },
+  }
+  const assistant = {
+    id: "msg_002",
+    sessionID: id,
+    role: "assistant",
+    time: { created, completed: created + 537000 },
+    parentID: user.id,
+    modelID: "fixture",
+    providerID: "fixture",
+    mode: "build",
+    agent: "build",
+    path: { cwd: directory, root: directory },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }
+  const text = (id: string, text: string) => ({ id, sessionID: user.sessionID, messageID: assistant.id, type: "text", text })
+  const tool = (id: string, command: string, error = false) => ({
+    id,
+    sessionID: user.sessionID,
+    messageID: assistant.id,
+    type: "tool",
+    tool: "bash",
+    callID: id,
+    state: {
+      ...(error ? { status: "error", error: "Command failed" } : { status: "completed", output: "OK" }),
+      input: { command, description: "Check workspace" },
+      title: "Check workspace",
+      metadata: {},
+      time: { start: created, end: created + 1 },
+    },
+  })
+  await page.route(
+    (url) => url.pathname === `/session/${id}/message`,
+    (route) => route.fulfill({
+      json: [
+        { info: user, parts: [{ ...text("prt_001", "检查项目构建和测试结果"), messageID: user.id }] },
+        {
+          info: assistant,
+          parts: [
+            text("prt_002", "我先检查了项目配置，再运行类型检查和构建。"),
+            tool("prt_003", "bun typecheck"),
+            tool("prt_004", script),
+            text("prt_005", "构建已通过，接下来检查测试结果。"),
+            tool("prt_006", "bun test", true),
+            text("prt_007", "类型检查和构建均已通过。测试中有一项失败，详情可展开上方的执行记录查看。"),
+          ],
+        },
+      ],
+    }),
+  )
+  await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
+  const history = page.locator('[data-history] > [data-component="turn-fold-trigger"]')
+  await expect(history).toHaveAttribute("aria-expanded", "false")
+  await expect(history).toContainText(/用时.*8.*57/)
+  await expect(page.getByText("类型检查和构建均已通过。测试中有一项失败，详情可展开上方的执行记录查看。", { exact: true })).toBeVisible()
+  await expect(page.getByText("我先检查了项目配置，再运行类型检查和构建。", { exact: true })).not.toBeInViewport()
+  await page.screenshot({ path: test.info().outputPath("finished.png"), animations: "disabled" })
+  await history.click()
+  const folds = page.locator('[data-variant="history"] [data-component="turn-fold-trigger"]')
+  await expect(folds).toHaveCount(2)
+  await expect(folds.first()).toContainText("检查类型 · 生成 PPT")
+  await expect(folds.first().locator('[data-slot="fold-count"]')).toHaveText("· 2 条命令")
+  await expect(folds.last().locator('[data-slot="fold-count"]')).toHaveText("· 1 条命令")
+  await expect(folds.last()).toContainText("运行测试")
+  await expect(folds.last().locator('[data-slot="fold-failure"]')).toBeVisible()
+  for (const fold of [folds.first(), folds.last()]) await expect(fold).toHaveAttribute("aria-expanded", "false")
+  await expect(page.getByText("构建已通过，接下来检查测试结果。", { exact: true })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath("collapsed.png"), animations: "disabled" })
+  await folds.first().press("Enter")
+  await expect(folds.first()).toHaveAttribute("aria-expanded", "true")
+  await expect(folds.last()).toHaveAttribute("aria-expanded", "false")
+  const commands = page.locator('[data-slot="fold-command"]')
+  await expect(commands.first()).toBeVisible()
+  await expect(commands.first()).toHaveText("bun typecheck")
+  await expect(commands.nth(1)).toHaveText(script)
+  const command = commands.nth(1)
+  const fits = () =>
+    command.evaluate((node) => {
+      const trigger = node.closest('[data-slot="collapsible-trigger"]')!
+      const title = trigger.querySelector('[data-slot="basic-tool-tool-title"]')!
+      const bounds = node.getBoundingClientRect()
+      return (
+        title.scrollWidth <= title.clientWidth + 1 &&
+        node.clientWidth > 0 &&
+        node.scrollWidth > node.clientWidth &&
+        getComputedStyle(node).textOverflow === "ellipsis" &&
+        bounds.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 &&
+        bounds.bottom <= trigger.getBoundingClientRect().bottom + 1
+      )
+    })
+  await expect.poll(fits).toBe(true)
+  const rail = command.locator('xpath=ancestor::*[@data-slot="fold-step"][1]')
+  await rail.evaluate((el) => (el.style.width = "300px"))
+  await expect.poll(fits).toBe(true)
+  await rail.evaluate((el) => el.style.removeProperty("width"))
+  await page.screenshot({ path: test.info().outputPath("expanded.png"), animations: "disabled" })
+  const trigger = rail.locator('[data-slot="collapsible-trigger"]').first()
+  await expect(trigger).toHaveAttribute("aria-expanded", "false")
+  await trigger.click()
+  await expect(rail.locator('[data-slot="bash-pre"]')).toContainText(script)
+  await trigger.click()
+  await expect(trigger).toHaveAttribute("aria-expanded", "false")
+  await folds.first().press("Space")
+  await expect(folds.first()).toHaveAttribute("aria-expanded", "false")
+  await history.press("Enter")
+  await expect(history).toHaveAttribute("aria-expanded", "false")
+})
+
 test("interruption recovery stays single-flight and permits retry on error", async ({ page }) => {
   await page.addInitScript(() =>
     Object.defineProperty(navigator, "clipboard", {
@@ -2440,7 +2589,7 @@ test("interruption recovery stays single-flight and permits retry on error", asy
   await resume.click()
   await expect.poll(() => requests).toBe(2)
   const fold = page.locator('[data-component="turn-fold-trigger"]').first()
-  await expect(fold).toContainText(/Ran 1 command|已运行 1 条命令/)
+  await expect(fold).toContainText(/Build desktop|构建项目/)
   await fold.click()
   const tool = page.locator('[data-tool="bash"]')
   await tool.locator('[data-slot="collapsible-trigger"]').first().click({ timeout: 5000 })

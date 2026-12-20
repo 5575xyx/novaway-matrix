@@ -2142,7 +2142,7 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
 
   const duration = createMemo(() => {
     const total = elapsed()
-    if (total === undefined) return ""
+    if (!total) return ""
     if (total < 60) return i18n.t("ui.message.duration.seconds", { count: numfmt().format(total) })
     return i18n.t("ui.message.duration.minutesSeconds", {
       minutes: numfmt().format(Math.floor(total / 60)),
@@ -2633,6 +2633,11 @@ ToolRegistry.register({
                   active={pending()}
                 />
               </span>
+              <Show when={typeof props.input.command === "string" && props.input.command}>
+                <span data-slot="fold-command" class="hidden">
+                  {props.input.command}
+                </span>
+              </Show>
               <Show when={!pending() && props.input.description}>
                 <ShellSubmessage text={props.input.description} animate={sawPending} />
               </Show>

@@ -190,7 +190,7 @@ const defaultSettings: Settings = {
   },
   appearance: {
     density: "standard",
-    toolDetails: "auto",
+    toolDetails: "compact",
     showRecent: true,
     fontSize: 15,
     fontStyle: "sans",
@@ -457,7 +457,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         setDensity(value: NonNullable<Settings["appearance"]["density"]>) {
           setStore("appearance", "density", value)
         },
-        toolDetails: () => store.appearance?.toolDetails ?? "auto",
+        toolDetails: () => store.appearance?.toolDetails ?? "compact",
         setToolDetails(value: NonNullable<Settings["appearance"]["toolDetails"]>) {
           setStore("appearance", "toolDetails", value)
         },

@@ -194,7 +194,20 @@ dialog[data-nested-dialog] {
   font-size: var(--font-size-ui-md, 13px);
   line-height: 1.5;
   counter-reset: section;
+  &[open] {
+    max-height: min(38dvh, 19rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scroll-padding-block: 38px 4px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--nw-line);
+  }
   summary {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--panel);
+    font-variant-numeric: tabular-nums;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -228,6 +241,7 @@ dialog[data-nested-dialog] {
   }
   &[open] summary {
     color: var(--nw-ink);
+    background: color-mix(in srgb, var(--nw-ink) 5%, var(--panel));
   }
   &[open] summary::after {
     transform: rotate(45deg);
@@ -252,8 +266,12 @@ dialog[data-nested-dialog] {
       margin-inline-end: 10px;
     }
   }
+  :is(button, summary):focus-visible {
+    outline: 2px solid var(--nw-ink);
+    outline-offset: -2px;
+  }
   :is(button, summary):is(:hover, :focus-visible) {
-    background: var(--surface-interactive-weak);
+    background: color-mix(in srgb, var(--nw-ink) 8%, var(--panel));
     color: var(--nw-ink);
     border-color: currentColor;
   }
