@@ -50,6 +50,40 @@ function seedGoal(sessionId: SessionID, id: string, status: "in_progress" | "pau
 }
 
 describe("GoalService", () => {
+  test("repair authorization rejects changed goals, late evidence, paused runs and lost ownership", async () => {
+    const sessionId = seedSession("ses_repair_authorization")
+    const key = { sessionId, goalId: "goal-repair-authorization" }
+    seedGoal(sessionId, key.goalId, "in_progress")
+    const since = Date.now()
+    await runGoal(Effect.gen(function* () {
+      const goal = yield* Goal.Service
+      const worker = { ...key, owner: "original" }
+      expect(yield* goal.claimRun({ ...worker, now: since })).toBe(true)
+      const reviewed = yield* goal.get(key)
+      if (!reviewed) throw new Error("Missing goal")
+      const evidence = { since, version: reviewVersion(sessionId, since)! }
+      const prior = { ...worker, review: { reviewed, evidence } }
+      expect(yield* goal.renewRun(prior)).toBe(true)
+      const revised = yield* goal.update({ ...key, successCriteria: ["Preserve the original document"] })
+      expect(yield* goal.renewRun(prior)).toBe(false)
+      Database.use((db) => db.insert(MessageTable).values({
+        id: MessageID.ascending(), session_id: sessionId, time_created: since + 1,
+        data: { role: "user", time: { created: since + 1 }, agent: "build",
+          model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") } },
+      }).run())
+      expect(yield* goal.renewRun({ ...worker, review: { reviewed: revised, evidence } })).toBe(false)
+      const review = { reviewed: revised, evidence: { since, version: reviewVersion(sessionId, since)! } }
+      expect(yield* goal.renewRun({ ...worker, review })).toBe(true)
+      yield* goal.update({ ...key, status: "paused" })
+      expect(yield* goal.renewRun(worker)).toBe(true)
+      expect(yield* goal.renewRun({ ...worker, review })).toBe(false)
+      yield* goal.update({ ...key, status: "in_progress" })
+      expect(yield* goal.claimRun({ ...key, owner: "recovery", now: since + 120_000 })).toBe(true)
+      expect(yield* goal.renewRun({ ...worker, review })).toBe(false)
+      yield* goal.releaseRun({ ...key, owner: "recovery" })
+    }))
+  })
+
   test("completion rejects replaced or removed evidence in the same database write", async () => {
     const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V32")
     const key = { sessionId, goalId: "goal-review-version" }

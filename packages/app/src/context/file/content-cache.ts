@@ -3,7 +3,14 @@ import type { FileContent } from "@novaway/sdk/v2"
 const MAX_FILE_CONTENT_ENTRIES = 40
 const MAX_FILE_CONTENT_BYTES = 20 * 1024 * 1024
 
-const lru = new Map<string, number>()
+type Entry = {
+  path: string
+  owner: Map<string, Entry>
+  pinned: () => boolean
+  evict: () => void
+}
+
+const lru = new Map<Entry, number>()
 let total = 0
 
 export function approxBytes(content: FileContent) {
@@ -15,56 +22,54 @@ export function approxBytes(content: FileContent) {
   return (content.content.length + (content.diff?.length ?? 0) + patchBytes) * 2
 }
 
-function setBytes(path: string, nextBytes: number) {
-  const prev = lru.get(path)
-  if (prev !== undefined) total -= prev
-  lru.delete(path)
-  lru.set(path, nextBytes)
-  total += nextBytes
+function remove(entry: Entry) {
+  total -= lru.get(entry) ?? 0
+  lru.delete(entry)
+  entry.owner.delete(entry.path)
 }
 
-function touch(path: string, bytes?: number) {
-  const prev = lru.get(path)
-  if (prev === undefined && bytes === undefined) return
-  setBytes(path, bytes ?? prev ?? 0)
-}
-
-function remove(path: string) {
-  const prev = lru.get(path)
-  if (prev === undefined) return
-  lru.delete(path)
-  total -= prev
-}
-
-function reset() {
-  lru.clear()
-  total = 0
-}
-
-export function evictContentLru(keep: Set<string> | undefined, evict: (path: string) => void) {
-  // Open tabs may include files not fetched yet. Their count cannot tell us which entries are pinned.
-  for (const path of lru.keys()) {
-    if (lru.size <= MAX_FILE_CONTENT_ENTRIES && total <= MAX_FILE_CONTENT_BYTES) break
-    if (keep?.has(path)) continue
-    remove(path)
-    evict(path)
+// One budget per renderer. Relative paths only identify entries within their own provider.
+export function createFileContentCache(isPinned: (path: string) => boolean, evict: (path: string) => void) {
+  const entries = new Map<string, Entry>()
+  const touch = (path: string, bytes?: number) => {
+    const existing = entries.get(path)
+    if (!existing && bytes === undefined) return
+    const entry = existing ?? {
+      path,
+      owner: entries,
+      pinned: () => isPinned(path),
+      evict: () => evict(path),
+    }
+    const previous = lru.get(entry) ?? 0
+    const next = bytes ?? previous
+    total += next - previous
+    if (existing) lru.delete(entry)
+    else entries.set(path, entry)
+    lru.set(entry, next)
   }
-}
 
-export function resetFileContentLru() {
-  reset()
-}
-
-export function setFileContentBytes(path: string, bytes: number) {
-  setBytes(path, bytes)
-}
-
-export function removeFileContentBytes(path: string) {
-  remove(path)
-}
-
-export function touchFileContent(path: string, bytes?: number) {
-  touch(path, bytes)
+  return {
+    touch,
+    remove(path: string) {
+      const entry = entries.get(path)
+      if (entry) remove(entry)
+    },
+    clear() {
+      for (const entry of entries.values()) remove(entry)
+    },
+    trim(keep?: string) {
+      if (lru.size <= MAX_FILE_CONTENT_ENTRIES && total <= MAX_FILE_CONTENT_BYTES) return
+      const protectedEntry = keep === undefined ? undefined : entries.get(keep)
+      const dropped: Entry[] = []
+      for (const entry of lru.keys()) {
+        if (lru.size <= MAX_FILE_CONTENT_ENTRIES && total <= MAX_FILE_CONTENT_BYTES) break
+        if (entry === protectedEntry || entry.pinned()) continue
+        remove(entry)
+        dropped.push(entry)
+      }
+      for (const entry of dropped) entry.evict()
+    },
+  }
 }
 
 export function getFileContentBytesTotal() {
@@ -73,8 +78,4 @@ export function getFileContentBytesTotal() {
 
 export function getFileContentEntryCount() {
   return lru.size
-}
-
-export function hasFileContent(path: string) {
-  return lru.has(path)
 }

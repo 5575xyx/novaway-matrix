@@ -12,17 +12,7 @@ import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { usePlatform } from "@/context/platform"
 import { createPathHelpers } from "./file/path"
-import {
-  approxBytes,
-  evictContentLru,
-  getFileContentBytesTotal,
-  getFileContentEntryCount,
-  hasFileContent,
-  removeFileContentBytes,
-  resetFileContentLru,
-  setFileContentBytes,
-  touchFileContent,
-} from "./file/content-cache"
+import { approxBytes, createFileContentCache } from "./file/content-cache"
 import { createFileViewCache } from "./file/view-cache"
 import { createFileTreeStore } from "./file/tree-store"
 import { getFileMediaPreviewFormat } from "@/pages/session/file-preview-media"
@@ -39,15 +29,7 @@ import {
 
 export type { FileSelection, SelectedLineRange, FileViewState, FileState }
 export { selectionFromLines }
-export {
-  evictContentLru,
-  getFileContentBytesTotal,
-  getFileContentEntryCount,
-  removeFileContentBytes,
-  resetFileContentLru,
-  setFileContentBytes,
-  touchFileContent,
-}
+export { getFileContentBytesTotal, getFileContentEntryCount } from "./file/content-cache"
 
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof Error && error.message) return error.message
@@ -101,7 +83,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
     const tree = createFileTreeStore({
       scope,
       normalizeDir: path.normalizeDir,
-      list: (dir) => sdk.client.file.list({ path: dir }).then((x) => x.data ?? []),
+      list: (dir, signal) => sdk.client.file.list({ path: dir }, { signal }).then((x) => x.data ?? []),
       onError: (message) => {
         showToast({
           variant: "error",
@@ -126,32 +108,61 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       return set
     }
 
-    const evictContent = (keep?: Set<string>) => {
-      evictContentLru(keep, (target) => {
-        if (!store.file[target]) return
+    const openPaths = createMemo(pinnedPaths)
+    const contents = createFileContentCache(
+      (file) => openPaths().has(file) || !!store.file[file]?.loading,
+      (file) =>
         setStore(
           "file",
-          target,
-          produce((draft) => {
-            draft.content = undefined
-            draft.loaded = false
+          produce((files) => {
+            delete files[file]
           }),
-        )
-      })
-    }
+        ),
+    )
+    createEffect(
+      on(
+        openPaths,
+        (current, previous) => {
+          contents.trim()
+          if (!previous) return
+          for (const file of previous) {
+            if (current.has(file)) continue
+            if (revision[file] !== undefined)
+              setRevision(
+                produce((values) => {
+                  delete values[file]
+                }),
+              )
+            if (previewRevision[file] !== undefined)
+              setPreviewRevision(
+                produce((values) => {
+                  delete values[file]
+                }),
+              )
+          }
+        },
+        { defer: true },
+      ),
+    )
 
-    createEffect(on(tabs.all, () => evictContent(pinnedPaths()), { defer: true }))
-
-    createEffect(() => {
-      scope()
+    let controller = new AbortController()
+    const reset = () => {
+      controller.abort()
       inflight.clear()
-      resetFileContentLru()
-      batch(() => {
-        setStore("file", reconcile({}))
-        tree.reset()
-      })
-    })
-
+      contents.clear()
+    }
+    createEffect(
+      on(scope, () => {
+        reset()
+        controller = new AbortController()
+        batch(() => {
+          setStore("file", reconcile({}))
+          setRevision(reconcile({}))
+          setPreviewRevision(reconcile({}))
+          tree.reset()
+        })
+      }),
+    )
     const viewCache = createFileViewCache()
     const view = createMemo(() => viewCache.load(scope(), params.id))
 
@@ -183,10 +194,8 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
           draft.content = content
         }),
       )
-      if (content) {
-        touchFileContent(file, approxBytes(content))
-        untrack(() => evictContent(pinnedPaths().add(file)))
-      }
+      contents.touch(file, content ? approxBytes(content) : 0)
+      untrack(() => contents.trim(file))
     }
 
     const setLoadError = (file: string, message: string) => {
@@ -198,6 +207,9 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
           draft.error = message
         }),
       )
+      const content = store.file[file]?.content
+      contents.touch(file, content ? approxBytes(content) : 0)
+      untrack(() => contents.trim(file))
       showToast({
         variant: "error",
         title: language.t("toast.file.loadFailed.title"),
@@ -210,6 +222,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       if (!file) return Promise.resolve()
 
       const directory = scope()
+      const signal = controller.signal
       const key = `${directory}\n${file}`
       ensure(file)
 
@@ -232,7 +245,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
         const binary = /\.(docx|pptx|xlsx|pdf|png|jpe?g|gif|webp|bmp|svg)$/i.test(file)
         const promise = (binary ? Promise.resolve("") : platform.readLocalFileText(file))
           .then((content) => {
-            if (scope() !== directory) return
+            if (signal.aborted || scope() !== directory || inflight.get(key) !== promise) return
             if (content === null) {
               setLoadError(file, "无法读取该文件(可能不存在、过大或不是文本文件)")
               return
@@ -241,19 +254,20 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
             rememberRecent(file)
           })
           .catch((error) => {
-            if (scope() === directory) setLoadError(file, errorMessage(error, language.t("error.chain.unknown")))
+            if (!signal.aborted && scope() === directory && inflight.get(key) === promise)
+              setLoadError(file, errorMessage(error, language.t("error.chain.unknown")))
           })
           .finally(() => {
-            inflight.delete(key)
+            if (inflight.get(key) === promise) inflight.delete(key)
           })
         inflight.set(key, promise)
         return promise
       }
 
       const promise = sdk.client.file
-        .read({ path: file })
+        .read({ path: file }, { signal })
         .then((x) => {
-          if (scope() !== directory) return
+          if (signal.aborted || scope() !== directory || inflight.get(key) !== promise) return
           // SDK 不 reject，失败藏在 x.error 里。原来只取 x.data：越界被拒和「空的读成功」
           // 长成同一个 loaded 状态，聊天区那道 `?.error` 闸门永远等不到东西。
           if (x.error) {
@@ -265,11 +279,11 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
           rememberRecent(file)
         })
         .catch((e) => {
-          if (scope() !== directory) return
+          if (signal.aborted || scope() !== directory || inflight.get(key) !== promise) return
           setLoadError(file, errorMessage(e, language.t("error.chain.unknown")))
         })
         .finally(() => {
-          inflight.delete(key)
+          if (inflight.get(key) === promise) inflight.delete(key)
         })
 
       inflight.set(key, promise)
@@ -279,13 +293,20 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
     const write = async (input: string, content: string, expectedBaselineSha256?: string) => {
       const file = path.normalize(input)
       if (!file) return
+      const signal = controller.signal
+      const directory = scope()
+      const saved = () => {
+        if (signal.aborted || scope() !== directory) return
+        inflight.delete(directory + "\n" + file)
+        ensure(file)
+        const current = store.file[file]?.content
+        setLoaded(file, { ...(current ?? {}), type: "text", content })
+      }
       // 项目外文件:桌面端写回本地,保存后与项目内文件保持同样的已加载状态。
       if (isExternalFile(file) && platform.writeLocalFileText) {
         const ok = await platform.writeLocalFileText(file, content, expectedBaselineSha256)
         if (!ok) throw new Error("保存失败：文件版本可能已变化或无法写入，请核对后重试。")
-        const current = store.file[file]?.content
-        setLoaded(file, { ...(current ?? {}), type: "text", content })
-        return
+        return saved()
       }
       const result = await sdk.client.file.write({ path: file, content })
       if (result.error) {
@@ -296,8 +317,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
           "无法写入该文件"
         throw new Error(message)
       }
-      const current = store.file[file]?.content
-      setLoaded(file, { ...(current ?? {}), type: "text", content })
+      saved()
     }
 
     const search = (query: string, dirs: "true" | "false") =>
@@ -307,24 +327,24 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       )
 
     const stop = sdk.event.listen((e) => {
+      if (e.details.type !== "file.watcher.updated") return
       const props =
         typeof e.details.properties === "object" && e.details.properties
           ? (e.details.properties as Record<string, unknown>)
           : undefined
       const changedPath = typeof props?.file === "string" ? path.normalize(props.file) : undefined
-      if (e.details.type === "file.watcher.updated" && changedPath) {
-        const isOpen = tabs.all().some((tab) => path.pathFromTab(tab) === changedPath)
+      if (changedPath && openPaths().has(changedPath)) {
         if (getFileMediaPreviewFormat(changedPath)) {
-          setRevision(changedPath, nextMediaRevision(revision[changedPath] ?? 0, isOpen))
+          setRevision(changedPath, nextMediaRevision(revision[changedPath] ?? 0, true))
         }
         if (isPreviewRefreshPath(changedPath, officeFormatOf, isImagePreviewPath)) {
-          setPreviewRevision(changedPath, nextPreviewRevision(previewRevision[changedPath] ?? 0, isOpen))
+          setPreviewRevision(changedPath, nextPreviewRevision(previewRevision[changedPath] ?? 0, true))
         }
       }
       invalidateFromWatcher(e.details, {
         normalize: path.normalize,
         hasFile: (file) => Boolean(store.file[file]),
-        isOpen: (file) => tabs.all().some((tab) => path.pathFromTab(tab) === file),
+        isOpen: (file) => openPaths().has(file),
         loadFile: (file) => {
           void load(file, { force: true })
         },
@@ -341,11 +361,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       const state = store.file[file]
       const content = state?.content
       if (!content) return state
-      if (hasFileContent(file)) {
-        touchFileContent(file)
-        return state
-      }
-      touchFileContent(file, approxBytes(content))
+      contents.touch(file)
       return state
     }
 
@@ -362,6 +378,8 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
 
     onCleanup(() => {
       stop()
+      reset()
+      tree.cancel()
       viewCache.clear()
     })
 

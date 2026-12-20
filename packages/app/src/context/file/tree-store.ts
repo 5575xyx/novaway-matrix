@@ -12,7 +12,7 @@ type DirectoryState = {
 type TreeStoreOptions = {
   scope: () => string
   normalizeDir: (input: string) => string
-  list: (input: string) => Promise<FileNode[]>
+  list: (input: string, signal: AbortSignal) => Promise<FileNode[]>
   onError: (message: string) => void
 }
 
@@ -25,10 +25,15 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     dir: { "": { expanded: true } },
   })
 
-  const inflight = new Map<string, Promise<void>>()
+  const inflight = new Map<string, { controller: AbortController; promise: Promise<void> }>()
+
+  const cancel = () => {
+    for (const request of inflight.values()) request.controller.abort()
+    inflight.clear()
+  }
 
   const reset = () => {
-    inflight.clear()
+    cancel()
     setTree("node", reconcile({}))
     setTree("dir", reconcile({}))
     setTree("dir", "", { expanded: true })
@@ -47,7 +52,7 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     if (!opts?.force && current?.loaded) return Promise.resolve()
 
     const pending = inflight.get(dir)
-    if (pending) return pending
+    if (pending) return pending.promise
 
     setTree(
       "dir",
@@ -59,35 +64,49 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     )
 
     const directory = options.scope()
+    const controller = new AbortController()
 
     const promise = options
-      .list(dir)
+      .list(dir, controller.signal)
       .then((nodes) => {
-        if (options.scope() !== directory) return
+        if (controller.signal.aborted || options.scope() !== directory) return
         const prevChildren = tree.dir[dir]?.children ?? []
         const nextChildren = nodes.map((node) => node.path)
-        const nextSet = new Set(nextChildren)
+        const nextTypes = new Map(nodes.map((node) => [node.path, node.type]))
+        const removed = new Set(
+          prevChildren.filter((path) => tree.node[path]?.type === "directory" && nextTypes.get(path) !== "directory"),
+        )
+        const inRemovedTree = (path: string) => {
+          const slash = path.indexOf("/", dir ? dir.length + 1 : 0)
+          return removed.has(slash < 0 ? path : path.slice(0, slash))
+        }
+        if (removed.size) {
+          for (const [path, request] of inflight) {
+            if (!inRemovedTree(path)) continue
+            request.controller.abort()
+            inflight.delete(path)
+          }
+          setTree(
+            "dir",
+            produce((draft) => {
+              for (const path of Object.keys(draft)) {
+                if (inRemovedTree(path)) delete draft[path]
+              }
+            }),
+          )
+        }
 
         setTree(
           "node",
           produce((draft) => {
-            const removedDirs: string[] = []
-
             for (const child of prevChildren) {
-              if (nextSet.has(child)) continue
-              const existing = draft[child]
-              if (existing?.type === "directory") removedDirs.push(child)
+              if (nextTypes.has(child)) continue
               delete draft[child]
             }
 
-            if (removedDirs.length > 0) {
-              const keys = Object.keys(draft)
-              for (const key of keys) {
-                for (const removed of removedDirs) {
-                  if (!key.startsWith(removed + "/")) continue
-                  delete draft[key]
-                  break
-                }
+            if (removed.size) {
+              for (const key of Object.keys(draft)) {
+                if (inRemovedTree(key)) delete draft[key]
               }
             }
 
@@ -108,7 +127,7 @@ export function createFileTreeStore(options: TreeStoreOptions) {
         )
       })
       .catch((e) => {
-        if (options.scope() !== directory) return
+        if (controller.signal.aborted || options.scope() !== directory) return
         setTree(
           "dir",
           dir,
@@ -120,10 +139,10 @@ export function createFileTreeStore(options: TreeStoreOptions) {
         options.onError(e.message)
       })
       .finally(() => {
-        inflight.delete(dir)
+        if (inflight.get(dir)?.controller === controller) inflight.delete(dir)
       })
 
-    inflight.set(dir, promise)
+    inflight.set(dir, { controller, promise })
     return promise
   }
 
@@ -166,5 +185,6 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     node: (path: string) => tree.node[path],
     isLoaded: (path: string) => Boolean(tree.dir[path]?.loaded),
     reset,
+    cancel,
   }
 }

@@ -18,6 +18,15 @@ describe("memory scope classification", () => {
     expect(classifyMemoryScope("only this session use mock data", true)).toBe("session")
   })
 
+  test("negated global scope mentions do not widen project memory", () => {
+    expect(classifyMemoryScope("本项目使用“全局设置”面板", true)).toBe("project")
+    expect(classifyMemoryScope("I prefer short replies, don't apply this globally", true)).toBe("project")
+    expect(classifyMemoryScope("回答简洁一点，不要全局生效", true)).toBe("project")
+    expect(classifyMemoryScope("不要把这个项目约定应用到所有项目", true)).toBe("project")
+    expect(classifyMemoryScope("不要跨项目共享，本项目使用 Bun", true)).toBe("project")
+    expect(classifyMemoryScope("不要把项目约定应用到所有项目；所有项目都用中文回复", true)).toBe("global")
+  })
+
   test("general facts default to global for all-purpose agent", () => {
     expect(classifyMemoryScope("next meeting notes should start with conclusion", true)).toBe("global")
     expect(classifyMemoryScope("my name is Alex", true)).toBe("global")

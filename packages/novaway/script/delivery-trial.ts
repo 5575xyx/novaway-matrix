@@ -86,6 +86,7 @@ const batch = z
   })
   .strict()
 type Row = z.infer<typeof run> & z.infer<typeof batch>["tasks"][number]
+const conditionKeys = ["model", "protocol", "platform"] as const
 function ratio(n: number, d: number) {
   return { numerator: n, denominator: d, rate: d ? n / d : null }
 }
@@ -214,7 +215,7 @@ function prepare(input: unknown) {
   const tasks = new Map(data.tasks.map((t) => [t.task, t]))
   if (tasks.size !== data.tasks.length) throw Error("duplicate frozen task")
   const seen = new Set<string>()
-  const conditions = new Map<string, string>()
+  const conditions = new Map<string, z.infer<typeof run>>()
   const evidence = new Set<string>()
   const register = (digest: string) => {
     if (evidence.has(digest)) throw Error("Reused verification or run evidence")
@@ -224,10 +225,10 @@ function prepare(input: unknown) {
     if (/(?:^|[^a-z0-9])codex(?:$|[^a-z0-9])/i.test(data.product) && r.model !== "gpt-6-luna")
       throw Error("Codex comparisons require gpt-6-luna for every attempt")
     if (data.mode === "controlled") {
-      const condition = JSON.stringify([r.model, r.protocol, r.platform])
-      if (conditions.has(r.task) && conditions.get(r.task) !== condition)
+      const previous = conditions.get(r.task)
+      if (previous && conditionKeys.some((key) => previous[key] !== r[key]))
         throw Error("Controlled repeat conditions differ: " + r.task)
-      conditions.set(r.task, condition)
+      conditions.set(r.task, r)
     }
     const task = tasks.get(r.task)
     const key = r.task + "/" + r.attempt
@@ -257,16 +258,14 @@ function prepare(input: unknown) {
     return { ...task, ...r }
   })
   const first = rows.filter((r) => r.attempt === 1)
-  return { data, tasks, evidence, seen, rows, first }
+  return { data, tasks, evidence, seen, rows, first, conditions }
 }
 function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
   const missing = data.tasks.filter((t) => !seen.has(t.task + "/1")).map((t) => t.task)
   const planned = data.tasks.filter((task) => task.autonomous)
-  const initial = new Map(first.map((row) => [row.task, row]))
-  // Keep one outcome per frozen autonomous task. Later attempts cannot
-  // replace missing runs, human intervention or an unsuccessful first check.
-  const outcomes = planned.map(({ task }) => {
-    const row = initial.get(task)
+  const runs = new Map(rows.map((row) => [row.task + "/" + row.attempt, row]))
+  const outcome = (task: string, attempt: number) => {
+    const row = runs.get(task + "/" + attempt)
     if (!row) return { task, reason: "missing" }
     const trace = row.verification
     const reason = row.status !== "finished" ? row.status
@@ -276,11 +275,18 @@ function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
       : trace.initial === "failed" ? "failedCheck"
       : independentFirstPass(row) ? "passed" : "unverifiedDelivery"
     return { task, reason, evidence: row.evidence }
+  }
+  const outcomes = planned.map(({ task }) => outcome(task, 1))
+  // A fourth run cannot fill a gap or replace an assisted or repaired delivery.
+  const repeated = planned.filter((item) => item.repeat).map(({ task }) => {
+    const attempts = [1, 2, 3].map((attempt) => ({ attempt, ...outcome(task, attempt) }))
+    const reason = attempts.find((item) => item.reason !== "passed")?.reason ?? "passed"
+    return { task, reason, attempts }
   })
   const repeat = data.tasks.filter((t) => t.repeat)
   const incomplete = repeat.filter((t) => ![1, 2, 3].every((n) => seen.has(t.task + "/" + n))).map((t) => t.task)
   const stability = repeat.flatMap(({ task }) => {
-    const attempts = rows.filter((r) => r.task === task && r.attempt <= 3).sort((a, b) => a.attempt - b.attempt)
+    const attempts = [1, 2, 3].map((n) => runs.get(task + "/" + n)).filter((row) => row !== undefined)
     if (attempts.length !== 3) return []
     return [
       {
@@ -315,6 +321,10 @@ function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
       ...ratio(outcomes.filter((item) => item.reason === "passed").length, planned.length),
       outcomes,
     },
+    plannedAutonomousStability: {
+      ...ratio(repeated.filter((item) => item.reason === "passed").length, repeated.length),
+      outcomes: repeated,
+    },
     incomplete,
     stability: {
       consistent: ratio(stability.filter((r) => new Set(r.outcomes).size === 1).length, stability.length),
@@ -345,11 +355,11 @@ export function report(input: unknown) {
 }
 // Keep the common completed subset for paired analysis, but also disclose
 // every planned autonomous task, including omissions from a product's manifest.
-function plannedComparison(reports: ReturnType<typeof summarize>[]) {
+function plannedComparison(reports: ReturnType<typeof summarize>[], key: "plannedAutonomousFirstPass" | "plannedAutonomousStability") {
   const tasks = [...new Set(reports.flatMap((report) =>
-    report.plannedAutonomousFirstPass.outcomes.map((row) => row.task)))].sort()
+    report[key].outcomes.map((row) => row.task)))].sort()
   return reports.map((report) => {
-    const rows = new Map(report.plannedAutonomousFirstPass.outcomes.map((row) => [row.task, row]))
+    const rows = new Map(report[key].outcomes.map((row) => [row.task, row] as const))
     const outcomes = tasks.map((task) => rows.get(task) ?? { task, reason: "notScheduled" })
     const passed = outcomes.filter((row) => row.reason === "passed").length
     return { product: report.product, version: report.version, ...ratio(passed, tasks.length), outcomes }
@@ -371,14 +381,18 @@ export function compare(left: unknown, right: unknown) {
     const configB = b.tasks.get(task)
     if (configA && configB && JSON.stringify(configA) !== JSON.stringify(configB))
       throw Error("Frozen task definitions differ: " + task)
+    const conditionA = a.conditions.get(task)
+    const conditionB = b.conditions.get(task)
+    if (conditionA && conditionB) {
+      const drift = conditionKeys.filter((key) => conditionA[key] !== conditionB[key])
+      if (drift.length) throw Error("Controlled comparison differs in " + drift.join(", ") + ": " + task)
+    }
     const x = firstA.get(task)
     const y = firstB.get(task)
     if (!x) missingLeft.push(task)
     if (!y) missingRight.push(task)
     if (!x || !y) return []
-    const differences = (["model", "protocol", "platform"] as const).filter((key) => x[key] !== y[key])
-    if (a.data.mode === "controlled" && differences.length)
-      throw Error("Controlled comparison differs in " + differences.join(", ") + ": " + task)
+    const differences = conditionKeys.filter((key) => x[key] !== y[key])
     const outcome = (passes: (row: Row) => boolean) =>
       passes(x) ? (passes(y) ? "bothPassed" : "leftWon") : passes(y) ? "rightWon" : "bothFailed"
     return [
@@ -417,7 +431,8 @@ export function compare(left: unknown, right: unknown) {
   return {
     left: leftReport,
     right: rightReport,
-    plannedAutonomousFirstPass: plannedComparison([leftReport, rightReport]),
+    plannedAutonomousFirstPass: plannedComparison([leftReport, rightReport], "plannedAutonomousFirstPass"),
+    plannedAutonomousStability: plannedComparison([leftReport, rightReport], "plannedAutonomousStability"),
     missingLeft,
     missingRight,
     samplingComplete:
@@ -463,7 +478,8 @@ export function compareThree(candidate: unknown, referenceA: unknown, referenceB
     mode: inputs[0].data.mode,
     sharedFirst: common.size,
     sharedRepeats: repeated.size,
-    plannedAutonomousFirstPass: plannedComparison(reports),
+    plannedAutonomousFirstPass: plannedComparison(reports, "plannedAutonomousFirstPass"),
+    plannedAutonomousStability: plannedComparison(reports, "plannedAutonomousStability"),
     excluded: [...tasks].filter((task) => !common.has(task)).sort(),
     products: inputs.map((input, i) => ({
       product: input.data.product,

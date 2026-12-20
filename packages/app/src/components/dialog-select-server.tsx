@@ -16,6 +16,7 @@ import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { normalizeServerUrl, ServerConnection, useServer } from "@/context/server"
 import { type ServerHealth, useCheckServerHealth } from "@/utils/server-health"
+import { createAdaptivePoll } from "@/utils/adaptive-poll"
 
 const DEFAULT_USERNAME = "NovaWay"
 
@@ -332,21 +333,22 @@ export function DialogSelectServer() {
     })
   })
 
-  async function refreshHealth() {
-    const results: Record<ServerConnection.Key, ServerHealth> = {}
-    await Promise.all(
-      items().map(async (conn) => {
-        results[ServerConnection.key(conn)] = await checkServerHealth(conn.http)
-      }),
-    )
-    setStore("status", reconcile(results))
-  }
-
   createEffect(() => {
-    items()
-    void refreshHealth()
-    const interval = setInterval(refreshHealth, 10_000)
-    onCleanup(() => clearInterval(interval))
+    const list = items()
+    let disposed = false
+    const refresh = async () => {
+      const results: Record<ServerConnection.Key, ServerHealth> = {}
+      await Promise.all(
+        list.map(async (conn) => {
+          results[ServerConnection.key(conn)] = await checkServerHealth(conn.http)
+        }),
+      )
+      if (!disposed) setStore("status", reconcile(results))
+    }
+    createAdaptivePoll(refresh, { fast: 10_000, active: () => true })
+    onCleanup(() => {
+      disposed = true
+    })
   })
 
   async function select(conn: ServerConnection.Any, persist?: boolean) {

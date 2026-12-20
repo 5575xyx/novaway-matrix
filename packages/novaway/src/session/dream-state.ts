@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { and, eq, isNull, lt, or, sql } from "@/storage/db"
+import { Effect } from "effect"
+import { and, eq, gt, isNull, lte, or, sql } from "@/storage/db"
 import * as Database from "@/storage/db"
 import type { ProjectID } from "@/project/schema"
 import { DreamStateTable } from "./dream.sql"
@@ -44,15 +45,15 @@ export function read(projectID: ProjectID): State | undefined {
 export function due(input: { projectID: ProjectID; interval: number; now: number }) {
   if (!Number.isFinite(input.interval) || input.interval <= 0) return false
   ensure(input.projectID, input.now)
-  Database.use((db) =>
+  const state = Database.use((db) =>
     db
       .update(DreamStateTable)
       .set({ turn_count: sql`${DreamStateTable.turn_count} + 1`, time_updated: input.now })
       .where(eq(DreamStateTable.project_id, input.projectID))
-      .run(),
+      .returning({ turnCount: DreamStateTable.turn_count })
+      .get(),
   )
-  const state = read(input.projectID)
-  return (state?.turnCount ?? 0) % Math.floor(input.interval) === 0
+  return !!state && state.turnCount % Math.max(1, Math.floor(input.interval)) === 0
 }
 
 /** 距上次成功整合是否已过 minHours。 */
@@ -74,7 +75,7 @@ export function tryLock(input: { projectID: ProjectID; now: number; ttlMs?: numb
       .where(
         and(
           eq(DreamStateTable.project_id, input.projectID),
-          or(isNull(DreamStateTable.lock_owner), lt(DreamStateTable.lock_expires_at, input.now)),
+          or(isNull(DreamStateTable.lock_owner), lte(DreamStateTable.lock_expires_at, input.now)),
         ),
       )
       .returning({ projectID: DreamStateTable.project_id })
@@ -82,6 +83,24 @@ export function tryLock(input: { projectID: ProjectID; now: number; ttlMs?: numb
   )
   if (claimed.length === 0) return undefined
   return owner
+}
+
+function active(input: { projectID: ProjectID; owner: string; now: number }) {
+  return and(
+    eq(DreamStateTable.project_id, input.projectID),
+    eq(DreamStateTable.lock_owner, input.owner),
+    gt(DreamStateTable.lock_expires_at, input.now),
+  )
+}
+
+export function renew(input: { projectID: ProjectID; owner: string; now: number }) {
+  return !!Database.use((db) =>
+    db.update(DreamStateTable)
+      .set({ lock_expires_at: input.now + LOCK_TTL_MS, time_updated: input.now })
+      .where(active(input))
+      .returning({ projectID: DreamStateTable.project_id })
+      .get(),
+  )
 }
 
 export function finish(input: { projectID: ProjectID; owner: string; now: number; cursorAt?: number }) {
@@ -95,8 +114,29 @@ export function finish(input: { projectID: ProjectID; owner: string; now: number
         lock_expires_at: null,
         time_updated: input.now,
       })
-      .where(and(eq(DreamStateTable.project_id, input.projectID), eq(DreamStateTable.lock_owner, input.owner)))
+      .where(active(input))
       .run(),
+  )
+}
+
+export function scheduled<A extends { skipped?: string; audits: readonly { state: string }[] }, E, R>(
+  projectID: ProjectID,
+  minHours: number,
+  run: (renewLease: () => boolean) => Effect.Effect<A, E, R>,
+) {
+  return Effect.acquireUseRelease(
+    Effect.sync(() => tryLock({ projectID, now: Date.now() })),
+    (owner) => Effect.gen(function* () {
+      const started = Date.now()
+      if (!owner || !ready({ projectID, minHours, now: started })) return
+      const result = yield* run(() => renew({ projectID, owner, now: Date.now() }))
+      if (!result.skipped && result.audits.length && result.audits.every((audit) => audit.state !== "failed"))
+        finish({ projectID, owner, now: Date.now(), cursorAt: started })
+      return result
+    }),
+    (owner) => Effect.sync(() => {
+      if (owner) release({ projectID, owner, now: Date.now() })
+    }),
   )
 }
 

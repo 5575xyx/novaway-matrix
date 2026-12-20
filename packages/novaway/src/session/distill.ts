@@ -2,6 +2,8 @@ import { Context, Effect, Layer } from "effect"
 import { Memory } from "@/memory/service"
 import * as Consolidation from "@/memory/consolidation"
 import { deriveFactKey } from "@/memory/fact"
+import { classifyMemoryScope } from "@/memory/scope"
+import { Learning } from "./learning"
 import { MemoryID } from "@/memory/schema"
 import type { ConsolidationAudit, ConsolidationOp } from "@/memory/schema"
 import type { ProjectID } from "@/project/schema"
@@ -57,7 +59,8 @@ export interface Interface {
     projectID?: ProjectID
     sessionID?: SessionID
     result: DistillResult
-    /** 是否把用户级(global)记忆纳入去重/更新比对;跨会话整合默认开,项目级整合可关。 */
+    renewLease?: () => boolean
+    /** 仅显式开启时允许整理全局记忆。 */
     includeGlobal?: boolean
   }) => Effect.Effect<ConsolidationAudit[]>
 
@@ -65,6 +68,7 @@ export interface Interface {
     projectID?: ProjectID
     sessionID?: SessionID
     decisions: readonly Decision[]
+    renewLease?: () => boolean
     /** false 时强制写成项目级记忆，不按内容猜成 global(跨会话整合默认)。 */
     includeGlobal?: boolean
   }) => Effect.Effect<ConsolidationAudit[]>
@@ -86,20 +90,27 @@ function normalizeContent(content: string) {
  *
  * 去重优先（内容一致即 no-op），其次按 factKey 判为更新，其余新增。纯函数，便于单测。
  */
-export function planDrafts(input: { drafts: readonly DistillMemory[]; existing: readonly ExistingMemory[] }) {
+function draftScope(draft: DistillMemory, includeGlobal?: boolean) {
+  const scope = classifyMemoryScope(draft.content, true)
+  return scope === "global" && !includeGlobal ? "project" : scope
+}
+
+export function planDrafts(input: { drafts: readonly DistillMemory[]; existing: readonly ExistingMemory[]; includeGlobal?: boolean }) {
   const seen = new Set<string>()
   const decisions: Decision[] = []
   for (const draft of input.drafts) {
     const key = normalizeContent(draft.content)
     if (!key || seen.has(key)) continue
     seen.add(key)
-    const same = input.existing.find((item) => normalizeContent(item.content) === key)
+    const scope = draftScope(draft, input.includeGlobal)
+    const existing = input.existing.filter((item) => item.scope === scope && item.target === "memory")
+    const same = existing.find((item) => normalizeContent(item.content) === key)
     if (same) {
       decisions.push({ draft, op: "dedupe", existingID: same.id, before: same.content })
       continue
     }
     const factKey = deriveFactKey(draft.content, draft.factKey)
-    const sameKey = factKey ? input.existing.find((item) => item.factKey === factKey) : undefined
+    const sameKey = factKey ? existing.find((item) => item.factKey === factKey) : undefined
     if (sameKey) {
       decisions.push({ draft, op: "update", existingID: sameKey.id, before: sameKey.content, factKey })
       continue
@@ -117,7 +128,9 @@ export const layer = Layer.effect(
     const applyDrafts: Interface["applyDrafts"] = Effect.fn("DistillService.applyDrafts")(function* (input) {
       const audits: ConsolidationAudit[] = []
       for (const decision of input.decisions) {
+        if (input.renewLease && !input.renewLease()) return yield* Effect.die(new Error("Reflection lease lost"))
         const draft = decision.draft
+        if (Learning.sensitive(draft)) continue
         if (decision.op === "dedupe") {
           audits.push(
             Consolidation.insert({
@@ -137,7 +150,8 @@ export const layer = Layer.effect(
         const candidates = yield* memory.review({
           projectID: input.projectID,
           sessionID: input.sessionID,
-          userContent: draft.content,
+          userContent: "",
+          consolidation: true,
           skipReviewState: true,
           candidates: [
             {
@@ -148,12 +162,22 @@ export const layer = Layer.effect(
               confidence: draft.confidence,
               factKey: decision.factKey,
               operation: decision.op,
-              ...(input.includeGlobal === false ? { scope: "project" as const } : {}),
+              scope: draftScope(draft, input.includeGlobal),
               reason: "dream consolidation",
             },
           ],
         })
         const candidate = candidates[0]
+        if (candidate && candidate.status !== "pending") {
+          audits.push(Consolidation.insert({
+            projectID: input.projectID,
+            sessionID: input.sessionID,
+            op: "dedupe",
+            state: "applied",
+            note: candidate.status === "dismissed" ? "previously-dismissed" : "previously-applied",
+          }))
+          continue
+        }
         if (!candidate) {
           audits.push(
             Consolidation.insert({
@@ -170,7 +194,8 @@ export const layer = Layer.effect(
           continue
         }
 
-        const auto = (draft.confidence ?? 0) >= AUTO_APPLY_CONFIDENCE
+        const auto = Math.min(draft.confidence ?? 0, candidate.confidence) >= AUTO_APPLY_CONFIDENCE
+        if (input.renewLease && !input.renewLease()) return yield* Effect.die(new Error("Reflection lease lost"))
         const applied = auto ? yield* memory.applyReviewCandidate(candidate.id, undefined, { auto: true }) : undefined
         audits.push(
           Consolidation.insert({
@@ -181,7 +206,7 @@ export const layer = Layer.effect(
             before: decision.before,
             after: draft.content,
             state: applied ? "applied" : "prepared",
-            ...(decision.op === "update" && decision.existingID
+            ...(applied && decision.op === "update" && decision.existingID
               ? { note: `superseded:${decision.existingID}` }
               : auto && !applied
                 ? { note: "auto-apply-skipped" }
@@ -283,15 +308,22 @@ export const layer = Layer.effect(
       rollback: Effect.fn("DistillService.rollback")(function* (input) {
         const rolled: ConsolidationAudit[] = []
         for (const audit of input.audits) {
-          if (audit.state !== "applied" || !audit.memoryID) continue
+          if (audit.state !== "applied" || !audit.memoryID || !audit.projectID) continue
+          const current = yield* memory.read({
+            id: audit.memoryID,
+            projectID: audit.projectID,
+            sessionID: audit.sessionID,
+            includeGlobal: true,
+          })
+          if (!current || current.content !== audit.after || current.source !== "review" ||
+            !current.tags.includes("consolidation") || current.time.updated > audit.runAt) continue
           if (audit.op === "add") {
+            if (current.supersedesID) continue
             yield* memory.remove(audit.memoryID)
           } else if (audit.op === "update") {
+            if (!current.supersedesID || audit.note !== `superseded:${current.supersedesID}`) continue
             yield* memory.update({ id: audit.memoryID, archived: true })
-            const superseded = audit.note?.startsWith("superseded:")
-              ? audit.note.slice("superseded:".length)
-              : undefined
-            if (superseded) yield* memory.update({ id: MemoryID.make(superseded), archived: false })
+            yield* memory.update({ id: current.supersedesID, archived: false })
           } else {
             continue
           }
@@ -306,14 +338,17 @@ export const layer = Layer.effect(
         const existing = yield* memory.list({
           projectID: input.projectID,
           visibleTo: input.sessionID,
-          includeGlobal: input.includeGlobal ?? true,
+          includeGlobal: input.includeGlobal ?? false,
+          target: "memory",
           limit: 500,
         })
         return yield* applyDrafts({
           projectID: input.projectID,
           sessionID: input.sessionID,
-          includeGlobal: input.includeGlobal ?? true,
+          includeGlobal: input.includeGlobal,
+          renewLease: input.renewLease,
           decisions: planDrafts({
+            includeGlobal: input.includeGlobal,
             drafts: input.result.memories,
             existing: existing.map((item) => ({
               id: item.id,

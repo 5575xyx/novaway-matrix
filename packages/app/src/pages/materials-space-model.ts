@@ -157,6 +157,17 @@ function materialSize(asset: MaterialsAsset) {
   return "size" in asset && typeof asset.size === "number" ? asset.size : 0
 }
 
+export function materialTerms(query: string) {
+  return (
+    query
+      .normalize("NFKC")
+      .toLocaleLowerCase()
+      .match(/#?"[^"]+"|[^\s]+/g)
+      ?.map((word) => word.replaceAll('"', ""))
+      .filter(Boolean) ?? []
+  )
+}
+
 export function filterMaterialsAssets(
   assets: readonly MaterialsAsset[],
   query: string,
@@ -165,14 +176,9 @@ export function filterMaterialsAssets(
   category: Category = "all",
   order: MaterialOrder = "newest",
   labels?: (asset: MaterialsAsset) => { folder: string; tags: string[] } | undefined,
+  content?: ReadonlyMap<string, { terms: string[] }>,
 ) {
-  const terms =
-    query
-      .normalize("NFKC")
-      .toLocaleLowerCase()
-      .match(/#?"[^"]+"|[^\s]+/g)
-      ?.map((word) => word.replaceAll('"', ""))
-      .filter(Boolean) ?? []
+  const terms = materialTerms(query)
   const matches = (item: MaterialsAsset) => {
     if (!terms.length) return true
     const group = labels?.(item)
@@ -183,7 +189,7 @@ export function filterMaterialsAssets(
     return terms.every((term) =>
       term.startsWith("#") && term.length > 1
         ? tags.includes(term.slice(1)) || fields.some((field) => field.includes(term))
-        : fields.some((field) => field.includes(term)),
+        : fields.some((field) => field.includes(term)) || content?.get(item.id)?.terms.includes(term),
     )
   }
   return assets

@@ -5971,9 +5971,12 @@ ${text}
 
       // Dream/Distill 自我改进集成:默认关闭。开启后按持久化轮次节流,跨会话整合带锁且经审核管线/审计清单。
       {
-        const dreamCfg = ConfigDream.resolve((yield* config.get()).dream)
+        const settings = yield* config.get()
+        const dreamCfg = ConfigDream.resolve(settings.dream)
+        const memorySettings = ConfigMemory.resolve(settings.memory)
         const capturedModel = loopModel
-        const dreamEnabled = dreamCfg.enabled || dreamCfg.consolidation_enabled
+        const dreamEnabled = memorySettings.enabled && memorySettings.review_enabled && memorySettings.review_llm &&
+          (dreamCfg.enabled || dreamCfg.consolidation_enabled)
         if (session.scope !== "global" && !session.parentID && dreamEnabled && capturedModel) {
           const now = Date.now()
           const projectID = session.projectID
@@ -5986,26 +5989,16 @@ ${text}
                 dreamCfg.consolidation_enabled &&
                 DreamState.ready({ projectID, minHours: dreamCfg.min_hours, now })
               ) {
-                const owner = DreamState.tryLock({ projectID, now })
-                if (!owner) return
-                const outcome = yield* dream
-                  .consolidate({
+                yield* DreamState.scheduled(projectID, dreamCfg.min_hours, (renewLease) =>
+                  dream.consolidate({
+                    renewLease,
                     model: capturedModel!,
                     projectID,
                     sessionID,
                     minSessions: dreamCfg.min_sessions,
-                    userScope: dreamCfg.user_scope_enabled,
-                  })
-                  .pipe(
-                    Effect.match({
-                      onSuccess: (report) => ({ ok: true as const, report }),
-                      onFailure: (error) => ({ ok: false as const, error }),
-                    }),
-                  )
-                if (outcome.ok) {
-                  const done = Date.now()
-                  DreamState.finish({ projectID, owner, now: done, cursorAt: done })
-                } else DreamState.release({ projectID, owner, now: Date.now() })
+                    userScope: dreamCfg.user_scope_enabled && memorySettings.global_enabled,
+                  }),
+                )
                 return
               }
 
@@ -6018,7 +6011,9 @@ ${text}
               const distillResult = yield* distill.fromAnalysis(analysis)
               yield* distill.applyMemories({ projectID, sessionID, result: distillResult })
             }).pipe(
-              Effect.catch(() => Effect.void),
+              Effect.catchCause((cause) => Effect.sync(() => {
+                if (!Cause.hasInterruptsOnly(cause)) log.warn("background reflection failed")
+              })),
               Effect.forkIn(scope),
             )
           }
@@ -6769,13 +6764,14 @@ ${text}
               metadata: { fileReviewGoal: budgetOwner.id, fileReviewTime: Date.now(), fileReviewKeys: changed.map(fileKey) },
             })
           }
+          const review = { reviewed: budgetOwner, evidence: { since, version } }
           if (goalMet && !changed.length) {
             const completed = yield* goalService
               .update({
                 goalId: budgetOwner.id,
                 sessionId: input.sessionID,
                 status: "completed",
-                runGuard: { ...runGuard(), reviewed: budgetOwner, evidence: { since, version } },
+                runGuard: { ...runGuard(), ...review },
               })
               .pipe(
                 Effect.catchCause((cause) =>
@@ -6784,11 +6780,6 @@ ${text}
               )
             if (completed?.status !== "completed") {
               if (completed?.status === "in_progress") {
-                if (completed.title !== budgetOwner.title || completed.description !== budgetOwner.description ||
-                  JSON.stringify(completed.successCriteria) !== JSON.stringify(budgetOwner.successCriteria)) {
-                  yield* pauseGoals([budgetOwner], "目标或验收标准在复核期间已更改，旧结论已失效，请按新要求继续。", "blocked")
-                  break
-                }
                 const current = yield* todo.getByGoal({ goalId: budgetOwner.id, sessionID: input.sessionID })
                 if (current.some((item) => item.status === "pending" || item.status === "in_progress")) {
                   yield* pauseGoals([budgetOwner], "验收期间目标清单发生变化，仍有未完成项。请继续核对后再交付。", "blocked")
@@ -6805,15 +6796,15 @@ ${text}
             }
             if (completed?.status !== "in_progress") break
           }
-          // Re-read under a renewed lease and budget. A late repair can also
-          // invalidate a negative judgment, so check before repeating work.
-          if (changed.length || reviewVersion(input.sessionID, since) !== version) {
+          // A rejected completion or an obsolete repair instruction must go
+          // through a fresh review before spending an assistant turn.
+          const authorized = !goalMet && !changed.length && (yield* goalService.renewRun({
+            goalId: budgetOwner.id, sessionId: input.sessionID, owner: goalLeaseOwner, review,
+          }))
+          if (!authorized) {
+            blocker = undefined
             if (++reviewChanges <= 2) continue
-            yield* pauseGoals(active, "验收期间执行记录持续变化，已保留进度。待子任务稳定后重新验收。", "blocked")
-            break
-          }
-          if (goalMet) {
-            yield* reportGoalLeaseLost()
+            yield* pauseGoals(active, "验收期间目标或执行记录持续变化，已保留进度。待要求和子任务稳定后重新验收。", "blocked")
             break
           }
           const obstacle = verdict.blocker?.trim()
@@ -6834,8 +6825,6 @@ ${text}
             )
             break
           }
-          if (goalExecution && !(yield* waitForGoalResume(goalExecution.goalId))) break
-
           iterations++
           reviewChanges = 0
           const nextText = blocker?.count === 2

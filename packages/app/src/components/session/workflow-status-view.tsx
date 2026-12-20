@@ -1,3 +1,4 @@
+import { createAdaptivePoll } from "@/utils/adaptive-poll"
 import { useSessionIdentity } from "@/context/session-identity"
 import { createEffect, createSignal, Show, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -194,18 +195,17 @@ export function WorkflowStatus() {
     setConflict(undefined)
     setEditing(false)
     setError(undefined)
-    if (id) void refresh(id)
+    if (!id) return
+    createAdaptivePoll(() => refresh(id), {
+      fast: 5000,
+      active: () => true,
+      visible: () => !editing() && !conflict() && !saving(),
+    })
   })
-
-  const timer = setInterval(() => {
-    const id = params.id
-    if (id && !editing() && !conflict()) void refresh(id)
-  }, 5000)
   onCleanup(() => {
     paneVersion += 1
     requestVersion += 1
     if (closeTimer) clearTimeout(closeTimer)
-    clearInterval(timer)
   })
   const currentTurn = () => {
     const current = state.value

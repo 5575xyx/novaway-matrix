@@ -1,4 +1,6 @@
 import type { MaterialsAsset } from "./materials-space-model"
+import type { Classification } from "./materials-space-labels"
+import { archiveName } from "./materials-space-actions"
 
 export type LibraryDocument = {
   template: "todo" | "brief" | "plan" | "page"
@@ -6,7 +8,25 @@ export type LibraryDocument = {
   rows: string[][]
 }
 
-export type LocalCopy = MaterialsAsset & { savedAt: number; size: number; document?: LibraryDocument }
+export type CopyVersion = { savedAt: number; capturedAt: number; size: number; reason: "edit" | "revision" | "undo" }
+export type LocalCopy = MaterialsAsset & {
+  savedAt: number
+  size: number
+  document?: LibraryDocument
+  versions?: CopyVersion[]
+}
+
+export function versionSize(copy: LocalCopy) {
+  return copy.versions?.reduce((size, version) => size + version.size, 0) ?? 0
+}
+
+export async function readVersion(id: string, savedAt: number) {
+  const data = await transaction<{ blob: Blob; document?: LibraryDocument } | undefined>("readonly", (tx) =>
+    tx.objectStore("files").get([id, savedAt]),
+  )
+  if (!data) throw Error("Version unavailable")
+  return data
+}
 
 export function documentFile(doc: LibraryDocument) {
   if (doc.template === "plan") {
@@ -17,34 +37,74 @@ export function documentFile(doc: LibraryDocument) {
       .join("\r\n")
     return new Blob([csv + "\r\n"], { type: "text/csv" })
   }
+  return new Blob([documentMarkdown(doc)], { type: "text/markdown" })
+}
+
+export function documentMarkdown(doc: LibraryDocument) {
   const body = doc.rows
     .map(([key, text]) => {
+      if (doc.template === "todo" && key === "heading") return "## " + text + "\n"
       if (doc.template === "todo") return "- [" + (key || " ") + "] " + text.replaceAll("\n", "\n  ")
       return (key ? "## " + key + "\n\n" : "") + text
     })
     .join(doc.template === "todo" ? "\n" : "\n\n")
-  return new Blob(["# " + doc.title + "\n\n" + body + "\n"], { type: "text/markdown" })
+  return "# " + doc.title + "\n\n" + body + "\n"
 }
 
-export async function writeDocument(copy: LocalCopy, document: LibraryDocument) {
-  return writeCopyContent(copy, documentFile(document), document)
+export async function writeDocument(copy: LocalCopy, document: LibraryDocument, firstEdit = false) {
+  return writeCopyContent(copy, documentFile(document), document, "edit", firstEdit)
 }
 
-export async function writeCopyContent(copy: LocalCopy, blob: Blob, document?: LibraryDocument) {
+export class CopyConflict extends Error {}
+
+export async function writeCopyContent(
+  copy: LocalCopy,
+  blob: Blob,
+  document?: LibraryDocument,
+  reason: CopyVersion["reason"] = "edit",
+  firstEdit = false,
+) {
   const savedAt = Math.max(Date.now(), copy.savedAt + 1)
+  let versions = copy.versions
   const current = await transaction<LocalCopy | undefined>("readwrite", (tx) => {
     const store = tx.objectStore("metadata")
     const request = store.get(copy.id)
     request.onsuccess = () => {
       const item: LocalCopy | undefined = request.result
       if (!item || item.savedAt !== copy.savedAt) return
-      tx.objectStore("files").put(blob, copy.id)
-      store.put({ ...item, document, size: blob.size, savedAt })
+      const files = tx.objectStore("files")
+      const latest = item.versions?.[0]
+      const limit = 64 * 1024 * 1024
+      versions = item.versions
+      // Coalesce typing into five-minute intervals. Always preserve the state before an AI change.
+      if (
+        item.size <= limit &&
+        (firstEdit ||
+          reason !== "edit" ||
+          !latest ||
+          latest.reason !== "edit" ||
+          savedAt - latest.capturedAt >= 300_000)
+      ) {
+        const previous = files.get(copy.id)
+        previous.onsuccess = () => {
+          if (!previous.result) return tx.abort()
+          files.put({ blob: previous.result, document: item.document }, [copy.id, item.savedAt])
+        }
+        versions = [{ savedAt: item.savedAt, capturedAt: savedAt, size: item.size, reason }]
+        let total = item.size
+        for (const version of item.versions ?? []) {
+          total += version.size
+          if (versions.length < 8 && total <= limit) versions.push(version)
+          else files.delete([copy.id, version.savedAt])
+        }
+      }
+      files.put(blob, copy.id)
+      store.put({ ...item, document, size: blob.size, savedAt, versions })
     }
     return request
   })
-  if (!current || current.savedAt !== copy.savedAt) throw Error("Document changed or removed")
-  return { ...current, document, size: blob.size, savedAt }
+  if (!current || current.savedAt !== copy.savedAt) throw new CopyConflict("Document changed or removed")
+  return { ...current, document, size: blob.size, savedAt, versions }
 }
 
 async function transaction<T>(mode: IDBTransactionMode, run: (tx: IDBTransaction) => IDBRequest<T>) {
@@ -72,6 +132,20 @@ async function transaction<T>(mode: IDBTransactionMode, run: (tx: IDBTransaction
 
 export const listCopies = () => transaction<LocalCopy[]>("readonly", (tx) => tx.objectStore("metadata").getAll())
 
+// Keep the optimistic write token paired with the exact bytes opened in the editor.
+export async function openCopy(id: string) {
+  let blob: Blob | undefined
+  const copy = await transaction<LocalCopy | undefined>("readonly", (tx) => {
+    const bytes = tx.objectStore("files").get(id)
+    bytes.onsuccess = () => {
+      blob = bytes.result
+    }
+    return tx.objectStore("metadata").get(id)
+  })
+  if (!copy || !blob) throw new CopyConflict("Document removed")
+  return { copy, blob }
+}
+
 export async function readCopy(id: string) {
   const blob = await transaction<Blob | undefined>("readonly", (tx) => tx.objectStore("files").get(id))
   if (!blob) throw Error("Local copy unavailable")
@@ -89,10 +163,92 @@ export async function saveCopy(asset: MaterialsAsset, blob: Blob, document?: Lib
   return metadata
 }
 
-export async function deleteCopy(id: string) {
+export type TrashedCopy = { key: string; copy: LocalCopy; deletedAt: number; group?: Classification }
+
+// The file store uses string keys for active files and numeric suffixes for snapshots.
+// Keep the trash index separate so a conversation can save the same attachment again.
+export const listTrash = () =>
+  transaction<TrashedCopy[]>("readonly", (tx) =>
+    tx.objectStore("files").getAll(IDBKeyRange.bound(["trash"], ["trash", []])),
+  )
+
+function moveBytes(tx: IDBTransaction, copy: LocalCopy, from: string, to: string) {
+  const files = tx.objectStore("files")
+  for (const time of [undefined, ...(copy.versions ?? []).map((version) => version.savedAt)]) {
+    const source = time === undefined ? from : [from, time]
+    const request = files.get(source)
+    request.onsuccess = () => {
+      if (!request.result) return tx.abort()
+      files.add(request.result, time === undefined ? to : [to, time])
+      files.delete(source)
+    }
+  }
+}
+
+export async function trashCopies(copies: LocalCopy[], labels: Record<string, Classification>) {
+  const entries: TrashedCopy[] = []
   await transaction("readwrite", (tx) => {
-    tx.objectStore("files").delete(id)
-    return tx.objectStore("metadata").delete(id)
+    const store = tx.objectStore("metadata")
+    for (const copy of copies) {
+      const request = store.get(copy.id)
+      request.onsuccess = () => {
+        const current: LocalCopy | undefined = request.result
+        if (!current || current.savedAt !== copy.savedAt || current.name !== copy.name) return tx.abort()
+        const key = "deleted:" + crypto.randomUUID()
+        const entry = { key, copy: current, deletedAt: Date.now(), group: labels["copy:" + copy.id] }
+        entries.push(entry)
+        tx.objectStore("files").add(entry, ["trash", key])
+        moveBytes(tx, current, copy.id, key)
+        store.delete(copy.id)
+      }
+    }
+    return store.count()
+  })
+  return entries
+}
+
+export async function restoreCopy(key: string) {
+  let restored: LocalCopy | undefined
+  await transaction("readwrite", (tx) => {
+    const files = tx.objectStore("files")
+    const store = tx.objectStore("metadata")
+    const request = files.get(["trash", key])
+    request.onsuccess = () => {
+      const entry: TrashedCopy | undefined = request.result
+      if (!entry || entry.key !== key) return tx.abort()
+      const existing = store.getAll()
+      existing.onsuccess = () => {
+        const copies: LocalCopy[] = existing.result
+        const original = entry.copy
+        const id = copies.some((item) => item.id === original.id) ? "local:" + crypto.randomUUID() : original.id
+        const names = new Set(copies.map((item) => item.name.toLowerCase()))
+        const name = names.has(original.name.toLowerCase()) ? archiveName(original.name, names) : original.name
+        restored = { ...original, id, name, savedAt: Math.max(Date.now(), original.savedAt + 1) }
+        moveBytes(tx, original, key, id)
+        store.add(restored)
+        files.delete(["trash", key])
+      }
+    }
+    return request
+  })
+  if (!restored) throw Error("Missing copy")
+  return restored
+}
+
+export async function purgeTrash(keys: string[]) {
+  await transaction("readwrite", (tx) => {
+    const files = tx.objectStore("files")
+    for (const key of keys) {
+      if (!key.startsWith("deleted:")) throw Error("Invalid trash key")
+      const request = files.get(["trash", key])
+      request.onsuccess = () => {
+        if (request.result?.key !== key) return tx.abort()
+        files.delete(IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]))
+        files.delete(key)
+        files.delete(["trash", key])
+      }
+    }
+    return files.count()
   })
 }
 

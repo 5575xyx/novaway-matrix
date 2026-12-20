@@ -84,6 +84,16 @@ function deduplicate(input: ListeningPort[]): ListeningPort[] {
   return [...byOwner.values()].sort((a, b) => a.port - b.port || a.processName.localeCompare(b.processName))
 }
 
+export function createPortReader(scan = listListeningPorts) {
+  let pending: Promise<ListeningPort[]> | undefined
+  return () => {
+    pending ??= scan().finally(() => {
+      pending = undefined
+    })
+    return pending
+  }
+}
+
 export async function listListeningPorts(platform = process.platform): Promise<ListeningPort[]> {
   if (platform === "win32") {
     const script = [

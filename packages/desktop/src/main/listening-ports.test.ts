@@ -1,5 +1,20 @@
 import { expect, test } from "bun:test"
-import { parseLsofListeningPorts, parseNetstatListeningPorts, parsePowerShellListeningPorts } from "./listening-ports"
+import { createPortReader, parseLsofListeningPorts, parseNetstatListeningPorts, parsePowerShellListeningPorts } from "./listening-ports"
+
+test("shares concurrent scans across windows and releases failed and successful scans", async () => {
+  let calls = 0
+  const read = createPortReader(async () => {
+    if (++calls === 1) throw new Error("offline")
+    return []
+  })
+  const first = read()
+  expect(read()).toBe(first)
+  await expect(first).rejects.toThrow("offline")
+  await Promise.all([read(), read(), read()])
+  expect(calls).toBe(2)
+  await read()
+  expect(calls).toBe(3)
+})
 
 test("parses PowerShell JSON listener rows", () => {
   expect(parsePowerShellListeningPorts('[{"address":"127.0.0.1","port":3000,"pid":42,"processName":"node"}]')).toEqual([

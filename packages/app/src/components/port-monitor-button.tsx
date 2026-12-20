@@ -1,5 +1,6 @@
+import { createAdaptivePoll } from "@/utils/adaptive-poll"
 import { Icon } from "@novaway/ui/icon"
-import { For, Show, createMemo, onCleanup, onMount, type Component } from "solid-js"
+import { For, Show, createMemo, onMount, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
@@ -45,13 +46,8 @@ export const PortMonitorPanel: Component = () => {
   })
   const workspace = createMemo(() => state.ports.filter((port) => workspacePorts().has(port.port)))
   const external = createMemo(() => state.ports.filter((port) => !workspacePorts().has(port.port)))
-  let timer: number | undefined
   onMount(() => {
-    void refresh()
-    timer = window.setInterval(() => void refresh(), 5000)
-  })
-  onCleanup(() => {
-    if (timer !== undefined) window.clearInterval(timer)
+    createAdaptivePoll(refresh, { fast: 5000, active: () => true })
   })
 
   const addressUrl = (port: Port) => {

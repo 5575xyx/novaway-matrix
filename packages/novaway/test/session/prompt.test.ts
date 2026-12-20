@@ -1943,7 +1943,7 @@ for (const mode of ["before", "rewrite", "replace", "delete", "unrelated", "rest
   60_000,
 )
 
-for (const mode of ["failed", "repaired", "unrelated", "churn"] as const) it.instance(
+for (const mode of ["failed", "repaired", "unrelated", "churn", "revised-pass", "revised-repair"] as const) it.instance(
   "goal review handles concurrent evidence changes: " + mode,
   () => Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -1958,9 +1958,10 @@ for (const mode of ["failed", "repaired", "unrelated", "churn"] as const) it.ins
     const part = { id: PartID.ascending(), messageID: message.assistant.id, sessionID: worker.id }
     yield* sessions.updatePart({ ...part, type: "text", text: "original" })
     yield* llm.text("The greeting is ready.")
-    const gates = Array.from({ length: mode === "churn" ? 3 : mode === "repaired" ? 2 : 1 }, () => defer<void>())
+    const revised = mode === "revised-pass" || mode === "revised-repair"
+    const gates = Array.from({ length: mode === "churn" ? 3 : mode === "repaired" || revised ? 2 : 1 }, () => defer<void>())
     for (const [index, gate] of gates.entries()) {
-      const pass = mode !== "repaired" || index > 0
+      const pass = (mode !== "repaired" && mode !== "revised-repair") || index > 0
       yield* llm.pushMatch((hit) => hit.body.response_format !== undefined, {
         type: "json", wait: gate.promise,
         body: {
@@ -1979,7 +1980,11 @@ for (const mode of ["failed", "repaired", "unrelated", "churn"] as const) it.ins
     }).pipe(Effect.forkChild)
     for (const [index, gate] of gates.entries()) {
       yield* awaitWithTimeout(llm.wait(index + 2), "judge did not start", "15 seconds")
-      if (mode === "failed") {
+      if (revised) {
+        if (!index) yield* goal.update({
+          sessionId: chat.id, goalId: created.id, description: "Keep the existing greeting unchanged",
+        })
+      } else if (mode === "failed") {
         const at = Date.now()
         for (const call of [
           { tool: "write", input: { filePath: "welcome.txt" }, output: "written" },
@@ -2002,6 +2007,10 @@ for (const mode of ["failed", "repaired", "unrelated", "churn"] as const) it.ins
     const hits = yield* llm.hits
     expect(hits).toHaveLength(gates.length + 1)
     expect(hits.filter((hit) => hit.body.response_format === undefined)).toHaveLength(1)
+    if (revised) {
+      expect(JSON.stringify(hits.at(-1)?.body)).toContain("Keep the existing greeting unchanged")
+      expect(JSON.stringify(hits)).not.toContain("Rewrite greeting")
+    }
   }),
   { git: true },
   60_000,

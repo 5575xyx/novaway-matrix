@@ -9,7 +9,17 @@ import {
 
 describe("zen office actions", () => {
   test("keeps every office entry actionable", () => {
-    expect(zenActions.map((action) => action.id)).toEqual(["document", "ppt", "knowledge", "data", "design", "web"])
+    expect(zenActions.map((action) => action.id)).toEqual([
+      "document",
+      "ppt",
+      "knowledge",
+      "data",
+      "design",
+      "web",
+      "meeting",
+      "task",
+      "communication",
+    ])
     expect(zenActions.every((action) => action.outputs.length > 0 && action.templates.length >= 3)).toBe(true)
   })
 })

@@ -87,7 +87,7 @@ import {
   setAppName,
 } from "./appearance"
 import { cleanManagedResources } from "./cleanup-old-files"
-import { listListeningPorts } from "./listening-ports"
+import { createPortReader } from "./listening-ports"
 import { getLogger } from "./logging"
 import { writeInstallerTheme } from "./installer-theme"
 import {
@@ -742,13 +742,14 @@ export function registerIpcHandlers(deps: Deps) {
   }
   const armScheduledCleanup = () => {
     if (cleanupTimer) clearInterval(cleanupTimer)
+    if (!readCleanupConfig().enabled) return
     cleanupTimer = setInterval(() => {
       void runScheduledCleanup().catch((error) => getLogger()?.warn("Scheduled resource cleanup failed", error))
     }, 60_000)
   }
   armScheduledCleanup()
 
-  ipcMain.handle("ports:listening", async () => listListeningPorts())
+  ipcMain.handle("ports:listening", createPortReader())
   ipcMain.handle("resource:can-migrate", () => deps.migrationAvailable)
   ipcMain.handle("resource:prepare-migration", () => deps.prepareStorageMigration())
   ipcMain.handle("resource:migrate", (_event, token: string) => deps.migrateStorage(token))

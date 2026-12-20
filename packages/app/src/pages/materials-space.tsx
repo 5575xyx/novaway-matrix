@@ -1,4 +1,7 @@
+import { MaterialsTrash } from "./materials-space-trash"
+import { createContentSearch } from "./materials-space-search"
 import type { RevisionSource } from "./materials-space-revision"
+import type { VersionFile } from "./materials-space-versions"
 import { MaterialsOfficeEditor, officeFormats, newOfficeFile, type OfficeFormat } from "./materials-space-office-editor"
 import { MaterialsEditor } from "./materials-space-editor"
 import { MaterialsDetails } from "./materials-space-details"
@@ -6,21 +9,34 @@ import { SaveMaterials } from "./materials-space-save"
 import { RenameCopy } from "./materials-space-rename"
 import {
   formatCopySize,
+  versionSize,
   updateCopy,
   writeCopyContent,
   listCopies,
+  openCopy,
   readCopy,
   saveCopy,
-  deleteCopy,
+  trashCopies,
+  restoreCopy,
+  listTrash,
+  purgeTrash,
+  type TrashedCopy,
   type LocalCopy,
   type LibraryDocument,
   documentFile,
 } from "./materials-space-copies"
-import { moveMaterials, OrganizeMaterials, readLabels, forgetCopyLabels } from "./materials-space-labels"
+import { moveMaterials, OrganizeMaterials, readLabels, updateCopyLabels } from "./materials-space-labels"
 import { MaterialsCover } from "./materials-space-cover"
-import { recentMaterials, recordMaterials, downloadMaterials } from "./materials-space-actions"
+import {
+  archiveName,
+  recentMaterials,
+  recordMaterials,
+  downloadMaterials,
+  materialsDisplay,
+  rememberDisplay,
+} from "./materials-space-actions"
 import { MaterialsPreview } from "./materials-space-preview"
-import { createSignal, createMemo, For, Show, onMount, onCleanup } from "solid-js"
+import { createSignal, createMemo, createEffect, For, Show, onMount, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { Part } from "@novaway/sdk/v2"
 import { Button } from "@novaway/ui/button"
@@ -112,6 +128,10 @@ export function MaterialsSpacePage(props: {
     order: MaterialOrder
     renaming?: MaterialsAsset
     importing: string
+    trash?: boolean
+    searchContent?: boolean
+    returnTop?: number
+    dropping?: boolean
     category: Category
     mode: "grid" | "list"
     unsaved: boolean
@@ -136,7 +156,7 @@ export function MaterialsSpacePage(props: {
     category: "all",
     importing: "",
     order: "newest",
-    mode: "list",
+    ...materialsDisplay(),
     copies: false,
     sessionFilter: "",
     folder: "",
@@ -144,7 +164,6 @@ export function MaterialsSpacePage(props: {
     unsaved: false,
     recent: false,
     favorites: false,
-    hide: false,
     query: "",
     kind: "all",
     directory: "all",
@@ -152,12 +171,43 @@ export function MaterialsSpacePage(props: {
     recentlyRemoved: [],
   })
   const [copies, setCopies] = createSignal<LocalCopy[]>([])
-  const totalSize = createMemo(() => formatCopySize(copies().reduce((sum, item) => sum + item.size, 0)))
   const saved = createMemo(() => new Map(copies().map((item) => [item.id, item] as const)))
   const [batch, setBatch] = createSignal<MaterialsAsset[]>()
   const [preview, setPreview] = createSignal<{ asset: MaterialsAsset; blob: Blob; local: boolean }>()
   const error = () => showToast({ variant: "error", title: language.t("sidebar.library.storageError") })
-  onMount(() => void listCopies().then(setCopies).catch(error))
+  const [trash, setTrash] = createSignal<TrashedCopy[]>([])
+  const trashItems = createMemo(() => (archive ? trash().filter((item) => scope.has(item.copy.sessionID)) : trash()))
+  const refreshLibrary = () => {
+    const previous = copies()
+    const removed = trash()
+    void listCopies()
+      .then((items) => {
+        if (copies() !== previous || controller.signal.aborted) return
+        // Preserve unchanged rows so returning to the window doesn't reload every Office thumbnail.
+        const indexed = saved()
+        const next = items.map((item) => {
+          const row = indexed.get(item.id)
+          return row && row.savedAt === item.savedAt && row.name === item.name && row.favorite === item.favorite
+            ? row
+            : item
+        })
+        if (next.length !== previous.length || next.some((item) => item !== indexed.get(item.id))) setCopies(next)
+      })
+      .catch(error)
+    void listTrash()
+      .then((items) => {
+        if (trash() === removed && !controller.signal.aborted) setTrash(items)
+      })
+      .catch(error)
+  }
+  onMount(() => {
+    refreshLibrary()
+    const refresh = () => {
+      if (!view.busy && !editor() && !office() && !preview()) refreshLibrary()
+    }
+    window.addEventListener("focus", refresh)
+    onCleanup(() => window.removeEventListener("focus", refresh))
+  })
   const archiveItems = createMemo(() => {
     if (!archive) return materialsAssets()
     const indexed = materialsAssets().filter((item) => scope.has(item.sessionID))
@@ -167,6 +217,9 @@ export function MaterialsSpacePage(props: {
     )
   })
   const localItems = createMemo(() => (archive ? copies().filter((item) => scope.has(item.sessionID)) : copies()))
+  const totalSize = createMemo(() =>
+    formatCopySize(localItems().reduce((sum, item) => sum + item.size + versionSize(item), 0)),
+  )
   const catalog = createMemo(() => (view.copies ? localItems() : archiveItems()))
   const source = async (
     asset: MaterialsAsset,
@@ -229,10 +282,19 @@ export function MaterialsSpacePage(props: {
     return new Blob([bytes], { type: result.data.mimeType || asset.mime })
   }
   const [recent, setRecent] = createSignal(recentMaterials())
-  const mark = (id: string, local: boolean, remove = false) => {
+  const resume = createMemo(() =>
+    recent()
+      .flatMap((key) => {
+        if (!key.startsWith("copy:")) return []
+        const copy = saved().get(key.slice(5))
+        return copy && (copy.document || /\.(docx|pptx|xlsx)$/i.test(copy.name)) ? [copy] : []
+      })
+      .slice(0, 3),
+  )
+  const mark = (id: string, local: boolean) => {
     const key = (local ? "copy:" : "chat:") + id
     const rest = recent().filter((item) => item !== key)
-    const next = remove ? rest : [key, ...rest].slice(0, 200)
+    const next = [key, ...rest].slice(0, 200)
     setRecent(next)
     recordMaterials(next)
   }
@@ -255,7 +317,7 @@ export function MaterialsSpacePage(props: {
       if (view.busy) return
       setView("busy", item.id)
       const last = entry.previous
-      const restored = await writeCopyContent(item, last.blob, last.copy.document).catch(() => undefined)
+      const restored = await writeCopyContent(item, last.blob, last.copy.document, "undo").catch(() => undefined)
       setView("busy", undefined)
       if (!restored) {
         error()
@@ -264,27 +326,45 @@ export function MaterialsSpacePage(props: {
       replace({ copy: restored, blob: last.blob })
     }
   }
-  const inspect = async (asset: MaterialsAsset, local: boolean) => {
+  let library!: HTMLElement
+  let listTop = 0
+  const backToList = () => {
+    setRevision(undefined)
+    setOffice(undefined)
+    setEditor(undefined)
+    setView("returnTop", listTop)
+    refreshLibrary()
+  }
+  const inspect = async (asset: MaterialsAsset, local: boolean, mode: "open" | "preview" = "open") => {
     if (view.busy) return
+    listTop = library.scrollTop
     setView("busy", asset.id)
-    const copy = local && saved().get(asset.id)
+    const opened = local ? await openCopy(asset.id).catch(() => undefined) : undefined
+    if (controller.signal.aborted) return
+    if (local && !opened) {
+      setView("busy", undefined)
+      refreshLibrary()
+      return showToast({ variant: "error", title: language.t("sidebar.library.openFailed") })
+    }
+    const copy = opened?.copy
+    if (copy) setCopies((items) => items.map((row) => (row.id === copy.id ? copy : row)))
     if (copy && copy.document) {
       setView("busy", undefined)
       mark(asset.id, true)
       setEditor({ ...copy, document: copy.document })
       return
     }
-    const blob = await (local ? readCopy(asset.id) : source(asset)).catch(() => undefined)
+    const blob = opened?.blob ?? (await source(asset).catch(() => undefined))
     setView("busy", undefined)
     if (controller.signal.aborted) return
     if (!blob || typeof blob === "string")
       return showToast({ variant: "error", title: language.t("sidebar.materialsAttachFailed") })
     mark(asset.id, local)
-    if (copy && copy.id.startsWith("local:office:") && !archive) {
+    if (copy && mode === "open" && /\.(docx|pptx|xlsx)$/i.test(copy.name) && !archive) {
       setOffice({ copy, blob })
       return
     }
-    setPreview({ asset, blob, local })
+    setPreview({ asset: copy ?? asset, blob, local })
   }
   const save = async (asset: MaterialsAsset, blob: Blob) => {
     if (view.busy) return
@@ -306,7 +386,7 @@ export function MaterialsSpacePage(props: {
       return false
     }
     setCopies((items) => items.map((item) => (item.id === id ? updated : item)))
-    if ("name" in patch) setView({ query: "", selected: [] })
+    if ("name" in patch && !editor() && !office()) setView({ query: "", selected: [] })
     return true
   }
   const importFiles = async (files: File[]) => {
@@ -342,28 +422,61 @@ export function MaterialsSpacePage(props: {
     if (failed.length)
       showToast({ variant: "error", title: language.t("sidebar.library.storageError"), description: failed.join(", ") })
   }
-  const erase = async (asset: MaterialsAsset) => {
-    if (view.busy || !window.confirm(language.t("sidebar.library.confirm", { name: asset.name }))) return
-    setView("busy", asset.id)
-    const done = await deleteCopy(asset.id).then(
-      () => true,
-      () => false,
-    )
+  const erase = async (ids: string[]) => {
+    if (view.busy || !ids.length) return
+    const targets = ids.map((id) => saved().get(id)).filter((item): item is LocalCopy => !!item)
+    if (targets.length !== ids.length) return error()
+    if (!window.confirm(language.t("sidebar.library.moveConfirm", { count: targets.length }))) return
+    setView("busy", "trash")
+    const entries = await trashCopies(targets, readLabels()).catch(() => undefined)
     setView("busy", undefined)
-    if (!done) return error()
-    mark(asset.id, true, true)
+    if (!entries) return error()
+    const removed = new Set(ids)
+    const remaining = recent().filter((key) => !key.startsWith("copy:") || !removed.has(key.slice(5)))
+    setRecent(remaining)
+    recordMaterials(remaining)
     try {
-      setLabels(forgetCopyLabels(asset.id))
+      setLabels(updateCopyLabels(ids))
     } catch {
       error()
     }
-    setView({ folder: "", tag: "" })
-    setCopies((current) => current.filter((row) => row.id !== asset.id))
-    setView("selected", (ids) => ids.filter((id) => id !== asset.id))
+    setTrash((items) => [...entries, ...items])
+    setView({ folder: "", tag: "", selected: [] })
+    setCopies((current) => current.filter((row) => !removed.has(row.id)))
     setPreview(undefined)
   }
-  const attach = async (asset: MaterialsAsset, destination: MaterialsTarget, local: boolean, instruction?: string) => {
-    const data = await (local ? readCopy(asset.id) : source(asset, destination))
+  const changeTrash = async (entries: TrashedCopy[], restore: boolean) => {
+    if (view.busy || !entries.length) return false
+    const keys = new Set(entries.map((item) => item.key))
+    setView("busy", "trash")
+    try {
+      if (restore) {
+        const entry = entries[0]!
+        const copy = await restoreCopy(entry.key)
+        setCopies((items) => [copy, ...items])
+        try {
+          setLabels(updateCopyLabels([copy.id], entry.group))
+        } catch {
+          error()
+        }
+      } else await purgeTrash([...keys])
+      setTrash((items) => items.filter((item) => !keys.has(item.key)))
+      return true
+    } catch {
+      void listTrash().then(setTrash).catch(error)
+      return false
+    } finally {
+      setView("busy", undefined)
+    }
+  }
+  const attach = async (
+    asset: MaterialsAsset,
+    destination: MaterialsTarget,
+    local: boolean,
+    instruction?: string,
+    snapshot?: Blob,
+  ) => {
+    const data = snapshot ?? (await (local ? readCopy(asset.id) : source(asset, destination)))
     if (controller.signal.aborted) return false
     const payload = { ...destination, instruction, url: "", filename: asset.name, mime: asset.mime }
     if (typeof data === "string") return dispatchMaterialsAttach({ ...payload, path: data, directory: asset.directory })
@@ -411,6 +524,23 @@ export function MaterialsSpacePage(props: {
       error()
     }
   }
+  const content = createContentSearch(
+    () => (view.copies && view.searchContent && !editor() && !office() && !view.trash ? view.query : ""),
+    localItems,
+  )
+  createEffect(() => {
+    if (editor() || office()) {
+      library.scrollTop = 0
+      return
+    }
+    const top = view.returnTop
+    if (top === undefined || content().busy) return
+    const frame = requestAnimationFrame(() => {
+      library.scrollTop = top
+      setView("returnTop", undefined)
+    })
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
   const filtered = createMemo(() =>
     filterMaterialsAssets(
       catalog().filter(
@@ -429,6 +559,7 @@ export function MaterialsSpacePage(props: {
       view.category,
       view.order,
       label,
+      content().hits,
     ),
   )
   const rows = createMemo(() => {
@@ -474,15 +605,15 @@ export function MaterialsSpacePage(props: {
     setView("selected", (current) => current.filter((id) => !ids.has(id)))
     setView("recentlyRemoved", (current) => [...items, ...current.filter((item) => !ids.has(item.id))].slice(0, 3000))
   }
-  const reuse = async (assets: MaterialsAsset[], instruction?: string) => {
+  const reuse = async (assets: MaterialsAsset[], instruction?: string, snapshot?: Blob) => {
     if (view.busy || !assets.length) return
     const destination = { ...props.target }
-    const localCopy = view.copies
+    const localCopy = view.copies || !!snapshot
     const failed: string[] = []
     for (const asset of assets) {
       if (controller.signal.aborted) return
       setView("busy", asset.id)
-      if (!(await attach(asset, destination, localCopy, instruction).catch(() => false))) {
+      if (!(await attach(asset, destination, localCopy, instruction, snapshot).catch(() => false))) {
         failed.push(asset.id)
         continue
       }
@@ -517,16 +648,39 @@ export function MaterialsSpacePage(props: {
     { id: "brief", ext: "pptx" },
     { id: "plan", ext: "xlsx" },
   ] as const
+  const creationGroups = [
+    {
+      title: "sidebar.library.newFile",
+      items: [...officeFormats.map((id) => ({ id, ext: id })), { id: "page", ext: "md" }, { id: "blank", ext: "csv" }],
+    },
+    { title: "sidebar.library.start", items: templates },
+    {
+      title: "sidebar.library.otherFormats",
+      items: [
+        { id: "brief", ext: "md" },
+        { id: "plan", ext: "csv" },
+      ],
+    },
+  ] as const
+  type Creation = (typeof creationGroups)[number]["items"][number]
   const starter = (id: LibraryDocument["template"] | "blank", title: string) => {
     const document: LibraryDocument = {
       template: id === "blank" ? "plan" : id,
       title,
       rows:
         id === "todo"
-          ? language
-              .t("sidebar.library.tasks")
-              .split("、")
-              .map((text) => ["", text])
+          ? [
+              ["heading", language.t("sidebar.library.priority")],
+              ...language
+                .t("sidebar.library.tasks")
+                .split("、")
+                .map((text) => ["", text]),
+              ["heading", language.t("sidebar.library.later")],
+              ...language
+                .t("sidebar.library.laterTasks")
+                .split("、")
+                .map((text) => ["", text]),
+            ]
           : id === "brief"
             ? language
                 .t("sidebar.library.sections")
@@ -541,12 +695,10 @@ export function MaterialsSpacePage(props: {
     }
     return { blob: documentFile(document), document, ext: document.template === "plan" ? ".csv" : ".md" }
   }
-  const create = async (
-    id: LibraryDocument["template"] | "blank" | OfficeFormat | "minutes",
-    format?: OfficeFormat,
-  ) => {
+  const create = async (item: Creation | OfficeFormat) => {
     if (view.busy || archive) return
     setView("busy", "create")
+    const id = typeof item === "string" ? item : item.id
     const title = language.t(`sidebar.library.${id}`)
     const sections =
       id === "minutes"
@@ -561,24 +713,23 @@ export function MaterialsSpacePage(props: {
         .then((blob) => ({ blob, ext: "." + type, document: undefined }))
         .catch(() => undefined)
     const file =
-      id === "minutes"
-        ? await officeFile("docx")
-        : id === "docx" || id === "pptx" || id === "xlsx"
-          ? await officeFile(id)
-          : format
-            ? await officeFile(format)
-            : starter(id, title)
+      typeof item === "string"
+        ? await officeFile(item)
+        : item.ext === "md" || item.ext === "csv"
+          ? starter(item.id, title)
+          : await officeFile(item.ext)
     if (!file) {
       setView("busy", undefined)
       showToast({ variant: "error", title: language.t("sidebar.library.editorError") })
       return
     }
-    const ext = file.ext
+    await createLocal(title + file.ext, file)
+  }
+  const createLocal = async (filename: string, file: VersionFile) => {
+    setView("busy", "create")
     const blob = file.blob
     const document = file.document
-    const names = new Set(copies().map((item) => item.name))
-    let name = title + ext
-    for (let n = 2; names.has(name); n++) name = title + " (" + n + ")" + ext
+    const name = archiveName(filename, new Set(copies().map((item) => item.name.toLowerCase())))
     const copy = await saveCopy(
       {
         id: (document ? "local:" : "local:office:") + crypto.randomUUID(),
@@ -597,16 +748,22 @@ export function MaterialsSpacePage(props: {
     setView("busy", undefined)
     if (!copy) {
       error()
-      return
+      return false
     }
+    setRevision(undefined)
+    setPreview(undefined)
+    listTop = 0
     setCopies((items) => [copy, ...items])
     setView({ ...reset, copies: true })
     mark(copy.id, true)
     if (!document) {
+      setEditor(undefined)
       setOffice({ copy, blob })
-      return
+      return true
     }
+    setOffice(undefined)
     setEditor({ ...copy, document })
+    return true
   }
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
   const reset = {
@@ -623,25 +780,79 @@ export function MaterialsSpacePage(props: {
     category: "all",
     selected: [] as string[],
   } as const
-  const categoryFormat = () => (view.category === "sheet" ? "xlsx" : view.category === "slides" ? "pptx" : "docx")
+  const categoryFormat = (): OfficeFormat =>
+    view.category === "sheet" ? "xlsx" : view.category === "slides" ? "pptx" : "docx"
+  const hasFilters = () =>
+    !!(
+      view.sessionFilter ||
+      view.folder ||
+      view.tag ||
+      view.unsaved ||
+      view.recent ||
+      view.favorites ||
+      view.query ||
+      view.kind !== "all" ||
+      view.directory !== "all"
+    )
+  const emptyCategory = () =>
+    !archive &&
+    !hasFilters() &&
+    (view.copies || (!history.loading && !history.failed)) &&
+    (view.category === "document" || view.category === "sheet" || view.category === "slides")
+  const home = () => !archive && !view.copies && !hasFilters() && view.category === "all"
+  const externalFiles = (event: DragEvent) =>
+    !archive && !view.dragging && !office() && !editor() && event.dataTransfer?.types.includes("Files")
   let importer!: HTMLInputElement
   let picker!: HTMLInputElement
   return (
-    <main class="library min-h-0 min-w-0 flex-1 overflow-y-auto text-foreground text-ui-sm">
+    <main
+      ref={library}
+      data-editing={!!office() || !!editor()}
+      class="library min-h-0 min-w-0 flex-1 overflow-y-auto text-foreground text-ui-sm"
+      onDragOver={(event) => {
+        if (!externalFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.dataTransfer) event.dataTransfer.dropEffect = view.busy ? "none" : "copy"
+        setView("dropping", !view.busy)
+      }}
+      onDragLeave={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+        setView("dropping", false)
+      }}
+      onDrop={(event) => {
+        setView("dropping", false)
+        if (!externalFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (view.busy || !event.dataTransfer) return
+        const files = Array.from(event.dataTransfer.items).flatMap((item) => {
+          if (item.kind !== "file" || item.webkitGetAsEntry?.()?.isDirectory) return []
+          return item.getAsFile() ?? []
+        })
+        if (files.length !== event.dataTransfer.files.length)
+          showToast({ title: language.t("sidebar.library.dropSkipped") })
+        void importFiles(files)
+      }}
+    >
+      <Show when={view.dropping}>
+        <div class="lib-drop-zone" role="status">
+          {language.t("sidebar.library.dropFiles")}
+        </div>
+      </Show>
       <Show when={office()} keyed>
         {(item) => (
           <MaterialsOfficeEditor
             copy={item.copy}
             blob={item.blob}
             onSave={(copy) => setCopies((items) => items.map((row) => (row.id === copy.id ? copy : row)))}
-            onBack={() => {
-              setRevision(undefined)
-              setOffice(undefined)
-            }}
+            onBack={backToList}
             undo={undo(item.copy)}
+            duplicate={createLocal}
+            onRename={(name) => editCopy(item.copy.id, { name })}
             onReplace={replace}
             busy={!!view.busy}
-            onAttach={(copy, instruction) => void reuse([copy], instruction)}
+            onAttach={(copy, blob, instruction) => void reuse([copy], instruction, blob)}
           />
         )}
       </Show>
@@ -650,15 +861,14 @@ export function MaterialsSpacePage(props: {
           <MaterialsEditor
             copy={item}
             document={item.document}
-            onBack={() => {
-              setRevision(undefined)
-              setEditor(undefined)
-            }}
+            onBack={backToList}
             onSave={(copy) => setCopies((items) => items.map((row) => (row.id === copy.id ? copy : row)))}
             undo={undo(item)}
+            duplicate={createLocal}
+            onRename={(name) => editCopy(item.id, { name })}
             onReplace={replace}
             busy={!!view.busy}
-            onAttach={(copy, instruction) => void reuse([copy], instruction)}
+            onAttach={(copy, blob, instruction) => void reuse([copy], instruction, blob)}
           />
         )}
       </Show>
@@ -686,6 +896,16 @@ export function MaterialsSpacePage(props: {
               onInput={(e) => setView({ query: e.currentTarget.value, selected: [] })}
             />
           </label>
+          <Show when={view.copies}>
+            <label class="flex items-center gap-2 text-ui-xs" title={language.t("sidebar.library.searchScope")}>
+              <input
+                type="checkbox"
+                checked={!!view.searchContent}
+                onChange={(e) => setView({ searchContent: e.currentTarget.checked, selected: [] })}
+              />
+              {language.t("sidebar.library.searchContent")}
+            </label>
+          </Show>
           <Show when={!archive}>
             <input
               type="file"
@@ -731,24 +951,26 @@ export function MaterialsSpacePage(props: {
                 {language.t("common.create")}
               </summary>
               <div>
-                <For each={[...officeFormats, "page", "blank", "todo", "brief", "plan"] as const}>
-                  {(id) => (
-                    <button
-                      disabled={!!view.busy}
-                      onClick={(e) => {
-                        e.currentTarget.closest("details")?.removeAttribute("open")
-                        void create(id)
-                      }}
-                    >
-                      {language.t(`sidebar.library.${id}`)}{" "}
-                      <small>
-                        {id === "plan" || id === "blank"
-                          ? "CSV"
-                          : id === "brief" || id === "todo" || id === "page"
-                            ? "MD"
-                            : id.toUpperCase()}
-                      </small>
-                    </button>
+                <For each={creationGroups}>
+                  {(group) => (
+                    <section>
+                      <h3>{language.t(group.title)}</h3>
+                      <For each={group.items as readonly Creation[]}>
+                        {(item) => (
+                          <button
+                            disabled={!!view.busy}
+                            onClick={(e) => {
+                              e.currentTarget.closest("details")?.removeAttribute("open")
+                              void create(item)
+                            }}
+                          >
+                            <FileIcon node={{ path: "new." + item.ext, type: "file" }} class="size-5 shrink-0" />
+                            <span>{language.t(`sidebar.library.${item.id}`)}</span>
+                            <small>{item.ext.toUpperCase()}</small>
+                          </button>
+                        )}
+                      </For>
+                    </section>
                   )}
                 </For>
               </div>
@@ -778,6 +1000,11 @@ export function MaterialsSpacePage(props: {
           <button class="lib-tab" aria-pressed={view.copies} onClick={() => setView({ ...reset, copies: true })}>
             {language.t("sidebar.library.copies")} · {localItems().length}
           </button>
+          <Show when={view.copies}>
+            <button class="lib-tab" disabled={!!view.busy} onClick={() => setView("trash", true)}>
+              {language.t("sidebar.library.trash")} · {trashItems().length}
+            </button>
+          </Show>
           <div class="lib-types">
             <For each={categories}>
               {(category) => (
@@ -813,7 +1040,10 @@ export function MaterialsSpacePage(props: {
                   class="lib-tab"
                   aria-label={language.t(`sidebar.library.${mode}`)}
                   aria-pressed={view.mode === mode}
-                  onClick={() => setView("mode", mode)}
+                  onClick={() => {
+                    setView("mode", mode)
+                    rememberDisplay(view)
+                  }}
                 >
                   <Show when={mode === "grid"} fallback={<Icon name="bullet-list" size="small" />}>
                     <span class="lib-grid-icon" aria-hidden="true">
@@ -828,32 +1058,33 @@ export function MaterialsSpacePage(props: {
             </For>
           </div>
         </div>
-        <Show
-          when={
-            !archive &&
-            !view.copies &&
-            !view.folder &&
-            !view.tag &&
-            !view.unsaved &&
-            !view.recent &&
-            !view.favorites &&
-            !view.hide &&
-            !view.query &&
-            view.category === "all" &&
-            view.kind === "all" &&
-            view.directory === "all"
-          }
-        >
-          <div class="flex items-center gap-2 mt-7 text-foreground-subtle">
+        <Show when={home()}>
+          <Show when={resume().length}>
+            <section class="lib-resume">
+              <h2>{language.t("sidebar.library.resume")}</h2>
+              <For each={resume()}>
+                {(copy) => (
+                  <button title={copy.name} disabled={!!view.busy} onClick={() => void inspect(copy, true)}>
+                    <FileIcon node={{ path: copy.name, type: "file" }} class="size-6 shrink-0" />
+                    <span class="truncate">{copy.name}</span>
+                  </button>
+                )}
+              </For>
+            </section>
+          </Show>
+          <button
+            class="lib-template-toggle"
+            aria-expanded={!view.hide}
+            onClick={() => {
+              setView("hide", !view.hide)
+              rememberDisplay(view)
+            }}
+          >
             {language.t("sidebar.library.start")}
-            <IconButton
-              icon="close-small"
-              size="small"
-              variant="ghost"
-              aria-label={language.t("common.close")}
-              onClick={() => setView("hide", true)}
-            />
-          </div>
+            <Icon name="chevron-down" size="small" />
+          </button>
+        </Show>
+        <Show when={home() && !view.hide}>
           <div class="lib-office-formats">
             <For each={officeFormats}>
               {(format) => (
@@ -870,10 +1101,7 @@ export function MaterialsSpacePage(props: {
               {(item) => {
                 const name = () => language.t(`sidebar.library.${item.id}`)
                 return (
-                  <button
-                    disabled={!!view.busy}
-                    onClick={() => void create(item.id, item.ext === "md" ? undefined : item.ext)}
-                  >
+                  <button disabled={!!view.busy} onClick={() => void create(item)}>
                     <div class="lib-cover" data-template={item.id} aria-hidden="true">
                       <div>
                         <strong>{name()}</strong>
@@ -1000,6 +1228,20 @@ export function MaterialsSpacePage(props: {
             </Show>
             <Show when={view.copies}>
               <span class="text-ui-xs text-foreground-subtle">{selectedSize()}</span>
+              <Button
+                variant="ghost"
+                size="small"
+                disabled={!!view.busy || content().busy}
+                onClick={() =>
+                  void erase(
+                    rows()
+                      .filter((item) => selected().has(item.id))
+                      .map((item) => item.id),
+                  )
+                }
+              >
+                {language.t("sidebar.library.moveTrash")}
+              </Button>
             </Show>
             <Button
               variant="secondary"
@@ -1053,7 +1295,7 @@ export function MaterialsSpacePage(props: {
           >
             {view.copies
               ? language.t("sidebar.library.storage", {
-                  size: archive ? formatCopySize(localItems().reduce((sum, item) => sum + item.size, 0)) : totalSize(),
+                  size: totalSize(),
                 }) +
                 " · " +
                 language.t("sidebar.library.copyHint")
@@ -1122,50 +1364,61 @@ export function MaterialsSpacePage(props: {
             </Show>
           </div>
         </Show>
+        <Show when={view.copies && view.searchContent && view.query.trim()}>
+          <div class="mt-2 text-ui-xs text-foreground-subtle" role="status">
+            {content().busy ? language.t("sidebar.library.searching") : language.t("sidebar.library.searchScope")}
+            <Show when={content().skipped}>
+              {" "}
+              {language.t("sidebar.library.searchSkipped", { count: content().skipped })}
+            </Show>
+          </div>
+        </Show>
         <div class="mt-4 lib-results" data-mode={view.mode}>
           <Show
             when={rows().length}
             fallback={
-              <div class="py-20 text-center text-ui-sm text-foreground-subtle">
-                <Show
-                  when={
-                    view.sessionFilter ||
-                    view.folder ||
-                    view.tag ||
-                    view.unsaved ||
-                    view.recent ||
-                    view.favorites ||
-                    view.query ||
-                    view.kind !== "all" ||
-                    view.category !== "all" ||
-                    view.directory !== "all"
-                  }
-                  fallback={
-                    view.copies
-                      ? language.t(archive ? "sidebar.archiveNoCopies" : "sidebar.library.noCopies")
-                      : history.loading || history.failed
-                        ? null
-                        : language.t(archive ? "sidebar.archiveNoFiles" : "sidebar.materialsEmpty")
-                  }
-                >
-                  {language.t("sidebar.materialsNoMatches")}{" "}
-                  <Button variant="ghost" onClick={() => setView(reset)}>
-                    {language.t("sidebar.library.reset")}
-                  </Button>
-                </Show>
-                <Show
-                  when={
-                    !archive &&
-                    (view.category === "document" || view.category === "sheet" || view.category === "slides")
-                  }
-                >
-                  <div class="mt-4">
-                    <Button variant="secondary" disabled={!!view.busy} onClick={() => void create(categoryFormat())}>
-                      ＋ {language.t(`sidebar.library.${categoryFormat()}`)}
-                    </Button>
+              <Show
+                when={emptyCategory()}
+                fallback={
+                  <div class="py-20 text-center text-ui-sm text-foreground-subtle">
+                    <Show when={!content().busy}>
+                      <Show
+                        when={hasFilters() || view.category !== "all"}
+                        fallback={
+                          view.copies
+                            ? language.t(archive ? "sidebar.archiveNoCopies" : "sidebar.library.noCopies")
+                            : history.loading || history.failed
+                              ? null
+                              : language.t(archive ? "sidebar.archiveNoFiles" : "sidebar.materialsEmpty")
+                        }
+                      >
+                        {language.t("sidebar.materialsNoMatches")}{" "}
+                        <Button variant="ghost" onClick={() => setView(reset)}>
+                          {language.t("sidebar.library.reset")}
+                        </Button>
+                      </Show>
+                    </Show>
                   </div>
-                </Show>
-              </div>
+                }
+              >
+                <section class="lib-empty-category">
+                  <FileIcon node={{ path: "new." + categoryFormat(), type: "file" }} class="size-10" />
+                  <h2>{language.t(`sidebar.library.empty.${categoryFormat()}`)}</h2>
+                  <div class="flex flex-wrap justify-center gap-2">
+                    <Button variant="secondary" disabled={!!view.busy} onClick={() => void create(categoryFormat())}>
+                      <Icon name="plus" size="small" />
+                      {language.t(`sidebar.library.${categoryFormat()}`)}
+                    </Button>
+                    <For each={templates.filter((item) => item.ext === categoryFormat())}>
+                      {(item) => (
+                        <Button variant="ghost" disabled={!!view.busy} onClick={() => void create(item)}>
+                          {language.t(`sidebar.library.${item.id}`)}
+                        </Button>
+                      )}
+                    </For>
+                  </div>
+                </section>
+              </Show>
             }
           >
             <For each={rows()}>
@@ -1208,12 +1461,21 @@ export function MaterialsSpacePage(props: {
                     onClick={() => void inspect(asset, view.copies)}
                   >
                     <span class="block truncate text-ui-sm font-medium text-foreground">{asset.name}</span>
+                    <Show when={view.copies && content().hits.get(asset.id)}>
+                      {(hit) => (
+                        <span class="lib-match" title={hit().before + hit().match + hit().after}>
+                          {hit().before}
+                          <mark>{hit().match}</mark>
+                          {hit().after}
+                        </span>
+                      )}
+                    </Show>
                     <span class="mt-1 block truncate text-ui-xs text-foreground-subtle">
                       {asset.sessionID
                         ? [language.t(`sidebar.materialsFilter.${asset.kind}`), asset.sessionTitle || asset.directory]
                             .filter(Boolean)
                             .join(" · ")
-                        : language.t("sidebar.library.device")}{" "}
+                        : asset.sessionTitle || language.t("sidebar.library.device")}{" "}
                       · {date.format(new Date(materialTime(asset)))}
                       {"size" in asset && typeof asset.size === "number" && " · " + formatCopySize(asset.size)}
                     </span>
@@ -1226,6 +1488,16 @@ export function MaterialsSpacePage(props: {
                     </Show>
                   </button>
                   <div class="lib-actions flex flex-wrap items-center gap-1">
+                    <Show when={!archive && view.copies && /\.(docx|pptx|xlsx)$/i.test(asset.name)}>
+                      <Button
+                        size="small"
+                        variant="ghost"
+                        disabled={!!view.busy}
+                        onClick={() => void inspect(asset, true, "preview")}
+                      >
+                        {language.t("sidebar.library.preview")}
+                      </Button>
+                    </Show>
                     <Show when={!view.copies && saved().get(asset.id)}>
                       {(copy) => (
                         <Button
@@ -1278,6 +1550,15 @@ export function MaterialsSpacePage(props: {
             </For>
           </Show>
         </div>
+        <Show when={view.trash}>
+          <MaterialsTrash
+            items={trashItems()}
+            busy={!!view.busy}
+            close={() => setView("trash", false)}
+            restore={(entry) => changeTrash([entry], true)}
+            purge={(entries) => changeTrash(entries, false)}
+          />
+        </Show>
         <Show when={view.details} keyed>
           {(asset) => {
             const close = () => setView("details", undefined)
@@ -1290,7 +1571,7 @@ export function MaterialsSpacePage(props: {
                 close={close}
                 preview={() => {
                   close()
-                  void inspect(asset, view.copies)
+                  void inspect(asset, view.copies, "preview")
                 }}
                 openFile={() => {
                   close()
@@ -1302,6 +1583,7 @@ export function MaterialsSpacePage(props: {
                 }}
                 remove={() => {
                   close()
+                  if (view.copies) return void erase([asset.id])
                   remove([asset])
                 }}
                 organize={() => setView({ details: undefined, organizing: [key(asset.id)] })}
@@ -1357,13 +1639,13 @@ export function MaterialsSpacePage(props: {
               asset={item.asset}
               blob={item.blob}
               saved={item.local}
+              duplicate={archive ? undefined : createLocal}
               onEdit={
-                item.local && !archive
+                !archive
                   ? () => {
-                      const copy = saved().get(item.asset.id)
-                      if (!copy) return
+                      if (!item.local) return void createLocal(item.asset.name, { blob: item.blob })
                       setPreview(undefined)
-                      setOffice({ copy, blob: item.blob })
+                      void inspect(item.asset, true)
                     }
                   : undefined
               }
@@ -1373,7 +1655,7 @@ export function MaterialsSpacePage(props: {
               onAttach={() =>
                 void local(new File([item.blob], item.asset.name, { type: item.blob.type || item.asset.mime }))
               }
-              onDelete={() => void erase(item.asset)}
+              onDelete={() => void erase([item.asset.id])}
               onSave={() => void save(item.asset, item.blob)}
             />
           )}

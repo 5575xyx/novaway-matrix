@@ -82,3 +82,41 @@ describe("createAdaptivePoll", () => {
     expect(calls).toBe(snapshot)
   })
 })
+
+test("async polling coalesces refreshes and drops queued work after stop", async () => {
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+  let calls = 0
+  const poll = createAdaptivePoll(() => (++calls === 1 ? first.promise : second.promise), {
+    fast: 1000,
+    active: () => true,
+  })
+  poll.poke()
+  poll.poke()
+  expect(calls).toBe(1)
+  first.resolve()
+  await first.promise
+  expect(calls).toBe(2)
+  poll.poke()
+  poll.stop()
+  second.resolve()
+  await second.promise
+  expect(calls).toBe(2)
+})
+
+test("hidden panels discard queued retries and refresh once on return after a failed request", async () => {
+  const request = Promise.withResolvers<void>()
+  let calls = 0
+  const poll = createAdaptivePoll(() => (++calls === 1 ? request.promise : Promise.resolve()), {
+    fast: 1000,
+    active: () => true,
+  })
+  poll.poke()
+  setVisibility("hidden")
+  request.reject(new Error("offline"))
+  await request.promise.catch(() => undefined)
+  expect(calls).toBe(1)
+  setVisibility("visible")
+  expect(calls).toBe(2)
+  poll.stop()
+})

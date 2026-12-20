@@ -3455,7 +3455,7 @@ test("materials library creates editable files independently of chat", async ({ 
   await expect(editor.getByRole("checkbox").first()).toBeChecked()
   await back.click()
   await library.locator(".lib-create summary").click()
-  await library.locator(".lib-create button").last().click()
+  await library.locator(".lib-create button").filter({ hasText: /(Progress tracker|进度跟踪表).*CSV/ }).click()
   await editor.getByLabel("A2").fill('a,"b"')
   await back.click()
   await library
@@ -3471,7 +3471,7 @@ test("materials library creates editable files independently of chat", async ({ 
   await library.locator(".lib-create summary").click()
   await library
     .locator(".lib-create button")
-    .filter({ hasText: /Project brief|项目简报/ })
+    .filter({ hasText: /(Project brief|项目简报).*MD/ })
     .click()
   await editor.locator("textarea").first().fill("Project overview")
   await back.click()

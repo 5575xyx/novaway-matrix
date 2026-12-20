@@ -9,7 +9,7 @@ import { ProjectID } from "../../src/project/schema"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { MessageTable, SessionTable } from "../../src/session/session.sql"
 import { ModelID, ProviderID } from "../../src/provider/schema"
-import { Database } from "../../src/storage/db"
+import { Database, eq } from "../../src/storage/db"
 import { testEffect } from "../lib/effect"
 
 function seedProjectID(id: ProjectID) {
@@ -39,6 +39,30 @@ const profiles = testEffect(Layer.mergeAll(
   Memory.defaultLayer,
   Layer.mock(Config.Service, { get: () => Effect.succeed({ memory: { embedding_mode: "off" } }) }),
 ))
+
+profiles.live("restricts defaults and inferred candidates when global sharing is denied", () =>
+  Effect.gen(function* () {
+    const memory = yield* Memory.Service
+    const projectID = ProjectID.make("no-global-defaults")
+    const other = ProjectID.make("other-no-global-defaults")
+    seedProjectID(projectID)
+    seedProjectID(other)
+    const sessionID = seedSession("ses_no_global_defaults")
+    const userContent = "记住：以后用日语回答，回答简洁一点，不要全局生效"
+    const input = { projectID, sessionID, userContent, assistantContent: "" }
+    yield* memory.syncTurn(input)
+    const rows = yield* memory.list({ projectID, sessionID, includeGlobal: true })
+    expect(rows.map((row) => row.scope)).toEqual(["project", "project"])
+    const query = "整理订单"
+    expect(yield* memory.prefetch({ projectID, sessionID, query })).toContain("日语")
+    expect(yield* memory.prefetch({ projectID: other, sessionID, query })).not.toContain("日语")
+    const candidates = [{ content: "Prefer concise Japanese replies", scope: "global" as const }]
+    const review = { ...input, candidates, skipReviewState: true, dryRun: true }
+    expect((yield* memory.review(review)).map((item) => item.scope)).toEqual(["project", "project", "project"])
+    expect(yield* memory.review({ ...review, projectID: undefined })).toHaveLength(0)
+    for (const row of rows) yield* memory.remove(row.id)
+  }),
+)
 
 profiles.live("mixed defaults preserve global project and session choices through recall and review", () =>
   Effect.gen(function* () {
@@ -246,7 +270,7 @@ it.live("late completions and replays cannot undo newer project corrections or c
     const projectID = ProjectID.make("reverse-completion")
     seedProjectID(projectID)
     const sessions = [seedSession("ses_reverse_a"), seedSession("ses_reverse_b")]
-    const turns = ["z", "y", "x", "w", "v"].map((suffix, index) => ({
+    const turns = ["z", "y", "x", "w", "v", "u", "t"].map((suffix, index) => ({
       id: MessageID.make("msg_reverse_" + suffix),
       session_id: sessions[index % 2],
       time_created: 100 + index,
@@ -274,7 +298,53 @@ it.live("late completions and replays cannot undo newer project corrections or c
     yield* sync(2, "yarn test")
     expect(yield* memory.list({ projectID })).toHaveLength(0)
     yield* sync(4, "bun test")
-    expect(yield* memory.list({ projectID })).toHaveLength(1)
+    const restored = yield* memory.list({ projectID })
+    expect(restored).toHaveLength(1)
+    const edited = yield* memory.update({ id: restored[0].id, content: "本项目测试命令改为 pnpm test" })
+    expect(edited?.source).toBe("manual")
+    yield* sync(5, "npm test")
+    expect((yield* memory.list({ projectID }))[0].content).toContain("pnpm test")
+    Database.use((db) => db.update(MessageTable).set({ time_created: edited!.time.updated + 1 })
+      .where(eq(MessageTable.id, turns[6].id)).run())
+    yield* sync(6, "yarn test")
+    const corrected = yield* memory.list({ projectID })
+    expect(corrected).toHaveLength(1)
+    expect(corrected[0].content).toContain("yarn test")
+  }),
+)
+
+it.live("pruning source messages cannot revive stale preferences or block later corrections", () =>
+  Effect.gen(function* () {
+    const memory = yield* Memory.Service
+    const projectID = ProjectID.make("pruned-source")
+    seedProjectID(projectID)
+    const sessionID = seedSession("ses_pruned_source")
+    const request = (suffix: string, created: number) => {
+      const id = MessageID.make("msg_pruned_" + suffix)
+      Database.use((db) => db.insert(MessageTable).values({
+        id, session_id: sessionID, time_created: created,
+        data: {
+          role: "user", agent: "build", time: { created },
+          model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
+        },
+      }).run())
+      return id
+    }
+    const sync = (originMessageID: MessageID, command: string) => memory.syncTurn({
+      projectID, sessionID, originMessageID, userContent: "本项目测试命令改为 " + command, assistantContent: "",
+    })
+    const old = request("old", 100)
+    const current = request("current", 200)
+    yield* sync(current, "bun test")
+    const saved = (yield* memory.list({ projectID }))[0]
+    Database.use((db) => db.delete(MessageTable).where(eq(MessageTable.id, current)).run())
+    yield* sync(old, "npm test")
+    expect((yield* memory.list({ projectID }))[0].id).toBe(saved.id)
+    yield* sync(request("new", saved.time.updated + 1), "pnpm test")
+    yield* sync(current, "bun test")
+    const rows = yield* memory.list({ projectID })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].content).toContain("pnpm test")
   }),
 )
 

@@ -484,6 +484,7 @@ export type OfficeArtifactKind =
   | "communication"
 
 export function officeArtifactKind(artifact: OfficeArtifact, agent?: string): OfficeArtifactKind {
+  agent = agent?.replace(/^office-suite_/, "")
   if (artifact.slides.length > 0 || agent === "office-ppt") return "ppt"
   if (agent?.startsWith("office-")) {
     const kind = agent.slice("office-".length)

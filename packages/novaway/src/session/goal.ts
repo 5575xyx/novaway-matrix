@@ -54,6 +54,22 @@ type RunGuard = {
   evidence?: { since: number; version: string }
 }
 
+type ReviewGuard = Required<Pick<RunGuard, "reviewed" | "evidence">>
+
+function reviewMatches(sessionId: SessionID, guard?: RunGuard) {
+  const reviewed = guard?.reviewed
+  const evidence = guard?.evidence
+  return and(
+    evidence ? eq(reviewVersionSQL(sessionId, evidence.since), evidence.version) : undefined,
+    reviewed ? and(
+      eq(GoalTable.title, reviewed.title),
+      reviewed.description === null ? isNull(GoalTable.description) : eq(GoalTable.description, reviewed.description),
+      reviewed.successCriteria === null ? isNull(GoalTable.success_criteria)
+        : eq(GoalTable.success_criteria, JSON.stringify(reviewed.successCriteria)),
+    ) : undefined,
+  )
+}
+
 export interface Goal {
   readonly id: string
   readonly sessionId: string
@@ -140,6 +156,7 @@ export interface Interface {
 
   /** 续租；只有当前 owner 可以延长租约。 */
   readonly renewRun: (input: {
+    review?: ReviewGuard
     goalId: string
     sessionId: SessionID
     owner: string
@@ -352,8 +369,6 @@ export const layer = Layer.effect(
     }) {
       const now = new Date()
       const executionConfig = input.executionConfig ? decodeExecutionConfig(input.executionConfig) : undefined
-      const reviewed = input.status === "completed" ? input.runGuard?.reviewed : undefined
-      const evidence = input.status === "completed" ? input.runGuard?.evidence : undefined
       const rowsUpdated = yield* Effect.sync(() =>
         Database.use((db) =>
           db
@@ -394,13 +409,7 @@ export const layer = Layer.effect(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
                 input.status && inArray(GoalTable.status, ["pending", "in_progress", "paused", "blocked"]),
-                evidence ? eq(reviewVersionSQL(input.sessionId, evidence.since), evidence.version) : undefined,
-                reviewed ? and(
-                  eq(GoalTable.title, reviewed.title),
-                  reviewed.description === null ? isNull(GoalTable.description) : eq(GoalTable.description, reviewed.description),
-                  reviewed.successCriteria === null ? isNull(GoalTable.success_criteria)
-                    : eq(GoalTable.success_criteria, JSON.stringify(reviewed.successCriteria)),
-                ) : undefined,
+                input.status === "completed" ? reviewMatches(input.sessionId, input.runGuard) : undefined,
                 // A checklist may change while the judge is running. Guard the
                 // automated completion write itself without changing manual updates.
                 input.runGuard && input.status === "completed"
@@ -702,6 +711,7 @@ export const layer = Layer.effect(
     })
 
     const renewRun = Effect.fn("GoalService.renewRun")(function* (input: {
+      review?: ReviewGuard
       goalId: string
       sessionId: SessionID
       owner: string
@@ -719,7 +729,8 @@ export const layer = Layer.effect(
               and(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
-                inArray(GoalTable.status, ["in_progress", "paused", "blocked"]),
+                input.review ? eq(GoalTable.status, "in_progress") : inArray(GoalTable.status, ["in_progress", "paused", "blocked"]),
+                reviewMatches(input.sessionId, input.review),
                 eq(GoalTable.run_owner, input.owner),
                 gt(GoalTable.run_lease_until, new Date(now)),
               ),

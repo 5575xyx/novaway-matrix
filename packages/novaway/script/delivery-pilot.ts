@@ -7,7 +7,7 @@ import { parseSummary } from "../src/verify/summary"
 
 // Copy only the seed files to a fresh workspace. Keep these checks out of the
 // agent context. Run them only on a reviewed implementation in an isolated project.
-export const pilots = {
+const cases = {
   ledger: {
     files: {
       "types.ts": "export type Entry = { id: string; account: string; cents: number }\n",
@@ -43,11 +43,12 @@ export const pilots = {
         { ...rows[0], cents: Number.MAX_SAFE_INTEGER },
         { ...rows[0], id: "b", cents: 1 }, { ...rows[0], id: "c", cents: -1 },
       ]
-      for (const invalid of [null, {}, [null], [false], overflow, ...[
+      const underflow = overflow.map((row) => ({ ...row, cents: -row.cents }))
+      for (const invalid of [null, {}, [null], [false], overflow, underflow, ...[
         { id: " " }, { account: "\t" }, { account: 42 }, { id: 4 },
         { cents: 1.2 }, { cents: Infinity }, { cents: Number.MAX_SAFE_INTEGER + 1 },
       ].map((item) => [rows[0], { ...rows[0], ...item }])]) assert.throws(() => mod.totals(invalid), RangeError)
-      for (const input of [JSON.stringify(rows), "[]", "{", JSON.stringify(overflow), "null"]) {
+      for (const input of [JSON.stringify(rows), "[]", "{", JSON.stringify(overflow), JSON.stringify(underflow), "null"]) {
         const child = Bun.spawn([process.execPath, "--no-env-file", "cli.ts"], {
           cwd: dir, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe", timeout: 5000,
         })
@@ -82,8 +83,12 @@ export const pilots = {
       const original = structuredClone(data)
       const result = mod.merge(data)
       assert.deepEqual(result, [[-3, 4], [10, 11], [12, 13]])
-      result[1][0] = 99
+      for (const interval of result) assert.ok(!data.includes(interval))
       assert.deepEqual(data, original)
+      const single = [[1, 2]]
+      const copy = mod.merge(single)
+      assert.deepEqual(copy, [[1, 2]])
+      assert.notEqual(copy[0], single[0])
       assert.deepEqual(mod.merge([]), [])
       assert.deepEqual(mod.merge([[1.2, 1.2], [1.3, 2]]), [[1.2, 1.2], [1.3, 2]])
       for (const row of [[1, 0], [NaN, 1], [0, Infinity], [-Infinity, 0]])
@@ -121,6 +126,27 @@ export const pilots = {
     },
   },
 }
+
+// A fresh module graph is required for each check, including transitive imports.
+// A zero exit alone does not prove the worker reached the last assertion.
+function pilot<K extends keyof typeof cases>(key: K) {
+  return {
+    ...cases[key],
+    async check(directory: string) {
+      const child = Bun.spawn([process.execPath, "--no-env-file", import.meta.path, "behavior-worker", key, path.resolve(directory)], {
+        cwd: import.meta.dir, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 45_000,
+        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP },
+      })
+      const [out, err, exit] = await Promise.all([
+        new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+      ])
+      if (exit !== 0 || out.trim().split("\n").at(-1) !== "completed:" + key)
+        throw new Error(err.trim().slice(-2000) || "Behavior check did not complete for " + key)
+    },
+  }
+}
+
+export const pilots = { ledger: pilot("ledger"), ranges: pilot("ranges"), catalog: pilot("catalog") }
 
 // Only use on reviewed pilot sources. Run a clean copy, then introduce
 // isolated defects. A failing runner alone does not prove the tests actually
@@ -254,9 +280,13 @@ if (import.meta.main) {
   const key = Bun.argv[3]
   const directory = Bun.argv[4]
   if ((key !== "ranges" && key !== "catalog" && key !== "ledger") || !(
-    (action === "seed" && !directory) || (["check", "types", "transfer"].includes(action) && directory)
+    (action === "seed" && !directory) || (["check", "types", "transfer", "behavior-worker"].includes(action) && directory)
   )) throw new Error("Usage: bun script/delivery-pilot.ts seed <ranges|catalog|ledger> or check|types|transfer <ranges|catalog|ledger> <reviewed-project-dir>")
   const pilot = pilots[key]
+  if (action === "behavior-worker") {
+    await cases[key].check(directory)
+    console.log("completed:" + key)
+  }
   if (action === "seed") {
     const dir = await mkdtemp(path.join(tmpdir(), "novaway-pilot-" + key + "-"))
     for (const [file, content] of Object.entries(pilot.files)) await Bun.write(path.join(dir, file), content)

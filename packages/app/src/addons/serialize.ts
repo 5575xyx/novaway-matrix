@@ -14,6 +14,7 @@
  */
 
 import type { ITerminalAddon, ITerminalCore, IBufferRange } from "ghostty-web"
+import { nextTerminalTask } from "../utils/terminal-writer"
 
 // ============================================================================
 // Buffer Types (matching ghostty-web internal interfaces)
@@ -190,7 +191,7 @@ function equalFlags(cell1: IBufferCell, cell2: IBufferCell): boolean {
 abstract class BaseSerializeHandler {
   constructor(protected readonly _buffer: IBuffer) {}
 
-  public serialize(range: IBufferRange, excludeFinalCursorPosition?: boolean): string {
+  public *serialize(range: IBufferRange, excludeFinalCursorPosition?: boolean): Generator<void, string> {
     let oldCell = this._buffer.getNullCell()
 
     const startRow = range.start.y
@@ -200,8 +201,9 @@ abstract class BaseSerializeHandler {
 
     this._beforeSerialize(endRow - startRow + 1, startRow, endRow)
 
+    // Reading a Ghostty line materializes an entire row from WASM. Reuse the wrap lookahead.
+    let line = startRow <= endRow ? this._buffer.getLine(startRow) : undefined
     for (let row = startRow; row <= endRow; row++) {
-      const line = this._buffer.getLine(row)
       if (line) {
         const startLineColumn = row === range.start.y ? startColumn : 0
         const endLineColumn = Math.min(endColumn, line.length)
@@ -215,7 +217,9 @@ abstract class BaseSerializeHandler {
           oldCell = c
         }
       }
-      this._rowEnd(row, row === endRow)
+      line = row === endRow ? undefined : this._buffer.getLine(row + 1)
+      this._rowEnd(row, row === endRow, !!line?.isWrapped)
+      if ((row - startRow) % 16 === 15 && row !== endRow) yield
     }
 
     this._afterSerialize()
@@ -224,7 +228,7 @@ abstract class BaseSerializeHandler {
   }
 
   protected _nextCell(_cell: IBufferCell, _oldCell: IBufferCell, _row: number, _col: number): void {}
-  protected _rowEnd(_row: number, _isLastRow: boolean): void {}
+  protected _rowEnd(_row: number, _isLastRow: boolean, _wrapped: boolean): void {}
   protected _beforeSerialize(_rows: number, _startRow: number, _endRow: number): void {}
   protected _afterSerialize(): void {}
   protected _serializeString(_excludeFinalCursorPosition?: boolean): string {
@@ -271,11 +275,8 @@ class StringSerializeHandler extends BaseSerializeHandler {
     this._firstRow = start
   }
 
-  protected _rowEnd(row: number, isLastRow: boolean): void {
+  protected _rowEnd(row: number, isLastRow: boolean, wrapped: boolean): void {
     let rowSeparator = ""
-
-    const nextLine = isLastRow ? undefined : this._buffer.getLine(row + 1)
-    const wrapped = !!nextLine?.isWrapped
 
     if (this._nullCellCount > 0 && wrapped) {
       this._currentRow += " ".repeat(this._nullCellCount)
@@ -418,7 +419,7 @@ class StringSerializeHandler extends BaseSerializeHandler {
     const codepoint = cell.getCode()
     const isInvalidCodepoint = codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff)
     const isGarbage = isInvalidCodepoint || (codepoint >= 0xf000 && cell.getWidth() === 1)
-    const isEmptyCell = codepoint === 0 || cell.getChars() === "" || isGarbage
+    const chars = codepoint === 0 || isGarbage ? "" : cell.getChars()
 
     const sgrSeq = this._diffStyle(cell, this._cursorStyle)
 
@@ -435,14 +436,10 @@ class StringSerializeHandler extends BaseSerializeHandler {
 
       this._currentRow += `\u001b[${sgrSeq.join(";")}m`
 
-      const line = this._buffer.getLine(row)
-      const cellFromLine = line?.getCell(col)
-      if (cellFromLine) {
-        this._cursorStyle = cellFromLine
-      }
+      this._cursorStyle = cell
     }
 
-    if (isEmptyCell) {
+    if (!chars) {
       this._nullCellCount += cell.getWidth()
     } else {
       if (this._nullCellCount > 0) {
@@ -450,7 +447,7 @@ class StringSerializeHandler extends BaseSerializeHandler {
         this._nullCellCount = 0
       }
 
-      this._currentRow += cell.getChars()
+      this._currentRow += chars
 
       this._lastContentCursorRow = this._lastCursorRow = row
       this._lastContentCursorCol = this._lastCursorCol = col + cell.getWidth()
@@ -527,6 +524,26 @@ export class SerializeAddon implements ITerminalAddon {
    * @param options Custom options to allow control over what gets serialized.
    */
   public serialize(options?: ISerializeOptions): string {
+    const steps = this._steps(options)
+    let step = steps.next()
+    while (!step.done) step = steps.next()
+    return step.value
+  }
+
+  /** Only use on a disconnected terminal after all writes have drained. */
+  public async serializeAsync(signal: AbortSignal, pause = () => new Promise<void>(nextTerminalTask)) {
+    const steps = this._steps()
+    let start = performance.now()
+    while (!signal.aborted) {
+      const step = steps.next()
+      if (step.done) return step.value
+      if (performance.now() - start < 4) continue
+      await pause()
+      start = performance.now()
+    }
+  }
+
+  private *_steps(options?: ISerializeOptions): Generator<void, string> {
     if (!this._terminal) {
       throw new Error("Cannot use addon until it has been loaded")
     }
@@ -544,12 +561,12 @@ export class SerializeAddon implements ITerminalAddon {
       return ""
     }
 
-    let content = options?.range
+    let content = yield* options?.range
       ? this._serializeBufferByRange(normalBuffer, options.range, true)
       : this._serializeBufferByScrollback(normalBuffer, options?.scrollback)
 
     if (!options?.excludeAltBuffer && buffer.active?.type === "alternate" && altBuffer) {
-      const alternateContent = this._serializeBufferByScrollback(altBuffer, undefined)
+      const alternateContent = yield* this._serializeBufferByScrollback(altBuffer, undefined)
       content += `\u001b[?1049h\u001b[H${alternateContent}`
     }
 
@@ -602,7 +619,7 @@ export class SerializeAddon implements ITerminalAddon {
     return lines.join("\n")
   }
 
-  private _serializeBufferByScrollback(buffer: IBuffer, scrollback?: number): string {
+  private _serializeBufferByScrollback(buffer: IBuffer, scrollback?: number) {
     const maxRows = buffer.length
     const rows = this._terminal?.rows ?? 24
     const correctRows = scrollback === undefined ? maxRows : constrain(scrollback + rows, 0, maxRows)
@@ -620,7 +637,7 @@ export class SerializeAddon implements ITerminalAddon {
     buffer: IBuffer,
     range: ISerializeRange,
     excludeFinalCursorPosition: boolean,
-  ): string {
+  ): Generator<void, string> {
     const handler = new StringSerializeHandler(buffer, this._terminal!)
     const cols = this._terminal?.cols ?? 80
     return handler.serialize(

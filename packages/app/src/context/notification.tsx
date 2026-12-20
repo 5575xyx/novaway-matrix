@@ -426,6 +426,14 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
     const teamRunStates = new Map<string, string>()
     const teamRunInitialized = new Set<string>()
     const notifiedTeamRunStates = new Map<string, string>()
+    // Keep the current poll intact while comparing transitions, then discard the oldest runs.
+    const trimRuns = () => {
+      while (teamRunStates.size > MAX_NOTIFICATIONS * 4) {
+        const oldest = teamRunStates.keys().next().value!
+        teamRunStates.delete(oldest)
+        notifiedTeamRunStates.delete(oldest)
+      }
+    }
 
     const handleTeamRunState = (input: {
       directory: string
@@ -436,6 +444,7 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
       sessionID?: string
     }) => {
       const key = `${input.directory}:${input.runID}`
+      teamRunStates.delete(key)
       teamRunStates.set(key, input.state)
       if (!TEAM_RUN_ATTENTION_STATES.has(input.state)) {
         notifiedTeamRunStates.delete(key)
@@ -490,6 +499,7 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
           const key = `${directory}:${run.id}`
           const state = String(run.state)
           const previous = teamRunStates.get(key)
+          teamRunStates.delete(key)
           teamRunStates.set(key, state)
           if (firstPoll || previous === undefined || previous === state) continue
           handleTeamRunState({
@@ -501,7 +511,10 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
             sessionID: run.sessionID,
           })
         }
+        trimRuns()
+        teamRunInitialized.delete(directory)
         teamRunInitialized.add(directory)
+        if (teamRunInitialized.size > 128) teamRunInitialized.delete(teamRunInitialized.values().next().value!)
       } catch {
         // A transient offline/error response must not create a false failure notification.
       }
@@ -510,7 +523,7 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
     createEffect(() => {
       const directory = currentDirectory()
       if (!directory) return
-      const poll = createAdaptivePoll(() => void pollTeamRuns(directory), {
+      const poll = createAdaptivePoll(() => pollTeamRuns(directory), {
         // The SSE event is the realtime path; this is only a recovery safety net.
         fast: 30_000,
         active: () => true,
@@ -539,6 +552,17 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
           goal: properties.goal,
           sessionID: properties.sessionID,
         })
+        trimRuns()
+        return
+      }
+
+      if (event.type === "session.deleted") {
+        const key = identity(directory, event.properties.info.id)
+        running.delete(key)
+        pendingIdle.delete(key)
+        notified.delete(key)
+        notified.delete(`error:${key}`)
+        setDelivery(key, undefined)
         return
       }
 

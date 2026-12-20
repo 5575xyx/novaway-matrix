@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterEach } from "bun:test"
+import { describe, test, expect, beforeAll, afterEach, spyOn } from "bun:test"
 import { Terminal, Ghostty } from "ghostty-web"
 import { SerializeAddon } from "./serialize"
 
@@ -37,6 +37,41 @@ function writeAndWait(term: Terminal, data: string): Promise<void> {
 }
 
 describe("SerializeAddon", () => {
+  test("sliced snapshots preserve long colored scrollback, alternate screen and cursor", async () => {
+    const { term, addon } = createTerminal(120, 35)
+    await writeAndWait(term, "\x1b[32mBUILD\x1b[0m 中文 🚀 sample.ts\r\n".repeat(4000))
+    await writeAndWait(term, "\x1b[?1049h\x1b[H\x1b[1mAlternate\x1b[0m")
+    const expected = addon.serialize()
+    const controller = new AbortController()
+    let pauses = 0
+    const saved = await addon.serializeAsync(controller.signal, async () => {
+      pauses++
+    })
+    expect(pauses).toBeGreaterThan(0)
+    expect(saved).toBe(expected)
+    const interrupted = await addon.serializeAsync(controller.signal, async () => controller.abort())
+    expect(interrupted).toBeUndefined()
+  })
+
+  test("reads each colored row once plus the cursor lookup and restores the cursor", async () => {
+    const { term, addon } = createTerminal()
+    await writeAndWait(term, "\x1b[32mBUILD\x1b[0m ok\r\n".repeat(15) + "ready")
+    const buffer = term.buffer.normal
+    const read = spyOn(buffer, "getLine")
+    const saved = addon.serialize()
+    const count = read.mock.calls.length
+    read.mockRestore()
+    expect(count).toBe(buffer.length + 1)
+    const restored = createTerminal().term
+    await writeAndWait(restored, saved)
+    expect(restored.buffer.active.cursorX).toBe(buffer.cursorX)
+    expect(restored.buffer.active.cursorY).toBe(buffer.cursorY)
+    expect(restored.buffer.active.getLine(0)?.getCell(0)?.getFgColor()).toBe(
+      buffer.getLine(0)?.getCell(0)?.getFgColor(),
+    )
+    expect(restored.buffer.active.getLine(15)?.translateToString(true)).toBe("ready")
+  })
+
   describe("ANSI color preservation", () => {
     test("should preserve text attributes (bold, italic, underline)", async () => {
       const { term, addon } = createTerminal()

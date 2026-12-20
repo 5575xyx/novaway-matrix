@@ -27,6 +27,7 @@ import { useServer } from "@/context/server"
 import { terminalFontFamily, useSettings } from "@/context/settings"
 import type { LocalPTY } from "@/context/terminal"
 import { disposeIfDisposable, getHoveredLinkText, setOptionIfSupported } from "@/utils/runtime-adapters"
+import type { createTerminalSnapshots } from "@/utils/terminal-snapshots"
 import { terminalWriter } from "@/utils/terminal-writer"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
 import { Icon } from "@novaway/ui/icon"
@@ -38,7 +39,7 @@ export interface TerminalProps extends ComponentProps<"div"> {
   active?: boolean
   autoFocus?: boolean
   onSubmit?: () => void
-  onCleanup?: (pty: Partial<LocalPTY> & { id: string }) => void
+  snapshots?: ReturnType<typeof createTerminalSnapshots>
   onConnect?: () => void
   onConnectError?: (error: unknown) => void
 }
@@ -143,33 +144,6 @@ const useTerminalUiBindings = (input: {
   input.cleanups.push(() => input.term.textarea?.removeEventListener("blur", handleTextareaBlur))
 }
 
-const persistTerminal = (input: {
-  term: Term | undefined
-  addon: SerializeAddon | undefined
-  cursor: number
-  id: string
-  onCleanup?: (pty: Partial<LocalPTY> & { id: string }) => void
-}) => {
-  if (!input.addon || !input.onCleanup || !input.term) return
-  const buffer = (() => {
-    try {
-      return input.addon.serialize()
-    } catch {
-      debugTerminal("failed to serialize terminal buffer")
-      return ""
-    }
-  })()
-
-  input.onCleanup({
-    id: input.id,
-    buffer,
-    cursor: input.cursor,
-    rows: input.term.rows,
-    cols: input.term.cols,
-    scrollY: input.term.getViewportY(),
-  })
-}
-
 export const Terminal = (props: TerminalProps) => {
   const platform = usePlatform()
   const sdk = useSDK()
@@ -188,6 +162,7 @@ export const Terminal = (props: TerminalProps) => {
   let container!: HTMLDivElement
   const [local, others] = splitProps(props, [
     "pty",
+    "snapshots",
     "class",
     "classList",
     "active",
@@ -196,18 +171,7 @@ export const Terminal = (props: TerminalProps) => {
     "onConnectError",
   ])
   const id = local.pty.id
-  const restore = typeof local.pty.buffer === "string" ? local.pty.buffer : ""
-  const restoreSize =
-    restore &&
-    typeof local.pty.cols === "number" &&
-    Number.isSafeInteger(local.pty.cols) &&
-    local.pty.cols > 0 &&
-    typeof local.pty.rows === "number" &&
-    Number.isSafeInteger(local.pty.rows) &&
-    local.pty.rows > 0
-      ? { cols: local.pty.cols, rows: local.pty.rows }
-      : undefined
-  const scrollY = typeof local.pty.scrollY === "number" ? local.pty.scrollY : undefined
+  const snapshots = local.snapshots
   let ws: WebSocket | undefined
   let term: Term | undefined
   let _ghostty: Ghostty
@@ -220,10 +184,7 @@ export const Terminal = (props: TerminalProps) => {
   let lastSize: { cols: number; rows: number } | undefined
   let disposed = false
   const cleanups: VoidFunction[] = []
-  const start =
-    typeof local.pty.cursor === "number" && Number.isSafeInteger(local.pty.cursor) ? local.pty.cursor : undefined
-  let cursor = start ?? 0
-  let seek = start !== undefined ? start : restore ? -1 : 0
+  let cursor = 0
   let output: ReturnType<typeof terminalWriter> | undefined
   let drop: VoidFunction | undefined
   let reconn: ReturnType<typeof setTimeout> | undefined
@@ -389,8 +350,26 @@ export const Terminal = (props: TerminalProps) => {
 
   onMount(() => {
     const run = async () => {
-      const loaded = await loadGhostty()
+      // A failed local snapshot must not trigger PTY replacement. Reconnect from the last saved cursor.
+      const [loaded] = await Promise.all([loadGhostty(), snapshots?.pending(id)?.catch(() => undefined)])
       if (disposed) return
+
+      const restore = typeof local.pty.buffer === "string" ? local.pty.buffer : ""
+      const restoreSize =
+        restore &&
+        typeof local.pty.cols === "number" &&
+        Number.isSafeInteger(local.pty.cols) &&
+        local.pty.cols > 0 &&
+        typeof local.pty.rows === "number" &&
+        Number.isSafeInteger(local.pty.rows) &&
+        local.pty.rows > 0
+          ? { cols: local.pty.cols, rows: local.pty.rows }
+          : undefined
+      const scrollY = typeof local.pty.scrollY === "number" ? local.pty.scrollY : undefined
+      const start =
+        typeof local.pty.cursor === "number" && Number.isSafeInteger(local.pty.cursor) ? local.pty.cursor : undefined
+      cursor = start ?? 0
+      let seek = start !== undefined ? start : restore ? -1 : 0
 
       const mod = loaded.mod
       const g = loaded.ghostty
@@ -420,6 +399,7 @@ export const Terminal = (props: TerminalProps) => {
           done?.()
         }),
       )
+      cleanups.push(output.stop)
 
       t.attachCustomKeyEventHandler((event) => {
         const key = event.key.toLowerCase()
@@ -496,6 +476,7 @@ export const Terminal = (props: TerminalProps) => {
 
       if (restore && restoreSize) {
         await write(restore)
+        if (disposed) return
         fit.fit()
         scheduleSize(t.cols, t.rows)
         if (scrollY !== undefined) t.scrollToLine(scrollY)
@@ -505,6 +486,7 @@ export const Terminal = (props: TerminalProps) => {
         scheduleSize(t.cols, t.rows)
         if (restore) {
           await write(restore)
+          if (disposed) return
           if (scrollY !== undefined) t.scrollToLine(scrollY)
         }
         startResize()
@@ -688,17 +670,25 @@ export const Terminal = (props: TerminalProps) => {
     drop?.()
     if (ws && ws.readyState !== WebSocket.CLOSED && ws.readyState !== WebSocket.CLOSING) ws.close(1000)
 
-    const finalize = () => {
-      persistTerminal({ term, addon: serializeAddon, cursor, id, onCleanup: props.onCleanup })
+    const writer = output
+    const current = term
+    if (!writer || !current || !serializeAddon || !snapshots) {
       cleanup()
-    }
-
-    if (!output) {
-      finalize()
       return
     }
 
-    output.flush(finalize)
+    // Register before draining so a fast remount waits for this exact PTY.
+    void snapshots
+      .save(id, async (signal) => {
+        signal.addEventListener("abort", writer.stop, { once: true })
+        await new Promise<void>((resolve) => writer.flush(resolve))
+        signal.removeEventListener("abort", writer.stop)
+        const buffer = await serializeAddon.serializeAsync(signal)
+        if (buffer === undefined) return
+        return { buffer, cursor, rows: current.rows, cols: current.cols, scrollY: current.getViewportY() }
+      })
+      .catch((error) => debugTerminal("failed to save terminal buffer", error))
+      .finally(cleanup)
   })
 
   return (

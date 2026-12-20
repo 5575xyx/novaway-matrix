@@ -330,7 +330,7 @@ export function TerminalPanel(props: { variant?: "frame" | "pane"; active?: bool
                               autoFocus={opened()}
                               active={opened()}
                               onConnect={() => markTerminalConnected(terminalRecoveryKey(pty()), id, ops.trim)}
-                              onCleanup={ops.update}
+                              snapshots={ops.snapshots}
                               onConnectError={() => recoverTerminal(terminalRecoveryKey(pty()), id, ops.clone)}
                             />
                           </div>

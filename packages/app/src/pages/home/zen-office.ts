@@ -1,6 +1,15 @@
 import type { ComponentProps } from "solid-js"
 
-export type HomeActionId = "document" | "ppt" | "knowledge" | "data" | "design" | "web"
+export type HomeActionId =
+  | "document"
+  | "ppt"
+  | "knowledge"
+  | "data"
+  | "design"
+  | "web"
+  | "meeting"
+  | "task"
+  | "communication"
 
 type HomeActionIcon = ComponentProps<typeof import("@novaway/ui/icon").Icon>["name"]
 
@@ -168,6 +177,66 @@ export const zenActions: HomeAction[] = [
     ],
     primary: true,
   },
+  {
+    id: "meeting",
+    title: "会议纪要",
+    description: "把会议转写整理成纪要，区分决议、建议和未决问题。",
+    icon: "bubble-5",
+    meta: "会议纪要 / 决议清单 / 会后跟进",
+    action: "开始会议纪要",
+    placeholder: "把会议转写整理成纪要，区分决议、建议和未决问题。",
+    detailLabel: "会议主题 时间 参会人 议程",
+    detailPlaceholder: "可提供会议转写 聊天记录 议程 个人笔记",
+    outputLabel: "交付内容",
+    outputs: ["会议纪要", "决议清单", "会后跟进", "议题复盘"],
+    templates: [
+      "把会议转写整理成纪要，区分决议、建议和未决问题。",
+      "提取已确认的决议，标注原话和时间位置。",
+      "列出会后行动、负责人和截止时间，缺项标为待确认。",
+      "按议题梳理争议、共识和下次需要决定的问题。",
+    ],
+    primary: true,
+  },
+  {
+    id: "task",
+    title: "任务规划",
+    description: "把目标拆成有依赖关系和验收条件的执行计划。",
+    icon: "lu-list-checks",
+    meta: "执行计划 / 里程碑 / 任务清单",
+    action: "开始任务规划",
+    placeholder: "把目标拆成有依赖关系和验收条件的执行计划。",
+    detailLabel: "目标 期限 资源 依赖",
+    detailPlaceholder: "可提供项目方案 需求文档 会议纪要 进度表",
+    outputLabel: "交付内容",
+    outputs: ["执行计划", "里程碑", "任务清单", "风险清单"],
+    templates: [
+      "把目标拆成有依赖关系和验收条件的执行计划。",
+      "根据交付期限倒排里程碑，标注时间假设。",
+      "把需求整理成按优先级排序的待办和完成条件。",
+      "找出项目阻塞点、影响范围和备选方案。",
+    ],
+    primary: true,
+  },
+  {
+    id: "communication",
+    title: "沟通写作",
+    description: "按现有背景起草邮件，包含主题、诉求和下一步。",
+    icon: "speech-bubble",
+    meta: "邮件草稿 / 客户回复 / 内部通知",
+    action: "开始沟通写作",
+    placeholder: "按现有背景起草邮件，包含主题、诉求和下一步。",
+    detailLabel: "收件人 目的 渠道 语气",
+    detailPlaceholder: "可提供往来邮件 客户来信 沟通记录 背景资料",
+    outputLabel: "交付内容",
+    outputs: ["邮件草稿", "客户回复", "内部通知", "跟进消息"],
+    templates: [
+      "按现有背景起草邮件，包含主题、诉求和下一步。",
+      "逐项回复客户问题，标注需要核实的承诺。",
+      "写一份简洁的内部通知，明确影响对象和生效时间。",
+      "拟一条礼貌的跟进消息，说明进度和待确认事项。",
+    ],
+    primary: true,
+  },
 ]
 
 export const zenSignals = [
@@ -177,7 +246,7 @@ export const zenSignals = [
 ]
 
 export const zenWorkflow = [
-  "选择 文档整理、PPT生成、资料库、表格分析、视觉设计或网页看板场景",
+  "选择 文档整理、PPT生成、资料库、表格分析、视觉设计、网页看板、会议纪要、任务规划或沟通写作场景",
   "输入任务或导入资料，立即开始办公",
   "预览 AI 产物，继续修改、保存或导出",
 ]
@@ -188,6 +257,9 @@ export function officeOutputContract(id: HomeActionId): OfficeOutputContract {
 
 export function createOfficePrompt(action: HomeAction, draft: OfficeActionDraft) {
   const taskNames: Record<HomeActionId, string> = {
+    meeting: "会议纪要",
+    task: "任务规划",
+    communication: "沟通写作",
     document: "文档整理与审阅",
     ppt: "PPT生成：大纲与页面内容生成",
     knowledge: "AI 资料摘要、索引与 FAQ 生成",
@@ -196,6 +268,9 @@ export function createOfficePrompt(action: HomeAction, draft: OfficeActionDraft)
     web: "网页看板与 HTML 工具生成",
   }
   const outputGuides: Record<HomeActionId, string[]> = {
+    meeting: ["梳理议题", "核对发言", "提取决议", "汇总行动项"],
+    task: ["明确范围", "拆解任务", "排列依赖", "定义验收"],
+    communication: ["确认对象", "提炼诉求", "撰写草稿", "复核承诺"],
     document: ["先给出文档结构", "再生成正文草稿", "最后列出可继续补充的资料缺口"],
     ppt: [
       "先生成页级大纲",
@@ -244,6 +319,21 @@ export function createOfficePrompt(action: HomeAction, draft: OfficeActionDraft)
 }
 
 const outputContracts: Record<HomeActionId, OfficeOutputContract> = {
+  communication: {
+    format: "Markdown 沟通写作",
+    sections: ["主题", "确认对象", "提炼诉求", "撰写草稿", "复核承诺"],
+    rules: ["核对收件范围", "保护敏感信息", "未经授权不发送"],
+  },
+  task: {
+    format: "Markdown 任务规划",
+    sections: ["主题", "明确范围", "拆解任务", "排列依赖", "定义验收"],
+    rules: ["检查依赖环", "标注资源冲突", "区分建议与承诺"],
+  },
+  meeting: {
+    format: "Markdown 会议纪要",
+    sections: ["主题", "梳理议题", "核对发言", "提取决议", "汇总行动项"],
+    rules: ["区分建议与决议", "不猜测发言人", "不虚构日期"],
+  },
   document: {
     format: "Markdown 文档，可直接复制保存为 .md",
     sections: ["标题", "一句话结论", "背景与目标", "正文方案", "行动项", "资料缺口"],

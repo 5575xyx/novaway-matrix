@@ -805,11 +805,11 @@ export function Markdown(
       const boundary = previousPlainTail.slice(-300).match(/\S+$/)?.[0] ?? ""
       const append = plain.tailText.slice(previousPlainTail.length)
       if (
-        plain.tailText.length >= 8_192 &&
         textNode instanceof Text &&
+        textNode.data === previousPlainTail &&
         textNode === paragraph.lastChild &&
         plain.tailText.startsWith(previousPlainTail) &&
-        !fileReferences(boundary + append).length
+        !fileReferences(plain.tailText.length < 8192 ? plain.tailText : boundary + append).length
       ) {
         textNode.appendData(append)
       } else {

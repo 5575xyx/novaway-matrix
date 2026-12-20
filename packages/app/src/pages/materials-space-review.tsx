@@ -27,6 +27,8 @@ export function MaterialsReview(props: {
   const [state, setState] = createStore({
     model: "",
     entries: [] as string[],
+    locations: [] as string[],
+    query: "",
     selected: [] as number[],
     changes: [] as RevisionChange[],
     busy: "reading" as "reading" | "generating" | "writing" | "",
@@ -43,6 +45,7 @@ export function MaterialsReview(props: {
       .then((result) => {
         setState({
           entries: result.entries,
+          locations: result.locations,
           selected: result.entries.map((_, i) => i),
           busy: "",
           error: result.entries.length ? "" : language.t("sidebar.library.emptyDoc"),
@@ -55,14 +58,32 @@ export function MaterialsReview(props: {
     dialog.close()
   })
   const reviewing = () => state.changes.length > 0
-  const ids = () => (reviewing() ? state.changes.map((c) => c.id) : state.entries.map((_, i) => i))
+  const ids = createMemo(() => (reviewing() ? state.changes.map((c) => c.id) : state.entries.map((_, i) => i)))
+  const matches = createMemo(() => {
+    const query = state.query.trim().toLocaleLowerCase()
+    if (!query || reviewing()) return ids()
+    return ids().filter((id) => (state.locations[id] + " " + state.entries[id]).toLocaleLowerCase().includes(query))
+  })
+  const selectedIds = createMemo(() => new Set(state.selected))
+  const visibleSelection = createMemo(() => matches().filter((id) => selectedIds().has(id)))
+  const allVisible = () => matches().length > 0 && visibleSelection().length === matches().length
+  const toggleVisible = () => {
+    const next = new Set(state.selected)
+    const clear = allVisible()
+    for (const id of matches()) {
+      if (clear) next.delete(id)
+      else next.add(id)
+    }
+    setState("selected", [...next])
+  }
   const model = () => models().find((m) => JSON.stringify([m.providerID, m.modelID]) === state.model)
   const generate = async () => {
     const target = model()
-    if (!target || !state.selected.length || state.busy) return
+    const included = visibleSelection()
+    if (!target || !included.length || state.busy) return
     const message = JSON.stringify({
       instruction: props.instruction,
-      fields: state.selected.map((id) => ({ id, text: state.entries[id] })),
+      fields: included.map((id) => ({ id, text: state.entries[id] })),
     })
     if (message.length > 24000) return fail(language.t("sidebar.library.tooLong"))
     setState({ busy: "generating", error: "" })
@@ -78,9 +99,9 @@ export function MaterialsReview(props: {
       { signal: controller.signal },
     )
     if (controller.signal.aborted) return
-    const changes = parseSuggestions(response.data?.text ?? "", state.entries, state.selected)
+    const changes = parseSuggestions(response.data?.text ?? "", state.entries, included)
     if (!changes.length) return fail(language.t("sidebar.library.unchanged"))
-    setState({ busy: "", changes, selected: changes.map((c) => c.id) })
+    setState({ busy: "", query: "", changes, selected: changes.map((c) => c.id) })
   }
   const apply = async () => {
     if (state.busy) return
@@ -92,13 +113,14 @@ export function MaterialsReview(props: {
     const result = await fields.apply(changes)
     if (controller.signal.aborted) return
     if (props.current().copy.savedAt !== source.copy.savedAt) throw Error("Stale document")
-    const copy = await writeCopyContent(source.copy, result.blob, result.document)
+    const copy = await writeCopyContent(source.copy, result.blob, result.document, "revision")
     props.replace({ copy, blob: result.blob }, source)
   }
   return (
     <dialog
       ref={dialog}
       class="lib-review"
+      onKeyDown={(event) => event.stopPropagation()}
       aria-label={language.t("sidebar.library.revision")}
       onCancel={(e) => {
         e.preventDefault()
@@ -126,29 +148,43 @@ export function MaterialsReview(props: {
             </For>
           </select>
         </Show>
-        <button
-          disabled={!!state.busy}
-          onClick={() => setState("selected", state.selected.length === ids().length ? [] : ids())}
-        >
-          {language.t(
-            state.selected.length === ids().length ? "sidebar.library.selectNone" : "sidebar.library.selectAll",
-          )}{" "}
-          · {state.selected.length} / {ids().length}
+        <button disabled={!!state.busy || !matches().length} onClick={toggleVisible}>
+          {language.t(allVisible() ? "sidebar.library.selectNone" : "sidebar.library.selectAll")} ·{" "}
+          {visibleSelection().length} / {matches().length}
         </button>
+        <Show when={!reviewing() && state.entries.length > 0}>
+          <div class="lib-review-search">
+            <input
+              type="search"
+              aria-label={language.t("sidebar.library.findText")}
+              placeholder={language.t("sidebar.library.findText")}
+              disabled={!!state.busy}
+              value={state.query}
+              onInput={(event) => setState("query", event.currentTarget.value)}
+            />
+            <Show when={state.query.trim()}>
+              <small>{language.t("sidebar.library.onlyMatches")}</small>
+            </Show>
+          </div>
+        </Show>
       </header>
       <div class="lib-revisions">
-        <For each={ids()}>
+        <Show when={state.query.trim() && !matches().length}>
+          <p role="status">{language.t("sidebar.library.noText")}</p>
+        </Show>
+        <For each={matches()}>
           {(id, index) => (
             <label>
               <input
                 type="checkbox"
                 disabled={!!state.busy}
-                checked={state.selected.includes(id)}
+                checked={selectedIds().has(id)}
                 onChange={(e) =>
                   setState("selected", (s) => (e.currentTarget.checked ? [...s, id] : s.filter((x) => x !== id)))
                 }
               />
               <div>
+                <small>{state.locations[id]}</small>
                 <span>{state.entries[id]}</span>
                 <Show when={reviewing()}>
                   <textarea
@@ -184,7 +220,7 @@ export function MaterialsReview(props: {
           fallback={
             <Button
               variant="primary"
-              disabled={!model() || !!state.busy || !state.selected.length}
+              disabled={!model() || !!state.busy || !visibleSelection().length}
               onClick={() => void generate().catch(() => fail(language.t("sidebar.library.generateError")))}
             >
               {language.t("sidebar.library.generate")}

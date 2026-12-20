@@ -1,4 +1,6 @@
 import { MaterialsOffice } from "./materials-space-office"
+import { MaterialsConvert } from "./materials-space-convert"
+import type { DuplicateFile } from "./materials-space-versions"
 import { createResource, onCleanup, onMount, Show } from "solid-js"
 import { Button } from "@novaway/ui/button"
 import { IconButton } from "@novaway/ui/icon-button"
@@ -12,6 +14,7 @@ export function MaterialsPreview(props: {
   saved: boolean
   busy: boolean
   onEdit?: () => void
+  duplicate?: DuplicateFile
   onSave: () => void
   onAttach: () => void
   onDelete: () => void
@@ -68,9 +71,18 @@ export function MaterialsPreview(props: {
         </Show>
       </div>
       <footer class="flex flex-wrap items-center gap-3 p-4 border-t border-border">
+        <Show when={/\.(md|txt|csv|tsv)$/i.test(props.asset.name) && props.duplicate}>
+          {(duplicate) => (
+            <MaterialsConvert
+              current={() => ({ name: props.asset.name, blob })}
+              disabled={props.busy}
+              duplicate={duplicate()}
+            />
+          )}
+        </Show>
         <Show when={props.onEdit && office && office !== "pdf"}>
           <Button variant="secondary" disabled={props.busy} onClick={() => props.onEdit?.()}>
-            {language.t("sidebar.library.openEditor")}
+            {language.t(props.saved ? "sidebar.library.openEditor" : "sidebar.library.editNewCopy")}
           </Button>
         </Show>
         <Button variant="primary" disabled={props.busy} onClick={props.onAttach}>

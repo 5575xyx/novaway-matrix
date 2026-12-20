@@ -1,3 +1,4 @@
+import { createAdaptivePoll } from "@/utils/adaptive-poll"
 import { useSessionIdentity } from "@/context/session-identity"
 import { useNavigate, useParams } from "@solidjs/router"
 import type { Config } from "@novaway/sdk/v2/client"
@@ -967,16 +968,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!execution) return
     const directory = untrack(() => sdk.directory)
     const client = globalSync.sdkForDirectory(directory)
-    let disposed = false
-    let refreshSequence = 0
-    let latestResponseSequence = 0
+    const controller = new AbortController()
+    const deadline = () => AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
     let lastGoalSnapshot: string | undefined
     const refresh = async () => {
-      const requestSequence = ++refreshSequence
       const response = await client.goal
-        .getGoal({ sessionId: execution.sessionID, goalId: execution.goalId }, { signal: AbortSignal.timeout(10_000) })
+        .getGoal({ sessionId: execution.sessionID, goalId: execution.goalId }, { signal: deadline() })
         .catch(() => undefined)
-      if (disposed || requestSequence < latestResponseSequence) return
+      if (controller.signal.aborted) return
       const goal = response?.data as
         | {
             id: string
@@ -1005,7 +1004,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           }
         | undefined
       if (!goal || goal.id !== execution.goalId) {
-        latestResponseSequence = requestSequence
         setGoalSyncFailed(true)
         return
       }
@@ -1024,7 +1022,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             : undefined
       const terminal = goal.status === "completed" || goal.status === "cancelled"
       if (terminal) {
-        latestResponseSequence = requestSequence
         if (
           goal.status === "completed" &&
           store.goalState &&
@@ -1060,15 +1057,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         ? await sdk
             .request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}`, {
               headers: { "x-novaway-directory": directory },
-              signal: AbortSignal.timeout(10_000),
+              signal: deadline(),
             })
             .then(async (response) => (response.ok ? ((await response.json()) as GoalRunDetail) : undefined))
             .catch(() => undefined)
         : undefined
-      if (disposed || requestSequence < latestResponseSequence) return
+      if (controller.signal.aborted) return
       const runStatus = runDetail?.status
       if (runID && (runDetail?.id !== runID || !runStatus)) {
-        latestResponseSequence = requestSequence
         setGoalSyncFailed(true)
         return
       }
@@ -1080,9 +1076,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             : undefined
       const localSessionStatus =
         !runID && goal.status === "in_progress" && runLeaseUntil !== undefined && runLeaseUntil <= Date.now()
-          ? await client.session.status(undefined, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined)
+          ? await client.session.status(undefined, { signal: deadline() }).catch(() => undefined)
           : undefined
-      if (disposed || requestSequence < latestResponseSequence) return
+      if (controller.signal.aborted) return
       const localSessionIdle =
         localSessionStatus?.data !== undefined && localSessionStatus.data[execution.sessionID]?.type !== "busy"
       const needsRecovery = goalNeedsRecovery({
@@ -1096,11 +1092,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           ? await Promise.all([
               sdk.request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/evidence`, {
                 headers: { "x-novaway-directory": directory },
-                signal: AbortSignal.timeout(10_000),
+                signal: deadline(),
               }),
               sdk.request(`${sdk.url}/super-agent/runs/${encodeURIComponent(runID)}/verifications`, {
                 headers: { "x-novaway-directory": directory },
-                signal: AbortSignal.timeout(10_000),
+                signal: deadline(),
               }),
             ])
               .then(async ([evidenceResponse, verificationResponse]) => {
@@ -1112,9 +1108,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               })
               .catch(() => undefined)
           : undefined
-      if (disposed || requestSequence < latestResponseSequence) return
+      if (controller.signal.aborted) return
       // Only supersede older polls once the full response is ready, including run details.
-      latestResponseSequence = requestSequence
       setGoalSyncFailed(false)
       const activeMs = goal.usage?.activeMs ?? goal.activeMs
       const running = runStatus
@@ -1165,12 +1160,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setStore({ goalPaused: false, goalPausedAt: undefined })
       }
     }
-    void refresh().catch(() => undefined)
-    const pollTimer = setInterval(() => void refresh().catch(() => undefined), 1500)
-    onCleanup(() => {
-      disposed = true
-      clearInterval(pollTimer)
-    })
+    createAdaptivePoll(refresh, { fast: 1500, active: () => true })
+    onCleanup(() => controller.abort())
   })
   const goalControlsDisabled = createMemo(
     () => !store.goalState || goalSyncFailed() || store.goalCancelling || store.goalResuming,

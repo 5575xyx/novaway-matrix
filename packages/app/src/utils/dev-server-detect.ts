@@ -1,7 +1,8 @@
 // 从终端原始输出里识别本地 dev server 地址。
 // 纯逻辑、无副作用，便于单测；调用方（context/dev-server）负责滚动缓冲的去重与触发时机。
 
-const BUFFER_SIZE = 4096
+// Only the scheme, host and port affect the detected origin.
+const ORIGIN_OVERLAP = 48
 
 // C1 控制序列 + CSI 序列（SGR 颜色、光标移动等）。不剥离会导致彩色 URL 整体漏匹配。
 const ANSI_ESCAPE = /\u001b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g
@@ -46,11 +47,14 @@ export function createDevServerDetector(): DevServerDetector {
 
   return {
     report(chunk: string): string[] {
-      // PTY 分块边界任意，URL 可能跨两个 chunk。保留滚动窗口而非逐块匹配。
-      buffer = `${buffer}${stripAnsi(chunk)}`.slice(-BUFFER_SIZE)
+      const previous = buffer.length
+      const input = buffer + stripAnsi(chunk)
+      buffer = input.slice(-ORIGIN_OVERLAP)
+      if (!input.includes("http")) return []
 
       const found: string[] = []
-      for (const match of buffer.matchAll(LOCAL_URL)) {
+      for (const match of input.matchAll(LOCAL_URL)) {
+        if (match.index + match[0].length <= previous) continue
         const url = normalizeLocalUrl(match[0])
         if (!url) continue
         if (reported.has(url)) continue

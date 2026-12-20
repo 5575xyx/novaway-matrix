@@ -77,6 +77,50 @@ test("planned comparisons retain missing and unscheduled autonomous tasks across
     .toEqual(["missing", "passed", "notScheduled"])
 })
 
+test("planned stability requires three autonomous first checks without substituting later runs", () => {
+  const runs = [3, 1, 4, 2].map((attempt) => ({
+    ...run, attempt, evidence: String(attempt).repeat(64),
+    verification: { initial: "passed", evidence: String(attempt).repeat(63) + "f" },
+  }))
+  const complete = report({ ...input, runs }).plannedAutonomousStability
+  expect(complete.rate).toBe(1)
+  expect(complete.outcomes[0].attempts.map((item) => item.attempt)).toEqual([1, 2, 3])
+  const partial = runs.slice(0, 3)
+  for (const [reason, changes] of Object.entries({
+    missing: null, assisted: { prompted: true }, failedCheck: { verification: failure },
+    untracked: { verification: undefined }, notRun: { verification: { initial: "notRun" } },
+    unverifiedDelivery: { recovered: false }, timeout: { status: "timeout" },
+  })) {
+    const result = report({ ...input, runs: changes ? [...partial, { ...runs[3], ...changes }] : partial })
+    expect(result.plannedAutonomousFirstPass.rate).toBe(1)
+    expect(result.plannedAutonomousStability).toMatchObject({ numerator: 0, denominator: 1, rate: 0 })
+    expect(result.plannedAutonomousStability.outcomes[0].attempts[1].reason).toBe(reason)
+  }
+  for (const excluded of [{ repeat: false }, { autonomous: false }]) {
+    expect(report({ ...input, tasks: [{ ...task, ...excluded }], runs }).plannedAutonomousStability.rate).toBeNull()
+  }
+})
+
+test("planned stability comparisons retain incomplete and unscheduled repeats", () => {
+  const extra = { ...task, task: "f".repeat(64) }
+  const trial = (product: string, ids: string) => ({
+    ...input, product, tasks: [task, extra],
+    runs: [...ids].map((id, index) => ({
+      ...run, task: index < 3 ? task.task : extra.task, attempt: index % 3 + 1, evidence: id.repeat(64),
+      verification: { initial: "passed", evidence: id.repeat(63) + "0" },
+    })),
+  })
+  const a = trial("candidate", "12345")
+  const b = trial("reference-a", "6789ab")
+  const c = { ...trial("reference-b", "cde"), tasks: [task] }
+  expect(compare(a, b).plannedAutonomousStability.map((row) => row.rate)).toEqual([0.5, 1])
+  const all = compareThree(a, b, c)
+  expect(all.sharedRepeats).toBe(1)
+  expect(all.plannedAutonomousStability.map((row) => row.rate)).toEqual([0.5, 1, 0.5])
+  expect(all.plannedAutonomousStability.map((row) => row.outcomes[1].reason))
+    .toEqual(["missing", "passed", "notScheduled"])
+})
+
 test("Codex comparisons require Luna even on repeat attempts", () => {
   const luna = { ...run, model: "gpt-6-luna" }
   const trial = { ...input, product: "OpenAI Codex CLI", runs: [luna] }
@@ -110,6 +154,7 @@ test("controlled comparisons reject drift across products and repeat attempts", 
   for (const key of ["model", "protocol", "platform"]) {
     const altered = { ...run, [key]: "different", evidence: "f".repeat(64) }
     expect(() => compare(left, { ...left, product: "other", runs: [altered] })).toThrow(key)
+    expect(() => compare(left, { ...left, product: "other", runs: [{ ...altered, attempt: 2 }] })).toThrow(key)
     expect(() => report({ ...left, runs: [run, { ...altered, attempt: 2 }] })).toThrow("repeat conditions")
   }
 })

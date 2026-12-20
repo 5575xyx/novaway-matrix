@@ -156,6 +156,10 @@ export function useCheckServerHealth() {
       if (!next || next.promise !== promise) return
       next.done = true
       next.at = Date.now()
+      // Drop inactive endpoints and their connection details even if they are never queried again.
+      setTimeout(() => {
+        if (healthCache.get(key) === next) healthCache.delete(key)
+      }, cacheMs)
     })
     healthCache.set(key, { at: now, done: false, fetch: fetcher, promise })
     return promise

@@ -24,7 +24,11 @@ export type ViewDiff = {
   fileDiff: FileDiffMetadata
 }
 
-const cache = new Map<string, FileDiffMetadata>()
+// Bound both the number of revisions and the retained patch text (UTF-16 code units).
+const cache = new Map<string, { file: string; value: FileDiffMetadata }>()
+const maxEntries = 128
+const maxChars = 4 * 1024 * 1024
+let cachedChars = 0
 
 function patch(diff: ReviewDiff) {
   if (typeof diff.patch === "string") {
@@ -93,28 +97,44 @@ function patch(diff: ReviewDiff) {
   }
 }
 
-function file(file: string, patch: string, before: string, after: string, partial = false) {
-  const hit = cache.get(patch)
-  if (hit) return hit
-
-  let value: FileDiffMetadata | undefined
-  if (partial) value = parsePatchFiles(patch)[0]?.files[0]
-  if (value === undefined) value = parseDiffFromFile({ name: file, contents: before }, { name: file, contents: after })
-
-  cache.set(patch, value)
-  return value
+function metadata(diff: ReviewDiff) {
+  // Look up persisted patches before parsing hunks and reconstructing both file contents.
+  const legacy = typeof diff.patch === "string" ? undefined : patch(diff)
+  const key = legacy?.patch ?? diff.patch!
+  const hit = cache.get(key)
+  if (hit) {
+    cache.delete(key)
+    if (hit.file === diff.file) {
+      cache.set(key, hit)
+      return { patch: key, fileDiff: hit.value }
+    }
+    cachedChars -= key.length
+  }
+  const next = legacy ?? patch(diff)
+  const partial = next.patchIsPartial ? parsePatchFiles(key)[0]?.files[0] : undefined
+  const value = partial ?? parseDiffFromFile(
+    { name: diff.file, contents: next.before },
+    { name: diff.file, contents: next.after },
+  )
+  if (key.length <= maxChars) {
+    cache.set(key, { file: diff.file, value })
+    cachedChars += key.length
+    for (const oldest of cache.keys()) {
+      if (cache.size <= maxEntries && cachedChars <= maxChars) break
+      cache.delete(oldest)
+      cachedChars -= oldest.length
+    }
+  }
+  return { patch: key, fileDiff: value }
 }
 
 export function normalize(diff: ReviewDiff): ViewDiff {
-  const next = patch(diff)
-  const fileDiff = file(diff.file, next.patch, next.before, next.after, next.patchIsPartial)
   return {
     file: diff.file,
-    patch: next.patch,
+    ...metadata(diff),
     additions: diff.additions,
     deletions: diff.deletions,
     status: diff.status,
-    fileDiff,
   }
 }
 

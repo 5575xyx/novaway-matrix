@@ -37,6 +37,23 @@ const it = testEffect(
   ),
 )
 
+it.live("concurrent direct writes keep one active version per project fact", () =>
+  Effect.gen(function* () {
+    const memory = yield* Memory.Service
+    const projectID = ProjectID.make("memory-concurrent-direct")
+    seedProjectID(projectID)
+    const writes = yield* Effect.forEach(
+      ["bun", "npm", "pnpm", "yarn"],
+      (tool) => memory.add({ projectID, scope: "project", factKey: "project-tool", content: "Use " + tool }),
+      { concurrency: "unbounded" },
+    )
+    expect(writes.map((item) => item.version).sort()).toEqual([1, 2, 3, 4])
+    const active = yield* memory.list({ projectID })
+    expect(active).toHaveLength(1)
+    expect(active[0].version).toBe(4)
+  }),
+)
+
 it.live("effective off config reaches both write paths and search embedding", () =>
   Effect.gen(function* () {
     const memory = yield* Memory.Service

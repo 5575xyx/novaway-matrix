@@ -1,4 +1,4 @@
-import { createEffect, getOwner, on, onCleanup } from "solid-js"
+import { createEffect, getOwner, on, onCleanup, untrack } from "solid-js"
 
 /**
  * 自适应兜底轮询。
@@ -45,6 +45,8 @@ export function createAdaptivePoll(load: () => void, options: AdaptivePollOption
   const doc = typeof document === "undefined" ? undefined : document
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
+  let pending = false
+  let queued = false
 
   const visible = () => (options.visible?.() ?? true) && (doc ? doc.visibilityState === "visible" : true)
   const delay = () => adaptiveDelay(options.active(), options)
@@ -57,7 +59,7 @@ export function createAdaptivePoll(load: () => void, options: AdaptivePollOption
 
   const schedule = () => {
     clear()
-    if (stopped || !visible()) return
+    if (stopped || pending || !visible()) return
     const wait = delay()
     if (wait === undefined) return
     timer = setTimeout(tick, wait)
@@ -65,7 +67,23 @@ export function createAdaptivePoll(load: () => void, options: AdaptivePollOption
 
   const run = () => {
     if (stopped || !visible()) return
-    load()
+    if (pending) {
+      queued = true
+      return
+    }
+    // Async readers schedule their next tick from completion, even after a failed request.
+    const result: unknown = untrack(load)
+    if (!(result instanceof Promise)) return
+    pending = true
+    const finish = () => {
+      pending = false
+      if (queued) {
+        queued = false
+        run()
+      }
+      schedule()
+    }
+    void result.then(finish, finish)
   }
 
   function tick() {
@@ -99,8 +117,10 @@ export function createAdaptivePoll(load: () => void, options: AdaptivePollOption
   }
 
   doc?.addEventListener("visibilitychange", onVisibility)
-  if (options.immediate ?? true) run()
-  schedule()
+  untrack(() => {
+    if (options.immediate ?? true) run()
+    schedule()
+  })
 
   const owner = getOwner()
   if (owner) {

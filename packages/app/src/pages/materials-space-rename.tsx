@@ -3,6 +3,40 @@ import { createStore } from "solid-js/store"
 import { Button } from "@novaway/ui/button"
 import { useLanguage } from "@/context/language"
 import { copyExtension, validCopyName } from "./materials-space-copies"
+import { Icon } from "@novaway/ui/icon"
+
+export function EditorFilename(props: {
+  name: string
+  disabled: boolean
+  onRename: (name: string) => Promise<boolean>
+}) {
+  const language = useLanguage()
+  const [state, setState] = createStore({ open: false, name: props.name })
+  return (
+    <>
+      <button
+        class="lib-filename"
+        disabled={props.disabled}
+        title={language.t("sidebar.library.rename")}
+        onClick={() => setState("open", true)}
+      >
+        <strong class="truncate">{state.name}</strong>
+        <Icon name="pencil-line" size="small" />
+      </button>
+      <Show when={state.open}>
+        <RenameCopy
+          name={state.name}
+          onClose={() => setState("open", false)}
+          onSave={async (name) => {
+            if (!(await props.onRename(name))) return false
+            setState("name", name)
+            return true
+          }}
+        />
+      </Show>
+    </>
+  )
+}
 
 export function RenameCopy(props: { name: string; onClose: () => void; onSave: (name: string) => Promise<boolean> }) {
   const language = useLanguage()
@@ -27,6 +61,10 @@ export function RenameCopy(props: { name: string; onClose: () => void; onSave: (
       class="lib-preview rounded-xl border border-border bg-background text-foreground"
       style={{ width: "min(420px,92vw)" }}
       aria-label={language.t("sidebar.library.rename")}
+      onCancel={(event) => {
+        if (form.saving) event.preventDefault()
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
       onClose={props.onClose}
     >
       <form
@@ -55,7 +93,7 @@ export function RenameCopy(props: { name: string; onClose: () => void; onSave: (
           </p>
         </Show>
         <div class="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={() => dialog.close()}>
+          <Button type="button" variant="ghost" disabled={form.saving} onClick={() => dialog.close()}>
             {language.t("common.cancel")}
           </Button>
           <Button type="submit" variant="secondary" disabled={!valid() || form.saving || form.name === props.name}>

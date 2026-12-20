@@ -30,6 +30,17 @@ type Entry<T> = {
 const DEFAULT_MAX_AGE_MS = 4_000
 
 const entries = new Map<string, Entry<unknown>>()
+const snapshotLimit = 16
+
+// Keep pending requests shared even when a workspace opens many repositories at once.
+function trimSnapshots() {
+  if (entries.size <= snapshotLimit) return
+  for (const [key, entry] of entries) {
+    if (entry.inflight) continue
+    entries.delete(key)
+    if (entries.size <= snapshotLimit) break
+  }
+}
 
 export function gitSnapshotKey(url: string, directory: string) {
   return `${url}\u0000${directory}`
@@ -45,6 +56,8 @@ export function readGitSnapshot<T>(input: {
 
   if (cached?.inflight) return cached.inflight
   if (cached && Date.now() - cached.at < maxAge) {
+    entries.delete(input.key)
+    entries.set(input.key, cached)
     if (cached.error !== undefined) return Promise.reject(cached.error)
     return Promise.resolve({ data: cached.data })
   }
@@ -66,9 +79,9 @@ export function readGitSnapshot<T>(input: {
     },
   )
   entry.inflight = request
+  entries.delete(input.key)
   entries.set(input.key, entry as Entry<unknown>)
-  // 共享的 promise 可能没有第二个消费者，这里挂一个空 catch，避免未处理的 rejection。
-  void request.catch(() => undefined)
+  void request.then(trimSnapshots, trimSnapshots)
   return request
 }
 
@@ -93,7 +106,9 @@ export function clearGitSnapshotCache(key?: string) {
 }
 
 export function noteGitActivity(key: string, at = Date.now()) {
+  activity.delete(key)
   activity.set(key, at)
+  if (activity.size > 128) activity.delete(activity.keys().next().value!)
   // 有写入的目录立刻把节拍换成 fast：否则当前那一拍还挂在 idle 上（最长 20s），
   // 面板刚改完的文件要等半分钟才反映出来。
   const poll = polls.get(key)

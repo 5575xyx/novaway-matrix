@@ -124,8 +124,7 @@ export interface BasicToolProps {
 /**
  * 工具行的展开态。模块级 Map，键是 `persistKey`。
  *
- * 只增不减是刻意的：一次会话里工具行数量有限，而无脑清理反而会把
- * "刚展开、还没读" 的状态丢掉。切换会话时由 `clearToolOpenState` 整体清空。
+ * 在虚拟滚动重建行时恢复最近的展开状态，限制跨会话保留的记录数。
  */
 const toolOpenState = new Map<string, boolean>()
 
@@ -349,7 +348,9 @@ export function BasicTool(props: BasicToolProps) {
   // 把展开态写回模块级 Map，供重建后的实例恢复。
   createEffect(() => {
     if (!props.persistKey) return
+    toolOpenState.delete(props.persistKey)
     toolOpenState.set(props.persistKey, state.open)
+    if (toolOpenState.size > 2048) toolOpenState.delete(toolOpenState.keys().next().value!)
   })
 
   createEffect(

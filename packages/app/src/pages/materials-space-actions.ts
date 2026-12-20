@@ -1,6 +1,25 @@
 import type { MaterialsAsset } from "./materials-space-model"
 
 const recentKey = "novaway.library.recent.v1"
+const displayKey = "novaway.library.display.v1"
+type Display = { mode: "grid" | "list"; hide: boolean }
+
+export function materialsDisplay(): Display {
+  try {
+    const value = JSON.parse(localStorage.getItem(displayKey) ?? "{}") as Partial<Display>
+    return { mode: value?.mode === "grid" ? "grid" : "list", hide: value?.hide === true }
+  } catch {
+    return { mode: "list", hide: false }
+  }
+}
+
+export function rememberDisplay(display: Display) {
+  try {
+    localStorage.setItem(displayKey, JSON.stringify({ mode: display.mode, hide: display.hide }))
+  } catch {
+    // The current view remains usable when browser storage is unavailable.
+  }
+}
 export function recentMaterials(): string[] {
   try {
     const ids: unknown = JSON.parse(localStorage.getItem(recentKey) ?? "[]")

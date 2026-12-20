@@ -128,11 +128,9 @@ export function MaterialsDetails(props: {
           </dd>
         </Show>
       </dl>
-      <Show when={!props.local}>
-        <Button variant="ghost" onClick={props.remove}>
-          {lang.t("sidebar.library.remove")}
-        </Button>
-      </Show>
+      <Button variant="ghost" onClick={props.remove}>
+        {lang.t(props.local ? "sidebar.library.moveTrash" : "sidebar.library.remove")}
+      </Button>
     </dialog>
   )
 }

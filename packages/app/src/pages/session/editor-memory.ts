@@ -331,7 +331,7 @@ const previewOpenModeKey = (directory: string, path: string) => JSON.stringify([
 
 /** 记录文件从哪个入口打开：文件树看文件，变更列表看改动。 */
 export function requestPreviewOpenMode(directory: string, path: string, mode: "diff" | "file") {
-  previewOpenModes.set(previewOpenModeKey(directory, path), mode)
+  remember(previewOpenModes, previewOpenModeKey(directory, path), mode)
   setPreviewOpenModeRevision((value) => value + 1)
 }
 

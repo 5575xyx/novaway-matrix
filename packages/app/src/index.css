@@ -2842,6 +2842,45 @@
   }
 }
 
+/* 工具栏必须保持单行：右侧面板打开后，输入区会变窄，原先 flex-wrap 会把
+   模型与发送区挤到第二行，视觉上像是输入框底部错位。左侧入口优先收缩，
+   右侧工具留在同一基线上；名称由各控件自身截断，极窄时再折成图标。 */
+[data-component="composer-toolbar"] {
+  flex-wrap: nowrap !important;
+  min-width: 0;
+}
+
+[data-component="composer-toolbar"] > div:first-child {
+  order: 2 !important;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: 0;
+}
+
+[data-component="composer-toolbar"] > div:nth-child(2) {
+  order: 1 !important;
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+}
+
+[data-component="composer-toolbar"] > div:nth-child(2) > div {
+  flex-wrap: nowrap !important;
+  min-width: 0;
+  overflow: hidden;
+}
+
+[data-component="composer-tools"] {
+  flex-wrap: nowrap !important;
+  min-width: 0;
+}
+
+[data-component="composer-tools"] > * {
+  flex-shrink: 0;
+}
+
 /* 更窄时把权限档位收成纯图标（点开菜单仍能看到完整名称与说明），
    给 + 号与发送按钮让出位置。 */
 @container (max-width: 540px) {
@@ -2865,6 +2904,22 @@
     display: none;
   }
   [data-component="prompt-thinking-control"]:has([data-action="prompt-thinking"]:disabled) {
+    display: none;
+  }
+}
+@container (max-width: 400px) {
+  [data-component="prompt-model-control"] [data-action="prompt-model"] {
+    max-width: 104px !important;
+  }
+
+  [data-component="prompt-auto-accept"] [data-action="prompt-permission-mode"] {
+    width: 32px;
+    min-width: 32px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+
+  [data-action="prompt-background"] > span {
     display: none;
   }
 }

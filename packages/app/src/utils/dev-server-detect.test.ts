@@ -34,6 +34,12 @@ describe("normalizeLocalUrl", () => {
 })
 
 describe("createDevServerDetector", () => {
+  test("detects split origins even when the next chunk contains a long build log", () => {
+    const detector = createDevServerDetector()
+    expect(detector.report("https://192.168.255.")).toEqual([])
+    expect(detector.report("255:65535/\n" + "building\n".repeat(3000))).toEqual(["https://192.168.255.255:65535"])
+  })
+
   test("finds loopback and private addresses", () => {
     const d = createDevServerDetector()
     expect(d.report("Local: http://localhost:3000/")).toEqual(["http://localhost:3000"])

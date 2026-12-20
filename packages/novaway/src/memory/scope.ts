@@ -14,8 +14,21 @@ const PREFERENCE =
 const CONVENTION =
   /\u9879\u76ee|\u4ed3\u5e93|\u76ee\u5f55|\u89c4\u8303|\u7ea6\u5b9a|\u6280\u672f\u6808|\u6846\u67b6|\u5305\u7ba1\u7406|\u5206\u652f|\u63a5\u53e3|\u6570\u636e\u5e93|\u90e8\u7f72|\u6d4b\u8bd5|monorepo|bun|pnpm|npm|vite|react|\u67b6\u6784|\u6a21\u5757|\u672c\u4ed3|\u4ee3\u7801\u5e93|codebase|convention|lint|prettier|\bapi\b|\bci\b|\bproject\b|\brepo\b|\bstack\b/i
 
+export function globalIntent(text: string) {
+  let intent: "allow" | "deny" | undefined
+  const plain = text.replace(/“[^”]*”|「[^」]*」|"[^"\n]*"|`[^`\n]*`/gu, "")
+  for (const clause of plain.split(/[，,；;。\n]+/u)) {
+    const match = GLOBAL_INTENT.exec(clause)
+    if (!match) continue
+    const prefix = clause.slice(0, match.index)
+    intent = /(?:不要|别|不许|禁止|不能|不可|无需|不需要|避免|勿|不是|不在|不设为|不适用于)|\b(?:do not|don['’]t|never|not|avoid)\b/iu.test(prefix)
+      ? "deny" : "allow"
+  }
+  return intent
+}
+
 export function hasGlobalMemoryIntent(text: string) {
-  return GLOBAL_INTENT.test(text)
+  return globalIntent(text) === "allow"
 }
 
 export function hasSessionMemoryIntent(text: string) {
@@ -23,17 +36,18 @@ export function hasSessionMemoryIntent(text: string) {
 }
 
 export function hasProjectMemoryIntent(text: string) {
-  return PROJECT_INTENT.test(text)
+  return PROJECT_INTENT.test(text) || globalIntent(text) === "deny"
 }
 
 /** Infer scope from free text when no explicit override is provided. */
 export function classifyMemoryScope(text: string, hasProject: boolean): MemoryScopeName {
   const t = text.trim()
   if (!t) return hasProject ? "project" : "global"
-  if (!hasProject) return "global"
   if (hasSessionMemoryIntent(t)) return "session"
-  if (hasGlobalMemoryIntent(t)) return "global"
-  if (hasProjectMemoryIntent(t)) return "project"
+  const intent = globalIntent(t)
+  if (intent === "deny" || (!intent && PROJECT_INTENT.test(t))) return "project"
+  if (!hasProject) return "global"
+  if (intent === "allow") return "global"
   const pref = PREFERENCE.test(t)
   const conv = CONVENTION.test(t)
   if (pref && !conv) return "global"

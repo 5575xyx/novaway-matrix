@@ -1388,14 +1388,17 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
       )
       const finalTail = streamChunkSize >= 1_024 ? "z".repeat(32_768) : ""
       const expectedTail = chunks.join("") + finalTail
+      const tailNode = document.querySelector(
+        `[data-timeline-part-id="${latestPart}"] [data-component="markdown"] > p:last-of-type`,
+      )?.firstChild
       const injectionStarted = performance.now()
       let lastDeltaSentAt = injectionStarted
-      const tailRendered = new Promise<{ time: number; finalDeltaToPaintMs: number }>((resolve) => {
+      const tailRendered = new Promise<{ time: number; finalDeltaToDomMs: number }>((resolve) => {
         const finish = (time: number) => {
           observer.disconnect()
           longFrameObserver?.disconnect()
           clearTimeout(timeout)
-          resolve({ time, finalDeltaToPaintMs: time - lastDeltaSentAt })
+          resolve({ time, finalDeltaToDomMs: time - lastDeltaSentAt })
         }
         const check = () => {
           const part = document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)
@@ -1406,6 +1409,7 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
         const timeout = setTimeout(() => finish(Number.NaN), 15_000)
         check()
       })
+      let tailReady = false
       const framesDone = new Promise<void>((resolve) => {
         const tick = (now: number) => {
           const gap = now - previous
@@ -1416,12 +1420,13 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
           }
           previous = now
           frames++
-          if (frames >= 60) resolve()
+          if (frames >= 60 && tailReady) resolve()
           else requestAnimationFrame(tick)
         }
         requestAnimationFrame(tick)
       })
       for (const delta of chunks) {
+        lastDeltaSentAt = performance.now()
         window.interactionFixture!.push({
           type: "message.part.delta",
           properties: { messageID: latestAssistant, sessionID, partID: latestPart, field: "text", delta },
@@ -1434,11 +1439,10 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
           type: "message.part.delta",
           properties: { messageID: latestAssistant, sessionID, partID: latestPart, field: "text", delta: finalTail },
         })
-      } else {
-        lastDeltaSentAt = performance.now()
       }
       const injectionMs = performance.now() - injectionStarted
       const tail = await tailRendered
+      tailReady = true
       const streamToTailMs = tail.time - injectionStarted
       await framesDone
       observer.disconnect()
@@ -1455,7 +1459,8 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
         longFrames,
         injectionMs,
         streamToTailMs,
-        finalDeltaToPaintMs: tail.finalDeltaToPaintMs,
+        finalDeltaToDomMs: tail.finalDeltaToDomMs,
+        keptTextNode: tailNode?.isConnected,
         expectedTail,
         renderedLength:
           document.querySelector(`[data-timeline-part-id="${latestPart}"] [data-component="markdown"]`)?.textContent
@@ -1485,6 +1490,7 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
   )
   console.info("long-session-bottom-gap", bottomGap)
   expect(bottomGap).toBeLessThan(8)
+  if (!streamChunkSize) expect(sample.keptTextNode).toBe(true)
   console.info("long-session-streaming", {
     cpuThrottleRate,
     turns: sample.turns,
@@ -1497,17 +1503,18 @@ test(`long-session streaming stays responsive under ${cpuThrottleRate}x CPU thro
     longFrames: JSON.stringify(sample.longFrames),
     injectionMs: sample.injectionMs,
     streamToTailMs,
-    finalDeltaToPaintMs: sample.finalDeltaToPaintMs,
-    renderedTurns: await viewport.locator('[data-timeline-row="UserMessage"]').count(),
+    finalDeltaToDomMs: sample.finalDeltaToDomMs,
+    mountedRows: await viewport.locator('[data-timeline-row]:not([data-timeline-row="bottom-spacer"])').count(),
   })
   if (cpuThrottleRate <= 4) {
+    expect(sample.finalDeltaToDomMs).toBeLessThan(150)
     expect(sample.p95FrameMs).toBeLessThan(50)
     expect(sample.maxFrameMs).toBeLessThan(100)
     expect(Math.max(0, ...sample.longTasks.map((task) => task.duration))).toBeLessThan(100)
   } else if (cpuThrottleRate <= 8) {
     expect(sample.p95FrameMs).toBeLessThan(75)
     expect(sample.maxFrameMs).toBeLessThan(100)
-    expect(sample.finalDeltaToPaintMs).toBeLessThan(100)
+    expect(sample.finalDeltaToDomMs).toBeLessThan(100)
     expect(Math.max(0, ...sample.longTasks.map((task) => task.duration))).toBeLessThan(80)
   }
 })
@@ -2166,13 +2173,18 @@ test("tool and chat groups stay scoped while switching workspace routes", async 
 test("terminal keeps its running connection while the tool tab splits and merges", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 })
   const id = "pty_split_fixture"
+  const other = "pty_other_fixture"
+  const history = "\x1b[32mBUILD\x1b[0m compiling file sample.ts\r\n".repeat(4000)
+  const cursors: string[] = []
   let connections = 0
   let creates = 0
   let removes = 0
   await page.routeWebSocket(`ws://127.0.0.1:4474/pty/${id}/connect*`, (socket) => {
     connections++
-    socket.send("split terminal connected\r\n")
+    cursors.push(new URL(socket.url()).searchParams.get("cursor") ?? "")
+    if (connections === 1) socket.send(history)
   })
+  await page.routeWebSocket(`ws://127.0.0.1:4474/pty/${other}/connect*`, (socket) => socket.send("other\r\n"))
   await openFixture(page, true, undefined, messages, undefined, false, async (route) => {
     const url = new URL(route.request().url())
     if (!url.pathname.startsWith("/pty")) return false
@@ -2186,15 +2198,15 @@ test("terminal keeps its running connection while the tool tab splits and merges
       await route.fulfill({ status: 204, headers })
       return true
     }
-    if (url.pathname === `/pty/${id}/connect-token`) {
+    if (url.pathname === `/pty/${id}/connect-token` || url.pathname === `/pty/${other}/connect-token`) {
       await route.fulfill({ headers, json: { ticket: "fixture-ticket" } })
       return true
     }
     if (method === "POST" && url.pathname === "/pty") creates++
     if (method === "DELETE") removes++
     const pty = {
-      id,
-      title: "Split fixture terminal",
+      id: creates === 1 ? id : other,
+      title: creates === 1 ? "Split fixture terminal" : "Other fixture terminal",
       status: "running",
       cwd: directory,
       pid: 100,
@@ -2226,6 +2238,11 @@ test("terminal keeps its running connection while the tool tab splits and merges
   await expect(tool).toHaveAttribute("data-pane-slot", "primary")
   expect(await view.evaluate((current, previous) => current === previous, original)).toBe(true)
   expect({ creates, connections, removes }).toEqual({ creates: 1, connections: 1, removes: 0 })
+  await view.locator('[data-slot="terminal-new"] button').click()
+  await expect(view.getByRole("tab", { name: "Other fixture terminal" })).toBeVisible()
+  await view.getByRole("tab", { name: "Split fixture terminal" }).click()
+  await expect.poll(() => cursors, { timeout: 15_000 }).toEqual(["0", String(history.length)])
+  expect({ creates, removes }).toEqual({ creates: 2, removes: 0 })
 })
 
 test("tool panes nest four groups beside an existing browser without replacing it", async ({ page }) => {
@@ -2804,6 +2821,40 @@ test("file shortcuts cycle, close and reopen a large document at its old positio
   await expect(tabs.first()).toHaveAttribute("data-active", "true")
   await pane.locator(".cm-content").press("Control+End")
   await expect(pane.locator(".cm-line").last()).toHaveText("final record")
+})
+
+test("file watcher skips evicted previews and refreshes the current file", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const files = Array.from({ length: 42 }, (_, i) => "cache-" + String(i).padStart(2, "0") + ".txt")
+  const reads = new Map<string, number>()
+  const previews = Object.fromEntries(files.map((file) => [file, async () => {
+    const count = (reads.get(file) ?? 0) + 1
+    reads.set(file, count)
+    return file + " version " + count
+  }]))
+  await openFixture(page, true, undefined, messages, previews)
+  const pane = page.locator("#side-pane")
+  await pane.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  const tabs = pane.locator('[data-component="side-pane-file-tab"]')
+  const line = pane.locator(".cm-line").first()
+  for (const file of files) {
+    await pane.getByRole("treeitem", { name: file, exact: true }).click()
+    await expect(line).toHaveText(file + " version 1")
+    if (file === files.at(-1)) break
+    await tabs.first().click({ button: "middle" })
+    await expect(tabs).toHaveCount(0)
+  }
+  const first = files[0]!
+  const last = files.at(-1)!
+  await page.evaluate((paths) => {
+    for (const file of paths) {
+      window.interactionFixture!.push({ type: "file.watcher.updated", properties: { file, event: "change" } })
+    }
+  }, [first, last])
+  await expect.poll(() => reads.get(last)).toBe(2)
+  expect(reads.get(first)).toBe(1)
+  await pane.getByRole("treeitem", { name: first, exact: true }).click()
+  await expect(line).toHaveText(first + " version 2")
 })
 
 test("file load errors retry the same path and keep the tab", async ({ page }) => {

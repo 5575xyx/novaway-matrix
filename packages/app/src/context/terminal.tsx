@@ -8,6 +8,7 @@ import type { Platform } from "./platform"
 import { ServerConnection, useServer } from "./server"
 import { defaultTitle, titleNumber } from "./terminal-title"
 import { Persist, persisted, removePersisted } from "@/utils/persist"
+import { createTerminalSnapshots } from "@/utils/terminal-snapshots"
 
 export type LocalPTY = {
   id: string
@@ -195,7 +196,14 @@ function createWorkspaceTerminalSession(
 
   const [createError, setCreateError] = createSignal<string | undefined>()
 
+  const snapshots = createTerminalSnapshots(
+    (id) => store.all.some((pty) => pty.id === id),
+    (id, snapshot) => setStore("all", (pty) => pty.id === id, snapshot),
+  )
+  onCleanup(snapshots.clear)
+
   const removeExited = (id: string) => {
+    snapshots.cancel(id)
     const all = store.all
     const index = all.findIndex((x) => x.id === id)
     if (index === -1) return
@@ -252,6 +260,7 @@ function createWorkspaceTerminalSession(
     if (!next?.data) return
 
     const active = store.active === pty.id
+    snapshots.cancel(id)
 
     batch(() => {
       setStore("all", index, {
@@ -272,10 +281,12 @@ function createWorkspaceTerminalSession(
 
   return {
     ready,
+    snapshots,
     all: createMemo(() => store.all),
     active: createMemo(() => store.active),
     createError,
     clear() {
+      snapshots.clear()
       batch(() => {
         setStore("active", undefined)
         setStore("all", [])
@@ -311,11 +322,13 @@ function createWorkspaceTerminalSession(
       update(sdk.client, pty)
     },
     trim(id: string) {
+      snapshots.cancel(id)
       const index = store.all.findIndex((x) => x.id === id)
       if (index === -1) return
       setStore("all", index, (pty) => trimTerminal(pty))
     },
     trimAll() {
+      snapshots.clear()
       setStore("all", (all) => {
         const next = all.map(trimTerminal)
         if (next.every((pty, index) => pty === all[index])) return all
@@ -357,6 +370,7 @@ function createWorkspaceTerminalSession(
       setStore("active", store.all[prevIndex]?.id)
     },
     async close(id: string) {
+      snapshots.cancel(id)
       const index = store.all.findIndex((f) => f.id === id)
       if (index !== -1) {
         batch(() => {

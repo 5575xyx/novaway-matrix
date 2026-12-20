@@ -1,4 +1,8 @@
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema, Semaphore } from "effect"
+import { createHash } from "node:crypto"
+import { InstanceState } from "@/effect/instance-state"
+import { Learning } from "./learning"
+import { globalIntent } from "@/memory/scope"
 import { generateObject, type ModelMessage } from "ai"
 import { Session } from "./session"
 import type { SessionID } from "./schema"
@@ -81,6 +85,7 @@ export interface Interface {
     sessionID?: SessionID
     minSessions?: number
     userScope?: boolean
+    renewLease?: () => boolean
     limit?: number
   }) => Effect.Effect<ConsolidationReport>
 }
@@ -88,20 +93,17 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@novaway/DreamService") {}
 export { Service as DreamService }
 
-function textFromParts(parts: readonly MessageV2.Part[]) {
-  return parts
-    .filter((part): part is MessageV2.TextPart => part.type === "text")
-    .map((part) => part.text.trim())
-    .filter(Boolean)
-    .join("\n\n")
-}
-
 // 把会话消息压成带角色标记的纯文本转录,并限制长度,避免超出上下文。
 function transcript(messages: readonly MessageV2.WithParts[], maxChars = 12000) {
   const lines: string[] = []
   for (const m of messages) {
-    const text = textFromParts(m.parts)
+    if (m.info.role === "assistant" && (m.info.summary || m.info.error)) continue
+    const text = Learning.userText(m.parts)
     if (!text) continue
+    // A later reply can repeat restricted content. Check before truncating the transcript.
+    if (Learning.sensitive(text)) return ""
+    if (m.info.role === "user" && (Learning.optedOut(text) || globalIntent(text) === "deny" ||
+      /(?:仅|只限|只在)(?:本|这个|当前)会话|only this session|for this session/iu.test(text))) return ""
     lines.push(`[${m.info.role}] ${text}`)
   }
   const joined = lines.join("\n\n")
@@ -114,6 +116,12 @@ export const layer: Layer.Layer<Service, never, Session.Service | Provider.Servi
     const session = yield* Session.Service
     const provider = yield* Provider.Service
     const distill = yield* DistillService
+    const history = yield* InstanceState.make(() =>
+      Effect.sync(() => ({
+        cache: new Map<SessionID, { key: string; analysis: DreamAnalysis }>(),
+        locks: Array.from({ length: 64 }, () => Semaphore.makeUnsafe(1)),
+      })),
+    )
 
     const analyzeTranscript = (input: { model: Provider.Model; transcript: string }) =>
       Effect.gen(function* () {
@@ -141,15 +149,16 @@ export const layer: Layer.Layer<Service, never, Session.Service | Provider.Servi
           },
         ]
 
-        const result = yield* Effect.promise(() =>
+        const result = yield* Effect.promise((signal) =>
           generateObject({
+            abortSignal: signal,
             model: language,
             temperature: 0.2,
             maxOutputTokens: 1200,
             messages,
             schema: Object.assign(Schema.toStandardSchemaV1(DreamResult), Schema.toStandardJSONSchemaV1(DreamResult)),
           }).then((r) => r.object as Schema.Schema.Type<typeof DreamResult>),
-        ).pipe(Effect.catch(() => Effect.succeed(undefined)))
+        )
 
         if (!result) return empty
         return {
@@ -173,35 +182,94 @@ export const layer: Layer.Layer<Service, never, Session.Service | Provider.Servi
         }
       })
 
-    const analyzeHistory: Interface["analyzeHistory"] = (model: Provider.Model, limit = 10) =>
+    const currentText = (id: SessionID, projectID?: ProjectID) => Effect.gen(function* () {
+      const current = yield* session.get(id).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      if (!current || current.time.archived !== undefined || (projectID && current.projectID !== projectID)) return ""
+      return transcript(yield* session.messages({ sessionID: id }).pipe(Effect.orDie))
+    })
+
+    const analyzeSource = Effect.fn("DreamService.analyzeSource")(function* (
+      source: { id: SessionID; projectID: ProjectID; text: string },
+      model: Provider.Model,
+      renewLease?: () => boolean,
+    ) {
+      const state = yield* InstanceState.get(history)
+      const key = createHash("sha256")
+        .update(JSON.stringify([source.projectID, source.id, model.providerID, model.id, model.api, source.text]))
+        .digest("hex")
+      const lock = state.locks[parseInt(key.slice(0, 2), 16) % state.locks.length]
+      return yield* lock.withPermits(1)(Effect.gen(function* () {
+        if (renewLease && !renewLease()) return yield* Effect.die(new Error("Reflection lease lost"))
+        if ((yield* currentText(source.id, source.projectID)) !== source.text) return
+        const cached = state.cache.get(source.id)
+        if (cached?.key === key) return structuredClone(cached.analysis)
+        const analysis = yield* analyzeTranscript({ model, transcript: source.text })
+        if ((yield* currentText(source.id, source.projectID)) !== source.text) return
+        const result = { sessionId: source.id, ...analysis, analyzedAt: new Date() }
+        if (Learning.sensitive(result)) return
+        state.cache.delete(source.id)
+        state.cache.set(source.id, { key, analysis: structuredClone(result) })
+        if (state.cache.size > 64) state.cache.delete(state.cache.keys().next().value!)
+        return result
+      }))
+    })
+
+    const analyzeHistory = (model: Provider.Model, limit = 10, options?: {
+      projectID?: ProjectID
+      minSessions?: number
+      renewLease?: () => boolean
+    }) =>
       Effect.gen(function* () {
-        const sessions = yield* session.list({ limit })
-        const analyses: DreamAnalysis[] = []
+        const cache = (yield* InstanceState.get(history)).cache
+        const sessions = yield* session.list({ limit, roots: true })
+        const sources = []
         for (const s of sessions) {
+          if (options?.projectID && s.projectID !== options.projectID) continue
+          if (s.time.archived !== undefined) {
+            cache.delete(s.id)
+            continue
+          }
           const messages = yield* session.messages({ sessionID: s.id }).pipe(Effect.orDie)
-          const analysis = yield* analyzeTranscript({ model, transcript: transcript(messages) })
-          analyses.push({ sessionId: s.id, ...analysis, analyzedAt: new Date() })
+          const text = transcript(messages)
+          if (!text) {
+            cache.delete(s.id)
+            continue
+          }
+          sources.push({ id: s.id, projectID: s.projectID, text })
         }
-        return analyses
+        const analyses = new Map<SessionID, DreamAnalysis>()
+        if (sources.length < (options?.minSessions ?? 1)) return []
+        for (const source of sources) {
+          const result = yield* analyzeSource(source, model, options?.renewLease)
+          if (result) analyses.set(source.id, result)
+        }
+        // The user can edit, archive or opt out while a provider request is in flight.
+        const valid: DreamAnalysis[] = []
+        for (const source of sources) {
+          const analysis = analyses.get(source.id)
+          if (!analysis) continue
+          if ((yield* currentText(source.id, options?.projectID)) === source.text) valid.push(analysis)
+        }
+        return valid
       }).pipe(Effect.orDie)
 
     return {
       analyzeSession: (sessionId: SessionID, model: Provider.Model) =>
         Effect.gen(function* () {
-          const messages = yield* session.messages({ sessionID: sessionId }).pipe(Effect.orDie)
-          const analysis = yield* analyzeTranscript({ model, transcript: transcript(messages) })
-          return {
-            sessionId,
-            ...analysis,
-            analyzedAt: new Date(),
-          }
+          const current = yield* session.get(sessionId).pipe(Effect.catch(() => Effect.succeed(undefined)))
+          const text = current ? yield* currentText(sessionId, current.projectID) : ""
+          if (current && text) {
+            const result = yield* analyzeSource({ id: sessionId, projectID: current.projectID, text }, model)
+            if (result) return result
+          } else (yield* InstanceState.get(history)).cache.delete(sessionId)
+          return { sessionId, patterns: [], insights: [], suggestions: [], analyzedAt: new Date() }
         }).pipe(Effect.orDie),
 
       analyzeHistory,
 
       consolidate: Effect.fn("DreamService.consolidate")(function* (input) {
         const minSessions = Math.max(1, input.minSessions ?? 5)
-        const analyses = yield* analyzeHistory(input.model, input.limit ?? Math.max(minSessions, 10))
+        const analyses = yield* analyzeHistory(input.model, input.limit ?? Math.max(minSessions, 10), input)
         const useful = analyses.filter(
           (item) => item.patterns.length + item.insights.length + item.suggestions.length > 0,
         )
@@ -229,6 +297,7 @@ export const layer: Layer.Layer<Service, never, Session.Service | Provider.Servi
           projectID: input.projectID,
           sessionID: input.sessionID,
           includeGlobal: input.userScope ?? false,
+          renewLease: input.renewLease,
           result: { memories: drafts, patterns: [], appliedAt: new Date() },
         })
         return { sessions: useful.length, drafts: drafts.length, audits }

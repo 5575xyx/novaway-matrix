@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { access, readFile, readdir } from "node:fs/promises"
 import { dirname, extname, join } from "node:path"
 import util from "node:util"
@@ -21,23 +21,44 @@ export function resolveAppPath(appName: string) {
   return resolveWindowsAppPath(appName)
 }
 
-export function wslPath(path: string, mode: "windows" | "linux" | null): string {
-  if (process.platform !== "win32") return path
-
-  const flag = mode === "windows" ? "-w" : "-u"
-  try {
-    if (path.startsWith("~")) {
-      const suffix = path.slice(1)
-      const cmd = `wslpath ${flag} "$HOME${suffix.replace(/"/g, '\\"')}"`
-      const output = execFileSync("wsl", ["-e", "sh", "-lc", cmd])
-      return output.toString().trim()
+export function createWslConverter(run: (args: string[]) => Promise<string>) {
+  // Multi-select sends one IPC call per file. Limit child processes across windows.
+  const pending = new Map<string, Promise<string>>()
+  const queue: VoidFunction[] = []
+  let active = 0
+  const convert = async (args: string[]) => {
+    if (active >= 4) await new Promise<void>((resolve) => queue.push(resolve))
+    else active++
+    try {
+      return (await run(args)).trim()
+    } catch (error) {
+      throw new Error(`Failed to run wslpath: ${String(error)}`, { cause: error })
+    } finally {
+      const next = queue.shift()
+      if (next) next()
+      else active--
     }
-
-    const output = execFileSync("wsl", ["-e", "wslpath", flag, path])
-    return output.toString().trim()
-  } catch (error) {
-    throw new Error(`Failed to run wslpath: ${String(error)}`, { cause: error })
   }
+  return (path: string, mode: "windows" | "linux" | null) => {
+    const flag = mode === "windows" ? "-w" : "-u"
+    const key = flag + path
+    const hit = pending.get(key)
+    if (hit) return hit
+    const args = path.startsWith("~")
+      ? ["-e", "sh", "-c", 'wslpath "$1" "$HOME$2"', "wslpath", flag, path.slice(1)]
+      : ["-e", "wslpath", flag, path]
+    const result = convert(args).finally(() => pending.delete(key))
+    pending.set(key, result)
+    return result
+  }
+}
+
+const convertWsl = createWslConverter(async (args) =>
+  (await execFilePromise("wsl", args, { windowsHide: true, timeout: 30_000 })).stdout,
+)
+
+export function wslPath(path: string, mode: "windows" | "linux" | null) {
+  return process.platform === "win32" ? convertWsl(path, mode) : Promise.resolve(path)
 }
 
 async function checkMacosApp(appName: string) {

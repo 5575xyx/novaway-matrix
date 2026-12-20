@@ -1,6 +1,6 @@
 import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
-import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
+import { Context, Effect, Exit, Layer, Option, Schema, Semaphore } from "effect"
 import { MessageTable } from "@/session/session.sql"
 import { Config } from "@/config/config"
 import { and, desc, eq, inArray, isNull, or, sql } from "@/storage/db"
@@ -30,7 +30,7 @@ import {
 } from "./schema"
 import type { MessageID } from "@/session/schema"
 import { AppFileSystem } from "@novaway/core/filesystem"
-import { mkdir, writeFile } from "fs/promises"
+import { mkdir, unlink, writeFile } from "fs/promises"
 import path from "path"
 import {
   buildPrefetchText,
@@ -40,7 +40,7 @@ import {
   shouldPrefetch,
   tokenizeQuery,
 } from "./prefetch"
-import { hasProjectMemoryIntent, memoryProjectID as scopeProjectID, resolveMemoryScope, type MemoryScopeName } from "./scope"
+import { globalIntent, hasProjectMemoryIntent, memoryProjectID as scopeProjectID, resolveMemoryScope, type MemoryScopeName } from "./scope"
 import { domainLabel, resolveMemoryDomain, type MemoryDomain } from "./domain"
 import { conventionKey, conventionKeys, deriveFactKey, profileKey, profileKeys, resolveMemoryOperation } from "./fact"
 import {
@@ -57,7 +57,7 @@ import { mergeHybridCandidates, sanitizeFtsQuery } from "./search"
 
 const DEFAULT_LIMIT = 50
 
-type ReviewServiceInput = ReviewInput & { reviewInterval?: number; skipReviewState?: boolean }
+type ReviewServiceInput = ReviewInput & { reviewInterval?: number; skipReviewState?: boolean; consolidation?: boolean }
 type ReviewCompactionInput = {
   messagesText: string
   projectID?: AddInput["projectID"]
@@ -379,13 +379,15 @@ function explicitStatements(text: string): Statement[] {
   if (/^(?:示例|例子|例如|提示词示例|example|sample prompt)\s*[:：]/iu.test(text.trim())) return []
   // A correction can introduce a new default without repeating "remember".
   // Keep generic free-form extraction on the original request.
-  const request = text.trim().replace(/^(?:更正一下|更正|纠正一下|纠正|correction)[，,:：\s]+/iu, "")
+  const corrected = text.trim().replace(/^(?:更正一下|更正|纠正一下|纠正|correction)[，,:：\s]+/iu, "")
+  const restricted = globalIntent(corrected) === "deny"
+  const request = restricted ? corrected.replace(/[，,；;。]\s*(?:(?:不要|别|禁止)(?:全局|跨项目)(?:共享|生效|应用|使用)|(?:do not|don['’]t|never) (?:apply|share) (?:this |it )?(?:globally|across projects))[。.!！]?$/iu, "") : corrected
   const parts = preferenceStatements(request)
-  if (parts) return parts
-  if (request !== text.trim() && (profileKey(request) || conventionKey(request)) &&
+  if (parts) return parts.map((item) => restricted && item.scope === "global" ? { ...item, scope: "project" } : item)
+  if (corrected !== text.trim() && (profileKey(request) || conventionKey(request)) &&
     /^(?:本项目|当前项目|本仓库|以后|今后|从现在起|默认|全局|仅本会话|always |from now on )/iu.test(request))
     return [{ content: request }]
-  const single = singleMemory(text)
+  const single = singleMemory(request === corrected ? text : request)
   return single ? [{ content: single }] : []
 }
 
@@ -454,7 +456,7 @@ function candidateRow(
 ): typeof MemoryReviewCandidateTable.$inferInsert | undefined {
   const content = proposal.content.trim()
   if (content.length < 4) return
-  if ((proposal.scope === "project" && !input.projectID) || (proposal.scope === "session" && !input.sessionID)) return
+  if (proposal.scope === "project" && !input.projectID) return
   const now = Date.now()
   const baseTags = Array.from(new Set([...(proposal.tags ?? []), "review"].map((tag) => tag.trim()).filter(Boolean)))
   const kind = resolveMemoryKind({ kind: proposal.kind, content, tags: baseTags })
@@ -465,6 +467,7 @@ function candidateRow(
     scope: proposal.scope,
     kind,
   })
+  if ((scope === "project" && !input.projectID) || (scope === "session" && !input.sessionID)) return
   const tags = addMemoryMetadataTags(baseTags, kind, proposal.entities)
   const domain = resolveMemoryDomain({
     domain: proposal.domain as MemoryDomain | undefined,
@@ -573,7 +576,7 @@ function memoryMarkdown(row: typeof MemoryEntryTable.$inferInsert) {
 async function writeMemoryFile(row: typeof MemoryEntryTable.$inferInsert, location: MemoryFileLocation) {
   const file = memoryFile(row, location)
   await mkdir(path.dirname(file), { recursive: true })
-  await writeFile(file, memoryMarkdown(row))
+  await writeFile(file, memoryMarkdown(row), { flag: "wx" })
   return file
 }
 
@@ -624,7 +627,7 @@ async function maybeEmbedMemory(
 
 // Separate sessions can finish in reverse order, including during embedding.
 // Serialize writes for the same fact across service instances in this process.
-const turnLocks = Array.from({ length: 64 }, () => Semaphore.makeUnsafe(1))
+const factLocks = Array.from({ length: 64 }, () => Semaphore.makeUnsafe(1))
 
 export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
   Service,
@@ -750,7 +753,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       return row ? rowToInfo(row) : undefined
     })
 
-    const findByFactKey = Effect.fn("Memory.findByFactKey")(function* (input: {
+    function findByFactKey(input: {
       factKey?: string
       includeArchived: boolean
       sessionID?: SessionID
@@ -759,8 +762,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       target: AddInput["target"]
     }) {
       if (!input.factKey) return undefined as Info | undefined
-      const rows = yield* Effect.sync(() =>
-        Database.use((db) =>
+      const rows = Database.use((db) =>
           db
             .select()
             .from(MemoryEntryTable)
@@ -784,27 +786,9 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
               desc(MemoryEntryTable.version), desc(MemoryEntryTable.time_updated))
             .limit(1)
             .all(),
-        ),
       )
       return rows[0] ? rowToInfo(rows[0]) : undefined
-    })
-
-    const archiveByID = Effect.fn("Memory.archiveByID")(function* (id: MemoryID, validTo?: number) {
-      const now = Date.now()
-      yield* Effect.sync(() =>
-        Database.use((db) =>
-          db
-            .update(MemoryEntryTable)
-            .set({
-              time_archived: now,
-              valid_to: validTo ?? now,
-              time_updated: now,
-            })
-            .where(eq(MemoryEntryTable.id, id))
-            .run(),
-        ),
-      )
-    })
+    }
 
     const replaceRelationsForMemory = Effect.fn("Memory.replaceRelationsForMemory")(function* (
       memoryID: MemoryID,
@@ -823,7 +807,11 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       }
     })
 
-    const add: Interface["add"] = Effect.fn("Memory.add")(function* (input) {
+    const write = Effect.fn("Memory.write")(function* (
+      input: FileBackedAddInput,
+      review?: { candidate: ReviewCandidate; auto: boolean },
+      retry?: { attempt: number; embedding?: ReturnType<typeof maybeEmbedMemory> },
+    ) {
       const now = Date.now()
       const baseTags = input.tags ? Array.from(input.tags) : []
       const kind = resolveMemoryKind({ kind: input.kind, content: input.content, tags: baseTags })
@@ -844,102 +832,96 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       const operation = resolveMemoryOperation(input.operation)
       const cfg = yield* memoryConfig
       const fromTurn = operation === "add" && input.source === "turn" && !!input.originMessageID
-      const latest = yield* findByFactKey({
+      const protect = review?.auto && review.candidate.tags.includes("consolidation")
+      const lookup = {
         factKey,
-        includeArchived: fromTurn,
+        includeArchived: fromTurn || !!protect,
         sessionID: input.sessionID,
         projectID: memoryProjectID(input.projectID, scope),
         scope,
         target: input.target ?? "memory",
-      })
+      }
+      const latest = findByFactKey(lookup)
+      // Only rebase a delayed user turn onto another dated user turn. Never
+      // resurrect a deletion or silently replace an intervening manual edit.
+      if (retry?.attempt && (!latest || latest.time.archived !== undefined ||
+        latest.source !== "turn" || !latest.originMessageID)) return latest
+      if (protect && latest && (latest.time.archived !== undefined || latest.source !== "review" ||
+        !latest.tags.includes("consolidation") || latest.time.updated > review.candidate.time.created)) return
 
-      // A replay must not recreate an archived default. Only an active record
-      // can be confirmed or replaced after checking the source message order.
-      const existing = latest?.time.archived === undefined ? latest : undefined
-      const turn = fromTurn && latest?.source === "turn"
-      if (turn && latest.originMessageID && input.originMessageID) {
-        const previous = latest.originMessageID
+      const keepTurn = (current: Info) => {
         const incoming = input.originMessageID
-        if (previous === incoming) return latest
-        // Use the persisted request times. Custom message IDs need not sort chronologically.
-        const times = yield* Effect.sync(() => Database.use((db) => db
+        if (!fromTurn || !incoming) return false
+        const previous = current.source === "turn" ? current.originMessageID : undefined
+        if (previous === incoming) return true
+        if (!previous && current.source !== "manual") return false
+        const times = Database.use((db) => db
           .select({ id: MessageTable.id, created: MessageTable.time_created })
-          .from(MessageTable).where(inArray(MessageTable.id, [previous, incoming])).all()))
+          .from(MessageTable).where(inArray(MessageTable.id, previous ? [previous, incoming] : [incoming])).all())
         const prior = times.find((row) => row.id === previous)
         const next = times.find((row) => row.id === incoming)
-        if (prior && next && (prior.created > next.created ||
-          (prior.created === next.created && previous > incoming))) return latest
+        // If history has been pruned, only a request made after the saved fact
+        // can safely supersede it. A missing incoming message proves no order.
+        if (!next) return true
+        if (!prior) return next.created <= current.time.updated
+        return prior.created > next.created || (prior.created === next.created && prior.id > incoming)
       }
+      if (latest && keepTurn(latest)) return latest
+      const existing = latest?.time.archived === undefined ? latest : undefined
 
+      // Embedding runs outside SQLite. Resolve competing dated turns while holding
+      // the writer lock so another process cannot invalidate the chosen version.
+      const commit = (
+        save: (db: Database.TxOrDb, base?: Info) => Info | void,
+        rebase = false,
+      ) => Database.transaction((db) => {
+        const current = findByFactKey(lookup)
+        const changed = current?.id !== latest?.id || current?.time.updated !== latest?.time.updated ||
+          current?.time.archived !== latest?.time.archived || current?.originMessageID !== latest?.originMessageID ||
+          current?.source !== latest?.source || current?.content !== latest?.content
+        if (changed) {
+          if (!rebase || !current) return false
+          if (current.time.archived !== undefined || current.source !== "turn" || !current.originMessageID) return current
+        }
+        if (current && keepTurn(current)) return current
+        if (review) {
+          const table = MemoryReviewCandidateTable
+          const applied = Date.now()
+          const claimed = db.update(table)
+            .set({ status: "applied", time_applied: applied, time_updated: applied })
+            .where(and(eq(table.id, review.candidate.id), eq(table.status, "pending")))
+            .returning({ id: table.id }).get()
+          if (!claimed) return false
+        }
+        return save(db, changed ? current : existing) ?? true
+      }, { behavior: "immediate" })
+
+      const confirm = (db: Database.TxOrDb, base: Info) => {
+        const time = Date.now()
+        const row = db.update(MemoryEntryTable).set({
+          confidence: Math.max(base.confidence, clampUnit(input.confidence, base.confidence)),
+          ...(fromTurn && base.source === "turn" ? {
+            origin_message_id: input.originMessageID, session_id: input.sessionID,
+          } : {}),
+          last_confirmed_at: time,
+          time_updated: time,
+        }).where(eq(MemoryEntryTable.id, base.id)).returning().get()
+        return rowToInfo(row)
+      }
       if (existing && (operation === "confirm" ||
         (operation === "add" && input.source === "turn" && existing.content === input.content.trim()))) {
-        const conf = Math.max(existing.confidence, clampUnit(input.confidence, existing.confidence))
-        yield* Effect.sync(() =>
-          Database.use((db) =>
-            db
-              .update(MemoryEntryTable)
-              .set({
-                confidence: conf,
-                ...(turn && input.originMessageID ? {
-                  origin_message_id: input.originMessageID, session_id: input.sessionID,
-                } : {}),
-                last_confirmed_at: now,
-                time_updated: now,
-              })
-              .where(eq(MemoryEntryTable.id, existing.id))
-              .run(),
-          ),
-        )
-        return (yield* getByID(existing.id))!
+        const confirmed = commit((db) => confirm(db, existing))
+        return typeof confirmed === "object" ? confirmed : undefined
       }
 
       if (existing && operation === "archive") {
-        yield* archiveByID(existing.id, input.validTo ?? now)
+        const archived = commit((db) => {
+          db.update(MemoryEntryTable)
+            .set({ time_archived: now, valid_to: input.validTo ?? now, time_updated: now })
+            .where(eq(MemoryEntryTable.id, existing.id)).run()
+        })
+        if (!archived) return
         return (yield* getByID(existing.id))!
-      }
-
-      if (existing && (operation === "update" || operation === "add")) {
-        const row: typeof MemoryEntryTable.$inferInsert = {
-          id: MemoryID.ascending(),
-          project_id: memoryProjectID(input.projectID, scope),
-          session_id: input.sessionID,
-          target: input.target ?? existing.target,
-          scope,
-          domain,
-          content: input.content.trim(),
-          summary: input.summary?.trim() || undefined,
-          tags,
-          importance: input.importance ?? existing.importance,
-          confidence: clampUnit(input.confidence, Math.max(existing.confidence, 0.7)),
-          fact_key: factKey,
-          version: (existing.version ?? 1) + 1,
-          supersedes_id: existing.id,
-          source: input.source ?? "manual",
-          origin_message_id: input.originMessageID,
-          created_by: input.createdBy,
-          time_created: now,
-          time_updated: now,
-          valid_from: input.validFrom ?? now,
-          valid_to: input.validTo,
-          last_confirmed_at: now,
-        }
-        const embedded = yield* Effect.promise(() =>
-          maybeEmbedMemory(row.content, row.summary ?? undefined, { kind, entities: input.entities }, cfg),
-        )
-        const rowWithEmbed = { ...row, ...embedded }
-        if (input.location) yield* Effect.promise(() => writeMemoryFile(rowWithEmbed, input.location!))
-        // Prepare embeddings and optional file output before retiring the last
-        // good fact. A failed insert must roll back the archive as well.
-        yield* Effect.sync(() => Database.transaction((db) => {
-          const previous = db.update(MemoryEntryTable)
-            .set({ time_archived: now, valid_to: now, time_updated: now })
-            .where(and(eq(MemoryEntryTable.id, existing.id), isNull(MemoryEntryTable.time_archived)))
-            .returning({ id: MemoryEntryTable.id }).get()
-          if (!previous) throw new Error("Memory changed during replacement")
-          db.insert(MemoryEntryTable).values(rowWithEmbed).run()
-        }, { behavior: "immediate" }))
-        yield* replaceRelationsForMemory(row.id, input.originMessageID)
-        return (yield* getByID(row.id))!
       }
 
       const row: typeof MemoryEntryTable.$inferInsert = {
@@ -952,10 +934,11 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         content: input.content.trim(),
         summary: input.summary?.trim() || undefined,
         tags,
-        importance: input.importance ?? 0.5,
-        confidence: clampUnit(input.confidence, 0.7),
+        importance: input.importance ?? existing?.importance ?? 0.5,
+        confidence: clampUnit(input.confidence, Math.max(existing?.confidence ?? 0, 0.7)),
         fact_key: factKey,
-        version: 1,
+        version: (existing?.version ?? 0) + 1,
+        supersedes_id: existing?.id,
         source: input.source ?? "manual",
         origin_message_id: input.originMessageID,
         created_by: input.createdBy,
@@ -965,14 +948,58 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         valid_to: input.validTo,
         last_confirmed_at: now,
       }
-      const embedded = yield* Effect.promise(() =>
-        maybeEmbedMemory(row.content, row.summary ?? undefined, { kind, entities: input.entities }, cfg),
-      )
-      const rowWithEmbed = { ...row, ...embedded }
-      if (input.location) yield* Effect.promise(() => writeMemoryFile(rowWithEmbed, input.location!))
-      yield* Effect.sync(() => Database.use((db) => db.insert(MemoryEntryTable).values(rowWithEmbed).run()))
+      const embedding = retry?.embedding ??
+        maybeEmbedMemory(row.content, row.summary ?? undefined, { kind, entities: input.entities }, cfg)
+      if (retry) retry.embedding = embedding
+      const prepared = { ...row, ...(yield* Effect.promise(() => embedding)) }
+      const location = input.location
+      const save = Effect.sync(() => commit((db, base) => {
+        if (base && fromTurn && base.content === row.content) return confirm(db, base)
+        const time = Date.now()
+        if (base) {
+          const previous = db.update(MemoryEntryTable)
+            .set({ time_archived: time, valid_to: time, time_updated: time })
+            .where(and(eq(MemoryEntryTable.id, base.id), isNull(MemoryEntryTable.time_archived)))
+            .returning({ id: MemoryEntryTable.id }).get()
+          if (!previous) throw new Error("Memory changed during replacement")
+        }
+        db.insert(MemoryEntryTable).values(base && base !== existing ? {
+          ...prepared,
+          importance: input.importance ?? base.importance,
+          confidence: clampUnit(input.confidence, Math.max(base.confidence, 0.7)),
+          version: base.version + 1,
+          supersedes_id: base.id,
+          time_created: time,
+          time_updated: time,
+          valid_from: input.validFrom ?? time,
+          last_confirmed_at: time,
+        } : prepared).run()
+      }, fromTurn && !location && !review))
+      const saved = yield* (location ? Effect.acquireUseRelease(
+        Effect.promise(() => writeMemoryFile(prepared, location)),
+        () => save,
+        (file, result) => Exit.isSuccess(result) && result.value === true ? Effect.void : Effect.promise(() => unlink(file)),
+      ) : save)
+      if (!saved) return
+      if (typeof saved === "object") return saved
       yield* replaceRelationsForMemory(row.id, input.originMessageID)
       return (yield* getByID(row.id))!
+    })
+
+    const add: Interface["add"] = Effect.fn("Memory.add")(function* (input) {
+      const key = deriveFactKey(input.content, input.factKey)
+      const stripe = Array.from(key ?? "").reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % factLocks.length, 0)
+      const attempts = key && input.source === "turn" && input.originMessageID &&
+        resolveMemoryOperation(input.operation) === "add" ? 3 : 1
+      const save = Effect.gen(function* () {
+        const retry = { attempt: 0 }
+        for (; retry.attempt < attempts; retry.attempt++) {
+          const item = yield* write(input, undefined, retry)
+          if (item) return item
+        }
+        throw new Error("Memory changed during write")
+      })
+      return yield* (key ? factLocks[stripe].withPermits(1)(save) : save)
     })
 
     const update: Interface["update"] = Effect.fn("Memory.update")(function* (input) {
@@ -1003,6 +1030,9 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
             .update(MemoryEntryTable)
             .set({
               ...(input.content === undefined ? {} : { content: input.content.trim() }),
+              ...((existing.source === "turn" || (existing.source === "review" && existing.tags.includes("consolidation"))) &&
+                (changed || input.confirm || input.factKey !== undefined || input.scope !== undefined)
+                ? { source: "manual" as const } : {}),
               ...(input.summary === undefined && !changed ? {} : { summary: input.summary?.trim() || null }),
               ...(invalidate ? { embedding_json: null, embedding_model: null, embedding_dims: null } : {}),
               ...(input.tags === undefined && input.kind === undefined && input.entities === undefined
@@ -1142,14 +1172,13 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       )
         return
       const cfg = yield* memoryConfig
+      if (cfg?.enabled === false || cfg?.auto_extract === false) return
       yield* Effect.forEach(statements, (item) => {
         const scope = item.scope ?? memoryScope({ projectID: input.projectID, userContent: input.userContent })
         if (!scopeEnabled(cfg, scope) || (scope === "project" && !input.projectID) ||
           (scope === "session" && !input.sessionID)) return Effect.void
         const statement = item.content
-        const key = deriveFactKey(statement) ?? statement
-        const stripe = Array.from(key).reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % turnLocks.length, 0)
-        return turnLocks[stripe].withPermits(1)(add({
+        return add({
           projectID: input.projectID,
           sessionID: input.sessionID,
           target: "memory",
@@ -1163,7 +1192,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
           importance: 0.8,
           confidence: 0.9,
           operation: "add",
-        }))
+        })
       }, { discard: true })
     })
 
@@ -1307,6 +1336,32 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
     })
 
     const review: Interface["review"] = Effect.fn("Memory.review")(function* (input) {
+      // Generated drafts have no user utterance and must not reset the turn review interval.
+      if (input.consolidation) {
+        const cfg = yield* memoryConfig
+        if (cfg?.enabled === false || cfg?.review_enabled === false) return []
+        const rows = (input.candidates ?? [])
+          .filter((draft) => draft.scope && scopeEnabled(cfg, draft.scope))
+          .map((draft) => candidateRow(input, draft))
+          .filter((row) => row !== undefined)
+        if (input.dryRun || !rows.length) return yield* persistCandidates(input, rows)
+        const table = MemoryReviewCandidateTable
+        const saved = Database.transaction((db) => rows.map((row) => {
+          const prior = db.select().from(table).where(and(
+            eq(table.scope, row.scope),
+            row.project_id ? eq(table.project_id, row.project_id) : isNull(table.project_id),
+            row.scope === "session" && row.session_id ? eq(table.session_id, row.session_id) : undefined,
+            eq(table.target, row.target),
+            eq(table.content, row.content),
+            row.fact_key ? eq(table.fact_key, row.fact_key) : isNull(table.fact_key),
+            or(inArray(table.status, ["dismissed", "applied"]), eq(table.operation, row.operation ?? "add")),
+            sql`exists (select 1 from json_each(${table.tags}) where value = 'consolidation')`,
+          )).orderBy(desc(eq(table.status, "dismissed")), desc(eq(table.status, "applied")), desc(table.time_updated)).get()
+          return prior ?? db.insert(table).values(row).returning().get()
+        }), { behavior: "immediate" })
+        if (saved.some((item, index) => item.id === rows[index].id)) yield* publishReviewUpdated(input)
+        return saved.map(rowToCandidate)
+      }
       if (!input.skipReviewState && input.sessionID) {
         const due = yield* advanceReviewState(input)
         if (!due) return []
@@ -1374,8 +1429,11 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
           content: candidate.content,
           scope: options?.scope ?? candidate.scope,
         })
-        if (options?.auto && !scopeEnabled(yield* memoryConfig, scope)) return
-        const item = yield* add({
+        if (options?.auto) {
+          const cfg = yield* memoryConfig
+          if (cfg?.enabled === false || cfg?.auto_apply === false || !scopeEnabled(cfg, scope)) return
+        }
+        const item = yield* write({
           projectID: scope === "global" ? undefined : candidate.projectID,
           sessionID: candidate.sessionID,
           target: candidate.target,
@@ -1390,21 +1448,12 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
           operation: candidate.operation,
           kind: candidate.kind,
           entities: candidate.entities,
-          source: "review",
+          source: !options?.auto && candidate.tags.includes("consolidation") ? "manual" : "review",
           originMessageID: candidate.sourceMessageID,
           createdBy: "memory-review",
           ...(location ? { location } : {}),
-        })
-        const now = Date.now()
-        yield* Effect.sync(() =>
-          Database.use((db) =>
-            db
-              .update(MemoryReviewCandidateTable)
-              .set({ status: "applied", time_applied: now, time_updated: now })
-              .where(eq(MemoryReviewCandidateTable.id, id))
-              .run(),
-          ),
-        )
+        }, { candidate, auto: !!options?.auto })
+        if (!item) return
         yield* publishReviewUpdated({
           projectID: candidate.projectID,
           sessionID: candidate.sessionID,
@@ -1418,21 +1467,17 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         const candidate = yield* getCandidateByID(id)
         if (!candidate || candidate.status !== "pending") return
         const now = Date.now()
-        yield* Effect.sync(() =>
-          Database.use((db) =>
-            db
-              .update(MemoryReviewCandidateTable)
-              .set({ status: "dismissed", time_updated: now })
-              .where(eq(MemoryReviewCandidateTable.id, id))
-              .run(),
-          ),
-        )
-        const updated = yield* getCandidateByID(id)
+        const table = MemoryReviewCandidateTable
+        const updated = Database.use((db) => db.update(table)
+          .set({ status: "dismissed", time_updated: now })
+          .where(and(eq(table.id, id), eq(table.status, "pending")))
+          .returning().get())
+        if (!updated) return
         yield* publishReviewUpdated({
           projectID: candidate.projectID,
           sessionID: candidate.sessionID,
         })
-        return updated
+        return rowToCandidate(updated)
       },
     )
 

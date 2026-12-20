@@ -34,9 +34,12 @@ export function moveMaterials(ids: string[], folder: string) {
   return next
 }
 
-export function forgetCopyLabels(id: string) {
+export function updateCopyLabels(ids: string[], group?: Classification) {
   const next = readLabels()
-  delete next["copy:" + id]
+  for (const id of ids) {
+    if (group) next["copy:" + id] = group
+    else delete next["copy:" + id]
+  }
   localStorage.setItem(storageKey, JSON.stringify(next))
   return next
 }

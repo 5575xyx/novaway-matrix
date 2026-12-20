@@ -50,13 +50,15 @@ const encoder = new TextEncoder()
 
 export function createOfficeExportFile(
   artifact: OfficeArtifact,
-  options?: { pptTemplate?: OfficePptTemplateChoice },
+  options?: { pptTemplate?: OfficePptTemplateChoice; outlineSlides?: boolean },
 ): OfficeExportFile {
   if (artifact.slides.length > 0) {
     return {
       filename: replaceExtension(artifact.filename, "pptx"),
       mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-      bytes: zip(pptxEntries(artifact, resolvePptTemplate(artifact, options?.pptTemplate ?? "auto"))),
+      bytes: zip(
+        pptxEntries(artifact, resolvePptTemplate(artifact, options?.pptTemplate ?? "auto"), options?.outlineSlides),
+      ),
       label: "\u5bfc\u51fa PPTX",
     }
   }
@@ -332,9 +334,9 @@ function markdownBodyToWordXml(markdown: string): string[] {
       continue
     }
 
-    if (line.startsWith("|") && line.endsWith("|")) {
+    if (line.length > 1 && line.startsWith("|") && line.endsWith("|")) {
       const tableLines: string[] = []
-      while (i < lines.length && lines[i]!.trim().startsWith("|")) {
+      while (i < lines.length && /^\|.*\|$/.test(lines[i]!.trim())) {
         tableLines.push(lines[i]!.trim())
         i++
       }
@@ -375,7 +377,9 @@ function markdownBodyToWordXml(markdown: string): string[] {
       while (i < lines.length) {
         const l = lines[i]!.trim()
         if (!l.startsWith("- ") && !l.startsWith("* ")) break
-        items.push(l.replace(/^[-*]\s+/, ""))
+        const content = l.replace(/^[-*]\s+/, "")
+        const task = content.match(/^\[([ xX])\](?:\s+|$)/)
+        items.push(task ? (task[1] === " " ? "☐ " : "☑ ") + content.slice(task[0].length) : "• " + content)
         i++
       }
       for (const item of items) {
@@ -389,7 +393,7 @@ function markdownBodyToWordXml(markdown: string): string[] {
       const l = lines[i]!.trim()
       if (
         !l ||
-        l.startsWith("|") ||
+        (l.length > 1 && l.startsWith("|") && l.endsWith("|")) ||
         l.match(/^#{1,6}\s+/) ||
         l.startsWith("- ") ||
         l.startsWith("* ") ||
@@ -406,8 +410,8 @@ function markdownBodyToWordXml(markdown: string): string[] {
 }
 
 function tableToWordXml(rows: string[]): string {
-  const parsed = rows.map((row) => parseTableRow(row))
-  const colCount = Math.max(...parsed.map((cols) => cols.length), 1)
+  const parsed = rows.map(parseTableRow).filter((cells, i) => i !== 1 || !cells.every((cell) => /^:?-+:?$/.test(cell)))
+  const colCount = parsed.reduce((max, cols) => Math.max(max, cols.length), 1)
   const colWidth = Math.floor(9000 / colCount)
 
   const grid = `<w:tblGrid>${Array.from({ length: colCount }, (_, i) => `<w:gridCol w:w="${colWidth}"/>`).join("")}</w:tblGrid>`
@@ -417,8 +421,7 @@ function tableToWordXml(rows: string[]): string {
       const cells = cols.map((cell) => {
         const isHeader = rowIndex === 0
         const shading = isHeader ? `<w:shd w:fill="F3F4F6"/>` : ""
-        let cellXml = `<w:tc><w:tcW w:w="${colWidth}"/><w:tcPr>${shading}</w:tcPr><w:p>${inlineToWordRuns(cell, isHeader ? '<w:rPr><w:b/><w:sz w:val="22"/></w:rPr>' : '<w:rPr><w:sz w:val="22"/></w:rPr>')}</w:p></w:tc>`
-        return cellXml
+        return `<w:tc><w:tcPr><w:tcW w:w="${colWidth}" w:type="dxa"/>${shading}</w:tcPr><w:p>${inlineToWordRuns(cell, isHeader ? '<w:rPr><w:b/><w:sz w:val="22"/></w:rPr>' : '<w:rPr><w:sz w:val="22"/></w:rPr>')}</w:p></w:tc>`
       })
       return `<w:tr>${cells.join("")}</w:tr>`
     })
@@ -429,10 +432,9 @@ function tableToWordXml(rows: string[]): string {
 
 function parseTableRow(line: string): string[] {
   return line
-    .split("|")
-    .filter((_, i, arr) => i > 0 && i < arr.length - 1)
-    .map((cell) => cell.trim())
-    .filter((cell) => !/^[-:]+$/.test(cell))
+    .slice(1, -1)
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll("\\|", "|"))
 }
 
 function inlineToWordRuns(text: string, baseRunProps?: string): string {
@@ -653,11 +655,11 @@ function customTemplateName(description: string) {
   return `${clean.slice(0, 16)}模板`
 }
 
-function pptxEntries(artifact: OfficeArtifact, template: PptVisualTemplate): ZipEntry[] {
+function pptxEntries(artifact: OfficeArtifact, template: PptVisualTemplate, outline = false): ZipEntry[] {
   const slides = normalizePptSlides(
     artifact.slides.length > 0 ? artifact.slides : [{ index: 1, title: artifact.title, content: artifact.body }],
   )
-  const images = pptSlideImages(slides)
+  const images = outline ? slides.map((): PptSlideImage[] => []) : pptSlideImages(slides)
   const noteSlides = slides.filter((slide) => slide.notes?.trim())
   const imageDefaults = Array.from(new Set(images.flatMap((slide) => slide.map((image) => imageDefaultXml(image)))))
   const masterRelID = `rId${slides.length + 1}`
@@ -766,7 +768,9 @@ function pptxEntries(artifact: OfficeArtifact, template: PptVisualTemplate): Zip
           `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`,
           `<p:cSld><p:spTree>`,
           `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>`,
-          ...designedSlide(slide, index, slides.length, artifact.title, template, images[index] ?? []),
+          ...(outline
+            ? outlineSlide(slide, index)
+            : designedSlide(slide, index, slides.length, artifact.title, template, images[index] ?? [])),
           `</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${slideTransitionXml(slide, index, slides.length, template)}</p:sld>`,
         ].join(""),
       ),
@@ -796,6 +800,32 @@ function pptxEntries(artifact: OfficeArtifact, template: PptVisualTemplate): Zip
       file(`ppt/notesSlides/_rels/notesSlide${slide.index}.xml.rels`, notesSlideRels(slide.index)),
     ),
     ...images.flatMap((slide) => slide.map((image) => file(`ppt/media/${image.filename}`, image.bytes))),
+  ]
+}
+
+function outlineSlide(slide: OfficeSlide, index: number) {
+  const cover = index === 0
+  const ink = cover ? "FFFFFF" : "252645"
+  const accent = cover ? "FFBC8A" : "685599"
+  return [
+    rect(2, 0, 0, 9144000, 5143500, cover ? "35304F" : "FBFAFE"),
+    rect(3, 635000, cover ? 1200000 : 496000, 660000, 65000, accent),
+    ...(cover ? [circle(4, 7070000, 3280000, 1740000, accent), circle(5, 7850000, 2560000, 870000, "957DBA")] : []),
+    textBox(6, 635000, cover ? 1510000 : 705000, 7840000, cover ? 1370000 : 880000, slide.title, cover ? 3400 : 2400, {
+      color: ink,
+      bold: true,
+      literal: true,
+    }),
+    textBox(
+      7,
+      635000,
+      cover ? 2990000 : 1680000,
+      cover ? 6190000 : 7800000,
+      cover ? 1790000 : 3020000,
+      slide.content,
+      1600,
+      { color: cover ? "E8E2F7" : "44425E", literal: true },
+    ),
   ]
 }
 
@@ -4346,19 +4376,21 @@ function textBox(
   cy: number,
   text: string,
   size: number,
-  options?: { color?: string; bold?: boolean; maxLines?: number },
+  options?: { color?: string; bold?: boolean; maxLines?: number; literal?: boolean },
 ) {
   return [
     `<p:sp>`,
     `<p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>`,
     `<p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>`,
     `<p:txBody>${textBodyProperties()}<a:lstStyle/>`,
-    ...text
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(0, options?.maxLines ?? 12)
-      .map((line) => textParagraph(line.replace(/^[-*]\s*/, ""), size, options)),
+    ...(options?.literal
+      ? text.split("\n").map((line) => `<a:p>${textRun(line, size, options)}<a:endParaRPr sz="${size}"/></a:p>`)
+      : text
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .slice(0, options?.maxLines ?? 12)
+          .map((line) => textParagraph(line.replace(/^[-*]\s*/, ""), size, options))),
     `</p:txBody></p:sp>`,
   ].join("")
 }

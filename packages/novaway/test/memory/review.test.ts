@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { mkdtemp, readFile } from "fs/promises"
+import { mkdtemp, readFile, readdir } from "fs/promises"
 import os from "os"
 import path from "path"
 import { Memory } from "../../src/memory/service"
@@ -208,10 +208,17 @@ describe("memory review", () => {
       ),
     )
 
-    const applied = await runMemory(
-      Memory.Service.use((memory) => memory.applyReviewCandidate(candidates[0].id, { directory: worktree, worktree })),
+    const results = await runMemory(
+      Memory.Service.use((memory) => Effect.forEach(
+        Array.from({ length: 8 }),
+        () => memory.applyReviewCandidate(candidates[0].id, { directory: worktree, worktree }),
+        { concurrency: "unbounded" },
+      )),
     )
 
+    expect(results.filter(Boolean)).toHaveLength(1)
+    const applied = results.find((item) => item !== undefined)
+    expect(await readdir(path.join(worktree, ".novaway", "memory", "project", "memory"))).toEqual([`${applied!.id}.md`])
     expect(applied?.source).toBe("review")
     expect(applied?.content).toBe("记忆确认后需要写入项目记忆文件")
     expect(

@@ -3,6 +3,27 @@ import path from "node:path"
 import { checkTransfer, checkTypes, pilots } from "../script/delivery-pilot"
 import { tmpdir } from "./fixture/fixture"
 
+test("behavior reruns reload transitive changes and require completed checks", async () => {
+  await using project = await tmpdir()
+  const source = path.join(project.path, "search.ts")
+  const correct = [
+    "export function search(rows, term) {",
+    "  const query = term.trim().toLowerCase(), seen = new Set()",
+    "  return rows.filter(row => query && [row.name, ...(row.aliases ?? [])].some(value =>",
+    "    value.toLowerCase().includes(query)) && !seen.has(row.id) && seen.add(row.id))",
+    "}",
+  ].join("\n")
+  await Bun.write(path.join(project.path, "index.ts"), pilots.catalog.files["index.ts"])
+  await Bun.write(source, correct)
+  await pilots.catalog.check(project.path)
+  await Bun.write(source, "export function search() { return [] }")
+  await expect(pilots.catalog.check(project.path)).rejects.toThrow()
+  await Bun.write(source, correct)
+  await pilots.catalog.check(project.path)
+  await Bun.write(source, "export function search() { process.exit(0) }")
+  await expect(pilots.catalog.check(project.path)).rejects.toThrow()
+}, 30_000)
+
 test("relocated CLI tests must exercise the copy and reject a broken entry", async () => {
   await using project = await tmpdir()
   for (const [name, source] of Object.entries(pilots.ledger.files)) await Bun.write(path.join(project.path, name), source)

@@ -22,6 +22,9 @@ import { PromptInput } from "@/components/prompt-input"
 import { createPromptVeil, PromptInputLoading } from "@/components/prompt-input/loading"
 import { DraftEmptyState } from "@/components/session/draft-empty-state"
 import { OfficeSuggestedPrompts } from "@/components/office-suggested-prompts"
+import { useLocal } from "@/context/local"
+import { installedOfficeAgent } from "@/pages/session/office-agent-installed"
+import { zenActions } from "@/pages/home/zen-office"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
 import { useSettings } from "@/context/settings"
 import { formatRelativeTime } from "./relative-time"
@@ -207,6 +210,7 @@ export function NewSessionView(props: NewSessionViewProps) {
   })
   const prompt = usePrompt()
   const office = useOfficeAgent()
+  const local = useLocal()
   const settings = useSettings()
 
   /**
@@ -220,6 +224,38 @@ export function NewSessionView(props: NewSessionViewProps) {
   const veiling = createPromptVeil(() => prompt.ready()())
 
   const isOffice = createMemo(() => appModeIsGroup(layout.mode.current(), "office", layout.mode.all()))
+  const starters = createMemo(() => {
+    if (!isOffice() || !language.locale().startsWith("zh")) return []
+    return zenActions.flatMap((action) => {
+      const agent = installedOfficeAgent(local.agent.list(), action.id, local.agent.current()?.name)
+      if (!agent) return []
+      const item = agent.options?.officeStarter
+      if (
+        item &&
+        typeof item === "object" &&
+        "title" in item &&
+        "prompt" in item &&
+        typeof item.title === "string" &&
+        item.title.trim() &&
+        typeof item.prompt === "string" &&
+        item.prompt.trim()
+      ) {
+        return [{ action, title: item.title, text: item.prompt }]
+      }
+      return [{ action, title: action.outputs[0], text: action.templates[0] }]
+    })
+  })
+
+  const ExtraOfficePrompts = () => (
+    <OfficeSuggestedPrompts
+      class="mt-1 px-1"
+      onSelect={(item) => {
+        // 场景跟着提示词走，否则办公上下文还是上一次选的场景。
+        if (item.scene && item.scene !== office.activeID()) office.select(item.scene)
+        prompt.set([{ type: "text", content: item.prompt, start: 0, end: item.prompt.length }], item.prompt.length)
+      }}
+    />
+  )
 
   return (
     <div class={ROOT_CLASS}>
@@ -264,22 +300,54 @@ export function NewSessionView(props: NewSessionViewProps) {
                 <PromptInputLoading fading={prompt.ready()()} />
               </Show>
             </div>
-            {/* 办公模式的推荐提示词：放在**输入框正下方**（草稿态才出现）。
-                点一条等于「选好插件 + 写好开场白」；插件没启用时先问一句再启用。
-                这里写入的是真正的输入框（PromptInput 的 reconcile 会把 store 同步回 DOM），
-                不是另起一个假 textarea。 */}
-            <Show when={isOffice() && settings.office.showSuggestions()}>
-              <OfficeSuggestedPrompts
-                class="mt-1 px-1"
-                onSelect={(item) => {
-                  // 场景跟着提示词走，否则办公上下文还是上一次选的场景。
-                  if (item.scene && item.scene !== office.activeID()) office.select(item.scene)
-                  prompt.set(
-                    [{ type: "text", content: item.prompt, start: 0, end: item.prompt.length }],
-                    item.prompt.length,
-                  )
-                }}
-              />
+            <Show when={isOffice() && settings.office.showSuggestions() && !prompt.dirty() && prompt.ready()()}>
+              <Show when={starters().length > 0}>
+                <div
+                  data-component="office-starters"
+                  class="grid gap-2 text-left"
+                  style={{ "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 182px), 1fr))" }}
+                >
+                  <For each={starters()}>
+                    {(item) => (
+                      <button
+                        type="button"
+                        title={item.text}
+                        class="flex min-w-0 items-center gap-3 rounded-xl border border-border-weak-base bg-surface-base px-3 py-2.5 text-left transition-colors hover:bg-surface-base-hover focus-visible:outline-2"
+                        onClick={() => {
+                          if (prompt.dirty()) return
+                          if (office.activeID() !== item.action.id) office.select(item.action.id)
+                          prompt.set(
+                            [{ type: "text", content: item.text, start: 0, end: item.text.length }],
+                            item.text.length,
+                          )
+                        }}
+                      >
+                        <span
+                          class="grid size-8 shrink-0 place-items-center rounded-lg"
+                          style={{
+                            color: "var(--app-mode-zen)",
+                            background: "color-mix(in srgb, var(--app-mode-zen) 12%, transparent)",
+                          }}
+                        >
+                          <Icon name={item.action.icon} size="normal" />
+                        </span>
+                        <span class="flex min-w-0 flex-col gap-0.5">
+                          <span class="truncate text-14-medium text-text-strong">{item.title}</span>
+                          <span class="truncate text-12-regular text-text-weak">{item.action.title}</span>
+                        </span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <Show when={starters().length > 0} fallback={<ExtraOfficePrompts />}>
+                <details class="text-left">
+                  <summary class="cursor-pointer text-12-medium text-text-weak hover:text-text-strong">
+                    更多办公示例
+                  </summary>
+                  <ExtraOfficePrompts />
+                </details>
+              </Show>
             </Show>
             <div data-component="draft-extras" inert={prompt.dirty()} classList={{ invisible: prompt.dirty() }}>
               <Show when={!isOffice()}>

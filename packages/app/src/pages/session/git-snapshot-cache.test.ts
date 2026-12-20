@@ -198,3 +198,16 @@ describe("subscribeGitSnapshot", () => {
     }
   })
 })
+
+test("many repositories evict old snapshots without losing a pending request", async () => {
+  const pending = Promise.withResolvers<{ data: number }>()
+  const start = readGitSnapshot({ key: "pending", load: () => pending.promise })
+  let reads = 0
+  const read = (key: string) => readGitSnapshot({ key, load: async () => ({ data: ++reads }), maxAgeMs: 60_000 })
+  for (let i = 0; i < 250; i++) await read(String(i))
+  expect(read("pending")).toBe(start)
+  expect((await read("249")).data).toBe(250)
+  expect((await read("0")).data).toBe(251)
+  pending.resolve({ data: 0 })
+  await start
+})
