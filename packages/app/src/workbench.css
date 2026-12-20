@@ -2146,6 +2146,26 @@ html:is([data-density="compact"], [data-density="comfortable"])
     display: none;
   }
 }
+@container session-row (max-width: 300px) {
+  [data-row-action][aria-expanded] ~ [data-slot="task-updated"],
+  [data-slot="task-updated"]:has(+ [data-slot="task-changes"]) {
+    display: none;
+  }
+}
+@container session-row (max-width: 230px) {
+  [data-slot="task-branch"]:has(~ [data-slot="task-changes"]) {
+    display: none;
+  }
+  [data-slot="task-changes"] {
+    max-width: 32%;
+    overflow: hidden;
+    > span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+}
 
 [data-slot="turn-suggestions"] {
   display: grid;
@@ -3143,6 +3163,21 @@ html[data-density="compact"] { --nw-action-size: 24px; }
   font-size: var(--text-ui-caption, 13px);
   line-height: 1.5;
   overflow-wrap: anywhere;
+  [data-slot="task-preview-path"] {
+    direction: rtl;
+    text-align: left;
+    font-size: 11px;
+    font-family: var(--font-family-mono);
+  }
+  [data-slot="task-preview-meta"] {
+    border-top: 1px solid var(--nw-line);
+    padding-top: 6px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    &:empty {
+      display: none;
+    }
+  }
 }
 .nw-panel-state {
   display: flex;

@@ -289,6 +289,35 @@ describe("tool.write", () => {
     )
   })
 
+  it.instance("refuses whole-file replacement from a partial view even with a current digest", () =>
+    Effect.gen(function* () {
+      const filePath = path.join((yield* TestInstance).directory, "limited.txt")
+      const text = "visible\nunseen"
+      yield* seed(filePath, text)
+      const state = yield* ReadState.Service
+      const entry = yield* state.get(ctx.sessionID, filePath)
+      if (!entry) throw new Error("missing read")
+      yield* state.record(ctx.sessionID, filePath, { ...entry, partial: true, digest: ReadState.digest(text) })
+      const exit = yield* run({ filePath, content: "replacement" }).pipe(Effect.exit)
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("[READ_REQUIRED]")
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe(text)
+    }),
+  )
+
+  it.instance("refuses a second write after an in-place rewrite with restored timestamps", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const filePath = path.join(test.directory, "saved.txt")
+      yield* run({ filePath, content: "alpha" })
+      const original = yield* Effect.promise(() => fs.stat(filePath))
+      yield* Effect.promise(() => fs.writeFile(filePath, "bravo"))
+      yield* Effect.promise(() => fs.utimes(filePath, original.atime, original.mtime))
+      const exit = yield* run({ filePath, content: "third" }).pipe(Effect.exit)
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("[FILE_CHANGED]")
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe("bravo")
+    }),
+  )
+
   for (const existing of [true, false]) {
     it.instance(`preserves a file changed during approval (existed: ${existing})`, () =>
       Effect.gen(function* () {

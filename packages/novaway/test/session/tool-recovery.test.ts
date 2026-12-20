@@ -11,6 +11,60 @@ const failure = {
 }
 const first = { info: { role: "assistant" }, parts: [failure] }
 
+test("verification recovery uses full suite counts when the visible tail only passed", () => {
+  const part = { type: "tool", tool: "run_verification", state: {
+    status: "completed", input: { action: "run" }, output: "7 pass\n0 fail",
+    metadata: { command: "bun test", exit: 0, passed: 9, skipped: 2, failed: 1, ok: false },
+    time: { start: 1, end: 2 },
+  } }
+  const evidence = testEvidence(part, process.cwd())
+  expect(evidence).toMatchObject({ failed: true, failedCount: 1, passedCount: 9, skippedCount: 2 })
+  expect(testFollowup([{ info: first.info, parts: [part] }])).toContain("Tests failed")
+  const later = testEvidence({ ...part, state: {
+    ...part.state, metadata: { ...part.state.metadata, passed: 10, failed: 0, ok: true }, time: { start: 3, end: 4 },
+  } }, process.cwd())
+  expect(later).toMatchObject({ failed: false, passedCount: 10 })
+  expect(unresolvedTests([evidence!, later!])).toEqual([])
+})
+
+test("repeated test edits prompt an authorized check only within the current request", () => {
+  const edit = { info: first.info, parts: [{ type: "tool", tool: "edit",
+    state: { status: "completed", input: { filePath: "private.test.ts" } } }] }
+  const user = { info: { role: "user" }, parts: [] }
+  const history = [user, edit, edit, edit]
+  const criteria = [{ id: "C1", text: "执行 bun test" }]
+  expect(testFollowup(history, ".", criteria)).toContain("Repeated edits")
+  expect(testFollowup(history, ".", criteria)).not.toContain("private")
+  expect(testFollowup(history, ".", [{ id: "C1", text: "不要执行 bun test" }])).toBeUndefined()
+  expect(testFollowup([edit, user, edit, edit], ".", criteria)).toBeUndefined()
+})
+
+test("repeated case failures across repairs change strategy without exposing fixtures", () => {
+  const run = (at: number, name: string, workdir = "app") => ({
+    info: first.info, parts: [{ ...failure, state: {
+      ...failure.state, input: { command: "bun test --token secret", workdir }, time: { start: at, end: at + 1 },
+      output: `private.test.ts:\nExpected: ${at}\n(fail) ${name} [${at}ms]\n5 pass\n1 fail`,
+    } }],
+  })
+  const edit = (filePath: string) => ({
+    info: first.info, parts: [{ type: "tool", tool: "edit", state: {
+      status: "completed", input: { filePath }, time: { start: 5, end: 6 },
+    } }, { type: "patch" }],
+  })
+  const prior = run(1, "private test")
+  const change = edit("private.test.ts")
+  const last = run(8, "private test")
+  const hint = testFollowup([prior, change, last])
+  expect(hint).toContain("Derive the expected result independently")
+  expect(hint).not.toMatch(/secret|private/)
+  expect(testFollowup([prior, edit("app.ts"), last])).toContain("public entry point")
+  for (const rounds of [
+    [prior, change, run(8, "different")], [prior, change, run(8, "private test", "other")],
+    [prior, change, run(4, "private test")], [prior, last],
+    [prior, { info: { role: "user" }, parts: [] }, change, last],
+  ]) expect(testFollowup(rounds)).not.toContain("Switch strategy")
+})
+
 test("extra repair requires a fresh comparable retest with fewer failures", () => {
   const run = (start: number, output: string, workdir = ".") => testEvidence({
     ...failure, state: { ...failure.state, input: { command: "bun test", workdir }, output, time: { start, end: start + 1 } },

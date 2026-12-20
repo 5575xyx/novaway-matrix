@@ -628,7 +628,9 @@ export function TimelineDiffSummaryRow(props: {
                   <FileIcon node={{ path: diff.file, type: "file" }} class="size-4 shrink-0" />
                   <span data-slot="session-turn-diff-path">
                     <Show when={diff.file.includes("/")}>
-                      <span data-slot="session-turn-diff-directory">{getDirectory(diff.file)}</span>
+                      <span data-slot="session-turn-diff-directory">
+                        <bdi dir="ltr">{getDirectory(diff.file)}</bdi>
+                      </span>
                     </Show>
                     <span data-slot="session-turn-diff-filename">{getFilename(diff.file)}</span>
                   </span>
@@ -2485,8 +2487,8 @@ export function MessageTimeline(props: {
                       因此从用户消息行就挂出来：请求刚发出时就能看到，而且无论后面
                       产生多少次思考、工具调用或重试，这一轮始终只有这一份头部。 */}
                   <div data-component="assistant-message-header" class="flex min-w-0 items-center gap-2">
-                    <div class="flex size-6 shrink-0 items-center justify-center" aria-hidden="true">
-                      <ProviderAvatar id="builtin" class="size-6 rounded-md" />
+                    <div data-slot="turn-avatar" aria-hidden="true">
+                      <ProviderAvatar id="builtin" class="size-4 rounded" />
                     </div>
                     <Show when={assistantHeaderTime()}>
                       <time
@@ -3162,6 +3164,7 @@ export function MessageTimeline(props: {
         icon={toolSummary().edited ? "edit-small-2" : toolSummary().commands ? "terminal" : "lu-wrench"}
         count={countLabel()}
         completed={completed()}
+        collapseLabel={completed() ? language.t("session.turn.fold.collapse") : undefined}
         duration={completed() ? undefined : duration()}
         failure={failure()}
         open={open()}
@@ -3246,6 +3249,7 @@ export function MessageTimeline(props: {
             </Tooltip>
           )}
         </Show>
+        <span data-slot="turn-action-divider" aria-hidden="true" />
         <Tooltip value={likeLabel()} placement="top" gutter={4}>
           <IconButton
             icon="lu-thumbs-up"
@@ -3545,13 +3549,26 @@ export function MessageTimeline(props: {
                         <Show
                           when={title.editing}
                           fallback={
-                            <h1
-                              data-slot="session-title-child"
-                              class="text-14-medium text-foreground truncate grow-1 min-w-0"
-                              onDblClick={openTitleEditor}
-                            >
-                              {childTitle()}
-                            </h1>
+                            <div data-slot="conversation-title" class="flex items-center gap-1 min-w-0">
+                              <h1
+                                data-slot="session-title-child"
+                                class="text-14-medium text-foreground truncate min-w-0"
+                                title={childTitle()}
+                                onDblClick={openTitleEditor}
+                              >
+                                {childTitle()}
+                              </h1>
+                              <Show when={sessionID() && !parentID()}>
+                                <IconButton
+                                  icon="edit-small-2"
+                                  variant="ghost"
+                                  class="shrink-0"
+                                  aria-label={language.t("common.rename")}
+                                  title={language.t("common.rename")}
+                                  onClick={openTitleEditor}
+                                />
+                              </Show>
+                            </div>
                           }
                         >
                           <InlineInput

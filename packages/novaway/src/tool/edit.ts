@@ -4,11 +4,11 @@
 // https://github.com/cline/cline/blob/main/evals/diff-edits/diff-apply/diff-06-26-25.ts
 
 import * as path from "path"
-import { Effect, Option, Schema, Semaphore } from "effect"
+import { Effect, Schema, Semaphore } from "effect"
 import * as Tool from "./tool"
 import { ReadState } from "./read-state"
 import { LSP } from "@/lsp/lsp"
-import { typeHints } from "./type-hints"
+import { launchHint, typeHints } from "./type-hints"
 import { createTwoFilesPatch, diffLines } from "diff"
 import DESCRIPTION from "./edit.txt"
 import { File } from "../file"
@@ -99,9 +99,6 @@ export const EditTool = Tool.define(
             : path.join(ctx.directory ?? instance.directory, params.filePath)
           yield* assertExternalDirectoryEffect(ctx, filePath)
 
-          const mtimeOf = (info: { mtime: Option.Option<Date> }) =>
-            Option.getOrElse(info.mtime, () => new Date(0)).getTime()
-
           const assertReadable = Effect.fn("EditTool.assertReadable")(function* (
             info: Effect.Success<ReturnType<typeof inspectWriteTarget>>,
           ) {
@@ -112,34 +109,37 @@ export const EditTool = Tool.define(
                 `[READ_REQUIRED] File has not been read yet: ${filePath}. Read the file first with the read tool before editing it.`,
               )
             }
-            if (mtimeOf(info) !== entry.mtime || Number(info.size) !== entry.size) {
+            if (!ReadState.unchanged(entry, info)) {
               throw new Error(
                 `[FILE_CHANGED] File has been modified since it was last read: ${filePath}. Read the file again before editing it.`,
               )
             }
+            if (!params.oldString || params.replaceAll) ReadState.requireFullRead(entry, filePath)
+            return entry
           })
 
-          const recordWrite = Effect.fn("EditTool.recordWrite")(function* () {
+          const recordWrite = Effect.fn("EditTool.recordWrite")(function* (digest: string, partial = false) {
             const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
             if (!info) return
             yield* readState.record(ctx.sessionID, filePath, {
               timestamp: Date.now(),
-              mtime: mtimeOf(info),
-              size: Number(info.size),
-              partial: false,
+              ...ReadState.version(info),
+              digest,
+              partial,
             })
           })
 
           let diff = ""
           let contentOld = ""
           let contentNew = ""
+          let fileDigest: string | undefined
           yield* lock(filePath).withPermits(1)(
             Effect.gen(function* () {
               if (params.oldString === "") {
                 const info = yield* inspectWriteTarget(afs, filePath)
                 const existed = !!info
-                yield* assertReadable(info)
-                const source = existed ? yield* readEditableFile(afs, filePath) : { bom: false, text: "" }
+                const expected = yield* assertReadable(info)
+                const source = existed ? yield* readEditableFile(afs, filePath, expected?.digest) : { bom: false, text: "" }
                 const next = Bom.split(params.newString)
                 const desiredBom = source.bom || next.bom
                 contentOld = source.text
@@ -164,7 +164,8 @@ export const EditTool = Tool.define(
                       Bom.join(contentNew, desiredBom),
                     )
                     contentNew = (yield* formatWrittenFile(format, afs, filePath, desiredBom, warnings)) ?? contentNew
-                    yield* recordWrite()
+                    fileDigest = ReadState.digest(Bom.join(contentNew, desiredBom))
+                    yield* recordWrite(fileDigest)
                   }),
                 )
                 yield* bus.publish(File.Event.Edited, { file: filePath })
@@ -177,8 +178,8 @@ export const EditTool = Tool.define(
 
               const info = yield* inspectWriteTarget(afs, filePath)
               if (!info) throw new Error(`File ${filePath} not found`)
-              yield* assertReadable(info)
-              const source = yield* readEditableFile(afs, filePath)
+              const expected = yield* assertReadable(info)
+              const source = yield* readEditableFile(afs, filePath, expected?.digest)
               contentOld = source.text
 
               const ending = detectLineEnding(contentOld)
@@ -212,7 +213,8 @@ export const EditTool = Tool.define(
                 Effect.gen(function* () {
                   yield* commitApprovedWrite(afs, filePath, source, Bom.join(contentNew, desiredBom))
                   contentNew = (yield* formatWrittenFile(format, afs, filePath, desiredBom, warnings)) ?? contentNew
-                  yield* recordWrite()
+                  fileDigest = ReadState.digest(Bom.join(contentNew, desiredBom))
+                  yield* recordWrite(fileDigest, expected?.partial)
                 }),
               )
               yield* bus.publish(File.Event.Edited, { file: filePath })
@@ -260,6 +262,7 @@ export const EditTool = Tool.define(
               lsp.touchFile(filePath, "document").pipe(Effect.andThen(lsp.diagnostics())),
             )) ?? {}
           const normalizedFilePath = AppFileSystem.normalizePath(filePath)
+          yield* launchHint(permissionRoot(instance, ctx.directory), filePath, contentNew, warnings)
           const block = LSP.Diagnostic.report(filePath, diagnostics[normalizedFilePath] ?? [])
           if (!block) yield* typeHints(filePath, contentNew, warnings)
           if (block) output += `\n\nLSP errors detected in this file, please fix:\n${block}`
@@ -269,6 +272,7 @@ export const EditTool = Tool.define(
           return {
             metadata: {
               diagnostics,
+              fileDigest,
               diff,
               filediff,
             },

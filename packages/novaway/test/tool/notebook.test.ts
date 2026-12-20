@@ -342,6 +342,24 @@ describe("tool.notebook_edit", () => {
     }),
   )
 
+  it.instance("preserves notebook edits made during approval", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const filePath = path.join(dir, "approval.ipynb")
+      yield* seed(filePath, [code("a", "a = 1")])
+      yield* provideInstance(dir)(read(filePath))
+      const err = yield* provideInstance(dir)(fail(Effect.gen(function* () {
+        const info = yield* NotebookEditTool
+        const tool = yield* info.init()
+        return yield* tool.execute({ notebook_path: filePath, cell_id: "a", new_source: "a = 2" }, {
+          ...ctx, ask: () => seed(filePath, [code("a", "a = 3")]),
+        })
+      })))
+      expect(err.message).toContain("FILE_CHANGED")
+      expect((yield* readJSON(filePath)).cells[0].source).toBe("a = 3")
+    }),
+  )
+
   it.instance("rejects unknown cells and non-notebook paths", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()

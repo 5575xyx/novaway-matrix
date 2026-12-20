@@ -2,7 +2,13 @@ import { onCleanup } from "solid-js"
 
 // Keep scrolling local to the strip. scrollIntoView can also move the surrounding pane.
 export function bindTabStrip(el: HTMLDivElement) {
+  const edges = () => {
+    el.toggleAttribute("data-scroll-start", el.scrollLeft > 1)
+    el.toggleAttribute("data-scroll-end", el.scrollWidth - el.clientWidth - el.scrollLeft > 1)
+  }
+  el.addEventListener("scroll", edges, { passive: true })
   const reveal = () => {
+    edges()
     const active = el.querySelector<HTMLElement>(
       '[data-active="true"], [data-slot="tabs-trigger-wrapper"]:has([aria-selected="true"])',
     )
@@ -50,6 +56,7 @@ export function bindTabStrip(el: HTMLDivElement) {
   }
   el.addEventListener("keydown", navigate)
   onCleanup(() => {
+    el.removeEventListener("scroll", edges)
     el.removeEventListener("keydown", navigate)
     el.removeEventListener("wheel", wheel)
     changes.disconnect()

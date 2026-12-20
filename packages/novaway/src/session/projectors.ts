@@ -140,7 +140,11 @@ export default [
           time_created,
           data: rest,
         })
-        .onConflictDoUpdate({ target: MessageTable.id, set: { data: rest } })
+        .onConflictDoUpdate({
+          target: MessageTable.id,
+          // Two persisted revisions can share a wall-clock millisecond.
+          set: { data: rest, time_updated: sql`max(${MessageTable.time_updated} + 1, excluded.time_updated)` },
+        })
         .run()
     } catch (err) {
       if (!foreign(err)) throw err
@@ -196,7 +200,10 @@ export default [
           time_created: data.time,
           data: rest,
         })
-        .onConflictDoUpdate({ target: PartTable.id, set: { data: rest } })
+        .onConflictDoUpdate({
+          target: PartTable.id,
+          set: { data: rest, time_updated: sql`max(${PartTable.time_updated} + 1, excluded.time_updated)` },
+        })
         .run()
       const previous = row && usage(row.data)
       const next = usage(data.part)

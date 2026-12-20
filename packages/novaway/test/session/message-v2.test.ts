@@ -203,6 +203,18 @@ describe("session.message-v2.toModelMessage", () => {
     ])
   })
 
+  test("ignored assistant review markers never enter provider messages", async () => {
+    const info = assistantInfo("m-assistant", "m-user")
+    const parts: MessageV2.Part[] = [
+      { ...basePart("m-assistant", "a1"), type: "text", text: "visible" },
+      { ...basePart("m-assistant", "a2"), type: "text", text: "", synthetic: true, ignored: true,
+        metadata: { fileReviewTime: 12, fileReviewKeys: ["internal"] } },
+    ]
+    expect(await MessageV2.toModelMessages([{ info, parts }], model)).toStrictEqual([
+      { role: "assistant", content: [{ type: "text", text: "visible" }] },
+    ])
+  })
+
   test("includes synthetic text parts", async () => {
     const messageID = "m-user"
 

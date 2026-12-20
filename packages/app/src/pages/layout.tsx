@@ -4248,11 +4248,22 @@ export default function Layout(props: ParentProps) {
             {/* 任务 / 文件分段切换：紧跟「工作区」行下方，用滑动指示器而不是两个各自变色的按钮。 */}
             <div
               data-component="sidebar-view-switch"
-              class="relative flex h-7 shrink-0 items-center self-start rounded-full bg-surface p-0.5"
+              class="relative grid grid-cols-2 shrink-0 items-center"
+              role="group"
+              aria-label={language.t("sidebar.workspaces.title")}
+              onKeyDown={(event) => {
+                if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+                event.preventDefault()
+                const files = event.key === "End" || (event.key !== "Home" && !treeOpen())
+                const button = event.currentTarget.querySelectorAll("button")[files ? 1 : 0]
+                button.focus()
+                if (files !== treeOpen()) button.click()
+              }}
             >
               <span
                 aria-hidden="true"
-                class="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-background transition-transform duration-200 ease-out"
+                class="pointer-events-none absolute motion-safe:transition-transform duration-150 ease-out"
                 style={{ transform: treeOpen() ? "translateX(100%)" : "translateX(0)" }}
               />
               <button
@@ -4265,7 +4276,8 @@ export default function Layout(props: ParentProps) {
                 aria-pressed={!treeOpen()}
                 onClick={() => layout.sidebarView.set("tasks")}
               >
-                {language.t("sidebar.view.tasks")}
+                <Icon name="task" size="small" />
+                <span class="truncate">{language.t("sidebar.view.tasks")}</span>
               </button>
               <button
                 type="button"
@@ -4280,7 +4292,8 @@ export default function Layout(props: ParentProps) {
                   layout.sidebarView.set("tree")
                 }}
               >
-                {language.t("sidebar.view.files")}
+                <Icon name="tree-structure" size="small" />
+                <span class="truncate">{language.t("sidebar.view.files")}</span>
               </button>
             </div>
           </div>

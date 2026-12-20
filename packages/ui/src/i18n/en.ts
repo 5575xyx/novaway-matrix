@@ -151,6 +151,7 @@ export const dict: Record<string, string> = {
   "ui.tool.action.search.done": "Searched",
   "ui.tool.action.run.running": "Running",
   "ui.tool.action.run.done": "Ran",
+  "ui.tool.action.run.timed": "Ran in {{duration}}",
   "ui.tool.action.run.failed": "Run failed",
   "ui.tool.action.delegate.running": "Delegating",
   "ui.tool.action.delegate.done": "Delegated",

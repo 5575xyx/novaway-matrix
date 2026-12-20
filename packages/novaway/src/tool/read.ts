@@ -1,4 +1,5 @@
 import { Effect, Option, Schema, Scope, Stream } from "effect"
+import { createHash } from "node:crypto"
 import { NonNegativeInt } from "@novaway/core/schema"
 import * as path from "path"
 import * as Tool from "./tool"
@@ -14,7 +15,7 @@ import { Reference } from "@/reference/reference"
 import { extractOfficeDocumentText, isOfficeDocument } from "@/util/office-document"
 import * as Bom from "@/util/bom"
 import { ReadState } from "./read-state"
-import { typeHints } from "./type-hints"
+import { launchHint, typeHints } from "./type-hints"
 import * as Notebook from "./notebook"
 
 const DEFAULT_READ_LIMIT = 2000
@@ -68,21 +69,19 @@ export const ReadTool = Tool.define(
     const scope = yield* Scope.Scope
     const readState = yield* ReadState.Service
 
-    const mtimeOf = (stat: { mtime: Option.Option<Date> }) => Option.getOrElse(stat.mtime, () => new Date(0)).getTime()
-
     const recordRead = (
       ctx: Tool.Context,
       filepath: string,
-      stat: { mtime: Option.Option<Date>; size: bigint | number },
+      stat: ReadState.Stat,
       partial: boolean,
-      range?: { offset?: number; limit?: number },
+      range?: { offset?: number; limit?: number; digest?: string },
     ) =>
       readState.record(ctx.sessionID, filepath, {
         timestamp: Date.now(),
-        mtime: mtimeOf(stat),
-        size: Number(stat.size),
+        ...ReadState.version(stat),
         partial,
         ...(ctx.extra?.standaloneRead ? {} : range),
+        digest: range?.digest,
       })
 
     const miss = Effect.fn("ReadTool.miss")(function* (filepath: string) {
@@ -148,7 +147,7 @@ export const ReadTool = Tool.define(
     const lines = Effect.fn("ReadTool.lines")(function* (filepath: string, opts: { limit: number; offset: number }) {
       const start = opts.offset - 1
       const raw: string[] = []
-      const flags = { bytes: 0, count: 0, cut: false, more: false, done: false }
+      const flags = { bytes: 0, consumed: 0, count: 0, cut: false, more: false, clipped: false }
 
       // Note: prefer manual TextDecoder over Stream.decodeText — when the source stream
       // ends without flushing, decodeText drops the final unterminated line. We also
@@ -156,12 +155,16 @@ export const ReadTool = Tool.define(
       // line of the upstream splitLines pipeline) and use a tagged error to stop the
       // upstream file stream as soon as the byte cap is reached.
       const decoder = new TextDecoder("utf-8")
+      const hash = createHash("sha256")
       yield* fs.stream(filepath).pipe(
-        Stream.map((bytes) => decoder.decode(bytes, { stream: true })),
+        Stream.map((bytes) => {
+          hash.update(bytes)
+          flags.consumed += bytes.length
+          return decoder.decode(bytes, { stream: true })
+        }),
         Stream.splitLines,
         Stream.runForEach((text) =>
           Effect.gen(function* () {
-            if (flags.done) return yield* new ReadStop()
             flags.count += 1
             if (flags.count <= start) return
 
@@ -174,20 +177,20 @@ export const ReadTool = Tool.define(
             const size = Buffer.byteLength(line, "utf-8") + (raw.length > 0 ? 1 : 0)
             if (flags.bytes + size <= MAX_BYTES) {
               raw.push(line)
+              if (text.length > MAX_LINE_LENGTH) flags.clipped = true
               flags.bytes += size
               return
             }
 
             flags.cut = true
             flags.more = true
-            flags.done = true
-            return yield* new ReadStop()
+            yield* new ReadStop()
           }),
         ),
         Effect.catchTag("ReadStop", () => Effect.void),
       )
 
-      return { raw, count: flags.count, cut: flags.cut, more: flags.more, offset: opts.offset }
+      return { ...flags, raw, offset: opts.offset, digest: hash.digest("hex") }
     })
 
     const isBinaryFile = (filepath: string, bytes: Uint8Array) => {
@@ -317,19 +320,31 @@ export const ReadTool = Tool.define(
       const previous = ctx.extra?.standaloneRead || ctx.agent === "verification"
         ? undefined
         : yield* readState.get(ctx.sessionID, filepath)
+      // An edit mismatch is evidence that the earlier view is no longer
+      // sufficient, even if the underlying bytes have not changed.
+      const repair = previous && ctx.messages.slice(-6).some((message) =>
+        message.info.role === "assistant" && message.parts.some((part) => {
+          if (part.type !== "tool" || part.metadata?.providerExecuted ||
+            (part.tool !== "edit" && part.tool !== "multiedit") ||
+            part.state.status !== "error" || part.state.time.end < previous.timestamp) return false
+          const file = part.state.input.filePath
+          return typeof file === "string" && path.relative(filepath, path.resolve(ctx.directory ?? instance.directory, file)) === ""
+        }))
       if (
         previous &&
+        !repair &&
         previous.offset !== undefined &&
         !previous.partial &&
         previous.offset === offset &&
         previous.limit === limit &&
-        previous.mtime === mtimeOf(stat)
+        (yield* ReadState.reusable(fs, filepath, previous, stat))
       ) {
         return {
           title,
           output: FILE_UNCHANGED_STUB,
           metadata: {
             preview: FILE_UNCHANGED_STUB,
+            fileDigest: previous.digest,
             truncated: false,
             partial: false,
             loaded: [] as string[],
@@ -488,8 +503,9 @@ export const ReadTool = Tool.define(
       // the model needs to see them (source + outputs + ids it can edit by),
       // matching Claude Code's notebook read.
       if (path.extname(filepath).toLowerCase() === ".ipynb") {
-        const raw = yield* fs.readFileString(filepath)
-        const source = Bom.split(raw).text
+        const bytes = yield* fs.readFile(filepath)
+        const digest = ReadState.digest(bytes)
+        const source = Bom.split(new TextDecoder().decode(bytes)).text
         let notebook: Notebook.Notebook
         try {
           notebook = Notebook.parse(source)
@@ -501,7 +517,7 @@ export const ReadTool = Tool.define(
           )
         }
         const rendered = Notebook.render(notebook, { filePath: filepath, maxBytes: MAX_BYTES })
-        yield* recordRead(ctx, filepath, stat, rendered.truncated)
+        yield* recordRead(ctx, filepath, stat, rendered.truncated, { digest })
         return {
           title,
           output: [
@@ -514,6 +530,7 @@ export const ReadTool = Tool.define(
             preview: rendered.text.split("\n").slice(0, 20).join("\n"),
             truncated: rendered.truncated,
             partial: rendered.truncated,
+            fileDigest: digest,
             loaded: loaded.map((item) => item.filepath),
           },
           ...(rendered.images.length > 0
@@ -528,6 +545,7 @@ export const ReadTool = Tool.define(
         }
       }
 
+      const before = Number(stat.size) > MAX_BYTES ? yield* ReadState.changeTime(filepath) : undefined
       const file = yield* lines(filepath, { limit: params.limit ?? DEFAULT_READ_LIMIT, offset: params.offset || 1 })
       if (file.count < file.offset && !(file.count === 0 && file.offset === 1)) {
         return yield* Effect.fail(
@@ -540,27 +558,38 @@ export const ReadTool = Tool.define(
 
       const last = file.offset + file.raw.length - 1
       const next = last + 1
-      const truncated = file.more || file.cut
-      // A read is a full view only when it started at line 1 and consumed the
-      // whole file. Anything else must not be treated as a basis for editing.
+      const truncated = file.more || file.clipped
+      const sampleVersion = file.cut
+        ? yield* ReadState.sampledDigest(fs, filepath, file.consumed, Number(stat.size), file.digest)
+        : undefined
+      if (sampleVersion && (file.consumed > Number(stat.size) || (before && sampleVersion.time !== before))) {
+        return yield* Effect.fail(new Error(`[FILE_CHANGED] ${filepath} changed during the read. Read it again.`))
+      }
+      const digest = sampleVersion?.digest ?? file.digest
+      // Only an unclipped view from line 1 can authorize whole-file replacement.
       const partial = truncated || file.offset > 1
       yield* recordRead(ctx, filepath, stat, partial, {
+        digest,
         offset: file.offset,
         limit: params.limit ?? DEFAULT_READ_LIMIT,
       })
       if (file.cut) {
-        output += `\n\n(Output capped at ${MAX_BYTES_LABEL}. Showing lines ${file.offset}-${last}. Use offset=${next} to continue. This is a partial view; read the remaining lines before editing.)`
+        output += `\n\n(Output capped at ${MAX_BYTES_LABEL}. Showing lines ${file.offset}-${last}. Use offset=${next} to continue. This is a partial view; use targeted edits only.)`
       } else if (file.more) {
-        output += `\n\n(Showing lines ${file.offset}-${last} of ${file.count}. Use offset=${next} to continue. This is a partial view; read the remaining lines before editing.)`
+        output += `\n\n(Showing lines ${file.offset}-${last} of ${file.count}. Use offset=${next} to continue. This is a partial view; use targeted edits only.)`
       } else if (file.offset > 1) {
-        output += `\n\n(End of file from line ${file.offset} - total ${file.count} lines. This is a partial view; read from line 1 before editing.)`
+        output += `\n\n(End of file from line ${file.offset} - total ${file.count} lines. This is a partial view; use targeted edits only.)`
+      } else if (file.clipped) {
+        output += `\n\n(End of file - total ${file.count} lines. Long lines were clipped. This is a partial view; use targeted edits only.)`
       } else {
         output += `\n\n(End of file - total ${file.count} lines)`
       }
       output += "\n</content>"
       const warnings: string[] = []
-      const typeErrors = ctx.agent === "verification" && !partial && !file.raw.some((line) => line.endsWith(MAX_LINE_SUFFIX))
-        ? yield* typeHints(filepath, file.raw.join("\n"), warnings) : undefined
+      const reviewSource = ctx.agent === "verification" && !partial ? file.raw.join("\n") : undefined
+      const typeErrors = reviewSource ? yield* typeHints(filepath, reviewSource, warnings) : undefined
+      const launchLine = reviewSource
+        ? yield* launchHint(ctx.directory ?? instance.directory, filepath, reviewSource, warnings) : undefined
       if (warnings.length) output += "\n\n" + warnings.join("\n")
 
       yield* warm(filepath)
@@ -574,7 +603,9 @@ export const ReadTool = Tool.define(
         output,
         metadata: {
           preview: file.raw.slice(0, 20).join("\n"),
+          fileDigest: digest,
           ...(typeErrors?.length ? { typeErrors } : {}),
+          ...(launchLine ? { launchLine } : {}),
           truncated,
           partial,
           loaded: loaded.map((item) => item.filepath),

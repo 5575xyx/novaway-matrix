@@ -107,6 +107,22 @@ const onceBus = Effect.fn("EditToolTest.onceBus")(function* (def: typeof FileWat
 
 describe("tool.edit", () => {
   describe("creating new files", () => {
+    it.instance("preserves a partial view across targeted edits and refuses broad replacement", () =>
+      Effect.gen(function* () {
+        const filePath = path.join((yield* TestInstance).directory, "limited.txt")
+        const state = yield* ReadState.Service
+        yield* put(filePath, "visible\nunseen")
+        const entry = yield* state.get(ctx.sessionID, filePath)
+        if (!entry) throw new Error("missing read")
+        yield* state.record(ctx.sessionID, filePath, { ...entry, partial: true })
+        yield* run({ filePath, oldString: "visible", newString: "updated" })
+        expect((yield* state.get(ctx.sessionID, filePath))?.partial).toBe(true)
+        expect((yield* fail({ filePath, oldString: "", newString: "overwrite" })).message).toContain("[READ_REQUIRED]")
+        expect((yield* fail({ filePath, oldString: "updated", newString: "all", replaceAll: true })).message).toContain("[READ_REQUIRED]")
+        expect(yield* load(filePath)).toBe("updated\nunseen")
+      }),
+    )
+
     it.instance("creates new file when oldString is empty", () =>
       Effect.gen(function* () {
         const test = yield* TestInstance

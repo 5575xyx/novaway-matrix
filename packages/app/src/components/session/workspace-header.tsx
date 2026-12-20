@@ -62,6 +62,7 @@ export function WorkspaceHeader(props: { embedded?: boolean; children?: JSX.Elem
         {(parent) => (
           <>
             <button
+              data-slot="workspace-parent"
               type="button"
               class="max-w-[160px] shrink truncate text-ui-caption text-foreground-subtle transition-colors hover:text-foreground"
               title={displaySessionTitle(parent().title, language.t("workspace.header.untitled"))}

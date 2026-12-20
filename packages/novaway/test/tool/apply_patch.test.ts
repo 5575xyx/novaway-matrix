@@ -109,6 +109,31 @@ const expectFailure = <A, E, R>(effect: Effect.Effect<A, E, R>, message?: string
 const expectReadFailure = (filepath: string) => expectFailure(readText(filepath))
 
 describe("tool.apply_patch freeform", () => {
+  it.instance("rejects deletion of a partially read file before applying sibling hunks", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const file = path.join(test.directory, "limited.txt")
+      const state = yield* ReadState.Service
+      const session = SessionID.make("ses_test")
+      const context = makeCtx()
+      yield* seed(file, "visible\nunseen")
+      const entry = yield* state.get(session, file)
+      if (!entry) throw new Error("missing read")
+      yield* state.record(session, file, { ...entry, partial: true })
+      const patchText = [
+        "*** Begin Patch",
+        "*** Add File: sibling.txt",
+        "+first",
+        "*** Delete File: limited.txt",
+        "*** End Patch",
+      ].join("\n")
+      yield* expectFailure(execute({ patchText }, context.ctx), "[READ_REQUIRED]")
+      expect(context.calls).toHaveLength(0)
+      yield* expectReadFailure(path.join(test.directory, "sibling.txt"))
+      expect(yield* readText(file)).toBe("visible\nunseen")
+    }),
+  )
+
   it.instance("rejects a blocked parent before approving or writing any file in the batch", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance

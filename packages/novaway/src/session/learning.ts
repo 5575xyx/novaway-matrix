@@ -6,7 +6,7 @@ import { BackgroundJobTable } from "@/background/job.sql"
 import { InstanceState } from "@/effect/instance-state"
 import { Database, eq } from "@/storage/db"
 import type { MessageV2 } from "./message-v2"
-import { bunCases, parseSummary, passedExecution } from "../verify/summary"
+import { passedExecution, recordedCases, recordedSummary } from "../verify/summary"
 
 const log = Log.create({ service: "session.learning" })
 
@@ -110,7 +110,9 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
       text: sensitive(turn.text) ? "" : turn.text.slice(0, 3000),
     }
     const failures = new Set<string>()
-    const coverage = new Map<string, { executed: number; skipped: number; filtered: number; failures: Set<string> }>()
+    const coverage = new Map<string, {
+      executed: number; skipped: number; filtered: number; failures: Set<string>; truncated: boolean
+    }>()
     const successful = new Map<string, Evidence>()
     type Check = { ok: boolean; executed: number; skipped: number }
     const before = new Map<string, Check | undefined>()
@@ -162,13 +164,14 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
         const directTest = typeof command === "string" &&
           /^(?:(?:bun|npm|pnpm|yarn|cargo|go|dotnet|node)\s+(?:run\s+)?(?:--)?test|pytest|jest|vitest)\b/i.test(command.trim()) &&
           !/[;&|<>`$\r\n]/.test(command)
-        const summary = directTest ? parseSummary(text) : undefined
+        const verification = part.tool === "run_verification" ? metadata : undefined
+        const summary = directTest ? recordedSummary(text, verification) : undefined
         const executed = (summary?.passed ?? 0) + (summary?.failed ?? 0)
         const skipped = summary?.skipped ?? 0
         // A narrower rerun must not teach the agent that a repair worked.
         const baseline = key ? coverage.get(key) : undefined
-        const cases = summary ? bunCases(text, !!baseline?.failures.size) : undefined
-        const comparable = !baseline || (executed >= baseline.executed && skipped <= baseline.skipped &&
+        const cases = summary ? recordedCases(text, !!baseline?.failures.size, verification?.caseIds) : undefined
+        const comparable = !baseline || (!baseline.truncated && executed >= baseline.executed && skipped <= baseline.skipped &&
           !!cases && cases.filtered <= baseline.filtered &&
           [...baseline.failures].every((id) => cases.passed.has(id) && !cases.skipped.has(id)))
         if (key && cases && executed && state.status === "completed" &&
@@ -180,9 +183,10 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
             skipped: Math.min(skipped, baseline?.skipped ?? skipped),
             filtered: Math.min(cases.filtered, baseline?.filtered ?? cases.filtered),
             failures: prior,
+            truncated: cases.truncated || !!baseline?.truncated,
           })
         }
-        const passedTests = !failed && comparable && (summary?.passed ?? 0) > 0
+        const passedTests = !failed && comparable && !cases?.truncated && (summary?.passed ?? 0) > 0
         const recovered = !!key && !failed && state.status === "completed" && (!directTest || passedTests) &&
           (failures.delete(key) || !!previous?.recovered)
         if (compare && part.tool === "skill" && !failed && !metadata?.fork &&
@@ -307,6 +311,17 @@ export type MemoryDraft = Grounding & {
 export type ExistingMemory = { id: string; factKey?: string; content: string }
 const normalized = (text: string) => text.trim().toLocaleLowerCase().replace(/\s+/g, " ")
 
+// A literal substring alone can invert a negative instruction or promote
+// an example to a preference. Only auto-apply a complete durable statement.
+function explicitStatement(text: string, content: string) {
+  const request = normalized(text).replace(/[.!。！]+$/u, "")
+  if (!/^(?:(?:please )?(?:remember\b|always\b|from now on\b)|i prefer\b|(?:请|帮我)?记住|以后|今后|从现在起|始终|默认|我偏好|我喜欢|我的偏好|本项目|本仓库|当前项目|全局|所有项目|仅本会话)/iu.test(request)) return false
+  if (/(?:仅限|只限|仅|只)?(?:本次|这次|本轮|这回)|\b(?:this time|for this (?:turn|reply|request) only)\b|[“”「」`]|(?:示例|例如|example)\s*[:：]/iu.test(request)) return false
+  const fact = normalized(content).replace(/[.!。！]+$/u, "")
+  return !!fact && (request === fact ||
+    request.replace(/^(?:(?:please )?remember(?: that)?\b|please\b|(?:请|帮我)?记住)[：:\s]*/iu, "") === fact)
+}
+
 export function cited(draft: Grounding, context: Window) {
   return (draft.evidence ?? []).flatMap((citation) =>
     context.entries.filter(
@@ -346,7 +361,7 @@ export function autoApply(draft: MemoryDraft, context: Window, existing: readonl
   if (context.optedOut || sensitive(draft) || (draft.confidence ?? 0) < 0.9 || draft.basis !== "explicit") return false
   if (context.sensitive || !cited(draft, context).some((entry) =>
     entry.role === "user" && entry.turnID === context.sourceMessageID &&
-    normalized(entry.text).includes(normalized(draft.content)) &&
+    explicitStatement(entry.text, draft.content) &&
     draft.evidence?.some((citation) => citation.messageID === entry.messageID &&
       entry.text.includes(citation.quote.trim()) && normalized(citation.quote).includes(normalized(draft.content))),
   )) return false

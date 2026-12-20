@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
-import { goalCriteria, rejectsBlank, requestContract, requestCriteria, screenshotReview } from "../../src/session/goal-criteria"
+import { tmpdir } from "../fixture/fixture"
+import { duplicateReview, goalCriteria, rejectsBlank, requestContract, requestCriteria, screenshotReview } from "../../src/session/goal-criteria"
 import { refinesTaskScope } from "../../src/workflow/guard"
 
 test("direct requests preserve multiple deliverables and follow-up constraints", () => {
@@ -38,6 +39,41 @@ test("numbered changes retain other deliverables and retire outdated verificatio
   expect(requestContract("r5", [initial, "第5项改为请截图验收 1280x900"]).screenshot?.viewports).toEqual(["390x844"])
 })
 
+test("batch revisions use the original positions and retire cancelled screenshot and command checks", () => {
+  const initial = "验收标准：\n1. 请截图验收 390x844\n2. 导出\n3. 运行 bun test\n4. 保留排序"
+  for (const change of [
+    "取消第1项要求；第3项改为运行 npm test，第2项改为搜索",
+    "第2项改为搜索\r\n取消第1项要求\r\n第3项改为运行 npm test",
+    "Remove requirement 1; replace criterion 3 with 运行 npm test; change requirement 2 to 搜索",
+  ]) {
+    expect(refinesTaskScope(change)).toBe(true)
+    const result = requestContract("v2", [initial, change, "继续"])
+    expect(result.criteria.map((item) => item.text)).toEqual(["搜索", "运行 npm test", "保留排序"])
+    expect(result.screenshot).toBeUndefined()
+    expect(result.unresolved).toEqual([])
+    expect(requestContract("v3", [initial, change, "第2项改为运行 bun test"]).criteria[1].text).toBe("运行 bun test")
+  }
+})
+
+test("independent invalid amendments survive unrelated edits and conflicting replacements", () => {
+  const turns = ["验收标准：\n1. 登录\n2. 注册", "第8项改为搜索；第9项改为导出", "第1项改为登出"]
+  expect(requestContract("a", turns).unresolved).toEqual([8, 9])
+  expect(requestContract("b", [...turns, "第2项改为搜索"]).unresolved).toEqual([9])
+  const conflict = requestContract("c", [turns[0], "第1项改为导出；第1项改为导入"])
+  expect(conflict.unresolved).toEqual([1])
+  expect(conflict.criteria[0].text).toBe("登录")
+  const removals = [turns[0], "取消第9项要求", "取消第1项要求"]
+  expect(requestContract("d", removals).unresolved).toEqual([9])
+  for (const withdrawal of ["撤回第9项待确认修改", "Withdraw pending change to criterion 9"]) {
+    expect(refinesTaskScope(withdrawal)).toBe(true)
+    const resolved = requestContract("e", [...removals, withdrawal])
+    expect(resolved.unresolved).toEqual([])
+    expect(resolved.criteria.map((item) => item.text)).toEqual(["注册"])
+  }
+  for (const text of ["第1项改为搜索\n> 取消第2项要求", "第1项改为登录；第2项改为注册吗？", "示例：第1项改为登录；取消第2项要求"])
+    expect(refinesTaskScope(text)).toBe(false)
+})
+
 test("delivery lists ignore examples, questions and quoted revisions", () => {
   const original = "Please implement the following features:\n- Login\n- Logout"
   const turns = [original, "> Remove requirement 2", "~~~\n第1项改为退款\n~~~", "第2项改为导出吗？"]
@@ -72,7 +108,9 @@ import {
   deliveryTarget,
   evidenceRef,
   currentEvidenceRefs,
+  reviewTemplate,
   reviewLocations,
+  reviewEvidence,
   evaluateVerificationGate,
   judgeCriterionIssues,
   isNonTrivial,
@@ -322,6 +360,26 @@ describe("verification evidence", () => {
     expect(check("other.ts", "worker")).toBe("UNVERIFIED")
     expect(check("other.ts", root, "bun test ../project-worker/title.test.ts")).toBe("UNVERIFIED")
   })
+  test("CLI review challenges a cited checkout-bound test without blocking unrelated criteria", () => {
+    const check = (text: string, launchLine?: number) => {
+      const criteria = goalCriteria({ id: "r", title: "tool", successCriteria: [text] })
+      const read = { type: "tool", tool: "read", state: {
+        metadata: { launchLine },
+        input: { filePath: "tool.test.ts" }, status: "completed", time: { start: 11, end: 12 },
+        output: '1: const child = Bun.spawn(args)\n2: test("exits on invalid input", check)',
+      } }
+      return verifyRecordedChecks([
+        "EVIDENCE", criteria[0].id + " " + evidenceRef(read) + " L1",
+        "PROBE " + evidenceRef(read) + " L2 boundary", "VERDICT: PASS",
+      ].join("\n"), [msg([read])], 10, criteria).verdict
+    }
+    expect(check("CLI 入口测试", 3)).toBe("UNVERIFIED")
+    expect(check("CLI 入口测试")).toBe("PASS")
+    expect(check("校验简单输入", 3)).toBe("PASS")
+    expect(duplicateReview("保留首次命中，按 ID 去重")).toContain("都满足")
+    expect(duplicateReview("do not deduplicate")).toBeUndefined()
+    expect(duplicateReview("原样保留，不要去重")).toBeUndefined()
+  })
   test("explicit blank rejection cannot pass on an unrelated overflow check", () => {
     const rule = "账号非字符串或空白、金额非整数、任何中间余额溢出均抛 RangeError。有效字符串原样保留。"
     for (const text of [rule, "不允许空白字符串", "reject whitespace-only input"]) expect(rejectsBlank(text)).toBe(true)
@@ -395,6 +453,133 @@ describe("verification evidence", () => {
     expect(verify(1, 3)).toBe("UNVERIFIED")
     expect(verify(2, 6)).toBe("UNVERIFIED")
     expect(verify(5, 3)).toBe("UNVERIFIED")
+  })
+
+  test("one revised criterion needs every named command with its current arguments", () => {
+    const commands = ["bun test a.test.ts b.test.ts", 'bun test -t "skip, retry and recover"']
+    const runs = commands.map((command) => ({ ...recorded[0], state: {
+      ...recorded[0].state, input: { command }, output: "3 pass\n0 fail\n(pass) rejects invalid input",
+    } }))
+    for (const change of [
+      "第1项改为运行 " + commands[0] + "，运行 `" + commands[1] + "`",
+      "Replace requirement 1 with Run " + commands.join(" and "),
+    ]) {
+      const criteria = requestContract("new", ["验收标准：\n1. 运行 npm test", change]).criteria
+      const id = criteria[0].id
+      expect(reviewTemplate(criteria).split("\n").filter((line) => line.startsWith(id))).toHaveLength(2)
+      const verify = (parts: typeof runs) => verifyRecordedChecks([
+        "EVIDENCE", ...parts.map((part) => id + " " + evidenceRef(part) + " L1"),
+        "PROBE " + evidenceRef(parts[0]) + " L3 rejects invalid input", "VERDICT: PASS",
+      ].join("\n"), [msg(parts)], 10, criteria).verdict
+      expect(verify(runs)).toBe("PASS")
+      expect(verify([runs[0]])).toBe("UNVERIFIED")
+      expect(verify([runs[0], runs[0]])).toBe("UNVERIFIED")
+      for (const command of ["bun test a.test.ts", "npm test", "bun test -t other", 'bun test -t "skip,  retry and recover"']) {
+        expect(verify([runs[0], { ...runs[1], state: { ...runs[1].state, input: { command } } }])).toBe("UNVERIFIED")
+      }
+    }
+    for (const text of ["Run bun test and do not run npm test", "运行 bun test 和 bun test", "不要运行 npm test，运行 bun test"]) {
+      expect(reviewTemplate([{ id: "C1", text }]).split("\n")).toHaveLength(4)
+    }
+  })
+
+  test("real identical Bun commands must pass in each requested package", async () => {
+    await using dir = await tmpdir()
+    const runs = await Promise.all(["packages/app", "packages/core", "other/core"].map(async (workdir) => {
+      const cwd = path.join(dir.path, workdir)
+      await Bun.write(path.join(cwd, "entry.test.ts"), [
+        'import { test, expect } from "bun:test"',
+        'test("rejects empty input", () => expect(() => JSON.parse("")).toThrow())',
+      ].join("\n"))
+      const start = Date.now()
+      const child = Bun.spawn([process.execPath, "test"], { cwd, stdout: "pipe", stderr: "pipe" })
+      const [stdout, stderr, exit] = await Promise.all([
+        new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+      ])
+      expect(exit).toBe(0)
+      return { type: "tool", tool: "bash", state: {
+        status: "completed", input: { command: "bun test", workdir: cwd }, output: stdout + stderr,
+        metadata: { exit }, time: { start, end: Date.now() },
+      } }
+    }))
+    const cite = (i: number, needle: string) => evidenceRef(runs[i]) + " L" +
+      (runs[i].state.output.split("\n").findIndex((line) => line.includes(needle)) + 1)
+    for (const text of [
+      "在 packages/app 运行 bun test，并在 `packages/core` 下运行 `bun test`",
+      "Run `bun test` in packages/app and run bun test in packages/core.",
+      "In packages/app run bun test and in packages/core run bun test",
+    ]) {
+      const criteria = requestContract("v1", ["验收标准：\n1. " + text]).criteria
+      const id = criteria[0].id
+      const history = [{ info: { role: "assistant", path: { cwd: dir.path } }, parts: runs }]
+      const hints = reviewEvidence(history, criteria).locations
+      expect(hints.find((line) => line.startsWith(evidenceRef(runs[1])!))).toContain(id + " 第2条测试命令")
+      expect(hints.find((line) => line.startsWith(evidenceRef(runs[2])!))).not.toContain(id)
+      expect(hints.join(" ")).not.toContain(dir.path)
+      expect(reviewTemplate(criteria).split("\n").filter((line) => line.startsWith(id))).toHaveLength(2)
+      const verify = (i: number) => verifyRecordedChecks([
+        "EVIDENCE", id + " " + cite(0, "1 pass"), id + " " + cite(i, "1 pass"),
+        "PROBE " + cite(0, "rejects empty input") + " rejects empty input", "VERDICT: PASS",
+      ].join("\n"), history, 0, criteria).verdict
+      expect(verify(1)).toBe("PASS")
+      expect(verify(0)).toBe("UNVERIFIED")
+      expect(verify(2)).toBe("UNVERIFIED")
+    }
+  }, 30_000)
+
+  test("real independent Bun commands cannot substitute one suite for another after revision", async () => {
+    await using dir = await tmpdir()
+    const criteria = requestContract("v2", [
+      "验收标准：\n1. 运行 bun test legacy.test.ts",
+      "第1项改为运行 `bun test catalog.test.ts` 和 `bun test ledger.test.ts`",
+    ]).criteria
+    const runs = await Promise.all(["catalog", "ledger", "legacy"].map(async (name) => {
+      const file = name + ".test.ts"
+      await Bun.write(path.join(dir.path, file), [
+        'import { test, expect } from "bun:test"',
+        'test("rejects empty input", () => expect(() => JSON.parse("")).toThrow())',
+      ].join("\n"))
+      const start = Date.now()
+      const child = Bun.spawn([process.execPath, "test", file], { cwd: dir.path, stdout: "pipe", stderr: "pipe" })
+      const [stdout, stderr, exit] = await Promise.all([
+        new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+      ])
+      expect(exit).toBe(0)
+      const output = stdout + stderr
+      const state = { status: "completed", input: { command: "bun test " + file, workdir: dir.path },
+        output, metadata: { exit }, time: { start, end: Date.now() } }
+      return { type: "tool", tool: "bash", state }
+    }))
+    const line = (index: number, match: string) => evidenceRef(runs[index]) + " L" +
+      (runs[index].state.output.split("\n").findIndex((value) => value.includes(match)) + 1)
+    const verify = (index: number) => verifyRecordedChecks([
+      "EVIDENCE", criteria[0].id + " " + line(0, "1 pass"), criteria[0].id + " " + line(index, "1 pass"),
+      "PROBE " + line(0, "rejects empty input") + " rejects empty input", "VERDICT: PASS",
+    ].join("\n"), [msg(runs)], 0, criteria).verdict
+    expect(verify(1)).toBe("PASS")
+    expect(verify(2)).toBe("UNVERIFIED")
+  }, 30_000)
+
+  test("verified totals survive a truncated tail without replacing a behavioral probe", () => {
+    const criteria = [{ id: "C1", text: "运行 bun test" }]
+    const check = (tool: string, ok: boolean, probe = 4) => {
+      const run = { type: "tool", tool, state: {
+        status: "completed", input: { command: "bun test" }, time: { start: 11, end: 12 },
+        metadata: { command: "bun test", ok, passed: 9, exit: 0 },
+        output: "command: bun test\nresult: passed (9 passed, 91ms)\n...(truncated)\n(pass) rejects blank values",
+      } }
+      const history = [msg([run])]
+      const ref = evidenceRef(run)
+      const text = [
+        "EVIDENCE", "C1 " + ref + " L2", "PROBE " + ref + " L" + probe + " rejects blank values", "VERDICT: PASS",
+      ].join("\n")
+      return { verdict: verifyRecordedChecks(text, history, 10, criteria).verdict, hints: reviewLocations(history) }
+    }
+    expect(check("run_verification", true).verdict).toBe("PASS")
+    expect(check("run_verification", true).hints[0]).toContain("L2")
+    expect(check("run_verification", false).verdict).toBe("UNVERIFIED")
+    expect(check("run_verification", true, 2).verdict).toBe("UNVERIFIED")
+    expect(check("bash", true).verdict).toBe("UNVERIFIED")
   })
 
   test("explicit test criteria require the cited runner and a real Bun pass", () => {
@@ -477,6 +662,17 @@ describe("verification evidence", () => {
     })
     const phone = capture(390, 844)
     const desktop = capture(1280, 900)
+    const criteria = [{ id: "C1", text: "截图验收 390x844、1280x900，无横向溢出" }]
+    const compact = (second: typeof desktop) => verifyRecordedChecks([
+      "EVIDENCE", "C1 " + evidenceRef(phone) + " L1", "C1 " + evidenceRef(second) + " L1",
+      "PROBE " + evidenceRef(recorded[2]) + " L1 expired token", "VERDICT: PASS",
+    ].join("\n"), [msg([phone, second, recorded[2]])], 10, criteria, screenshotReview(criteria[0].text))
+    expect(reviewTemplate(criteria).split("\n")).toHaveLength(5)
+    expect(compact(desktop).verdict).toBe("PASS")
+    expect(compact(phone).verdict).toBe("UNVERIFIED")
+    expect(compact({ ...desktop, state: { ...desktop.state, attachments: [] } }).verdict).toBe("UNVERIFIED")
+    const saved = { ...phone, state: { ...phone.state, output: "截图已保存：private.png\n" + phone.state.output } }
+    expect(reviewLocations([msg([saved])])).toEqual([evidenceRef(saved) + " 截图 390x844 L2"])
     const report = REPORT("PASS")
       .replace("bun test auth`", "browser_screenshot " + JSON.stringify(phone.state.input) + "`")
       .replace("bun test auth:expired", "browser_screenshot " + JSON.stringify(desktop.state.input))
@@ -558,6 +754,7 @@ describe("verification evidence", () => {
     const input = { criteria, checks, history: [msg(recorded)], since: 10, evidence: summary, summary }
     expect(judgeCriterionIssues(input)).toEqual([])
     expect(judgeCriterionIssues({ ...input, history: [] })).toEqual([])
+    expect(judgeCriterionIssues({ ...input, history: [], edited: true })).toHaveLength(2)
     expect(judgeCriterionIssues({ ...input, summary: "Done", history: [] })).toHaveLength(2)
     expect(judgeCriterionIssues({ ...input, since: 15 })).toHaveLength(2)
     expect(judgeCriterionIssues({ ...input, evidence: checks[0].quote })).toHaveLength(1)

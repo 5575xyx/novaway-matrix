@@ -3,6 +3,7 @@ import * as Tool from "./tool"
 import { InstanceState } from "@/effect/instance-state"
 import { detect } from "@/verify/detect"
 import { run } from "@/verify/runner"
+import type { VerifyOutcome } from "@/verify/summary"
 import { Config } from "@/config/config"
 import { ConfigSandbox } from "@/config/sandbox"
 
@@ -22,6 +23,7 @@ const Parameters = Schema.Struct({
  * 命令来自项目现有脚本，不内置任何框架。
  */
 type Metadata = {
+  caseIds?: VerifyOutcome["caseIds"]
   count?: number
   commands?: unknown
   ok?: boolean
@@ -121,6 +123,7 @@ export const VerifyTool = Tool.define<typeof Parameters, Metadata, Config.Servic
               failed: result.failed,
               skipped: result.skipped,
               failures: result.failures,
+              caseIds: result.caseIds,
               durationMs: result.durationMs,
               command: target.command,
             },

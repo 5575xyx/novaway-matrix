@@ -8,7 +8,7 @@ import { spawn } from "node:child_process"
 import { Shell, killTree } from "@/shell/shell"
 import { spawnWindowsVerification } from "@/shell/windows-job"
 import { Sandbox } from "@/sandbox/sandbox"
-import { summarize, tail, type VerifyOutcome } from "./summary"
+import { summarize, summaryCollector, tail, type VerifyOutcome } from "./summary"
 
 export type RunResult = VerifyOutcome & {
   cancelled?: boolean
@@ -74,12 +74,19 @@ export async function run(input: {
 
     let output = ""
     let timedOut = false
-    const append = (chunk: Buffer) => {
-      output += chunk.toString("utf8")
+    const collector = summaryCollector()
+    const append = (chunk: string) => {
+      output += chunk
       if (output.length > MAX_OUTPUT) output = output.slice(-MAX_OUTPUT)
     }
-    child.stdout?.on("data", append)
-    child.stderr?.on("data", append)
+    child.stdout?.setEncoding("utf8").on("data", (text: string) => {
+      collector.stdout(text)
+      append(text)
+    })
+    child.stderr?.setEncoding("utf8").on("data", (text: string) => {
+      collector.stderr(text)
+      append(text)
+    })
 
     const abort = () => {
       if (process.platform === "win32" && !sandboxed) {
@@ -99,7 +106,7 @@ export async function run(input: {
       clearTimeout(timer)
       input.signal?.removeEventListener("abort", abort)
       const cancelled = input.signal?.aborted === true
-      const outcome = summarize({ output: output + extra, exitCode: cancelled ? null : code, timedOut })
+      const outcome = collector.finish({ exitCode: cancelled ? null : code, timedOut })
       resolve({
         ...outcome,
         ...(cancelled ? { summary: "cancelled", cancelled: true } : {}),

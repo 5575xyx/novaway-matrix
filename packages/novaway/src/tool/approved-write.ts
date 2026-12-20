@@ -4,6 +4,7 @@ import type { PlatformError } from "effect/PlatformError"
 import { dirname } from "path"
 import type { Interface as Formatter } from "../format"
 import * as Bom from "@/util/bom"
+import { ReadState } from "./read-state"
 
 const locks = Array.from({ length: 256 }, () => Semaphore.makeUnsafe(1))
 
@@ -72,8 +73,13 @@ export const inspectWriteTarget = Effect.fn("Tool.inspectWriteTarget")(function*
 export const readEditableFile = Effect.fn("Tool.readEditableFile")(function* (
   fs: AppFileSystem.Interface,
   filepath: string,
+  expectedDigest?: string,
 ) {
   const bytes = yield* fs.readFile(filepath)
+  const time = expectedDigest && ReadState.prefixLength(expectedDigest) ? yield* ReadState.changeTime(filepath) : undefined
+  if (expectedDigest && !ReadState.matchesDigest(bytes, expectedDigest, time)) {
+    return yield* Effect.fail(new Error(`[FILE_CHANGED] File has been modified since it was last read: ${filepath}. Read it again before editing.`))
+  }
   return yield* Effect.try({
     try: () => Bom.split(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)),
     catch: (cause) =>

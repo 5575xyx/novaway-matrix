@@ -1,5 +1,6 @@
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { expect } from "bun:test"
+import { goalCriteria } from "../../src/session/goal-criteria"
 import { Config, Effect, Layer } from "effect"
 import { GlobalBus } from "../../src/bus/global"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
@@ -119,7 +120,7 @@ it.live(
         executionConfig: { mode: "interactive", maxIterations: 2, pauseRequested: true },
       })
       expect(goalResponse.status).toBe(200)
-      const goal = (yield* goalResponse.json) as { id: string }
+      const goal = (yield* goalResponse.json) as Parameters<typeof goalCriteria>[0]
       yield* llm.textMatch((hit) => hit.body.response_format === undefined, "Checkpoint before Goal recovery")
       const checkpointResponse = yield* post(dir, `/session/${session.id}/message`, {
         parts: [{ type: "text", text: "Establish a checkpoint before recovery." }],
@@ -173,6 +174,7 @@ it.live(
               role: "assistant",
               content: JSON.stringify({
                 goalMet: true,
+                checks: [{ criterion: goalCriteria(goal)[0].id, quote: "Recovered work from the existing checkpoint" }],
                 reasoning: "The recovered verification satisfies the criterion.",
                 completedGoalIds: [goal.id],
               }),
@@ -201,7 +203,8 @@ it.live(
           const response = yield* get(dir, `/session/${session.id}/goals/${goal.id}`)
           if (response.status !== 200) return undefined
           const current = (yield* response.json) as { status: string; runLeaseUntil?: string | null }
-          return current.status === "completed" ? current : undefined
+          // Report a terminal failure directly instead of masking it as a polling timeout.
+          return current.status === "in_progress" ? undefined : current
         }),
         "HTTP Goal recovery did not reach its persisted terminal state",
         "30 seconds",
@@ -231,5 +234,6 @@ it.live(
       expect(JSON.stringify(inputs[2])).toContain("Perform the final verification")
       expect(JSON.stringify(inputs[3])).toContain("Recovered work from the existing checkpoint")
     }),
-  30_000,
+  // Allow for instance teardown and setup in addition to the 15s and 30s waits.
+  90_000,
 )

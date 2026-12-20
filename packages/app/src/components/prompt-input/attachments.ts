@@ -54,7 +54,7 @@ export function createPromptAttachments(
     disposed = true
   })
 
-  const addAttachments = async (files: File[], toast = true) => {
+  const addAttachments = async (files: File[], toast = true, instruction?: string) => {
     const scope = input.scope()
     const current = () => !disposed && scope === input.scope()
     const failed: File[] = []
@@ -82,7 +82,15 @@ export function createPromptAttachments(
           mime,
           dataUrl: url,
         }
-        prompt.set([...prompt.current(), attachment], prompt.cursor() ?? getCursorPosition(editor))
+        const parts = prompt.current()
+        if (instruction) {
+          const start = parts.reduce((n, part) => n + (part.type === "image" ? 0 : part.content.length), 0)
+          const content = (start ? "\n\n" : "") + instruction
+          const end = start + content.length
+          prompt.set([...parts, { type: "text", content, start, end }, attachment], end)
+        } else {
+          prompt.set([...parts, attachment], prompt.cursor() ?? getCursorPosition(editor))
+        }
         found = true
       } catch {
         failed.push(file)
@@ -262,7 +270,7 @@ export function createPromptAttachments(
     }
     if (payload.file) {
       event.preventDefault()
-      payload.result = addAttachment(payload.file)
+      payload.result = addAttachments([payload.file], true, payload.instruction)
       return
     }
     if (!payload.url) return

@@ -1,7 +1,8 @@
 import path from "node:path"
 import { isDeepStrictEqual, stripVTControlCharacters } from "node:util"
 import { interpretCommandResult } from "../tool/command-semantics"
-import { bunCases, parseSummary, passedExecution } from "../verify/summary"
+import { bunCases, passedExecution, recordedCases, recordedSummary } from "../verify/summary"
+import { requestedTests, type Criterion } from "./goal-criteria"
 
 const supported = new Set([
   "read",
@@ -48,14 +49,13 @@ export function testEvidence(part: Part, cwd: string) {
   if (/[;&|<>\r\n]/.test(command)) return
   const match = testCommand.exec(command)
   if (!match) return
-  const summary = parseSummary(state.output ?? "")
   const meta = state.metadata
+  const summary = recordedSummary(state.output ?? "", verification ? meta : undefined)
   const failed = summary.failed || summary.failures.length || summary.passed === 0 ||
     meta?.ok === false || meta?.passed === 0 || meta?.failed ||
     (Array.isArray(meta?.failures) && meta.failures.length) ||
     (typeof meta?.exit === "number" && meta.exit !== 0)
-  const passed = meta?.exit === 0 && !meta.timedOut &&
-    (summary.passed || (verification && Number(meta.passed) > 0))
+  const passed = meta?.exit === 0 && !meta.timedOut && (summary.passed ?? 0) > 0
   if (!failed && !passed) return
   const workdir = verification ? meta?.cwd ?? "." : state.input.workdir ?? state.input.cwd ?? "."
   if (typeof workdir !== "string") return
@@ -64,14 +64,15 @@ export function testEvidence(part: Part, cwd: string) {
   const runner = match[1].toLowerCase().replace(/\s+/g, " ")
   return {
     key: JSON.stringify([path.resolve(cwd, workdir), command]),
-    cases: bunCases(state.output ?? "", !!summary.passed),
+    cases: recordedCases(state.output ?? "", !!summary.passed, verification ? meta?.caseIds : undefined),
     workspace: path.resolve(cwd),
     runner,
     filtered: match[1] !== command,
     failed: !!failed,
+    // run_verification exposes only a display tail. Its metadata covers all suites.
     passedCount: summary.passed ?? (typeof meta?.passed === "number" ? meta.passed : undefined),
-    skippedCount: summary.skipped ?? (typeof meta?.skipped === "number" ? meta.skipped : 0),
-    failedCount: summary.failed ?? (typeof meta?.failed === "number" ? meta.failed : 0),
+    skippedCount: Math.max(summary.skipped ?? 0, typeof meta?.skipped === "number" ? meta.skipped : 0),
+    failedCount: Math.max(summary.failed ?? 0, typeof meta?.failed === "number" ? meta.failed : 0),
     start: state.time?.start ?? 0,
     end: state.time?.end ?? 0,
   }
@@ -123,7 +124,7 @@ export function unresolvedTests(runs: TestRun[], edits: ReadonlyMap<string, numb
     const lastEdit = Math.max(edits.get(run.workspace) ?? 0, retest ? edits.get(retest.workspace) ?? 0 : 0)
     // Only infer absence when the reporter enumerated the entire passing
     // suite. A summary or a truncated list cannot establish a removal.
-    const missing = retest && retest.cases.passed.size === retest.passedCount &&
+    const missing = retest && !retest.cases.truncated && retest.cases.passed.size === retest.passedCount &&
       [...run.cases.failed].some((id) => !retest.cases.passed.has(id))
     const reason = !retest || retest.start <= run.end
       ? run.passedCount === 0 && !run.failedCount ? "no effective tests" : "failed"
@@ -179,14 +180,60 @@ function comparable(tool: string, input: unknown) {
   return Object.fromEntries(Object.entries(input).filter(([key]) => key !== "description"))
 }
 
+// Different expected values and line numbers defeat byte-for-byte loop
+// detection. Compare case identities across a repair, without quoting any
+// command, test name or output in the next system message.
+function stalledRepair(history: readonly { info: { role: string }; parts: readonly Part[] }[], index: number, cwd: string) {
+  const last = history[index].parts.find((part) => part.type === "tool")
+  const current = last && testEvidence(last, cwd)
+  if (!current?.failed || !current.cases.failed.size || !current.start || current.end < current.start) return
+  const changes: unknown[] = []
+  for (let i = index - 1; i >= Math.max(0, history.length - 6); i--) {
+    const item = history[i]
+    if (item.info.role !== "assistant") return
+    const calls = item.parts.filter((part) => part.type === "tool")
+    if (!calls.length) return
+    for (const call of calls) {
+      const state = call.state
+      if (state?.status !== "completed" || state.time?.compacted || call.metadata?.providerExecuted ||
+        state.metadata?.cancelled || state.metadata?.background || state.metadata?.timedOut) return
+      if (["read", "glob", "grep", "list"].includes(call.tool ?? "")) continue
+      if (["edit", "multiedit", "write", "apply_patch"].includes(call.tool ?? "")) {
+        if (!state.time?.end || state.time.end > current.start) return
+        changes.push(state.input.filePath)
+        continue
+      }
+      if (calls.length !== 1 || !changes.length) return
+      const prior = testEvidence(call, cwd)
+      if (!prior?.failed || !prior.end || prior.end >= current.start || prior.key !== current.key ||
+        prior.cases.failed.size !== current.cases.failed.size ||
+        [...prior.cases.failed].some((id) => !current.cases.failed.has(id))) return
+      const testsOnly = changes.every((file) =>
+        typeof file === "string" && /(?:[\\/](?:__tests__|tests?)[\\/]|\.(?:test|spec)\.[cm]?[jt]sx?$)/i.test(file))
+      return [
+        "The same named tests still fail after a repair. Switch strategy before editing again.",
+        testsOnly
+          ? "Recent edits only changed tests. Derive the expected result independently from the requirement for every fixture row, including nonmatches and duplicates. Use a minimal distinguishing example. Never copy observed output into assertions."
+          : "Trace one minimal failing input through the public entry point and locate the first divergence from the requirement. Check whether the test runs the file you changed.",
+        "Keep the original coverage and rerun the affected checks after fixing the cause.",
+      ].join(" ")
+    }
+  }
+}
+
 // Advice only. A successful command is not a delivery verdict, and an edit
 // must never prevent a legitimate rerun of a previously failing test.
-export function testFollowup(history: readonly { info: { role: string }; parts: readonly Part[] }[], cwd = ".") {
+export function testFollowup(
+  history: readonly { info: { role: string }; parts: readonly Part[] }[],
+  cwd = ".",
+  criteria: readonly Criterion[] = [],
+) {
   let edited = false
   let inspected = false
+  const counts = new Map<string, number>()
   for (let index = history.length - 1; index >= Math.max(0, history.length - 6); index--) {
     const message = history[index]
-    if (message.info.role !== "assistant") return
+    if (message.info.role !== "assistant") break
     const calls = message.parts.filter((part) => part.type === "tool")
     if (!calls.length) return
     if (!message.parts.some((part) => part.type === "patch") && calls.every((call) =>
@@ -203,14 +250,21 @@ export function testFollowup(history: readonly { info: { role: string }; parts: 
         state.metadata?.cancelled || state.metadata?.background || state.metadata?.timedOut
       ) return
       if (["edit", "write", "multiedit", "apply_patch"].includes(call.tool ?? "")) {
+        const file = state.input.filePath
+        if (criteria.length && typeof file === "string" && /(?:\.(?:test|spec)\.[cm]?[jt]sx?|_test\.go|test_\w+\.py)$/i.test(file)) {
+          const key = path.resolve(cwd, file)
+          counts.set(key, (counts.get(key) ?? 0) + 1)
+        }
         edited = true
         continue
       }
       if (calls.length !== 1 || !shell.has(call.tool ?? "")) return
       const command = state.input.command
       if (call.tool !== "run_verification" && (typeof command !== "string" || !testCommand.test(command))) return
-      const tests = parseSummary(state.output ?? "")
+      const tests = recordedSummary(state.output ?? "", call.tool === "run_verification" ? state.metadata : undefined)
       if (tests.failed || tests.failures.length) {
+        const strategy = !edited && stalledRepair(history, index, cwd)
+        if (strategy) return strategy
         if (inspected && !edited)
           return "Only inspection followed the test failure. Reuse the diagnostic. Check the expected value and fixture against the requirement, then fix the cause before repeating an unchanged test unless investigating flakiness or external changes."
         return edited
@@ -239,6 +293,9 @@ export function testFollowup(history: readonly { info: { role: string }; parts: 
       return
     }
   }
+  if ([...counts.values()].some((count) => count >= 3) && criteria.some((item) => requestedTests(item.text).length)) {
+    return "Repeated edits to the same test without fresh results. If the fixture is ready and execution is authorized, run the requested check before rewriting it again. Use the first failing assertion to decide the next change."
+  }
 }
 
 // Only consecutive, single-operation rounds qualify. A parallel batch, patch,
@@ -258,7 +315,7 @@ export function toolRecovery(history: readonly { info: { role: string }; parts: 
     const verification = call.tool === "run_verification"
     const tests =
       state.status === "completed" && (verification || (shell.has(call.tool) && testCommand.test(command)))
-        ? parseSummary(state.output ?? "")
+        ? recordedSummary(state.output ?? "", verification ? state.metadata : undefined)
         : undefined
     const testFailure = tests?.failed || tests?.failures.length ? "failed" : tests?.passed === 0 ? "empty" : undefined
     const verificationFailed = verification && state.metadata?.ok === false

@@ -241,6 +241,35 @@ describe("tool.task fork", () => {
     }),
   )
 
+  it.instance("short verification dispatch requires a fresh host brief and preserves restrictions literally", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seed()
+      const def = yield* (yield* TaskTool).init()
+      const sent: SessionPrompt.PromptInput[] = []
+      const dispatch = (verificationBrief?: string, task_id?: string) => def.execute(
+        { description: "review", prompt: "VERIFY_CURRENT", subagent_type: "verification", task_id },
+        {
+          sessionID: seeded.chat.id, messageID: seeded.assistant.id, agent: "build",
+          abort: new AbortController().signal,
+          extra: {
+            promptOps: { ...stubOps({ onPrompt: (input) => sent.push(input) }),
+              resolvePromptParts: () => Effect.die("brief must not expand references") },
+            verificationCriteria: JSON.stringify([{ id: "C1-0123456789ab", text: "按 id 去重" }]),
+            verificationBrief,
+          },
+          messages: [], metadata: () => Effect.void, ask: () => Effect.void,
+        },
+      )
+      const brief = "仅允许 bun test。检查 @example。不要访问网络。"
+      expect(Exit.isFailure(yield* dispatch().pipe(Effect.exit))).toBe(true)
+      expect(Exit.isFailure(yield* dispatch(brief, seeded.chat.id).pipe(Effect.exit))).toBe(true)
+      yield* dispatch(brief)
+      expect(sent).toHaveLength(1)
+      expect(sent[0].parts[0]).toEqual({ type: "text", text: brief })
+      expect(JSON.stringify(sent[0].parts)).toContain("都满足")
+    }),
+  )
+
   it.instance("only the verification agent receives the bound acceptance list", () =>
     Effect.gen(function* () {
       const seeded = yield* seed()

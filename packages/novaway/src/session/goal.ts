@@ -7,6 +7,7 @@ import { NotFoundError } from "@/storage/storage"
 import { SessionID } from "./schema"
 import type { Budget, Limits } from "./goal-budget"
 import { SessionUsage } from "./usage"
+import { reviewVersionSQL } from "./goal-review"
 
 export type GoalExecutionConfig = {
   readonly maxIterations: number
@@ -47,7 +48,11 @@ function parseExecutionConfig(raw: unknown): GoalExecutionConfig | null {
   }
 }
 
-type RunGuard = { owner?: string; reviewed?: Pick<Goal, "title" | "description" | "successCriteria"> }
+type RunGuard = {
+  owner?: string
+  reviewed?: Pick<Goal, "title" | "description" | "successCriteria">
+  evidence?: { since: number; version: string }
+}
 
 export interface Goal {
   readonly id: string
@@ -348,6 +353,7 @@ export const layer = Layer.effect(
       const now = new Date()
       const executionConfig = input.executionConfig ? decodeExecutionConfig(input.executionConfig) : undefined
       const reviewed = input.status === "completed" ? input.runGuard?.reviewed : undefined
+      const evidence = input.status === "completed" ? input.runGuard?.evidence : undefined
       const rowsUpdated = yield* Effect.sync(() =>
         Database.use((db) =>
           db
@@ -388,6 +394,7 @@ export const layer = Layer.effect(
                 eq(GoalTable.id, input.goalId),
                 eq(GoalTable.session_id, input.sessionId),
                 input.status && inArray(GoalTable.status, ["pending", "in_progress", "paused", "blocked"]),
+                evidence ? eq(reviewVersionSQL(input.sessionId, evidence.since), evidence.version) : undefined,
                 reviewed ? and(
                   eq(GoalTable.title, reviewed.title),
                   reviewed.description === null ? isNull(GoalTable.description) : eq(GoalTable.description, reviewed.description),

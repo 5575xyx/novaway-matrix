@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import { goalCriteria } from "../../src/session/goal-criteria"
 import { Database as Sqlite } from "bun:sqlite"
 import { Effect } from "effect"
 import fs from "node:fs/promises"
@@ -200,8 +201,9 @@ it.live(
   120_000,
 )
 
-it.live(
-  "resumes an interactive Goal through HTTP after a complete backend process restart",
+for (const changed of [false, true]) it.live(
+  changed ? "rereads an in-place rewrite with restored timestamps across backend process restart"
+    : "resumes an interactive Goal through HTTP after a complete backend process restart",
   () =>
     Effect.gen(function* () {
       const llm = yield* TestLLMServer
@@ -234,13 +236,20 @@ it.live(
           title: "Resume through a fresh backend process",
           description: "Continue the persisted checkpoint without a restart prompt.",
           status: "in_progress",
-          successCriteria: ["The post-restart continuation is independently judged complete"],
+          successCriteria: [changed ? "Confirm the current greeting" : "The post-restart continuation is independently judged complete"],
           executionConfig: { mode: "interactive", maxIterations: 2, pauseRequested: true },
         }),
       )
       expect(goalResponse.status).toBe(200)
-      const goal = (yield* Effect.promise(() => goalResponse.json())) as { id: string }
+      const goal = (yield* Effect.promise(() => goalResponse.json())) as Parameters<typeof goalCriteria>[0]
 
+      const filePath = path.join(workspace, "greeting.txt")
+      const time = new Date(1700000000000)
+      if (changed) {
+        yield* Effect.promise(() => fs.writeFile(filePath, "alpha"))
+        yield* Effect.promise(() => fs.utimes(filePath, time, time))
+        yield* llm.tool("read", { filePath })
+      }
       yield* llm.textMatch((hit) => hit.body.response_format === undefined, "Checkpoint before backend restart")
       const checkpointResponse = yield* Effect.promise(() =>
         post(`/session/${session.id}/message`, {
@@ -258,6 +267,10 @@ it.live(
       expect(readGoalLease(goal.id)).toMatchObject({ run_owner: null, run_lease_until: null })
 
       yield* Effect.promise(stopServer)
+      if (changed) {
+        yield* Effect.promise(() => fs.writeFile(filePath, "bravo"))
+        yield* Effect.promise(() => fs.utimes(filePath, time, time))
+      }
       yield* Effect.promise(startServer)
       yield* Effect.promise(waitForServer)
 
@@ -272,7 +285,8 @@ it.live(
         executionConfig: { mode: "interactive", pauseRequested: true },
       })
 
-      yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
+      if (changed) yield* llm.tool("read", { filePath })
+      if (!changed) yield* llm.jsonMatch((hit) => hit.body.response_format !== undefined, {
         id: "chatcmpl-restart-goal-first-judge",
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
@@ -307,6 +321,7 @@ it.live(
               role: "assistant",
               content: JSON.stringify({
                 goalMet: true,
+                checks: [{ criterion: goalCriteria(goal)[0].id, quote: changed ? "bravo" : "Recovered work after the backend process restarted" }],
                 reasoning: "The verification after restart proves the goal criterion.",
                 completedGoalIds: [goal.id],
               }),
@@ -332,8 +347,9 @@ it.live(
         }),
       )
       expect(resumeResponse.status).toBe(204)
-      yield* awaitWithTimeout(llm.wait(2), "restarted Goal did not reach the first judge", "20 seconds")
-      yield* awaitWithTimeout(llm.wait(3), "restarted Goal did not reach its continuation request", "20 seconds")
+      const offset = changed ? 1 : 0
+      yield* awaitWithTimeout(llm.wait(2 + offset), "restarted Goal did not resume", "20 seconds")
+      yield* awaitWithTimeout(llm.wait(3 + offset), "restarted Goal did not reach its continuation request", "20 seconds")
 
       const runningGoal = yield* pollWithTimeout(
         Effect.gen(function* () {
@@ -358,7 +374,7 @@ it.live(
       expect(statuses[session.id]?.type).toBe("busy")
 
       releaseContinuation()
-      yield* awaitWithTimeout(llm.wait(4), "restarted Goal did not reach its final judge", "20 seconds")
+      yield* awaitWithTimeout(llm.wait(4 + offset), "restarted Goal did not reach its final judge", "20 seconds")
       const completed = yield* pollWithTimeout(
         Effect.gen(function* () {
           const response = yield* Effect.promise(() => request(`/session/${session.id}/goals/${goal.id}`))
@@ -385,10 +401,16 @@ it.live(
         "Persist this user checkpoint before restart.",
       )
       const inputs = yield* llm.inputs
-      expect(inputs).toHaveLength(4)
-      expect(JSON.stringify(inputs[1])).toContain("Checkpoint before backend restart")
-      expect(JSON.stringify(inputs[2])).toContain("Verify the recovered operation after restart")
-      expect(JSON.stringify(inputs[3])).toContain("Recovered work after the backend process restarted")
+      expect(inputs).toHaveLength(4 + offset)
+      expect(JSON.stringify(inputs[1 + offset])).toContain("Checkpoint before backend restart")
+      if (changed) {
+        expect(JSON.stringify(inputs[2])).toContain("验收时发现文件已变化")
+        expect(JSON.stringify(inputs[4])).toContain("bravo")
+        expect(JSON.stringify(inputs[4])).not.toContain("alpha")
+      } else {
+        expect(JSON.stringify(inputs[2])).toContain("Verify the recovered operation after restart")
+      }
+      expect(JSON.stringify(inputs[3 + offset])).toContain("Recovered work after the backend process restarted")
     }),
   120_000,
 )

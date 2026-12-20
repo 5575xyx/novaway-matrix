@@ -14,16 +14,19 @@ export function TurnFoldView(props: {
   failure?: string
   working?: boolean
   completed?: boolean
+  collapseLabel?: string
   icon?: "edit-small-2" | "terminal" | "lu-wrench"
   onToggle?: () => void
   children: JSX.Element
 }): JSX.Element {
   const detailID = createUniqueId()
+  let trigger!: HTMLButtonElement
   const rows = () => props.children
 
   return (
     <div data-component="turn-fold" data-open={props.open} data-history={props.completed || undefined} class="w-full">
       <button
+        ref={trigger}
         type="button"
         data-component="turn-fold-trigger"
         class="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-hover"
@@ -69,7 +72,25 @@ export function TurnFoldView(props: {
         inert={!props.open}
         aria-hidden={!props.open}
       >
-        <div class="overflow-hidden">{rows()}</div>
+        <div class="overflow-hidden">
+          {rows()}
+          <Show when={props.collapseLabel}>
+            <div data-slot="history-footer">
+              <button
+                type="button"
+                aria-controls={detailID}
+                onClick={() => {
+                  trigger.focus({ preventScroll: true })
+                  props.onToggle?.()
+                  trigger.scrollIntoView({ block: "nearest" })
+                }}
+              >
+                {props.collapseLabel}
+                <Icon name="lu-chevron-down" size="small" class="rotate-180" />
+              </button>
+            </div>
+          </Show>
+        </div>
       </div>
     </div>
   )

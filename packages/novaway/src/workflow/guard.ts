@@ -12,10 +12,30 @@ export function criterionChange(text: string) {
   if (removal) return { index: Number(removal[1]) - 1, text: undefined }
 }
 
+// All references in a single amendment refer to the list as the user saw it.
+// Split only before another explicit instruction. Preserve separators in code.
+export function criterionChanges(text: string) {
+  const value = text.trim()
+  if (!value || /[？?]/u.test(value) || /^(?:>|~~~|```)/mu.test(value)) return undefined
+  const withdraw = /^(?:请)?撤回第\s*([1-9]\d{0,2})\s*项的?待确认修改[。！!]*$/u.exec(value) ??
+    /^(?:please )?withdraw pending change to (?:criterion|requirement) #?([1-9]\d{0,2})[.!]*$/iu.exec(value)
+  if (withdraw) return [{ index: Number(withdraw[1]) - 1, withdraw: true as const }]
+  const clauses = value.split(/(?:\r?\n+|[；;，,。]\s*(?=(?:请)?(?:把|将|取消|删除|去掉)?第\s*\d+\s*项|(?:please )?(?:replace|change|remove|drop) (?:requirement|criterion)\b))/iu)
+    .filter((line) => line.trim())
+  if (clauses.length > 1 && clauses.some((line) => (line.match(/[`"“”「」]/g)?.length ?? 0) % 2)) return undefined
+  const result = []
+  for (const clause of clauses) {
+    const change = criterionChange(clause.trim().replace(/[；;]$/u, ""))
+    if (!change) return undefined
+    result.push(change)
+  }
+  return result
+}
+
 /** Explicit follow-up constraints refine the same task, without granting permissions. */
 export function refinesTaskScope(text: string) {
   return continuesTaskScope(text) ||
-    !!criterionChange(text) ||
+    !!criterionChanges(text) ||
     /^(?:(?:请)?(?:重新验证|重新验收|再验证一次|重新跑一遍验证)|(?:please\s+)?(?:verify again|rerun verification))[.。!！\s]*$/iu.test(text.trim()) ||
     /^(?:请)?(?:继续(?:优化|完善|做|完成)?[，, ]+(?:但|同时|还要|不要|别|记得)|再把|顺便把|另外还要|还需要把|在此基础上|在原有基础上|沿用之前的要求|补充一点[：:])/u.test(text.trim()) ||
     /^(?:please\s+)?(?:also\s+(?:add|fix|update|include|make|keep|check)|continue[, ]+but|in addition to (?:that|the above)|one more requirement)\b/iu.test(text.trim()) ||

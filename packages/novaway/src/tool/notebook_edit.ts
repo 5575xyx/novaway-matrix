@@ -1,5 +1,6 @@
 import * as path from "path"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Schema } from "effect"
+import { commitApprovedWrite, readEditableFile, withWriteLocks } from "./approved-write"
 import * as Tool from "./tool"
 import { ReadState } from "./read-state"
 import { AppFileSystem } from "@novaway/core/filesystem"
@@ -43,7 +44,6 @@ export const NotebookEditTool = Tool.define(
     const bus = yield* Bus.Service
     const readState = yield* ReadState.Service
 
-    const mtimeOf = (info: { mtime: Option.Option<Date> }) => Option.getOrElse(info.mtime, () => new Date(0)).getTime()
 
     return {
       description: DESCRIPTION,
@@ -79,13 +79,13 @@ export const NotebookEditTool = Tool.define(
               `File has not been read yet: ${filepath}. Read the file first with the read tool before editing it.`,
             )
           }
-          if (mtimeOf(info) > entry.mtime) {
+          if (!ReadState.unchanged(entry, info)) {
             throw new Error(
               `File has been modified since it was last read: ${filepath}. Read the file again before editing it.`,
             )
           }
 
-          const source = yield* Bom.readFile(fs, filepath)
+          const source = yield* readEditableFile(fs, filepath, entry.digest)
           const original = source.text
           let notebook: Notebook.Notebook
           try {
@@ -176,23 +176,26 @@ export const NotebookEditTool = Tool.define(
             metadata: { filepath, diff },
           })
 
-          yield* fs.writeWithDirs(filepath, updated)
-          const written = yield* fs.stat(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
-          if (written) {
-            yield* readState.record(ctx.sessionID, filepath, {
-              timestamp: Date.now(),
-              mtime: mtimeOf(written),
-              size: Number(written.size),
-              partial: false,
-            })
-          }
+          const fileDigest = ReadState.digest(updated)
+          yield* withWriteLocks([filepath], Effect.gen(function* () {
+            yield* commitApprovedWrite(fs, filepath, source, updated)
+            const written = yield* fs.stat(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
+            if (written) {
+              yield* readState.record(ctx.sessionID, filepath, {
+                timestamp: Date.now(),
+                ...ReadState.version(written),
+                digest: fileDigest,
+                partial: entry.partial,
+              })
+            }
+          }))
           yield* bus.publish(File.Event.Edited, { file: filepath })
           yield* bus.publish(FileWatcher.Event.Updated, { file: filepath, event: "change" })
 
           const verb = mode === "insert" ? "Inserted" : mode === "delete" ? "Deleted" : "Updated"
           return {
             title: path.relative(permissionRoot(instance), filepath),
-            metadata: { diff, filepath, cellID: cellLabel, editMode: mode },
+            metadata: { diff, filepath, fileDigest, cellID: cellLabel, editMode: mode },
             output:
               mode === "delete"
                 ? `Deleted cell ${cellLabel}.`

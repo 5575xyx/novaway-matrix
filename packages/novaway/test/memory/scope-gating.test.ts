@@ -40,6 +40,46 @@ const profiles = testEffect(Layer.mergeAll(
   Layer.mock(Config.Service, { get: () => Effect.succeed({ memory: { embedding_mode: "off" } }) }),
 ))
 
+profiles.live("mixed defaults preserve global project and session choices through recall and review", () =>
+  Effect.gen(function* () {
+    const memory = yield* Memory.Service
+    const projectID = ProjectID.make("mixed-defaults")
+    const other = ProjectID.make("mixed-defaults-other")
+    seedProjectID(projectID)
+    seedProjectID(other)
+    const sessionID = seedSession("ses_mixed_defaults")
+    const next = seedSession("ses_mixed_next")
+    const userContent = "记住：全局以后用中文回复，本项目以后用英文回复，回答简洁一点，仅本会话以后用日语回答"
+    const input = { projectID, sessionID, userContent, assistantContent: "" }
+    yield* memory.syncTurn(input)
+    const rows = (yield* memory.list({ projectID, includeGlobal: true, visibleTo: sessionID }))
+      .filter((row) => row.sessionID === sessionID)
+    expect(rows).toHaveLength(4)
+    const query = "修复订单导出"
+    const local = yield* memory.prefetch({ projectID, sessionID, query })
+    expect(local).toContain("日语")
+    expect(local).toContain("简洁一点")
+    expect(local).not.toContain("英文")
+    expect(local).not.toContain("中文")
+    const project = yield* memory.prefetch({ projectID, sessionID: next, query })
+    expect(project).toContain("英文")
+    expect(project).toContain("简洁一点")
+    expect(project).not.toContain("日语")
+    const outside = yield* memory.prefetch({ projectID: other, sessionID: next, query })
+    expect(outside).toContain("中文")
+    expect(outside).not.toContain("英文")
+    expect(outside).not.toContain("简洁一点")
+    const reviewed = yield* memory.review({
+      ...input, dryRun: true, skipReviewState: true, candidates: [
+        { content: "回答简洁一点", scope: "global" },
+        { content: "默认用日语沟通", scope: "global" },
+      ],
+    })
+    expect(reviewed.map((item) => item.scope)).toEqual(["global", "project", "project", "session", "session"])
+    for (const row of rows) yield* memory.remove(row.id)
+  }),
+)
+
 profiles.live("standing preferences follow the user across unrelated tasks with private and project overrides", () =>
   Effect.gen(function* () {
     const memory = yield* Memory.Service
@@ -97,6 +137,37 @@ const it = testEffect(
       get: () => Effect.succeed({ memory: { embedding_mode: "off", global_enabled: false, project_enabled: true } }),
     }),
   ),
+)
+
+it.live("disabled global preferences do not suppress project defaults from the same turn", () =>
+  Effect.gen(function* () {
+    const memory = yield* Memory.Service
+    const projectID = ProjectID.make("mixed-disabled")
+    seedProjectID(projectID)
+    const sessionID = seedSession("ses_mixed_disabled")
+    for (const userContent of [
+      "记住：全局用英文回答，本项目包管理器使用 pnpm，测试命令是 bun test",
+      "示例：\n记住：本项目包管理器改为 yarn",
+      "请翻译 'remember that this project uses npm'",
+    ]) yield* memory.syncTurn({ projectID, sessionID, userContent, assistantContent: "" })
+    const rows = (yield* memory.list({ projectID, visibleTo: sessionID, includeGlobal: true }))
+      .filter((item) => item.sessionID === sessionID)
+    expect(new Set(rows.map((item) => item.factKey))).toEqual(new Set(["package-manager", "test-command"]))
+    expect(rows).toHaveLength(2)
+    const recall = yield* memory.prefetch({ projectID, sessionID, query: "安装依赖并执行测试" })
+    expect(recall).toContain("pnpm")
+    expect(recall).toContain("bun test")
+    expect(recall).not.toContain("yarn")
+    yield* memory.syncTurn({
+      projectID, sessionID, assistantContent: "",
+      userContent: "本项目包管理器改为 yarn，测试命令改为 yarn test",
+    })
+    const changed = yield* memory.prefetch({ projectID, sessionID, query: "安装依赖并执行测试" })
+    expect(changed).toContain("包管理器改为 yarn")
+    expect(changed).toContain("测试命令改为 yarn test")
+    expect(changed).not.toContain("pnpm")
+    expect(changed).not.toContain("bun test")
+  }),
 )
 
 it.live("year-old decisions survive 1000 newer records, scope collisions and Chinese substring searches", () =>

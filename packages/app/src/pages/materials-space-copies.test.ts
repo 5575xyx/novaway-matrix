@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test"
-import { saveSelectedCopies, copyExtension, validCopyName, formatCopySize } from "./materials-space-copies"
+import {
+  documentFile,
+  saveSelectedCopies,
+  copyExtension,
+  validCopyName,
+  formatCopySize,
+} from "./materials-space-copies"
 
 test("local copies keep their extension and reject invalid Windows names", () => {
   expect(copyExtension(".env")).toBe("")
@@ -81,4 +87,27 @@ test("cancelling a batch preserves committed copies and stops before writing the
   expect(result.added.map((item) => item.id)).toEqual(["saved"])
   expect(result.remaining).toEqual(samples.slice(1))
   expect(result.failures).toEqual([])
+})
+
+test("editable copies export checked Markdown, headings and quoted CSV fields", async () => {
+  const todo = documentFile({
+    template: "todo",
+    title: "Work",
+    rows: [
+      ["x", "Review\nlater"],
+      ["", "Send"],
+    ],
+  })
+  expect(await todo.text()).toBe("# Work\n\n- [x] Review\n  later\n- [ ] Send\n")
+  const brief = documentFile({ template: "brief", title: "Plan", rows: [["Goal", "Ship"]] })
+  expect(await brief.text()).toBe("# Plan\n\n## Goal\n\nShip\n")
+  const sheet = documentFile({
+    template: "plan",
+    title: "Data",
+    rows: [
+      ["A", "B"],
+      ['a,"b"', "001"],
+    ],
+  })
+  expect(await sheet.text()).toBe('A,B\r\n"a,""b""",001\r\n')
 })

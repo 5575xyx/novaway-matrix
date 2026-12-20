@@ -288,6 +288,15 @@ describe("session learning evidence", () => {
     }
     expect(Learning.cited(grounded, context)).toHaveLength(1)
     expect(Learning.autoApply(grounded, context, [])).toBe(true)
+    for (const text of [
+      "Do not always use tabs.", "For this reply only, always use tabs.",
+      "Example: always use tabs.", "Please always use tabs, only this time.",
+      "Please translate:\n> always use tabs", "Please always use tabs only in documentation.",
+    ]) {
+      const quoted = { ...context, entries: [{ ...context.entries[0], text }] }
+      expect(Learning.cited(grounded, quoted)).toHaveLength(1)
+      expect(Learning.autoApply(grounded, quoted, [])).toBe(false)
+    }
     expect(Learning.autoApply({ ...grounded, content: "Always use spaces" }, context, [])).toBe(false)
     expect(Learning.autoApply(grounded, { ...context, sourceMessageID: "u2" }, [])).toBe(false)
     expect(

@@ -91,8 +91,11 @@ describe("memory review", () => {
       ),
     )
 
-    expect(candidates[0].scope).toBe("project")
-    expect(candidates[0].projectID).toBe(projectID)
+    expect(candidates).toHaveLength(2)
+    for (const candidate of candidates) {
+      expect(candidate.scope).toBe("project")
+      expect(candidate.projectID).toBe(projectID)
+    }
   })
 
   test("allows explicit global memory to remain global", async () => {

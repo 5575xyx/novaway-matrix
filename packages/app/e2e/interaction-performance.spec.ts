@@ -2965,6 +2965,8 @@ test("sidebar arrow navigation moves focus without switching the conversation", 
   await titles.first().hover()
   const preview = page.locator('[data-slot="task-preview"]')
   await expect(preview).toBeVisible()
+  await expect(preview.locator('[data-slot="task-preview-meta"]')).toBeInViewport()
+  await page.screenshot({ path: test.info().outputPath("sidebar-preview.png"), animations: "disabled" })
   await page.keyboard.press("Escape")
   await expect(preview).toHaveCount(0)
   await titles.first().focus()

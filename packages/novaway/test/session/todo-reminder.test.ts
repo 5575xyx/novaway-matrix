@@ -33,6 +33,21 @@ describe("decideTodoReminder", () => {
     expect(decideTodoReminder({ messages: turns(10), enabled: true })).toBe(true)
   })
 
+  it("a reminder on the original user message counts from its actual assistant round after reload", () => {
+    const assistant = Array.from({ length: 20 }, (_, i) => ({
+      ...message([toolCall("read"), toolCall("glob")]),
+      info: { ...message().info, id: ("msg_" + i) as MessageV2.WithParts["info"]["id"] },
+    }))
+    const marker = { ...text(todoReminder([])), synthetic: true, metadata: { todoReminderAfter: assistant[9].info.id } }
+    const user = message([marker], "user")
+    const messages = structuredClone([user, ...assistant.slice(0, 19)])
+    expect(decideTodoReminder({ messages, enabled: true })).toBe(false)
+    expect(decideStaleTodoReminder({
+      sessionID: "reload", messages, todos: [todo("active", "in_progress"), todo("next")],
+    })).toBe(false)
+    expect(decideTodoReminder({ messages: [user, ...assistant], enabled: true })).toBe(true)
+  })
+
   it("does not nudge when the todo tool is disabled", () => {
     expect(decideTodoReminder({ messages: turns(10), enabled: false })).toBe(false)
   })

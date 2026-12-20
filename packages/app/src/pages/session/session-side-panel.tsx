@@ -1838,6 +1838,7 @@ function SidePaneEmptyState(props: {
                     <path data-preview="browser" d="M31 15h12v12H31zM31 19h12m-9-2h.1" />
                     <path data-preview="terminal" d="m32 17 4 4-4 4m6 0h4" />
                     <path data-preview="review" d="M32 17h4m-2-2v4m4-2h4m-10 8h4m2 0h4" />
+                    <path data-preview="super-agent" d="M35 14h4v4h-4zM37 18v3m-4 3v-3h8v3m-10 0h4v4h-4zm8 0h4v4h-4z" />
                     <path data-preview="chat" d="M31 16h12v9h-6l-4 3v-3h-2zM34 20h6" />
                     <path data-preview="android-emulator" d="M33 14h8v14h-8zM36 25h2" />
                   </g>

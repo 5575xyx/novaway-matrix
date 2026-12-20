@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { stripVTControlCharacters } from "node:util"
 import { canonicalJson } from "../dynamic-workflow/engine/hash"
 import { parseSummary, passedExecution } from "../verify/summary"
-import { criterionIssues, rejectsBlank, type Criterion, type ScreenshotReview } from "./goal-criteria"
+import { cliTask, criterionIssues, rejectsBlank, requestedTests, screenshotReview, type Criterion, type ScreenshotReview } from "./goal-criteria"
 import { testEvidence, unresolvedTests } from "./tool-recovery"
 
 /**
@@ -262,7 +262,7 @@ function matchesObservation(output: string, quote: string, minimum: number) {
 export function evidenceRef(part: PartLike) {
   const state = part.state
   if (!state?.time?.end || state.status !== "completed" || !state.output || state.output.length > 24000 ||
-    !["read", "bash", "powershell", "run_verification"].includes(part.tool ?? "")) return
+    !["read", "bash", "powershell", "run_verification", "browser_screenshot", "computer_screenshot"].includes(part.tool ?? "")) return
   return "REF-" + createHash("sha256")
     .update(canonicalJson([part.tool, state.input ?? {}, state.time.start ?? 0, state.time.end]))
     .update(state.output).digest("hex").slice(0, 12)
@@ -273,11 +273,14 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
   const tests = new Map<string, NonNullable<ReturnType<typeof testEvidence>>[]>()
   const executions = new Map<string, {
     command?: string
+    workspace?: string
     passedTests: boolean
+    verifiedTotal?: number
     testDirectory?: string
     readFile?: string
     unresolvedTest?: string
     typeErrors?: number[]
+    launchLine?: number
     output: string
     ref?: string
     ok: boolean
@@ -337,6 +340,8 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
         : undefined
       executions.set(key, {
         passedTests,
+        verifiedTotal: part.tool === "run_verification" && passedTests && meta.ok === true &&
+          typeof meta.passed === "number" && Number.isSafeInteger(meta.passed) && meta.passed > 0 ? meta.passed : undefined,
         testDirectory: passedTests && message.info.path?.cwd
           ? path.resolve(message.info.path.cwd, String(directory)) : undefined,
         readFile: part.tool === "read" && typeof state.input?.filePath === "string" &&
@@ -344,8 +349,12 @@ function latestExecutions(history: readonly MessageLike[], since: number) {
           ? path.resolve(message.info.path?.cwd ?? ".", state.input.filePath) : undefined,
         typeErrors: part.tool === "read" && Array.isArray(meta.typeErrors)
           ? meta.typeErrors.filter((code): code is number => Number.isInteger(code)).slice(0, 4) : undefined,
+        launchLine: part.tool === "read" && typeof meta.launchLine === "number" && Number.isSafeInteger(meta.launchLine) &&
+          meta.launchLine > 0 ? meta.launchLine : undefined,
         command: shell ? command.trim() : undefined,
-        ref: evidenceRef(part),
+        workspace: message.info.path?.cwd,
+        ref: !screenshot && (part.tool === "browser_screenshot" || part.tool === "computer_screenshot")
+          ? undefined : evidenceRef(part),
         output, at, screenshot, viewport, ok: ok && (previous?.at !== at || previous.ok),
         overflowX: metrics && "overflowX" in metrics && typeof metrics.overflowX === "number" ? metrics.overflowX : undefined,
       })
@@ -374,11 +383,32 @@ export function reviewLocations(history: readonly MessageLike[]) {
   return reviewEvidence(history).locations
 }
 
-export function reviewEvidence(history: readonly MessageLike[]) {
+type Execution = ReturnType<typeof latestExecutions> extends Map<string, infer T> ? T : never
+
+function matchesTest(record: Execution, request: ReturnType<typeof requestedTests>[number], deliveryRoot?: string) {
+  const runner = request.runner
+  const normalizeCommand = (value: string) => value.replace(/"[^"]*"|'[^']*'|[ \t]+/g, (part) =>
+    /^[ \t]/.test(part) ? " " : part)
+  const raw = record.command
+  if (request.directory) {
+    const root = deliveryRoot ?? record.workspace
+    if (!root || !record.testDirectory ||
+      path.relative(path.resolve(root, request.directory), record.testDirectory)) return false
+  }
+  if (!raw || /[;&|<>\r\n]/.test(raw)) return false
+  const command = normalizeCommand(raw)
+  if (!(command === runner || command.startsWith(runner + " "))) return false
+  const args = command.slice(runner.length).trim()
+  if (request.args !== undefined && args !== normalizeCommand(request.args)) return false
+  if (/(?:^|\s)(?:--help|-h|--version|--listTests|--collect-only|--dry-run)(?:\s|$)/iu.test(args)) return false
+  return (record.verifiedTotal ?? parseSummary(record.output).passed ?? 0) > 0
+}
+
+export function reviewEvidence(history: readonly MessageLike[], criteria: readonly Criterion[] = []) {
   const executions = latestExecutions(history, 0)
   return {
     refs: new Set([...executions.values()].flatMap((item) => item.ok && item.ref ? [item.ref] : [])),
-    locations: evidenceLocations(executions),
+    locations: evidenceLocations(executions, criteria),
   }
 }
 
@@ -390,11 +420,18 @@ function blankCondition(line: string) {
     !/\breturn\s+[\w.]+\.(?:trim|strip)\(\)\s*;?$/.test(line)
 }
 
-function evidenceLocations(executions: ReturnType<typeof latestExecutions>) {
+function evidenceLocations(executions: ReturnType<typeof latestExecutions>, criteria: readonly Criterion[]) {
+  const requests = criteria.flatMap((item) => requestedTests(item.text).map((request, index) => ({
+    request, label: item.id + " 第" + (index + 1) + "条测试命令",
+  })))
   return [...executions].reverse().flatMap(([key, item]) => {
     if (!item.ok || !item.ref) return []
     const lines = item.output.split(/\r?\n/)
     if (lines.length > 400) return []
+    if (item.screenshot) {
+      const line = lines.findIndex((value) => value.startsWith("viewport="))
+      return [item.ref + " 截图 " + (item.viewport ?? "") + " L" + (line < 0 ? 1 : line + 1)]
+    }
     const read = key.startsWith("tool:read ")
     if (!read && !item.passedTests) return []
     const blanks: string[] = []
@@ -403,15 +440,20 @@ function evidenceLocations(executions: ReturnType<typeof latestExecutions>) {
       if (read && blankCondition(content)) blanks.push("L" + (index + 1))
       if (read && /^(?:it|test)\s*\(\s*["'`]/.test(content)) return ["L" + (index + 1)]
       if (!read && /^\d+ pass$/.test(content)) return ["L" + (index + 1)]
+      if (index === 1 && item.verifiedTotal && content.startsWith("result: passed (" + item.verifiedTotal + " passed,"))
+        return ["L2"]
       return []
     })
     if (!labels.length && !blanks.length) return []
     const tests = labels.length ? (read ? " 测试名称所在行 " : " 测试通过数所在行 ") + labels.slice(0, 16).join(" ") : ""
-    return [item.ref + tests + (blanks.length ? " 待核对的空白判定行 " + blanks.slice(0, 8).join(" ") : "")]
+    const matches = read ? [] : requests.filter((entry) => matchesTest(item, entry.request))
+    const hint = matches.length ? " 对应 " + matches.map((entry) => entry.label).join("、") : ""
+    return [item.ref + hint + tests + (blanks.length ? " 待核对的空白判定行 " + blanks.slice(0, 8).join(" ") : "")]
   }).slice(0, 6)
 }
 
 export function judgeCriterionIssues(input: {
+  edited?: boolean
   criteria: readonly Criterion[]
   checks?: readonly { criterion: string; quote: string }[]
   history: readonly MessageLike[]
@@ -424,7 +466,7 @@ export function judgeCriterionIssues(input: {
   const hasTools = input.history.some((message) => message.info.role === "assistant" && message.parts.some((part) =>
     part.type === "tool" && part.tool && !["todowrite", "todoedit", "question"].includes(part.tool),
   ))
-  const sources = hasTools || edits.length
+  const sources = hasTools || edits.length || input.edited
     ? [...latestExecutions(input.history, cutoff).values()].filter((result) => result.ok).map((result) => result.output)
     : [input.summary]
   const checks = (input.checks ?? []).filter((check) => {
@@ -443,10 +485,20 @@ export function reviewCriteria(text: string) {
     typeof item?.id === "string" && /^C[1-9]\d*-[a-f0-9]{12}$/.test(item.id) && typeof item.text === "string")
 }
 
+// A single numbered requirement may need several independent tool results.
+// Keep the user's numbering and use the same row layout for retries and parsing.
+function evidenceRows(criteria: readonly Criterion[]) {
+  return criteria.flatMap((item) => {
+    const screenshots = screenshotReview(item.text)
+    const count = requestedTests(item.text).length + (screenshots ? screenshots.viewports.length || 1 : 0)
+    return Array.from({ length: Math.max(1, count) }, () => item)
+  })
+}
+
 export function reviewTemplate(criteria: readonly Criterion[]) {
   return [
     "EVIDENCE",
-    ...criteria.map((item) => item.id + " REF-xxxxxxxxxxxx L行号"),
+    ...evidenceRows(criteria).map((item) => item.id + " REF-xxxxxxxxxxxx L行号"),
     "PROBE REF-xxxxxxxxxxxx L行号 边界测试名称",
     "VERDICT: PASS",
   ].join("\n")
@@ -457,10 +509,11 @@ function compactReport(text: string, criteria: readonly Criterion[]): Verificati
   const rows = text.trim().split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
   const checks: VerificationCheck[] = []
   const violations: string[] = []
-  if (!criteria.length || rows.length !== criteria.length + 3 || rows.at(-1) !== "VERDICT: PASS") {
-    violations.push("expected one row per criterion, one PROBE and a final VERDICT: PASS")
+  const expected = evidenceRows(criteria)
+  if (!criteria.length || rows.length !== expected.length + 3 || rows.at(-1) !== "VERDICT: PASS") {
+    violations.push("expected all template rows, one PROBE and a final VERDICT: PASS")
   }
-  for (const [index, item] of [...criteria, undefined].entries()) {
+  for (const [index, item] of [...expected, undefined].entries()) {
     const row = /^(\S+)\s+(REF-[a-f0-9]{12})\s+(L[1-9]\d{0,5})(?:\s+(.+))?$/.exec(rows[index + 1] ?? "")
     const id = item?.id ?? "PROBE"
     if (!row || row[1] !== id || (item ? !!row[4] : !row[4] || /REF-|\bL\d+\b/.test(row[4]))) {
@@ -539,6 +592,12 @@ export function verifyRecordedChecks(
     report.violations.push("Separate worker edits require a Check citing an affected file or passing test in the delivery workspace.")
   }
   const diagnostics = new Set(checks.flatMap((check) => check.recorded?.typeErrors ?? []))
+  if (criteria.some((item) => cliTask.test(item.text))) {
+    const launch = checks.find((check) => check.recorded?.launchLine)?.recorded
+    if (launch) report.violations.push(
+      `Cited subprocess test hardcodes this checkout at line ${launch.launchLine}. Resolve the entry relative to the test file and rerun, or provide independent evidence for the actual entry point.`,
+    )
+  }
   if (diagnostics.size) {
     report.violations.push("Cited source has unresolved TypeScript errors: " + [...diagnostics].map((n) => "TS" + n).join(", "))
   }
@@ -550,7 +609,7 @@ export function verifyRecordedChecks(
   for (const check of checks) {
     if (!check.command?.startsWith("shell:") || !check.outputObserved) continue
     const line = stripVTControlCharacters(check.outputObserved).trim()
-    if (!/^(?:\d+ (?:pass|fail|skip|todo|filtered out|expect\(\) calls?)|Ran \d+ tests? across \d+ files?\..*|bun test v\d.*)$/i.test(line)) continue
+    if (!/^(?:result: passed \(\d+ passed,.*|\d+ (?:pass|fail|skip|todo|filtered out|expect\(\) calls?)|Ran \d+ tests? across \d+ files?\..*|bun test v\d.*)$/i.test(line)) continue
     const item = criteria.find((item) => item.id === check.criterion)
     if (check.kind === "probe" || (item && !/(?:执行|运行|通过|测试结果|\brun\b|\bexecute\b|\btests? pass\b)/iu.test(item.text))) {
       report.violations.push(`${check.criterion ?? "PROBE"} needs a specific test name, assertion or implementation line, not a suite total`)
@@ -560,33 +619,16 @@ export function verifyRecordedChecks(
   // or unrelated passing suite cannot establish that this runner succeeded.
   const runners = new Set<string>()
   for (const item of criteria) {
-    const requests = item.text.split(/[。；;，,\n]/).flatMap((clause) => {
-      if (/(?:无需|不必|不要|禁止|不用|不需要|不能|未执行|未运行|\b(?:not|never|without|skip|don't)\b)/iu.test(clause)) return []
-      const match = /(?:执行|运行|\brun\s+|\bexecute\s+)\s*(?:(?:测试)?命令\s*[:：]?\s*|(?:the )?command\s*:?\s+)?(`?)((?:(?:bun|npm|pnpm|yarn|cargo|go|dotnet|node)\s+(?:run\s+)?(?:--)?test(?::[\w-]+)*|(?:python\d*\s+-m\s+)?pytest|vitest|jest))\b/iu.exec(clause)
-      if (!match) return []
-      const runner = match[2].toLowerCase().replace(/\s+/g, " ")
-      const rest = clause.slice(match.index + match[0].length)
-      const args = match[1] && rest.includes("`") ? rest.split("`")[0].trim()
-        : /^(?:[.\s!]*$|\s*(?:并|然后|之后|且|后请|并且|以便)|\s+(?:and|then|to verify)\b)/iu.test(rest) ? ""
-        : /^\s+([\w./@-]+\.(?:[cm]?[jt]sx?|py|rs|go))(?=\s|$|[^\x00-\x7f])/u.exec(rest)?.[1]
-      return [{ runner, args }]
-    })
-    for (const request of requests) {
+    for (const [index, request] of requestedTests(item.text).entries()) {
       const runner = request.runner
       runners.add(runner)
       const verified = checks.some((check) => {
         if (check.kind !== "check" || check.criterion !== item.id || !check.recorded?.ok ||
           !check.command?.startsWith("shell:")) return false
-        const raw = check.recorded.command
-        if (!raw || /[;&|<>\r\n]/.test(raw)) return false
-        const command = raw.replace(/[ \t]+/g, " ")
-        if (!(command === runner || command.startsWith(runner + " "))) return false
-        const args = command.slice(runner.length).trim()
-        if (request.args !== undefined && args !== request.args.replace(/[ \t]+/g, " ")) return false
-        if (/(?:^|\s)(?:--help|-h|--version|--listTests|--collect-only|--dry-run)(?:\s|$)/iu.test(args)) return false
-        return (parseSummary(check.recorded.output).passed ?? 0) > 0
+        return matchesTest(check.recorded, request, target?.root)
       })
-      if (!verified) report.violations.push(`${item.id} needs a successful ${runner} execution cited in its own Check`)
+      const location = request.directory ? " in the specified directory for command #" + (index + 1) : ""
+      if (!verified) report.violations.push(`${item.id} needs a successful ${runner} execution${location} cited in its own Check`)
     }
   }
   if (runners.has("bun test")) {
@@ -609,18 +651,26 @@ export function verifyRecordedChecks(
       }
     }
   }
-  if (requireScreenshot) {
+  const screens = criteria.flatMap((item) => {
+    const rule = screenshotReview(item.text)
+    return rule ? [{ id: item.id, rule }] : []
+  })
+  // Check explicit screenshot criteria even when the child has no parent-level
+  // screenshot policy. A screenshot cited for another item cannot fill this row.
+  const requirements = requireScreenshot ? [...screens, { id: undefined, rule: requireScreenshot }] : screens
+  for (const { id, rule } of requirements) {
     const captures = checks.flatMap((check) => {
+      if (id && check.criterion !== id) return []
       const result = check.recorded
       return check.kind === "check" && result?.ok && result.screenshot ? [result] : []
     })
     if (!captures.length) report.violations.push("missing a screenshot check with an image attachment after the last edit")
-    for (const viewport of requireScreenshot.viewports) {
+    for (const viewport of rule.viewports) {
       if (!captures.some((item) => item.viewport === viewport)) {
         report.violations.push(`missing browser screenshot at actual CSS viewport ${viewport}`)
       }
     }
-    if (requireScreenshot.noOverflow) {
+    if (rule.noOverflow) {
       const measured = captures.filter((item) => item.viewport)
       if (!measured.length) report.violations.push("need a browser screenshot with measured overflowX")
       for (const shot of measured) {

@@ -2,10 +2,66 @@ import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { parseSummary, passedExecution, summarize, tail } from "@/verify/summary"
+import { bunCases, parseSummary, passedExecution, recordedCases, summarize, summaryCollector, tail } from "@/verify/summary"
+import { tmpdir } from "../fixture/fixture"
 import { run } from "@/verify/runner"
 
 describe("verify.summary", () => {
+  test("streamed case identities preserve file scope across chunks and ignore Bun recaps", () => {
+    const log = summaryCollector()
+    log.stderr("src\\billing.test.ts:\n" + "trace\n".repeat(50000))
+    log.stdout("other.test.ts:\n(pass) refund\n")
+    log.stderr("(fail) refund [1.2ms]\nsrc/login.test.ts:\n(pass) refund\n\n1 tests failed:\n")
+    log.stderr("(fail) refund [1.2ms]\n\n2 pass\n1 fail")
+    const saved = log.finish({ exitCode: 1 }).caseIds
+    const restored = recordedCases("", true, JSON.parse(JSON.stringify(saved)))
+    const expected = bunCases("src/billing.test.ts:\n(fail) refund")
+    expect(restored.failed).toEqual(expected.failed)
+    expect(restored.passed.size).toBe(2)
+    for (const id of expected.failed) expect(restored.passed.has(id)).toBe(false)
+    expect(JSON.stringify(saved)).not.toContain("refund")
+    expect(JSON.stringify(saved)).not.toContain("billing")
+    expect(recordedCases("src/billing.test.ts:\n(fail) refund", true, { ...saved, failed: ["bad"] }).failed)
+      .toEqual(expected.failed)
+  })
+
+  test("large case indexes stay bounded and disclose incomplete coverage", () => {
+    const log = summaryCollector()
+    log.stdout(Array.from({ length: 2050 }, (_, i) => "(pass) sample " + i).join("\n") + "\n2050 pass\n0 fail")
+    const result = log.finish({ exitCode: 0 })
+    expect(result.passed).toBe(2050)
+    expect(result.caseIds?.passed).toHaveLength(2048)
+    expect(result.caseIds?.truncated).toBe(true)
+  })
+  test("real verbose verification keeps early suite failures after the display tail rolls over", async () => {
+    await using dir = await tmpdir()
+    await Bun.write(path.join(dir.path, "verbose.ts"), [
+      'console.log("2 pass\\n1 fail")',
+      'console.log(("x".repeat(2048) + "\\n").repeat(1100))',
+      'console.log("7 pass\\n0 fail")',
+    ].join("\n"))
+    const result = await run({ command: "bun verbose.ts", cwd: dir.path, timeoutMs: 15000 })
+    expect(result).toMatchObject({ ok: false, exitCode: 0, passed: 9, failed: 1 })
+    expect(result.output).not.toContain("1 fail")
+    expect(result.output).toContain("7 pass")
+  }, 20_000)
+
+  test("stream boundaries preserve counters and separate interleaved diagnostics", () => {
+    const log = summaryCollector()
+    log.stdout("x".repeat(256 * 1024 - 12) + "\n2 pass\r\n1 sk")
+    log.stderr("ℹ pass 3\nℹ fail 0\nℹ cancelled 1\n")
+    log.stdout("ip\r\n0 fail\r\n1 error\n")
+    log.stdout("trace\n".repeat(50000) + "4 pass\n0 fail")
+    expect(log.finish({ exitCode: 0 })).toMatchObject({ passed: 9, failed: 2, skipped: 1, ok: false })
+    const clean = summaryCollector()
+    clean.stdout("1 pass\n0 fail\n" + "trace\n".repeat(50000))
+    clean.stderr("test result: ok. 2 passed; 0 failed; 0 ignored")
+    expect(clean.finish({ exitCode: 0 })).toMatchObject({ passed: 3, ok: true })
+    const oversized = summaryCollector()
+    oversized.stdout("x".repeat(2 * 1024 * 1024 + 1))
+    oversized.stdout("\n1 pass\n0 fail")
+    expect(oversized.finish({ exitCode: 0 }).ok).toBe(false)
+  })
   test("combines suites across workspaces even when test runners differ", () => {
     const suites = [
       "2 pass\n0 fail",

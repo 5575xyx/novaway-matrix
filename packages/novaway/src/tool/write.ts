@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import * as path from "path"
-import { Effect, Option } from "effect"
+import { Effect } from "effect"
 import * as Tool from "./tool"
 import { ReadState } from "./read-state"
 import { LSP } from "@/lsp/lsp"
@@ -13,7 +13,7 @@ import { Format } from "../format"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import { InstanceState } from "@/effect/instance-state"
 import { trimDiff } from "./edit"
-import { typeHints } from "./type-hints"
+import { launchHint, typeHints } from "./type-hints"
 import { Snapshot } from "@/snapshot"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import * as Bom from "@/util/bom"
@@ -69,22 +69,22 @@ export const WriteTool = Tool.define(
           // Mirrors Claude Code's FileWriteTool: overwriting an existing file
           // requires that the model read the current contents first, and that
           // the file has not changed since that read.
+          const entry = info ? yield* readState.get(ctx.sessionID, filepath) : undefined
           if (info) {
-            const entry = yield* readState.get(ctx.sessionID, filepath)
             if (!entry) {
               throw new Error(
                 `[READ_REQUIRED] File has not been read yet: ${filepath}. Read the file first with the read tool before writing to it.`,
               )
             }
-            const mtime = Option.getOrElse(info.mtime, () => new Date(0)).getTime()
-            if (mtime !== entry.mtime || Number(info.size) !== entry.size) {
+            if (!ReadState.unchanged(entry, info)) {
               throw new Error(
                 `[FILE_CHANGED] File has been modified since it was last read: ${filepath}. Read the file again before writing to it.`,
               )
             }
           }
 
-          const source = exists ? yield* readEditableFile(fs, filepath) : { bom: false, text: "" }
+          ReadState.requireFullRead(entry, filepath)
+          const source = exists ? yield* readEditableFile(fs, filepath, entry?.digest) : { bom: false, text: "" }
           const next = Bom.split(params.content)
           const desiredBom = source.bom || next.bom
           const contentOld = source.text
@@ -113,7 +113,7 @@ export const WriteTool = Tool.define(
             },
           })
 
-          yield* withWriteLocks(
+          const fileDigest = yield* withWriteLocks(
             [filepath],
             Effect.gen(function* () {
               yield* commitApprovedWrite(fs, filepath, exists ? source : undefined, Bom.join(contentNew, desiredBom))
@@ -129,15 +129,17 @@ export const WriteTool = Tool.define(
                 ).pipe(Effect.ignore)
               }
               contentNew = (yield* formatWrittenFile(format, fs, filepath, desiredBom, warnings)) ?? contentNew
+              const digest = ReadState.digest(Bom.join(contentNew, desiredBom))
               const written = yield* fs.stat(filepath).pipe(Effect.catch(() => Effect.succeed(undefined)))
               if (written) {
                 yield* readState.record(ctx.sessionID, filepath, {
                   timestamp: Date.now(),
-                  mtime: Option.getOrElse(written.mtime, () => new Date(0)).getTime(),
-                  size: Number(written.size),
+                  ...ReadState.version(written),
+                  digest,
                   partial: false,
                 })
               }
+              return digest
             }),
           )
           yield* bus.publish(File.Event.Edited, { file: filepath })
@@ -154,6 +156,7 @@ export const WriteTool = Tool.define(
               lsp.touchFile(filepath, "document").pipe(Effect.andThen(lsp.diagnostics())),
             )) ?? {}
           const normalizedFilepath = AppFileSystem.normalizePath(filepath)
+          yield* launchHint(permissionRoot(instance, ctx.directory), filepath, contentNew, warnings)
           if (!diagnostics[normalizedFilepath]?.length) yield* typeHints(filepath, contentNew, warnings)
           let projectDiagnosticsCount = 0
           for (const [file, issues] of Object.entries(diagnostics)) {
@@ -175,6 +178,7 @@ export const WriteTool = Tool.define(
             title: path.relative(permissionRoot(instance, ctx.directory), filepath),
             metadata: {
               diagnostics,
+              fileDigest,
               filepath,
               exists: exists,
               filediff,

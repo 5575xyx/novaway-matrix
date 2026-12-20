@@ -1,6 +1,51 @@
 import type { MaterialsAsset } from "./materials-space-model"
 
-export type LocalCopy = MaterialsAsset & { savedAt: number; size: number }
+export type LibraryDocument = {
+  template: "todo" | "brief" | "plan" | "page"
+  title: string
+  rows: string[][]
+}
+
+export type LocalCopy = MaterialsAsset & { savedAt: number; size: number; document?: LibraryDocument }
+
+export function documentFile(doc: LibraryDocument) {
+  if (doc.template === "plan") {
+    const csv = doc.rows
+      .map((row) =>
+        row.map((cell) => (/[",\r\n]/.test(cell) ? '"' + cell.replaceAll('"', '""') + '"' : cell)).join(","),
+      )
+      .join("\r\n")
+    return new Blob([csv + "\r\n"], { type: "text/csv" })
+  }
+  const body = doc.rows
+    .map(([key, text]) => {
+      if (doc.template === "todo") return "- [" + (key || " ") + "] " + text.replaceAll("\n", "\n  ")
+      return (key ? "## " + key + "\n\n" : "") + text
+    })
+    .join(doc.template === "todo" ? "\n" : "\n\n")
+  return new Blob(["# " + doc.title + "\n\n" + body + "\n"], { type: "text/markdown" })
+}
+
+export async function writeDocument(copy: LocalCopy, document: LibraryDocument) {
+  return writeCopyContent(copy, documentFile(document), document)
+}
+
+export async function writeCopyContent(copy: LocalCopy, blob: Blob, document?: LibraryDocument) {
+  const savedAt = Math.max(Date.now(), copy.savedAt + 1)
+  const current = await transaction<LocalCopy | undefined>("readwrite", (tx) => {
+    const store = tx.objectStore("metadata")
+    const request = store.get(copy.id)
+    request.onsuccess = () => {
+      const item: LocalCopy | undefined = request.result
+      if (!item || item.savedAt !== copy.savedAt) return
+      tx.objectStore("files").put(blob, copy.id)
+      store.put({ ...item, document, size: blob.size, savedAt })
+    }
+    return request
+  })
+  if (!current || current.savedAt !== copy.savedAt) throw Error("Document changed or removed")
+  return { ...current, document, size: blob.size, savedAt }
+}
 
 async function transaction<T>(mode: IDBTransactionMode, run: (tx: IDBTransaction) => IDBRequest<T>) {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -33,8 +78,8 @@ export async function readCopy(id: string) {
   return blob
 }
 
-export async function saveCopy(asset: MaterialsAsset, blob: Blob) {
-  const metadata = { ...asset, size: blob.size, savedAt: Date.now() }
+export async function saveCopy(asset: MaterialsAsset, blob: Blob, document?: LibraryDocument) {
+  const metadata = { ...asset, ...(document && { document }), size: blob.size, savedAt: Date.now() }
   // Store bytes, never a reference to a user-selected filesystem File.
   const bytes = new Blob([await blob.arrayBuffer()], { type: blob.type })
   await transaction("readwrite", (tx) => {

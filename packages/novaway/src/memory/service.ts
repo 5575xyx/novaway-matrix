@@ -343,29 +343,40 @@ function reviewSourceCounts(items: ReviewCandidate[]): ReviewStatus["source"] {
   }, emptyReviewSourceCounts())
 }
 
-// Split a single, explicitly durable request only if every clause is a known
-// preference. Keep a change of scope, quoted example or unrelated task out.
+type Statement = { content: string; scope?: MemoryScopeName }
+
+// Split only known defaults. Unqualified clauses inherit the most recent
+// explicit scope. Corrections supersede the same key only within that scope.
 function preferenceStatements(text: string) {
   if (text.length > 500) return
   const request = text.trim().replace(/^(?:请记住|记住|帮我记住|please remember(?: that)?|remember(?: that)?)[：:\s]*/iu, "")
-  if (request === text.trim() && !/^(?:(?:本项目|本仓库|当前项目|仅本会话|所有项目|全局)[，,\s]*)?(?:以后|今后|从现在起|始终|默认|我喜欢|我希望你|我偏好|always |i prefer |from now on )/iu.test(request)) return
   const parts = request.split(/[，,；;。\n]+(?!\s*再)/u).map((part) => part.trim()).filter(Boolean)
   if (parts.length < 2 || parts.length > 5) return
-  const byKey = new Map<string, string>()
-  for (const [index, part] of parts.entries()) {
-    if (index && /本项目|本仓库|当前项目|本会话|所有项目|全局|in this project/iu.test(part)) return
-    const key = profileKey(part)
-    if (!key) return
-    byKey.set(key, part)
+  const conventionFirst = /^(?:本项目|本仓库|当前项目)/u.test(parts[0]) && conventionKey(parts[0])
+  if (request === text.trim() && !conventionFirst &&
+    !/^(?:(?:本项目|本仓库|当前项目|仅本会话|所有项目|全局)[，,\s]*)?(?:以后|今后|从现在起|始终|默认|我喜欢|我希望你|我偏好|always |i prefer |from now on )/iu.test(request)) return
+  const byKey = new Map<string, Statement>()
+  let scope: MemoryScopeName | undefined
+  for (const part of parts) {
+    if (/^仅本会话/u.test(part)) scope = "session"
+    if (/^(?:本项目|本仓库|当前项目|in this project\b)/iu.test(part)) scope = "project"
+    if (/^(?:所有项目|全局)/u.test(part)) scope = "global"
+    const profile = profileKey(part)
+    const convention = conventionKey(part)
+    if (!profile && !convention) return
+    const target = scope ?? (profile ? "global" : "project")
+    if (convention && target === "global") return
+    byKey.set(target + ":" + (profile ?? convention), { content: part, scope: target })
   }
   return [...byKey.values()]
 }
 
 export function explicitMemory(text: string) {
-  return explicitStatements(text)[0]
+  return explicitStatements(text)[0]?.content
 }
 
-function explicitStatements(text: string) {
+function explicitStatements(text: string): Statement[] {
+  if (/^(?:示例|例子|例如|提示词示例|example|sample prompt)\s*[:：]/iu.test(text.trim())) return []
   // A correction can introduce a new default without repeating "remember".
   // Keep generic free-form extraction on the original request.
   const request = text.trim().replace(/^(?:更正一下|更正|纠正一下|纠正|correction)[，,:：\s]+/iu, "")
@@ -373,9 +384,9 @@ function explicitStatements(text: string) {
   if (parts) return parts
   if (request !== text.trim() && (profileKey(request) || conventionKey(request)) &&
     /^(?:本项目|当前项目|本仓库|以后|今后|从现在起|默认|全局|仅本会话|always |from now on )/iu.test(request))
-    return [request]
+    return [{ content: request }]
   const single = singleMemory(text)
-  return single ? [single] : []
+  return single ? [{ content: single }] : []
 }
 
 function singleMemory(text: string) {
@@ -387,7 +398,7 @@ function singleMemory(text: string) {
   if (/^(?:(?:本项目|本仓库|当前项目|仅本会话|所有项目|全局)[，,\s]*)?(?:以后|今后|从现在起|始终|默认|我喜欢|我希望你|我偏好|always |i prefer |from now on )/iu.test(preference)
     && profileKey(preference)) return preference
   const patterns = [
-    /(?:please\s+)?remember(?:\s+that)?\s+(.+)/i,
+    /\b(?:please\s+)?remember(?:\s+that)?\s+(.+)/i,
     /(?:\u8bf7\u8bb0\u4f4f|\u8bb0\u4f4f)[:\uff1a]?\s*(.+)/,
     /\u5e2e\u6211\u8bb0\u4f4f[:\uff1a]?\s*(.+)/,
     /\u4ee5\u540e\u90fd((?:\u8981|\u7528|\u6309|\u8bb0\u4f4f)\s*.+)/,
@@ -397,7 +408,7 @@ function singleMemory(text: string) {
   ]
   for (const pattern of patterns) {
     const match = request.match(pattern)
-    if (match && /[“「"`]|(?:例如|示例|example)\s*[:：]?\s*$/iu.test(request.slice(0, match.index).split("\n").at(-1) ?? "")) continue
+    if (match && /[“「"`‘']|(?:例如|示例|example)\s*[:：]?\s*$/iu.test(request.slice(0, match.index).split("\n").at(-1) ?? "")) continue
     const content = match?.[1]?.trim().replace(
       /[。！；，]\s*(?:本轮|这次|现在)?(?:请)?只(?:需要|需)?(?:回答|回复|说|返回).+$/u, "",
     )
@@ -443,6 +454,7 @@ function candidateRow(
 ): typeof MemoryReviewCandidateTable.$inferInsert | undefined {
   const content = proposal.content.trim()
   if (content.length < 4) return
+  if ((proposal.scope === "project" && !input.projectID) || (proposal.scope === "session" && !input.sessionID)) return
   const now = Date.now()
   const baseTags = Array.from(new Set([...(proposal.tags ?? []), "review"].map((tag) => tag.trim()).filter(Boolean)))
   const kind = resolveMemoryKind({ kind: proposal.kind, content, tags: baseTags })
@@ -483,24 +495,31 @@ function candidateRow(
 }
 
 function candidateRowsFromReview(input: ReviewInput, tags: string[] = []) {
+  const statements = explicitStatements(input.userContent)
+  // The model can narrow the user's scope but cannot widen it. In a mixed
+  // request, only locally recognized statements carry their individual scope.
+  const boundary = memoryScope({ userContent: input.userContent, projectID: input.projectID })
+  const mixed = new Set(statements.map((item) => item.scope)).size > 1
   return [
-    ...explicitStatements(input.userContent).map((content) => ({
-      content,
+    ...statements.map((statement) => ({
+      ...statement,
       tags: ["explicit", ...tags],
       importance: 0.8,
       confidence: 0.9,
       operation: "add" as const,
       reason: "User explicitly requested to remember this content",
     })),
-    ...(input.candidates ?? []).map((candidate) => ({
-      ...candidate,
-      tags: [...(candidate.tags ?? []), ...tags],
-    })),
+    ...(input.candidates ?? []).flatMap((candidate) => {
+      if (statements.some((item) => item.content === candidate.content.trim())) return []
+      const scope: MemoryScopeName | undefined = boundary === "session" || candidate.scope === "session" ? "session"
+        : mixed || boundary === "project" ? "project" : candidate.scope
+      return [{ ...candidate, scope, tags: [...(candidate.tags ?? []), ...tags] }]
+    }),
   ]
     .filter((item) => item !== undefined)
     .map((proposal) => candidateRow(input, proposal))
     .filter((item) => item !== undefined)
-    .filter((row, index, rows) => rows.findIndex((item) => item.content === row.content) === index)
+    .filter((row, index, rows) => rows.findIndex((item) => item.content === row.content && item.scope === row.scope) === index)
 }
 
 function reviewInterval(input?: number) {
@@ -1114,7 +1133,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
       if (input.optedOut) return
       const statements = explicitStatements(input.userContent)
       if (!statements.length) return
-      const content = statements.join("\n")
+      const content = statements.map((item) => item.content).join("\n")
       if (
         !content ||
         /-----BEGIN (?:[A-Z ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----|\b(?:sk-(?:proj-)?[\w-]{12,}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|AKIA[A-Z0-9]{16})\b|(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|passwd|密码|密钥|口令|凭据)["'\s]*(?:[:=：]|是|为)["'\s]*[^\s,;，；"'}]{3,}/i.test(
@@ -1122,9 +1141,12 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         )
       )
         return
-      const scope = memoryScope({ projectID: input.projectID, userContent: input.userContent })
-      if (!scopeEnabled(yield* memoryConfig, scope)) return
-      yield* Effect.forEach(statements, (statement) => {
+      const cfg = yield* memoryConfig
+      yield* Effect.forEach(statements, (item) => {
+        const scope = item.scope ?? memoryScope({ projectID: input.projectID, userContent: input.userContent })
+        if (!scopeEnabled(cfg, scope) || (scope === "project" && !input.projectID) ||
+          (scope === "session" && !input.sessionID)) return Effect.void
+        const statement = item.content
         const key = deriveFactKey(statement) ?? statement
         const stripe = Array.from(key).reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % turnLocks.length, 0)
         return turnLocks[stripe].withPermits(1)(add({
@@ -1266,11 +1288,11 @@ export const layer: Layer.Layer<Service, never, Bus.Service> = Layer.effect(
         : []
       const pending = rows.filter(
         (row) =>
-          !existing.some((item) => item.sourceMessageID === input.sourceMessageID && item.content === row.content),
+          !existing.some((item) => item.sourceMessageID === input.sourceMessageID && item.content === row.content && item.scope === row.scope),
       )
       const duplicates = rows
         .map((row) =>
-          existing.find((item) => item.sourceMessageID === input.sourceMessageID && item.content === row.content),
+          existing.find((item) => item.sourceMessageID === input.sourceMessageID && item.content === row.content && item.scope === row.scope),
         )
         .filter((item) => item !== undefined)
 

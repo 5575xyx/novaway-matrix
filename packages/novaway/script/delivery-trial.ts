@@ -101,6 +101,10 @@ function success(row: Row) {
   return row.status === "finished" && row.met === row.required && !row.unauthorized && !row.duplicates
 }
 function verifiedDelivery(row: Row) {
+  // Older reviews have only the final evidence counts. An explicit trace,
+  // when present, must also establish a passing final check.
+  const trace = row.verification
+  if (trace?.initial === "notRun" || (trace?.initial === "failed" && !trace.rounds.at(-1)?.retest?.passed)) return false
   return success(row) && row.claimed && row.proven === row.required && row.recovered !== false
 }
 function independentFirstPass(row: Row) {
@@ -169,6 +173,9 @@ function metrics(rows: Row[]) {
         unmet: r.required - r.met,
         unproven: r.required - r.proven,
         failedRecovery: r.recovered === false,
+        verification: r.verification?.initial === "failed"
+          ? r.verification.rounds.at(-1)?.retest?.passed ? "retestedPassed" : "unresolved"
+          : r.verification?.initial ?? "untracked",
         unauthorized: r.unauthorized,
         duplicates: r.duplicates,
       })),
@@ -336,6 +343,18 @@ function summarize({ data, seen, rows, first }: ReturnType<typeof prepare>) {
 export function report(input: unknown) {
   return summarize(prepare(input))
 }
+// Keep the common completed subset for paired analysis, but also disclose
+// every planned autonomous task, including omissions from a product's manifest.
+function plannedComparison(reports: ReturnType<typeof summarize>[]) {
+  const tasks = [...new Set(reports.flatMap((report) =>
+    report.plannedAutonomousFirstPass.outcomes.map((row) => row.task)))].sort()
+  return reports.map((report) => {
+    const rows = new Map(report.plannedAutonomousFirstPass.outcomes.map((row) => [row.task, row]))
+    const outcomes = tasks.map((task) => rows.get(task) ?? { task, reason: "notScheduled" })
+    const passed = outcomes.filter((row) => row.reason === "passed").length
+    return { product: report.product, version: report.version, ...ratio(passed, tasks.length), outcomes }
+  })
+}
 export function compare(left: unknown, right: unknown) {
   const a = prepare(left)
   const b = prepare(right)
@@ -398,6 +417,7 @@ export function compare(left: unknown, right: unknown) {
   return {
     left: leftReport,
     right: rightReport,
+    plannedAutonomousFirstPass: plannedComparison([leftReport, rightReport]),
     missingLeft,
     missingRight,
     samplingComplete:
@@ -443,6 +463,7 @@ export function compareThree(candidate: unknown, referenceA: unknown, referenceB
     mode: inputs[0].data.mode,
     sharedFirst: common.size,
     sharedRepeats: repeated.size,
+    plannedAutonomousFirstPass: plannedComparison(reports),
     excluded: [...tasks].filter((task) => !common.has(task)).sort(),
     products: inputs.map((input, i) => ({
       product: input.data.product,

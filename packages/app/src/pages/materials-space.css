@@ -29,8 +29,8 @@
 }
 .lib-templates {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  max-width: 930px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  max-width: 1160px;
   gap: 20px;
   margin-top: 12px;
 }
@@ -38,7 +38,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  height: clamp(120px, 16cqw, 195px);
+  height: clamp(120px, 14cqw, 185px);
   overflow: hidden;
   background: linear-gradient(135deg, #e7edf8, #d7e3fa);
   border-radius: 16px;
@@ -478,5 +478,333 @@ button:is(:hover, :focus-visible) .lib-cover > div {
 @container (max-width:490px) {
   .lib-display {
     margin: 4px 0 0;
+  }
+}
+
+.lib-create {
+  position: relative;
+}
+.lib-create summary {
+  cursor: pointer;
+  list-style: none;
+}
+.lib-create > div {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 10;
+  padding: 6px;
+  width: 184px;
+  border: 1px solid var(--border);
+  background: var(--background-base);
+  border-radius: 14px;
+  box-shadow: 0 6px 24px #0002;
+}
+.lib-create button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 8px;
+}
+.lib-create button:hover,
+.lib-edit-row textarea:hover,
+.lib-editor article input:not([type="checkbox"]):hover {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.lib-editor article {
+  max-width: 740px;
+  margin: clamp(36px, 7vh, 100px) auto;
+  font-size: 16px;
+  line-height: 1.65;
+}
+.lib-editor article[data-sheet="true"] {
+  max-width: 1060px;
+}
+.lib-editor article input:not([type="checkbox"]),
+.lib-editor textarea {
+  width: 100%;
+  padding: 4px 8px;
+  display: block;
+  border-radius: 5px;
+}
+.lib-editor textarea {
+  field-sizing: content;
+  min-height: 2em;
+  resize: vertical;
+}
+.lib-editor .lib-title {
+  font-size: 32px;
+  font-weight: 700;
+  margin-bottom: 24px;
+}
+.lib-editor .lib-heading {
+  font-size: 21px;
+  font-weight: 600;
+}
+.lib-edit-row {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-bottom: 6px;
+}
+.lib-edit-row input[type="checkbox"] {
+  margin: 9px 0 0 8px;
+  width: 16px;
+  height: 16px;
+  accent-color: #16885e;
+}
+.lib-edit-row input:checked + div textarea {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+.lib-edit-row > button {
+  opacity: 0.35;
+}
+.lib-edit-row:is(:hover, :focus-within) > button {
+  opacity: 1;
+}
+.lib-editor [data-sheet="true"] .lib-edit-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(138px, 1fr)) 32px;
+  gap: 0;
+  margin: 0;
+}
+.lib-editor [data-sheet="true"] input:not([type="checkbox"]) {
+  border-radius: 0;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  padding: 8px;
+  min-width: 0;
+}
+.lib-editor [data-sheet="true"] .lib-edit-row:first-child input {
+  background: #24795e;
+  color: white;
+  font-weight: 600;
+}
+
+.library:has([data-library-office]) {
+  padding: 0;
+  overflow: hidden;
+  container-type: normal;
+}
+.lib-office-formats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 12px;
+  max-width: 1160px;
+  margin: 12px 0 18px;
+}
+.lib-office-formats button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--background-base);
+  font-weight: 500;
+}
+.lib-office-formats small {
+  margin-left: auto;
+  color: var(--text-weak);
+  font-size: 11px;
+}
+.lib-office-formats button:hover {
+  border-color: currentColor;
+}
+
+.lib-cover[data-template="minutes"] {
+  background: linear-gradient(130deg, #d5e5ff, #bcd1f7);
+}
+.lib-cover[data-template="minutes"] i {
+  margin: 9% 0 0;
+  background: #d6e2f4;
+}
+.lib-cover[data-template="minutes"] i:first-of-type {
+  height: 5px;
+  width: 48%;
+  background: #4079cc;
+}
+.lib-create button small {
+  float: right;
+  opacity: 0.6;
+}
+.lib-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  opacity: 0.8;
+  margin: 0 8px 24px;
+}
+.lib-progress progress {
+  accent-color: #16885e;
+  max-width: 45%;
+  height: 8px;
+}
+.lib-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.lib-editor article {
+  width: 100%;
+}
+.lib-assist {
+  position: sticky;
+  bottom: 0;
+  margin: auto auto 0;
+  width: min(720px, 96%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 12px 16px;
+  background: var(--background-base);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 6px 30px #17223912;
+  z-index: 2;
+}
+.lib-assist input {
+  outline: none;
+  width: 100%;
+  min-width: 0;
+  font-size: 15px;
+}
+.lib-assist:focus-within {
+  border-color: color-mix(in srgb, currentColor 38%, transparent);
+}
+.lib-assist small,
+.lib-suggestion {
+  font-size: 12px;
+  opacity: 0.68;
+  text-align: left;
+}
+.lib-suggestion:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+[data-library-office] .lib-assist {
+  margin: 8px auto;
+  flex-shrink: 0;
+}
+@media (max-height: 600px) {
+  .lib-assist small,
+  .lib-suggestion {
+    display: none;
+  }
+}
+
+.lib-review {
+  margin: auto;
+  width: min(680px, 94vw);
+  max-height: 85vh;
+  background: var(--background-base);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 0;
+  box-shadow: 0 20px 75px #0003;
+}
+.lib-review[open] {
+  display: flex;
+  flex-direction: column;
+}
+.lib-review::backdrop {
+  background: #0b14274d;
+  backdrop-filter: blur(3px);
+}
+.lib-review header,
+.lib-review footer {
+  padding: 16px 24px;
+  flex-shrink: 0;
+}
+.lib-review header {
+  border-bottom: 1px solid var(--border);
+}
+.lib-review header strong {
+  display: block;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.lib-review header p {
+  margin: 8px 0;
+  max-height: 9vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.lib-review small {
+  display: block;
+  opacity: 0.75;
+  margin-bottom: 10px;
+}
+.lib-review select {
+  max-width: 67%;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  margin-right: 12px;
+  background: var(--background-base);
+}
+.lib-review footer {
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lib-review footer span {
+  flex: 1;
+  font-size: 12px;
+}
+.lib-revisions {
+  overflow: auto;
+  padding: 4px 24px;
+}
+.lib-revisions label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lib-revisions label + label {
+  border-top: 1px solid var(--border);
+}
+.lib-revisions label > div {
+  flex: 1;
+  min-width: 0;
+}
+.lib-revisions input {
+  margin-top: 4px;
+  accent-color: #287f61;
+}
+.lib-revisions span:has(+ textarea) {
+  display: block;
+  background: #e4605014;
+  padding: 8px;
+  border-radius: 8px;
+}
+.lib-revisions textarea {
+  display: block;
+  width: 100%;
+  background: #28b07719;
+  border-radius: 8px;
+  padding: 8px;
+  margin-top: 4px;
+  field-sizing: content;
+  min-height: 42px;
+  resize: vertical;
+}
+.lib-revisions input:not(:checked) + div {
+  opacity: 0.55;
+}
+@media (max-width: 650px) {
+  .lib-assist {
+    grid-template-columns: 1fr;
+  }
+  .lib-assist small {
+    display: none;
   }
 }

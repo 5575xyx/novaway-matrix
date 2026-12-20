@@ -2,6 +2,7 @@ import { afterEach, describe, expect } from "bun:test"
 import { BlobWriter, TextReader, ZipWriter } from "@zip.js/zip.js"
 import { Cause, Effect, Exit, Layer, Option, Stream } from "effect"
 import path from "path"
+import { rename, utimes } from "node:fs/promises"
 import { pathToFileURL } from "url"
 import { Agent } from "../../src/agent/agent"
 import { CrossSpawnSpawner } from "@novaway/core/cross-spawn-spawner"
@@ -22,6 +23,7 @@ import { disposeAllInstances, provideInstance, TestInstance, tmpdirScoped } from
 import { testEffect } from "../lib/effect"
 import { Reference } from "@/reference/reference"
 import { ReadState } from "../../src/tool/read-state"
+import { readEditableFile } from "../../src/tool/approved-write"
 
 const FIXTURES_DIR = path.join(import.meta.dir, "fixtures")
 
@@ -419,6 +421,18 @@ describe("tool.read truncation", () => {
       expect(result.metadata.truncated).toBe(true)
       expect(result.output).toContain("Output capped at")
       expect(counter.bytes).toBeLessThan(Buffer.byteLength(content, "utf-8") / 2)
+      if (!("fileDigest" in result.metadata) || typeof result.metadata.fileDigest !== "string") throw new Error("missing digest")
+      const digest = result.metadata.fileDigest
+      expect(ReadState.prefixLength(digest)).toBe(counter.bytes - 256 * 1024)
+      const time = yield* ReadState.changeTime(filepath)
+      expect(ReadState.matchesDigest(Buffer.from(content), digest, time)).toBe(true)
+      expect(ReadState.matchesDigest(Buffer.from("y" + content.slice(1)), digest, time)).toBe(false)
+      const original = yield* fs.stat(filepath)
+      yield* put(filepath, content.slice(0, -1) + "y")
+      const mtime = Option.getOrThrow(original.mtime)
+      yield* Effect.promise(() => utimes(filepath, mtime, mtime))
+      const resultAfter = yield* readEditableFile(fs, filepath, digest).pipe(Effect.exit)
+      expect(Exit.isFailure(resultAfter) && Cause.pretty(resultAfter.cause)).toContain("[FILE_CHANGED]")
     }),
   )
 
@@ -523,6 +537,8 @@ describe("tool.read truncation", () => {
 
       const result = yield* exec(dir, { filePath: path.join(dir, "long-line.txt") })
       expect(result.output).toContain("(line truncated to 2000 chars)")
+      expect(result.metadata.partial).toBe(true)
+      expect(result.metadata.truncated).toBe(true)
       expect(result.output.length).toBeLessThan(3000)
     }),
   )
@@ -776,6 +792,37 @@ describe("tool.read dedupe", () => {
       expect(second.output).not.toContain("alpha")
       const review = yield* exec(dir, { filePath: file }, { ...ctx, agent: "verification" })
       expect(review.output).toContain("alpha")
+    }),
+  )
+
+  it.live("does not reuse a range after an in-place rewrite with restored timestamps", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const filePath = path.join(dir, "current.txt")
+      const time = new Date(1700000000000)
+      yield* put(filePath, "\uFEFFalpha\r\n")
+      yield* Effect.promise(() => utimes(filePath, time, time))
+      expect((yield* exec(dir, { filePath })).output).toContain("alpha")
+      expect((yield* exec(dir, { filePath })).output).toBe(FILE_UNCHANGED_STUB)
+      yield* put(filePath, "\uFEFFbravo\r\n")
+      yield* Effect.promise(() => utimes(filePath, time, time))
+      expect((yield* exec(dir, { filePath })).output).toContain("bravo")
+    }),
+  )
+
+  it.live("does not reuse a range after replacement with the same size and mtime", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const file = path.join(dir, "current.txt")
+      const replacement = path.join(dir, "next.txt")
+      const time = new Date(1700000000000)
+      yield* put(file, "alpha")
+      yield* Effect.promise(() => utimes(file, time, time))
+      expect((yield* exec(dir, { filePath: file })).output).toContain("alpha")
+      yield* put(replacement, "bravo")
+      yield* Effect.promise(() => utimes(replacement, time, time))
+      yield* Effect.promise(() => rename(replacement, file))
+      expect((yield* exec(dir, { filePath: file })).output).toContain("bravo")
     }),
   )
 

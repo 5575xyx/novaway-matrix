@@ -297,15 +297,18 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
                     style={{ left: position().left + "px", top: position().top + "px" }}
                   >
                     <strong class="line-clamp-2">{props.title()}</strong>
-                    <div class="truncate text-foreground-subtle">{props.directory}</div>
+                    <div data-slot="task-preview-path" class="truncate text-foreground-subtle">
+                      <bdi dir="ltr">{props.directory}</bdi>
+                    </div>
                     <Show when={props.preview?.() || props.delivery?.()}>
                       {(text) => <p class="line-clamp-3">{text()}</p>}
                     </Show>
-                    <div class="flex gap-2 text-foreground-subtle">
+                    <div data-slot="task-preview-meta" class="flex gap-2 text-foreground-subtle">
                       <span class="truncate">{props.branch?.()}</span>
                       <Show when={props.additions?.() || props.deletions?.()}>
-                        <span>
-                          +{props.additions?.()} −{props.deletions?.()}
+                        <span class="shrink-0 tabular-nums">
+                          <span class="text-[var(--diff-added)]">+{props.additions?.() ?? 0}</span>{" "}
+                          <span class="text-[var(--diff-removed)]">−{props.deletions?.() ?? 0}</span>
                         </span>
                       </Show>
                       <span class="ml-auto shrink-0">{formatRelativeTime(props.updated?.(), now(), t)}</span>
@@ -360,7 +363,11 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
         </span>
       </Show>
       <Show when={(props.additions?.() ?? 0) + (props.deletions?.() ?? 0) > 0}>
-        <span class="text-ui-xs tabular-nums shrink-0">
+        <span
+          data-slot="task-changes"
+          title={`+${props.additions?.() ?? 0} −${props.deletions?.() ?? 0}`}
+          class="text-ui-xs tabular-nums shrink-0"
+        >
           <span class="text-[var(--diff-added)]">+{props.additions?.() ?? 0}</span>
           <span class="text-[var(--diff-removed)]">-{props.deletions?.() ?? 0}</span>
         </span>

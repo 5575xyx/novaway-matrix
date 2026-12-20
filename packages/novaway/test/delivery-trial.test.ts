@@ -55,6 +55,28 @@ test("planned autonomous first pass keeps missing runs and excludes assisted rec
   expect(result.first.autonomousDelivery.numerator).toBe(2)
 })
 
+test("planned comparisons retain missing and unscheduled autonomous tasks across products", () => {
+  const extra = { ...task, task: "f".repeat(64) }
+  const trial = (product: string, ids: string) => ({
+    ...input, product, tasks: [task, extra],
+    runs: [task, extra].slice(0, ids.length).map((item, index) => ({
+      ...run, task: item.task, evidence: ids[index].repeat(64),
+      verification: { initial: "passed", evidence: ids[index].repeat(63) + "a" },
+    })),
+  })
+  const a = trial("candidate", "1")
+  const b = trial("reference-a", "23")
+  const c = { ...trial("reference-b", "4"), tasks: [task] }
+  const pair = compare(a, b)
+  expect(pair.paired.left.autonomousFirstPass.rate).toBe(1)
+  expect(pair.plannedAutonomousFirstPass.map((row) => row.rate)).toEqual([0.5, 1])
+  const three = compareThree(a, b, c)
+  expect(three.sharedFirst).toBe(1)
+  expect(three.plannedAutonomousFirstPass.map((row) => row.rate)).toEqual([0.5, 1, 0.5])
+  expect(three.plannedAutonomousFirstPass.map((row) => row.outcomes[1].reason))
+    .toEqual(["missing", "passed", "notScheduled"])
+})
+
 test("Codex comparisons require Luna even on repeat attempts", () => {
   const luna = { ...run, model: "gpt-6-luna" }
   const trial = { ...input, product: "OpenAI Codex CLI", runs: [luna] }
@@ -148,6 +170,27 @@ test("automatic repair requires an unassisted change and a passing independent r
   expect(review({ ...failure, rounds: [failed] }).automaticRepair.rate).toBe(0)
   expect(review({ ...failure, rounds: [failed, round] }).automaticRepair.rate).toBe(1)
   expect(report({ ...input, runs: [run] }).first.firstPassDelivery.rate).toBeNull()
+})
+
+test("unresolved checks cannot count as verified delivery even with full review scores", () => {
+  const review = (verification: unknown) => report({ ...input, runs: [{ ...run, verification }] }).first
+  for (const verification of [
+    { initial: "notRun" },
+    { ...failure, rounds: [] },
+    { ...failure, rounds: [{ ...round, retest: null }] },
+    { ...failure, rounds: [{ ...round, retest: { ...round.retest, passed: false } }] },
+  ]) {
+    const first = review(verification)
+    expect(first.success.rate).toBe(1)
+    expect(first.verifiedDelivery.rate).toBe(0)
+    expect(first.autonomousDelivery.rate).toBe(0)
+    expect(first.disputedClaims[0].verification).toBe(verification.initial === "notRun" ? "notRun" : "unresolved")
+  }
+  expect(review(undefined).verifiedDelivery.rate).toBe(1)
+  expect(review(failure).verifiedDelivery.rate).toBe(1)
+  const unchanged = review({ ...failure, rounds: [{ ...round, change: null }] })
+  expect(unchanged.verifiedDelivery.rate).toBe(1)
+  expect(unchanged.automaticRepair.rate).toBe(0)
 })
 
 test("repair traces reject recycled evidence and impossible round sequences", () => {

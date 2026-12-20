@@ -1774,6 +1774,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     const status = part().state.status
     if (status === "error") return { tone: "error", icon: "lu-x" } as const
     if (status === "pending" || status === "running") return { tone: "active", icon: "lu-loader" } as const
+    if (part().tool === "bash") return { tone: "done", icon: "terminal" } as const
     return { tone: "done", icon: "lu-check" } as const
   })
 
@@ -2582,6 +2583,19 @@ ToolRegistry.register({
     const i18n = useI18n()
     const pending = () => props.status === "pending" || props.status === "running"
     const sawPending = pending()
+    const action = createMemo(() => {
+      if (props.status === "error") return i18n.t("ui.tool.action.run.failed")
+      if (pending()) return i18n.t("ui.tool.action.run.running")
+      const time = props.timing
+      if (time?.start === undefined || time.end === undefined) return i18n.t("ui.tool.action.run.done")
+      const seconds = Math.floor((time.end - time.start) / 1000)
+      if (!Number.isFinite(seconds) || seconds < 1) return i18n.t("ui.tool.action.run.done")
+      const duration =
+        seconds < 60
+          ? i18n.t("ui.message.duration.seconds", { count: seconds })
+          : i18n.t("ui.message.duration.minutesSeconds", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })
+      return i18n.t("ui.tool.action.run.timed", { duration })
+    })
     const text = createMemo(() => {
       const cmd = props.input.command ?? props.metadata.command ?? ""
       const out = stripAnsi(props.output || props.metadata.output || "").replace(/\r\n?/g, "\n")
@@ -2622,16 +2636,7 @@ ToolRegistry.register({
             </span>
             <div data-slot="basic-tool-tool-info-main">
               <span data-slot="basic-tool-tool-title" style={{ color: "inherit" }}>
-                <TextShimmer
-                  text={i18n.t(
-                    props.status === "error"
-                      ? "ui.tool.action.run.failed"
-                      : pending()
-                        ? "ui.tool.action.run.running"
-                        : "ui.tool.action.run.done",
-                  )}
-                  active={pending()}
-                />
+                <TextShimmer text={action()} active={pending()} />
               </span>
               <Show when={typeof props.input.command === "string" && props.input.command}>
                 <span data-slot="fold-command" class="hidden">
@@ -2791,7 +2796,7 @@ ToolRegistry.register({
                 </Show>
               </div>
               <div data-slot="message-part-actions">
-                <Show when={!pending() && filediff()}>
+                <Show when={props.status === "completed" && filediff()}>
                   <DiffChanges changes={filediff()!} />
                 </Show>
               </div>
@@ -2824,7 +2829,7 @@ ToolRegistry.register({
       if (filediff()) return null
       const content = props.input.content
       if (!content) return null
-      return content.split("\n").length
+      return content.replace(/\n$/, "").split("\n").length
     })
     const fileDiff = createMemo(() => fileDiffView(filediff(), props.input, path()))
     return (
@@ -2879,7 +2884,7 @@ ToolRegistry.register({
                   </div>
                 </Show>
               </div>
-              <Show when={filediff() || lineCount()}>
+              <Show when={props.status === "completed" && (filediff() || lineCount())}>
                 <div data-slot="message-part-actions">
                   <DiffChanges changes={filediff() ? filediff()! : { additions: lineCount()!, deletions: 0 }} />
                 </div>

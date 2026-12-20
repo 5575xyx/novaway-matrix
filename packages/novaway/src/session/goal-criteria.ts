@@ -1,7 +1,55 @@
 import { createHash } from "node:crypto"
-import { continuesTaskScope, criterionChange, refinesTaskScope } from "../workflow/guard"
+import { continuesTaskScope, criterionChanges, refinesTaskScope } from "../workflow/guard"
 
 export type Criterion = { id: string; text: string }
+
+// Recognition of an evidence obligation never grants permission to execute.
+export function requestedTests(text: string) {
+  const requests = new Map<string, { runner: string; args: string | undefined; directory?: string }>()
+  // Keep quoted command arguments intact, including punctuation and words like "and".
+  const quoted = /`[^`\n]*`|"[^"\n]*"|(?<!\w)'[^'\n]*'/g
+  const masked = text.replace(quoted, (code) => " ".repeat(code.length))
+  const separators = /[。；;，,、\n]|以及|然后|并且|并|和|\b(?:and then|and|then)\b/giu
+  let start = 0
+  let coordinated = false
+  let inherited: string | undefined
+  for (const split of (masked + "\n").matchAll(separators)) {
+    const raw = text.slice(start, split.index).trim()
+    start = split.index + split[0].length
+    const clause = coordinated ? "运行 " + raw : raw
+    const previous = inherited
+    inherited = undefined
+    coordinated = false
+    if (/(?:无需|不必|不要|禁止|不用|不需要|不能|未执行|未运行|\b(?:not|never|without|skip|don't)\b)/iu.test(raw.replace(quoted, ""))) continue
+    const match = /(?:执行|运行|\brun\s+|\bexecute\s+)\s*(?:(?:测试)?命令\s*[:：]?\s*|(?:the )?command\s*:?\s+)?(`?)((?:(?:bun|npm|pnpm|yarn|cargo|go|dotnet|node)\s+(?:run\s+)?(?:--)?test(?::[\w-]+)*|(?:python\d*\s+-m\s+)?pytest|vitest|jest))\b/iu.exec(clause)
+    if (!match) continue
+    coordinated = !/[。；;\n]/.test(split[0])
+    const runner = match[2].toLowerCase().replace(/\s+/g, " ")
+    // Only bind explicit paths. "In CI" and "在本地运行" are not directories.
+    const prefix = clause.slice(0, match.index)
+    const tail = clause.slice(match.index + match[0].length)
+    const before = /(?:在|进入|\bin\s+)\s*(?:`([^`]+)`|([\w.@:\\/-]*[\\/][\w.@:\\/-]*))\s*(?:目录下?|下|中|里)?\s*$/iu.exec(prefix)
+    const after = /\s+in\s+(?:`([^`]+)`|([\w.@:\\/-]*[\\/][\w.@:\\/-]*))[.!]?$/iu.exec(tail)
+    const directory = after?.[1] ?? after?.[2]?.replace(/([^./])\.$/, "$1") ?? before?.[1] ?? before?.[2] ?? previous
+    if (coordinated) inherited = directory
+    const rest = after ? tail.slice(0, after.index) : tail
+    const args = match[1] && rest.includes("`") ? rest.split("`")[0].trim()
+      : /^(?:[.\s!]*$|\s*(?:并|然后|之后|且|后请|并且|以便)|\s+(?:and|then|to verify)\b)/iu.test(rest) ? ""
+      : /^\s+(?=-|\S+[./\\])[^;&|<>\r\n]+$/u.test(rest) ? rest.trim().replace(/[.!]$/, "")
+      : /^\s+([\w./@-]+\.(?:[cm]?[jt]sx?|py|rs|go))(?=\s|$|[^\x00-\x7f])/u.exec(rest)?.[1]
+    requests.set(JSON.stringify([runner, args, directory]), { runner, args, directory })
+  }
+  return [...requests.values()]
+}
+
+export const cliTask = /\b(?:cli|stdin|stdout|stderr|subprocess)\b|命令行(?:工具|入口)|标准输入|标准输出|子进程/i
+
+export function duplicateReview(text: string) {
+  if (!text.split(/[。；;，,\n]/u).some((clause) =>
+    !/不要|禁止|无需|不(?:用|必|需要|做|要再)?去重|\b(?:without|never|not|skip)\b/iu.test(clause) &&
+    /(?:去重|重复.{0,12}(?:首条|第一条|只保留)|\bdedup(?:e|licate|lication|ing)?\b|\bfirst (?:match|entry) wins\b)/iu.test(clause))) return
+  return "核对去重规则时，单独构造两条键相同、其他字段不同且都满足处理条件的数据。断言结果数量、保留哪条和顺序。若需筛选，把先不匹配后匹配作为另一用例。逐条推导预期，假设移除去重逻辑，找出具体会失败的断言。只有一个匹配项、仅核对输入不变或仅有测试标题都无法证明去重。"
+}
 
 // Only explicit invalid-input requirements create a boundary obligation.
 export function rejectsBlank(text: string) {
@@ -98,19 +146,37 @@ function directRequirements(text: string, extending: boolean) {
 export function requestContract(revision: string, turns: readonly string[]) {
   const positions: number[] = []
   const lines: string[] = []
-  const unresolved: number[] = []
+  const pending = new Map<number, string | undefined>()
   for (const text of turns) {
     if (continuesTaskScope(text)) continue
-    const change = criterionChange(text)
-    if (change) {
-      if (change.index >= positions.length) {
-        unresolved.push(change.index + 1)
-        continue
+    const changes = criterionChanges(text)
+    if (changes) {
+      const batch = new Map<number, string | undefined>()
+      const conflicts = new Set<number>()
+      for (const change of changes) {
+        if ("withdraw" in change) {
+          pending.delete(change.index)
+          continue
+        }
+        if (batch.has(change.index) && batch.get(change.index) !== change.text) conflicts.add(change.index)
+        batch.set(change.index, change.text)
       }
-      // A corrected reference supersedes the previous ambiguous amendment.
-      unresolved.length = 0
-      lines[positions[change.index]] = change.text ?? ""
-      if (!change.text) positions.splice(change.index, 1)
+      const corrections = new Set<number>()
+      for (const [index, replacement] of batch) {
+        if (index >= positions.length || conflicts.has(index)) continue
+        // Fix only the reference being corrected, never unrelated pending items.
+        const matching = [...pending].filter(([, value]) => value === replacement)
+        if (pending.has(index)) corrections.add(index)
+        else if (replacement && matching.length === 1) corrections.add(matching[0][0])
+        lines[positions[index]] = replacement ?? ""
+      }
+      for (const index of corrections) pending.delete(index)
+      for (const [index, replacement] of batch) {
+        if (index >= positions.length || conflicts.has(index)) pending.set(index, conflicts.has(index) ? undefined : replacement)
+      }
+      for (let i = positions.length - 1; i >= 0; i--) {
+        if (!lines[positions[i]]) positions.splice(i, 1)
+      }
       continue
     }
     const direct = directRequirements(text, positions.length > 0)
@@ -145,7 +211,8 @@ export function requestContract(revision: string, turns: readonly string[]) {
     }
   }
   const criteria = goalCriteria({ id: revision, title: "request", successCriteria: positions.map((i) => lines[i]) })
-  return { criteria, unresolved, screenshot: screenshotReview(lines.join("\n")) }
+  const activeText = lines.join("\n")
+  return { criteria, unresolved: [...pending.keys()].map((index) => index + 1), screenshot: screenshotReview(activeText), activeText }
 }
 
 // Bind labels to the goal and the ordered definition, not just its list offsets.

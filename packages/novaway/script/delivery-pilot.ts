@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { copyFile, mkdtemp, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { parseSummary } from "../src/verify/summary"
 
 // Copy only the seed files to a fresh workspace. Keep these checks out of the
 // agent context. Run them only on a reviewed implementation in an isolated project.
@@ -121,6 +122,93 @@ export const pilots = {
   },
 }
 
+// Only use on reviewed pilot sources. Run a clean copy, then introduce
+// isolated defects. A failing runner alone does not prove the tests actually
+// exercised the changed entry point.
+export async function checkTransfer(key: keyof typeof pilots, directory: string) {
+  const scratch = await mkdtemp(path.join(tmpdir(), "novaway-pilot-transfer-"))
+  const test = (key === "catalog" ? "search" : key) + ".test.ts"
+  const run = async () => {
+    const child = Bun.spawn([process.execPath, "--no-env-file", "test", test], {
+      cwd: scratch, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 15_000,
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: scratch, TMP: scratch,
+        HOME: scratch, USERPROFILE: scratch, NO_COLOR: "1",
+      },
+    })
+    const [stdout, stderr, exit] = await Promise.all([
+      new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+    ])
+    const summary = parseSummary(stdout + "\n" + stderr)
+    return { exit, passed: summary.passed, failed: summary.failed, skipped: summary.skipped }
+  }
+  try {
+    for (const file of [...Object.keys(pilots[key].files), test]) {
+      await copyFile(path.join(directory, file), path.join(scratch, file))
+    }
+    const baseline = await run()
+    if (baseline.exit !== 0 || !baseline.passed || baseline.failed) return { ok: false, baseline }
+    const entry = path.join(scratch, key === "ledger" ? "cli.ts" : key === "catalog" ? "index.ts" : "ranges.ts")
+    await rename(entry, path.join(scratch, "original.ts"))
+    if (key === "ledger") {
+      // Run the real CLI for each input. Keep the opposite path unchanged
+      // so a success-only test cannot get credit for detecting error handling.
+      const defects = [
+        { name: "successOutput", exit: 0, change: 'out = "null\\n"' },
+        { name: "errorChannel", exit: 2, change: 'out = err; err = ""' },
+        { name: "errorExit", exit: 2, change: "exit = 0" },
+      ]
+      const exercise = async (defect: typeof defects[number]) => {
+        const marker = path.join(scratch, "hit-" + defect.name)
+        await Bun.write(entry, [
+          'import { writeFileSync } from "node:fs"',
+          'const child = Bun.spawn([process.execPath, "--no-env-file", import.meta.dir + "/original.ts"], {',
+          '  stdin: new Blob([await Bun.stdin.arrayBuffer()]), stdout: "pipe", stderr: "pipe", timeout: 5000,',
+          '})',
+          'let [out, err, exit] = await Promise.all([',
+          '  new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,',
+          '])',
+          'if (exit === ' + defect.exit + ') {',
+          '  writeFileSync(' + JSON.stringify(marker) + ', "yes")',
+          '  ' + defect.change,
+          '}',
+          'if (out) await Bun.write(Bun.stdout, out)',
+          'if (err) await Bun.write(Bun.stderr, err)',
+          'process.exitCode = exit',
+        ].join("\n"))
+        const probe = await run()
+        const exercised = await Bun.file(marker).exists()
+        return { name: defect.name, probe, exercised, detected: exercised && probe.exit === 1 && !!probe.failed }
+      }
+      const control = await exercise({ name: "control", exit: -1, change: "" })
+      if (control.probe.exit !== 0 || control.probe.failed || control.probe.passed !== baseline.passed ||
+        control.probe.skipped !== baseline.skipped) return { ok: false, baseline, control: control.probe }
+      const checks = []
+      for (const defect of defects) checks.push(await exercise(defect))
+      return {
+        ok: checks.every((check) => check.detected),
+        exercised: checks.some((check) => check.exercised),
+        baseline, control: control.probe, checks,
+      }
+    }
+    const marker = path.join(scratch, "probe-hit")
+    const hit = 'import { writeFileSync } from "node:fs"\nfunction hit(){ writeFileSync(' + JSON.stringify(marker) + ', "yes") }\n'
+    const defect = {
+      catalog: 'export * from "./original"\nimport { search as original } from "./original"\n' +
+        'export function search(rows, term){ hit(); return rows.flatMap(row => original([row], term)) }',
+      ranges: 'import { merge as original } from "./original"\n' +
+        'export function merge(rows){ hit(); const result = original(rows); rows.length = 0; return result }',
+    }
+    await Bun.write(entry, hit + defect[key])
+    const probe = await run()
+    const exercised = await Bun.file(marker).exists()
+    const ok = exercised && probe.exit === 1 && !!probe.failed
+    return { ok, baseline, probe, exercised }
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
 // Independently check the reviewed sources and tests. Never run package scripts
 // from the generated project or let its tsconfig exclude a failing test.
 export async function checkTypes(key: keyof typeof pilots, directory: string) {
@@ -166,8 +254,8 @@ if (import.meta.main) {
   const key = Bun.argv[3]
   const directory = Bun.argv[4]
   if ((key !== "ranges" && key !== "catalog" && key !== "ledger") || !(
-    (action === "seed" && !directory) || ((action === "check" || action === "types") && directory)
-  )) throw new Error("Usage: bun script/delivery-pilot.ts seed <ranges|catalog|ledger> or check|types <ranges|catalog|ledger> <reviewed-project-dir>")
+    (action === "seed" && !directory) || (["check", "types", "transfer"].includes(action) && directory)
+  )) throw new Error("Usage: bun script/delivery-pilot.ts seed <ranges|catalog|ledger> or check|types|transfer <ranges|catalog|ledger> <reviewed-project-dir>")
   const pilot = pilots[key]
   if (action === "seed") {
     const dir = await mkdtemp(path.join(tmpdir(), "novaway-pilot-" + key + "-"))
@@ -182,5 +270,10 @@ if (import.meta.main) {
     const ok = await checkTypes(key, directory)
     console.log(JSON.stringify({ key, types: ok ? "passed" : "failed" }))
     if (!ok) process.exitCode = 1
+  }
+  if (action === "transfer") {
+    const result = await checkTransfer(key, directory)
+    console.log(JSON.stringify({ key, ...result }))
+    if (!result.ok) process.exitCode = 1
   }
 }

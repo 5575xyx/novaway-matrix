@@ -4,6 +4,7 @@ export const OPEN_MATERIALS_EVENT = "novaway:open-materials"
 export type MaterialsTarget = { targetSessionID?: string; targetDirectory?: string; composer?: symbol }
 export type MaterialsAttachPayload = MaterialsTarget & {
   url: string
+  instruction?: string
   file?: File
   result?: Promise<boolean>
   filename: string

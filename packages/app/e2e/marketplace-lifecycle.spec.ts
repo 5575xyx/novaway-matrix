@@ -234,23 +234,18 @@ test("desktop draft, scheduled templates and compact arena", async ({ page }) =>
   await page.keyboard.press("Tab")
   await expect(tools.locator('[data-launcher="file"]')).toBeFocused()
   await page.screenshot({ path: test.info().outputPath("draft.png"), animations: "disabled" })
-  const filters = page.locator('[data-component="sidebar-task-filters"]:visible')
-  const all = filters.locator('[data-filter="all"]')
-  const waiting = filters.locator('[data-filter="waiting"]')
-  await all.press("ArrowDown")
-  await expect(waiting).toBeFocused()
-  await expect(waiting).toHaveAttribute("aria-selected", "true")
-  await waiting.press("ArrowRight")
-  await expect(filters.locator('[data-filter="failed"]')).toBeFocused()
-  await filters.locator('[data-filter="failed"]').press("ArrowRight")
-  await expect(filters.locator('[data-filter="pinned"]')).toBeFocused()
-  await filters.locator('[data-filter="pinned"]').press("Home")
-  await expect(all).toHaveAttribute("aria-selected", "true")
-  expect(
-    await filters
-      .locator("button > span:first-child")
-      .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth)),
-  ).toBe(true)
+  const views = page.locator('[data-component="sidebar-view-switch"]:visible')
+  const tasks = views.getByRole("button", { name: /^(Tasks|任务)$/ })
+  const files = views.getByRole("button", { name: /^(Files|文件)$/ })
+  await tasks.press("ArrowRight")
+  await expect(files).toBeFocused()
+  await expect(files).toHaveAttribute("aria-pressed", "true")
+  await files.press("Home")
+  await expect(tasks).toBeFocused()
+  await expect(tasks).toHaveAttribute("aria-pressed", "true")
+  expect(await views.locator("button > span").evaluateAll((labels) =>
+    labels.length === 2 && labels.every((label) => label.scrollWidth <= label.clientWidth),
+  )).toBe(true)
   await expect(page.locator('[data-component="sidebar-recent-tasks"]:visible')).toBeInViewport()
   await page
     .getByRole("button", { name: /^(Scheduled tasks|定时任务)$/ })
@@ -2359,6 +2354,30 @@ test("background output bounds long logs and resumes following on demand", async
   await expect(follow).toBeHidden()
 })
 
+test("workspace launcher previews follow the active tool in both color schemes", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("novaway-color-scheme", "system")
+    localStorage.setItem("novaway.global.dat:language", JSON.stringify({ locale: "zh" }))
+  })
+  await prepareDock(page, "ses_workspace_preview")
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const tools = page.locator('[data-component="side-pane-empty"]')
+  const start = page.locator('[data-component="sidebar-actions"]:visible > button').first()
+  await expect(start).toBeInViewport()
+  await expect(tools.locator('[data-launcher="super-agent"]')).toBeVisible()
+  for (const mode of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" })
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", mode)
+    for (const tool of ["terminal", "super-agent"]) {
+      await tools.locator(`[data-launcher="${tool}"]`).hover()
+      await expect(tools.locator(`[data-preview="${tool}"]`)).toHaveCSS("opacity", "1")
+      await expect(tools.locator('[data-preview="default"]')).toHaveCSS("opacity", "0")
+    }
+    await expect(page.locator('[data-component="session-new-hero"]').first()).toBeInViewport()
+    await page.screenshot({ path: test.info().outputPath(`workspace-${mode}.png`), animations: "disabled" })
+  }
+})
+
 test("completed process hides narration and preserves independent operation summaries", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("novaway.global.dat:language", JSON.stringify({ locale: "zh" })))
   const script = `python -c "from pptx import Presentation; from pptx.util import Inches, Pt
@@ -2366,7 +2385,7 @@ report = Presentation()
 report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
   const id = "ses_fold_fixture"
   await prepareDock(page, id)
-  const created = Date.now() - 537000
+  const created = new Date(new Date().getFullYear() - 1, 10, 23, 18, 42).getTime()
   const user = {
     id: "msg_001",
     sessionID: id,
@@ -2402,7 +2421,7 @@ report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
       input: { command, description: "Check workspace" },
       title: "Check workspace",
       metadata: {},
-      time: { start: created, end: created + 1 },
+      time: { start: created, end: created + (command === script ? 80000 : 1) },
     },
   })
   await page.route(
@@ -2416,6 +2435,23 @@ report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
             text("prt_002", "我先检查了项目配置，再运行类型检查和构建。"),
             tool("prt_003", "bun typecheck"),
             tool("prt_004", script),
+            text("prt_004a", "接下来调整配置文件。"),
+            {
+              id: "prt_004b",
+              sessionID: id,
+              messageID: assistant.id,
+              type: "tool",
+              callID: "edit_config",
+              tool: "edit",
+              state: {
+                status: "completed",
+                input: { filePath: "src/config.ts", oldString: "old", newString: "first\nsecond" },
+                title: "src/config.ts",
+                metadata: { filediff: { file: "src/config.ts", additions: 2, deletions: 1 } },
+                output: "OK",
+                time: { start: created, end: created + 250 },
+              },
+            },
             text("prt_005", "构建已通过，接下来检查测试结果。"),
             tool("prt_006", "bun test", true),
             text("prt_007", "类型检查和构建均已通过。测试中有一项失败，详情可展开上方的执行记录查看。"),
@@ -2428,12 +2464,35 @@ report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
   const history = page.locator('[data-history] > [data-component="turn-fold-trigger"]')
   await expect(history).toHaveAttribute("aria-expanded", "false")
   await expect(history).toContainText(/用时.*8.*57/)
+  const workspace = page.locator('[data-component="conv-frame"] > [data-component="workspace-header"]')
+  await expect(workspace.locator('[data-slot="workspace-branch"]')).toBeVisible()
+  await expect(workspace.locator('[data-slot="workspace-title"]')).toBeHidden()
+  const header = page.locator('[data-component="assistant-message-header"]')
+  await expect(header.locator("time")).toContainText("18:42")
+  const container = header.locator("..")
+  for (const width of ["340px", ""]) {
+    await container.evaluate((el, width) => (el.style.width = width), width)
+    await expect.poll(() => container.evaluate((el) => {
+      const time = el.querySelector("time")!
+      const rect = time.getBoundingClientRect()
+      const actions = el.querySelector('[data-slot="user-message-copy-wrapper"]')!.getBoundingClientRect()
+      return time.scrollWidth <= time.clientWidth && rect.right <= el.getBoundingClientRect().right &&
+        (rect.top >= actions.bottom || rect.right <= actions.left)
+    })).toBe(true)
+  }
   await expect(page.getByText("类型检查和构建均已通过。测试中有一项失败，详情可展开上方的执行记录查看。", { exact: true })).toBeVisible()
   await expect(page.getByText("我先检查了项目配置，再运行类型检查和构建。", { exact: true })).not.toBeInViewport()
   await page.screenshot({ path: test.info().outputPath("finished.png"), animations: "disabled" })
+  const title = page.locator('[data-slot="conversation-title"]')
+  await title.hover()
+  await title.getByRole("button", { name: "重命名" }).click()
+  const editor = page.locator('input[data-slot="session-title-child"]')
+  await expect(editor).toBeFocused()
+  await editor.press("Escape")
+  await expect(title.getByRole("heading")).toBeVisible()
   await history.click()
   const folds = page.locator('[data-variant="history"] [data-component="turn-fold-trigger"]')
-  await expect(folds).toHaveCount(2)
+  await expect(folds).toHaveCount(3)
   await expect(folds.first()).toContainText("检查类型 · 生成 PPT")
   await expect(folds.first().locator('[data-slot="fold-count"]')).toHaveText("· 2 条命令")
   await expect(folds.last().locator('[data-slot="fold-count"]')).toHaveText("· 1 条命令")
@@ -2449,6 +2508,9 @@ report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
   await expect(commands.first()).toBeVisible()
   await expect(commands.first()).toHaveText("bun typecheck")
   await expect(commands.nth(1)).toHaveText(script)
+  const titles = page.locator('[data-tool="bash"] [data-slot="basic-tool-tool-title"]')
+  await expect(titles.first().locator("[aria-label]")).toHaveAttribute("aria-label", "已运行")
+  await expect(titles.nth(1).locator("[aria-label]")).toHaveAttribute("aria-label", "已运行 1分 20秒")
   const command = commands.nth(1)
   const fits = () =>
     command.evaluate((node) => {
@@ -2469,6 +2531,12 @@ report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
   await rail.evaluate((el) => (el.style.width = "300px"))
   await expect.poll(fits).toBe(true)
   await rail.evaluate((el) => el.style.removeProperty("width"))
+  await folds.nth(1).click()
+  const file = page.locator('[data-tool="edit"]')
+  await expect(file.locator('[data-slot="message-part-title-filename"]')).toContainText("config.ts")
+  await expect(file.locator('[data-slot="diff-changes-additions"]')).toHaveText("+2")
+  await expect(file.locator('[data-slot="diff-changes-deletions"]')).toHaveText("-1")
+  await expect(file.locator('[data-slot="message-part-title-filename"]')).toBeInViewport()
   await page.screenshot({ path: test.info().outputPath("expanded.png"), animations: "disabled" })
   const trigger = rail.locator('[data-slot="collapsible-trigger"]').first()
   await expect(trigger).toHaveAttribute("aria-expanded", "false")
@@ -2480,6 +2548,13 @@ report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
   await expect(folds.first()).toHaveAttribute("aria-expanded", "false")
   await history.press("Enter")
   await expect(history).toHaveAttribute("aria-expanded", "false")
+  await history.press("Enter")
+  const collapse = page.getByRole("button", { name: "收起过程", exact: true })
+  await collapse.click()
+  await expect(history).toBeFocused()
+  await expect(history).toHaveAttribute("aria-expanded", "false")
+  await expect(collapse).toBeHidden()
+  await expect(page.getByText("类型检查和构建均已通过。测试中有一项失败，详情可展开上方的执行记录查看。", { exact: true })).toBeInViewport()
 })
 
 test("interruption recovery stays single-flight and permits retry on error", async ({ page }) => {
@@ -2716,6 +2791,12 @@ test("review keeps the full path accessible for nested files", async ({ page }) 
   )
   await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
   await page.locator('[data-launcher="review"]').click({ timeout: 8000 })
+  await expect(page.locator('[data-slot="tool-strip"] [data-tool-tab="review"]')).toBeVisible()
+  await expect(page.locator('[data-component="workspace-header"] [data-slot="workspace-title"]')).toBeHidden()
+  const filename = page.locator('[data-slot="session-turn-diff-filename"]').first()
+  await expect(filename).toBeVisible()
+  await expect.poll(() => filename.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: test.info().outputPath("tool-tabs.png"), animations: "disabled" })
   const name = page.locator('[data-slot="session-review-file-name-container"]').first()
   await expect(name).toHaveAttribute("title", file, { timeout: 6000 })
   await expect(name).toContainText("connection-state.ts")
@@ -3138,6 +3219,269 @@ test("materials library keeps a saved copy after the source disappears and reloa
   await expect(library.locator("article")).toHaveCount(1)
 })
 
+for (const family of ["docx", "pptx", "xlsx"]) {
+  test("materials library native editor " + family, async ({ page }) => {
+    await prepareDock(page, "ses_template")
+    await page.route(
+      (url) => url.pathname === "/experimental/session",
+      (route) => route.fulfill({ json: [] }),
+    )
+    const open = async () => {
+      await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+      await page.locator('[data-app-startup-screen="ready"]').waitFor()
+      await page.locator('[data-action="prompt-add"]').first().click()
+      await page.locator('[data-action="prompt-materials"]').click()
+    }
+    await open()
+    const library = page.locator("main.library")
+
+    await library.locator("[data-create-office=" + family + "]").click()
+    const header = library.locator("[data-library-office] > header")
+    const filename = await header.locator("strong").innerText()
+    expect(filename.endsWith("." + family)).toBeTruthy()
+    const host = page.locator("[data-office-editor-host]")
+    if (family === "docx") {
+      const editor = host.locator("[contenteditable]").filter({ hasText: /Word/ }).first()
+      await expect(editor).toBeVisible({ timeout: 20000 })
+      await editor.click()
+      await page.keyboard.press("ControlOrMeta+a")
+      await page.keyboard.type("Native panel saved value")
+    } else if (family === "xlsx") {
+      await expect(host.locator('[data-u-comp="formula-bar"]').first()).toBeVisible({ timeout: 20000 })
+      await expect(async () => {
+        const rect = await host.locator("canvas").evaluateAll(
+          (elements) =>
+            elements
+              .map((element) => {
+                const box = element.getBoundingClientRect()
+                return { x: box.x, y: box.y, width: box.width, height: box.height }
+              })
+              .sort((a, b) => b.width * b.height - a.width * a.height)[0],
+        )
+        await page.mouse.dblclick(rect.x + 70, rect.y + 45)
+        await expect(page.locator('[data-u-comp="editor"]:focus')).toHaveCount(1, { timeout: 1500 })
+      }).toPass({ timeout: 15_000 })
+      await page.keyboard.type("Native panel saved value")
+      await page.keyboard.press("Enter")
+    } else {
+      const notes = host.locator(".notes-pane textarea")
+      await expect(notes).toBeVisible({ timeout: 20000 })
+      await notes.fill("Native panel saved value")
+      await notes.blur()
+    }
+
+    const save = header.getByRole("button", { name: /^Save$|^保存$/ })
+    await expect(save).toBeEnabled()
+    if (family !== "pptx") await save.click()
+    await expect(header.getByRole("status")).toHaveText(/Saved locally|已保存到本机/, { timeout: 20000 })
+    await header.locator("button").first().click()
+    await open()
+    await library.getByRole("button", { name: /Local copies|本机副本/ }).click()
+    await library.locator("article").getByText(filename, { exact: true }).click()
+    await expect(header.getByRole("status")).toHaveText(/Saved locally|已保存到本机/, { timeout: 20000 })
+    const downloading = page.waitForEvent("download")
+    await header.getByRole("button", { name: /Download|下载/ }).click()
+    const file = await downloading
+    const zip = await (
+      await import("jszip")
+    ).default.loadAsync(await (await import("node:fs/promises")).readFile(await file.path()))
+    const xml = await Promise.all(zip.file(/[.]xml$/).map((part) => part.async("string")))
+    expect(xml.join("")).toContain("Native panel saved value")
+  })
+}
+
+for (const [template, ext, expected] of [
+  ["minutes", "docx", /Attendees|参会人员/],
+  ["brief", "pptx", /Next steps|下一步/],
+  ["plan", "xlsx", /Owner|负责人/],
+] as const) {
+  test("materials library starter " + template + " keeps the draft", async ({ page }) => {
+    await prepareDock(page, "ses_template")
+    await page.route(
+      (url) => url.pathname === "/experimental/session",
+      (route) => route.fulfill({ json: [] }),
+    )
+    const open = async () => {
+      await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+      await page.locator('[data-app-startup-screen="ready"]').waitFor()
+      await page.locator('[data-component="prompt-input"]').first().fill("Original draft")
+      await page.locator('[data-action="prompt-add"]').first().click()
+      await page.locator('[data-action="prompt-materials"]').click()
+    }
+    await open()
+    const library = page.locator("main.library")
+
+    await library.locator('[data-template="' + template + '"]').click()
+    const header = library.locator("[data-library-office] > header")
+    await expect(header.getByRole("status")).toHaveText(/Saved locally|已保存到本机/, { timeout: 20000 })
+    const downloading = page.waitForEvent("download")
+    await header.getByRole("button", { name: /Download|下载/ }).click()
+    const file = await downloading
+    expect(file.suggestedFilename().endsWith("." + ext)).toBeTruthy()
+    const zip = await (
+      await import("jszip")
+    ).default.loadAsync(await (await import("node:fs/promises")).readFile(await file.path()))
+    const xml = await Promise.all(zip.file(/[.]xml$/).map((part) => part.async("string")))
+    expect(xml.join("")).toMatch(expected)
+    const bar = library.locator(".lib-assist")
+    await bar.locator(".lib-suggestion").click()
+    await expect(bar.locator("input")).not.toHaveValue("")
+    await bar.locator("input").fill("Check this document")
+    await bar.locator('button[type="submit"]').click()
+    await expect(library).toBeHidden()
+    const draft = page.locator('[data-component="prompt-input"]').first()
+    await expect(draft).toContainText("Original draft")
+    await expect(draft).toContainText("Check this document")
+    await expect(page.locator('[data-slot="prompt-attachment"]')).toHaveCount(1)
+  })
+}
+
+for (const template of ["todo", "minutes", "brief", "plan"]) {
+  test("materials library review " + template, async ({ page }) => {
+    const long = "Vision " + "extended ".repeat(10) + "Pro"
+    const models = Object.fromEntries(
+      ["basic", "vision"].map((id) => [
+        id,
+        {
+          id,
+          providerID: "test",
+          name: id === "vision" ? long : "Basic",
+          api: { id, url: "", npm: "" },
+          capabilities: {
+            reasoning: id === "vision",
+            input: { text: true, image: id === "vision" },
+            output: { text: true },
+          },
+          ...(id === "vision" ? { limit: { context: 128000, output: 4000 } } : {}),
+        },
+      ]),
+    )
+    const provider = { id: "test", name: "Test Provider", source: "config", env: [], options: {}, models }
+    await page.route(
+      (url) => url.pathname === "/provider",
+      (route) => route.fulfill({ json: { all: [provider], connected: ["test"], default: { test: "basic" } } }),
+    )
+    await prepareDock(page, "ses_template")
+    await page.route(
+      (url) => url.pathname === "/experimental/session",
+      (route) => route.fulfill({ json: [] }),
+    )
+    const open = async () => {
+      await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+      await page.locator('[data-app-startup-screen="ready"]').waitFor()
+      await page.locator('[data-action="prompt-add"]').first().click()
+      await page.locator('[data-action="prompt-materials"]').click()
+    }
+    await open()
+    const library = page.locator("main.library")
+
+    let calls = 0
+    await page.route(
+      (url) => url.pathname === "/chat",
+      async (route) => {
+        calls++
+        const data = JSON.parse(route.request().postDataJSON().message)
+        expect(data.fields.some((field: { id: number }) => field.id === 0)).toBeFalsy()
+        await route.fulfill({
+          json: {
+            text: JSON.stringify([
+              { id: 1, text: "Suggested wording" },
+              { id: 2, text: "Unwanted wording" },
+            ]),
+          },
+        })
+      },
+    )
+    await library.locator('[data-template="' + template + '"]').click()
+    const bar = library.locator(".lib-assist")
+    await bar.locator("input").fill("Make it clearer")
+    const review = library.locator(".lib-review")
+    await bar.locator("[data-revise]").click()
+    const checks = review.locator('input[type="checkbox"]')
+    await expect(checks.nth(2)).toBeVisible()
+    const original = await review.locator("label span").nth(1).innerText()
+    await checks.first().uncheck()
+    await review.locator("select").selectOption({ index: 1 })
+    expect(calls).toBe(0)
+    await review.locator("footer button").last().click()
+    await expect(review.locator("textarea")).toHaveCount(2)
+    await review.locator("textarea").first().fill("Approved wording")
+    await checks.last().uncheck()
+    await review.locator("footer button").last().click()
+    await expect(review).toHaveCount(0)
+    const undo = library.locator("header").getByRole("button", { name: /Undo AI|撤销 AI/ })
+    await expect(undo).toBeEnabled({ timeout: 20000 })
+    await bar.locator("input").fill("Review")
+    await bar.locator("[data-revise]").click()
+    await expect(review).toContainText("Approved wording")
+    await expect(review).not.toContainText("Unwanted wording")
+    await review.locator("footer button").first().click()
+    await undo.click()
+    await expect(undo).toHaveCount(0)
+    await bar.locator("input").fill("Review")
+    await bar.locator("[data-revise]").click()
+    await expect(review.locator("label span").nth(1)).toHaveText(original)
+    expect(calls).toBe(1)
+  })
+}
+
+test("materials library creates editable files independently of chat", async ({ page }) => {
+  await prepareDock(page, "ses_template")
+  await page.route(
+    (url) => url.pathname === "/experimental/session",
+    (route) => route.fulfill({ json: [] }),
+  )
+  const open = async () => {
+    await page.goto("/" + workspaceSlug() + "/session", { waitUntil: "commit" })
+    await page.locator('[data-app-startup-screen="ready"]').waitFor()
+    await page.locator('[data-action="prompt-add"]').first().click()
+    await page.locator('[data-action="prompt-materials"]').click()
+  }
+  await open()
+  const library = page.locator("main.library")
+  const editor = library.locator(".lib-editor")
+  const back = editor.locator("header button").first()
+  await library.locator('[data-template="todo"]').click()
+  await editor.locator("textarea").first().fill("Review changes")
+  await editor.getByRole("checkbox").first().check()
+  await back.click()
+  await open()
+  await library.getByRole("button", { name: /Local copies|本机副本/ }).click()
+  await library
+    .getByText(/^(To-do list|待办事项清单)[.]md$/)
+    .first()
+    .click()
+  await expect(editor.locator("textarea").first()).toHaveValue("Review changes")
+  await expect(editor.getByRole("checkbox").first()).toBeChecked()
+  await back.click()
+  await library.locator(".lib-create summary").click()
+  await library.locator(".lib-create button").last().click()
+  await editor.getByLabel("A2").fill('a,"b"')
+  await back.click()
+  await library
+    .getByText(/^(Progress tracker|进度跟踪表)[.]csv$/)
+    .first()
+    .click()
+  await expect(editor.getByLabel("A2")).toHaveValue('a,"b"')
+  const downloading = page.waitForEvent("download")
+  await editor.getByRole("button", { name: /Download|下载/ }).click()
+  const file = await downloading
+  expect(await (await import("node:fs/promises")).readFile(await file.path(), "utf8")).toContain('"a,""b""",,,')
+  await back.click()
+  await library.locator(".lib-create summary").click()
+  await library
+    .locator(".lib-create button")
+    .filter({ hasText: /Project brief|项目简报/ })
+    .click()
+  await editor.locator("textarea").first().fill("Project overview")
+  await back.click()
+  await library
+    .getByText(/^(Project brief|项目简报)[.]md$/)
+    .first()
+    .click()
+  await expect(editor.locator("textarea").first()).toHaveValue("Project overview")
+})
+
 test("materials library imports and previews a local image without sending it", async ({ page }) => {
   await prepareDock(page, "ses_image")
   await page.route(
@@ -3149,16 +3493,14 @@ test("materials library imports and previews a local image without sending it", 
   await page.locator('[data-action="prompt-add"]').first().click()
   await page.locator('[data-action="prompt-materials"]').click()
   const library = page.locator("main.library")
-  await library
-    .locator("[data-library-import]")
-    .setInputFiles({
-      name: "pixel.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-        "base64",
-      ),
-    })
+  await library.locator("[data-library-import]").setInputFiles({
+    name: "pixel.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  })
   await library.getByText("pixel.png", { exact: true }).click()
   await expect(library.locator("dialog img")).toHaveJSProperty("naturalWidth", 1)
   await expect(page.locator('[data-slot="prompt-attachment"]')).toHaveCount(0)
@@ -3195,6 +3537,16 @@ test("materials library renders local Office and PDF documents read-only", async
     } else {
       await expect(preview.getByText(extension === "docx" ? "初始段落" : "初始内容").first()).toBeVisible()
     }
+    const edit = library.locator("dialog").getByRole("button", { name: /Open editor|打开编辑器/ })
+    if (extension === "docx") {
+      await edit.click()
+      await expect(
+        library.locator("[data-office-editor-host] [contenteditable]").filter({ hasText: "初始段落" }).first(),
+      ).toBeVisible({ timeout: 20000 })
+      await library.locator("[data-library-office] header button").first().click()
+      continue
+    }
+    await expect(edit).toHaveCount(extension === "pdf" ? 0 : 1)
     await page.keyboard.press("Escape")
     await expect(library.locator("dialog")).toHaveCount(0)
   }

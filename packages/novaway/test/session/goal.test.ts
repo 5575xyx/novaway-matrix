@@ -7,8 +7,10 @@ import { allowGoalContinuation } from "../../src/session/goal-budget"
 import { GoalBudgetTable, GoalTable } from "../../src/session/goal.sql"
 import { ProjectID } from "../../src/project/schema"
 import { ProjectTable } from "../../src/project/project.sql"
-import { SessionID } from "../../src/session/schema"
-import { SessionTable, TodoTable } from "../../src/session/session.sql"
+import { MessageID, PartID, SessionID } from "../../src/session/schema"
+import { MessageTable, PartTable, SessionTable, TodoTable } from "../../src/session/session.sql"
+import { reviewVersion } from "../../src/session/goal-review"
+import { ModelID, ProviderID } from "../../src/provider/schema"
 import { SessionUsage } from "../../src/session/usage"
 import { Database } from "../../src/storage/db"
 
@@ -48,6 +50,45 @@ function seedGoal(sessionId: SessionID, id: string, status: "in_progress" | "pau
 }
 
 describe("GoalService", () => {
+  test("completion rejects replaced or removed evidence in the same database write", async () => {
+    const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5V32")
+    const key = { sessionId, goalId: "goal-review-version" }
+    seedGoal(sessionId, key.goalId, "in_progress")
+    const since = Date.now()
+    const message = MessageID.ascending()
+    const part = PartID.ascending()
+    const textPart = (text: string) => ({ type: "text" as const, text })
+    Database.use((db) => {
+      db.insert(MessageTable).values({
+        id: message, session_id: sessionId, time_created: since,
+        data: { role: "user", time: { created: since }, agent: "build",
+          model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") } },
+      }).run()
+      db.insert(PartTable).values({
+        id: part, session_id: sessionId, message_id: message, time_updated: since,
+        data: textPart("private material"),
+      }).run()
+    })
+    await runGoal(Effect.gen(function* () {
+      const goal = yield* Goal.Service
+      const owner = "evidence-review"
+      expect(yield* goal.claimRun({ ...key, owner })).toBe(true)
+      const finish = (version: string) => goal.update({
+        ...key, status: "completed", runGuard: { owner, evidence: { since, version } },
+      })
+      const before = reviewVersion(sessionId, since)!
+      expect(before).not.toContain("private material")
+      Database.use((db) => db.update(PartTable).set({
+        time_updated: since + 1, data: textPart("changed"),
+      }).where(eq(PartTable.id, part)).run())
+      expect((yield* finish(before)).status).toBe("in_progress")
+      const changed = reviewVersion(sessionId, since)!
+      Database.use((db) => db.delete(PartTable).where(eq(PartTable.id, part)).run())
+      expect((yield* finish(changed)).status).toBe("in_progress")
+      expect((yield* finish(reviewVersion(sessionId, since)!)).status).toBe("completed")
+      yield* goal.releaseRun({ ...key, owner })
+    }))
+  })
   test("a changed goal definition invalidates completion during review without losing its lease", async () => {
     const sessionId = seedSession("ses_01J5Y5H0AH4Q4NXJ6P4C3P5X5T")
     const key = { sessionId, goalId: "goal-review-definition" }

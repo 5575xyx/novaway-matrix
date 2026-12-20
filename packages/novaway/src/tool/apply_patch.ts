@@ -1,5 +1,5 @@
 import * as path from "path"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import * as Tool from "./tool"
 import {
   checkAfterWrite,
@@ -21,6 +21,7 @@ import { Patch } from "../patch"
 import { createTwoFilesPatch, diffLines } from "diff"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { trimDiff } from "./edit"
+import { launchHint } from "./type-hints"
 import { LSP } from "@/lsp/lsp"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import DESCRIPTION from "./apply_patch.txt"
@@ -46,7 +47,6 @@ export const ApplyPatchTool = Tool.define(
     const bus = yield* Bus.Service
     const readState = yield* ReadState.Service
 
-    const mtimeOf = (info: { mtime: Option.Option<Date> }) => Option.getOrElse(info.mtime, () => new Date(0)).getTime()
 
     const run = Effect.fn("ApplyPatchTool.execute")(function* (
       params: Schema.Schema.Type<typeof Parameters>,
@@ -89,23 +89,26 @@ export const ApplyPatchTool = Tool.define(
             `[READ_REQUIRED] File has not been read yet: ${filePath}. Read the file first with the read tool before patching it.`,
           )
         }
-        if (mtimeOf(info) !== entry.mtime || Number(info.size) !== entry.size) {
+        if (!ReadState.unchanged(entry, info)) {
           throw new Error(
             `[FILE_CHANGED] File has been modified since it was last read: ${filePath}. Read the file again before patching it.`,
           )
         }
-        return info
+        return entry
       })
 
       /** Keep the session's read state in sync, like Edit/Write do after a change. */
-      const recordWrite = Effect.fn("ApplyPatchTool.recordWrite")(function* (filePath: string) {
+      const digests = new Map<string, string>()
+      const recordWrite = Effect.fn("ApplyPatchTool.recordWrite")(function* (filePath: string, content: string, partial = false) {
+        const digest = ReadState.digest(content)
+        digests.set(filePath, digest)
         const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
         if (!info) return
         yield* readState.record(ctx.sessionID, filePath, {
           timestamp: Date.now(),
-          mtime: mtimeOf(info),
-          size: Number(info.size),
-          partial: false,
+          ...ReadState.version(info),
+          digest,
+          partial,
         })
       })
 
@@ -122,6 +125,7 @@ export const ApplyPatchTool = Tool.define(
         bom: boolean
         source: FileVersion
         destination?: FileVersion
+        partial?: boolean
       }> = []
 
       for (const hunk of hunks) {
@@ -133,7 +137,8 @@ export const ApplyPatchTool = Tool.define(
             // `Add File` is a write: overwriting a file the model has not read
             // (or that changed since it read) would discard unseen content.
             const existing = yield* assertFresh(filePath)
-            const source = existing ? yield* readEditableFile(afs, filePath) : undefined
+            ReadState.requireFullRead(existing, filePath)
+            const source = existing ? yield* readEditableFile(afs, filePath, existing.digest) : undefined
             const oldContent = source?.text ?? ""
             const newContent =
               hunk.contents.length === 0 || hunk.contents.endsWith("\n") ? hunk.contents : `${hunk.contents}\n`
@@ -171,7 +176,7 @@ export const ApplyPatchTool = Tool.define(
               )
             }
 
-            const source = yield* readEditableFile(afs, filePath)
+            const source = yield* readEditableFile(afs, filePath, stats.digest)
             const oldContent = source.text
             let newContent = oldContent
             let bom = source.bom
@@ -206,13 +211,15 @@ export const ApplyPatchTool = Tool.define(
               return yield* Effect.fail(new Error(`Move destination is the source: ${filePath}`))
             }
             const destinationInfo = movePath ? yield* assertFresh(movePath) : undefined
-            const destination = movePath && destinationInfo ? yield* readEditableFile(afs, movePath) : undefined
+            if (movePath) ReadState.requireFullRead(destinationInfo, movePath)
+            const destination = movePath && destinationInfo ? yield* readEditableFile(afs, movePath, destinationInfo.digest) : undefined
 
             fileChanges.push({
               filePath,
               oldContent,
               newContent,
               type: hunk.move_path ? "move" : "update",
+              partial: stats.partial,
               movePath,
               source,
               destination,
@@ -226,8 +233,9 @@ export const ApplyPatchTool = Tool.define(
           }
 
           case "delete": {
-            yield* assertFresh(filePath)
-            const source = yield* readEditableFile(afs, filePath).pipe(
+            const existing = yield* assertFresh(filePath)
+            ReadState.requireFullRead(existing, filePath)
+            const source = yield* readEditableFile(afs, filePath, existing?.digest).pipe(
               Effect.catch((error) =>
                 Effect.fail(
                   new Error(
@@ -375,8 +383,8 @@ export const ApplyPatchTool = Tool.define(
               if (change.movePath) yield* verifyVersion(afs, change.filePath, change.source)
               yield* commitApprovedWrite(afs, target, expected, Bom.join(change.newContent, change.bom))
               applied.push(`wrote ${target}`)
-              yield* formatWrittenFile(format, afs, target, change.bom, warnings)
-              yield* recordWrite(target)
+              const formatted = yield* formatWrittenFile(format, afs, target, change.bom, warnings)
+              yield* recordWrite(target, Bom.join(formatted ?? change.newContent, change.bom), change.partial)
               yield* bus.publish(File.Event.Edited, { file: target })
               yield* bus.publish(FileWatcher.Event.Updated, { file: target, event: expected ? "change" : "add" })
               if (!expected && (change.type === "add" || change.movePath)) {
@@ -422,6 +430,9 @@ export const ApplyPatchTool = Tool.define(
         )) ?? {}
 
       // Generate output summary
+      for (const change of fileChanges) {
+        if (change.type !== "delete") yield* launchHint(root, change.movePath ?? change.filePath, change.newContent, warnings)
+      }
       const summaryLines = fileChanges.map((change) => {
         if (change.movePath) return `R ${relativePathOf(change.filePath)} -> ${relativePathOf(change.movePath)}`
         if (change.type === "add") {
@@ -450,7 +461,7 @@ export const ApplyPatchTool = Tool.define(
         title: output,
         metadata: {
           diff: totalDiff,
-          files,
+          files: files.map((file) => ({ ...file, fileDigest: digests.get(file.movePath ?? file.filePath) })),
           diagnostics,
         },
         output,

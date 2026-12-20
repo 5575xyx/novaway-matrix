@@ -11,6 +11,7 @@ export function MaterialsPreview(props: {
   existing: boolean
   saved: boolean
   busy: boolean
+  onEdit?: () => void
   onSave: () => void
   onAttach: () => void
   onDelete: () => void
@@ -67,6 +68,11 @@ export function MaterialsPreview(props: {
         </Show>
       </div>
       <footer class="flex flex-wrap items-center gap-3 p-4 border-t border-border">
+        <Show when={props.onEdit && office && office !== "pdf"}>
+          <Button variant="secondary" disabled={props.busy} onClick={() => props.onEdit?.()}>
+            {language.t("sidebar.library.openEditor")}
+          </Button>
+        </Show>
         <Button variant="primary" disabled={props.busy} onClick={props.onAttach}>
           {language.t("sidebar.materialsAddToChat")}
         </Button>
