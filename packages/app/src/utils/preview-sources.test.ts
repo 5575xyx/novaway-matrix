@@ -35,6 +35,29 @@ test("构建产物与依赖目录被排除", () => {
   expect(isExcludedPath("distribution/index.html")).toBe(false)
 })
 
+test(".novaway 内部状态被排除，用户可见产物保留", () => {
+  expect(isExcludedPath(".novaway/da2781438eac90e82a5f2171b4d5925689e")).toBe(true)
+  expect(isExcludedPath(".novaway\\da2781438eac90e82a5f2171b4d5925689e")).toBe(true)
+  expect(isExcludedPath("E:/work/demo/.novaway/da2781438eac90e82a5f2171b4d5925689e")).toBe(true)
+  expect(isExcludedPath(".novaway/curator-state.json")).toBe(true)
+  expect(isExcludedPath(".novaway/.gitignore")).toBe(true)
+  expect(isExcludedPath(".novaway/channels/state.json")).toBe(true)
+  expect(isExcludedPath(".novaway/workflows/saved.dwf.ts")).toBe(true)
+  expect(isExcludedPath(".novaway/office/platform.json")).toBe(true)
+  expect(isExcludedPath(".novaway/office/artifacts/abc/v1/report.docx")).toBe(true)
+  expect(isExcludedPath(".novaway/office/ppt-work/deck/slide.json")).toBe(true)
+  expect(isExcludedPath(".novaway/browser/profile/Cookies")).toBe(true)
+  expect(isExcludedPath(".novaway/browser/evidence")).toBe(true)
+  expect(isExcludedPath(".novaway/plans/notes.txt")).toBe(true)
+
+  expect(isExcludedPath(".novaway/office/documents/report.docx")).toBe(false)
+  expect(isExcludedPath("E:/work/demo/.novaway/office/ppt/deck.pptx")).toBe(false)
+  expect(isExcludedPath(".novaway/office/data/table.xlsx")).toBe(false)
+  expect(isExcludedPath(".novaway/plans/2026-12-21-plan.md")).toBe(false)
+  expect(isExcludedPath(".novaway/browser/evidence/shot.png")).toBe(false)
+  expect(isExcludedPath("src/.novaway-like/config.ts")).toBe(false)
+})
+
 test("相对路径按工作区拼接，绝对路径原样保留", () => {
   expect(resolveWorkspacePath("src/index.html", "E:/work/demo")).toBe("E:/work/demo/src/index.html")
   expect(resolveWorkspacePath("src/index.html", "E:/work/demo/")).toBe("E:/work/demo/src/index.html")

@@ -29,8 +29,43 @@ export function isHtmlPath(path: string): boolean {
   return HTML_EXTENSIONS.has(name.slice(dot).toLowerCase())
 }
 
+// `.novaway/` 下既有用户可见产物（Office 文档、计划、浏览器截图），也有应用自己的
+// 状态/缓存/中间产物。后者写盘很频繁且内容不可展示，自动跟随或产物卡片不应把它们
+// 当成用户文件；按子目录白名单而不是整目录排除，避免误伤交付物。
+const NOVAWAY_OFFICE_DELIVERABLE_DIRS = new Set([
+  "documents",
+  "ppt",
+  "data",
+  "design",
+  "web",
+  "meetings",
+  "knowledge",
+  "tasks",
+  "communication",
+])
+
+function isNovawayInternalPath(path: string): boolean {
+  const segments = path
+    .replaceAll("\\", "/")
+    .split("/")
+    .filter((segment) => !!segment && segment !== ".")
+  const index = segments.findIndex((segment) => segment.toLowerCase() === ".novaway")
+  if (index < 0) return false
+  const rest = segments.slice(index + 1).map((segment) => segment.toLowerCase())
+  if (!rest.length) return true
+  const first = rest[0] ?? ""
+  const second = rest[1] ?? ""
+  if (first === "plans") return rest.length < 2 || !second.endsWith(".md")
+  if (first === "office") {
+    if (rest.length < 3) return true
+    return !NOVAWAY_OFFICE_DELIVERABLE_DIRS.has(second)
+  }
+  if (first === "browser") return second !== "evidence" || rest.length < 3
+  return true
+}
+
 export function isExcludedPath(path: string): boolean {
-  if (/(?:^|[\\/])\.novaway[\\/]skill-usage\.json(?:\.[\da-f-]+\.tmp)?$/i.test(path)) return true
+  if (isNovawayInternalPath(path)) return true
   const segments = path.split(/[\\/]+/)
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index].toLowerCase()

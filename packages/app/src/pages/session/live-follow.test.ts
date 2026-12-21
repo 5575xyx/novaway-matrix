@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { IDLE, beginFollow, endFollow, followChipState, followTab, hijackFollow, takeSidebar } from "./live-follow"
+import {
+  IDLE,
+  beginFollow,
+  endFollow,
+  followChipState,
+  followTab,
+  hasFollowableContent,
+  hijackFollow,
+  takeSidebar,
+} from "./live-follow"
 
 describe("live follow", () => {
   test("面板关着时开始跟随，结束会连面板一起收起", () => {
@@ -104,6 +113,40 @@ describe("跟随期间收起左侧栏", () => {
     s = takeSidebar(s, true).state
     const next = beginFollow(endFollow(s).state, false)
     expect(next.sidebarCollapsed).toBe(false)
+  })
+})
+
+describe("实时跟随只打开可展示内容", () => {
+  const text = (content: string) => ({ type: "text" as const, content })
+  const binary = (content = "") => ({ type: "binary" as const, content })
+
+  test("空文本、仅空白文本和缺失内容不跟随", () => {
+    expect(hasFollowableContent(".novaway/da2781438eac90e82a5f2171b4d5925689e", text(""))).toBe(false)
+    expect(hasFollowableContent("notes.md", text("  \n\t"))).toBe(false)
+    expect(hasFollowableContent("notes.md", undefined)).toBe(false)
+    expect(hasFollowableContent(undefined, text("content"))).toBe(false)
+  })
+
+  test("有内容的文本和 Markdown 正常跟随", () => {
+    expect(hasFollowableContent("src/app.ts", text("export const value = 1\n"))).toBe(true)
+    expect(hasFollowableContent("docs/plan.md", text("# Plan\n\n- step"))).toBe(true)
+    expect(hasFollowableContent(".novaway/plans/plan.md", text("# Plan"))).toBe(true)
+  })
+
+  test("图片必须有内容，Office 与音视频走专用预览通道", () => {
+    expect(hasFollowableContent(".novaway/browser/evidence/shot.png", text("iVBORw0KGgo="))).toBe(true)
+    expect(hasFollowableContent(".novaway/browser/evidence/shot.png", text(""))).toBe(false)
+    expect(hasFollowableContent(".novaway/office/documents/report.docx", binary())).toBe(true)
+    expect(hasFollowableContent("slides/deck.pptx", binary())).toBe(true)
+    expect(hasFollowableContent("sheets/data.csv", text("a,b\n1,2\n"))).toBe(true)
+    expect(hasFollowableContent("sheets/data.csv", text(""))).toBe(false)
+    expect(hasFollowableContent("media/demo.mp4", binary())).toBe(true)
+    expect(hasFollowableContent("audio/voice.mp3", binary())).toBe(true)
+  })
+
+  test("未知二进制不跟随", () => {
+    expect(hasFollowableContent("archive/bundle.zip", binary())).toBe(false)
+    expect(hasFollowableContent("bin/tool.exe", binary())).toBe(false)
   })
 })
 

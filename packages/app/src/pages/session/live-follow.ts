@@ -12,6 +12,8 @@
 // 全部是纯函数 + 一个不可变状态对象，便于单测（见 live-follow.test.ts）。
 
 import { createSignal } from "solid-js"
+import { getFileMediaPreviewFormat } from "./file-preview-media"
+import { isImagePreviewPath, isOfficeBinaryPreviewPath } from "./office-preview-utils"
 
 export type LiveFollowState = {
   /** 跟随窗口是否激活（一次「非 idle → idle」为一个窗口）。 */
@@ -115,6 +117,28 @@ export type FollowChipState = "off" | "taken" | "live" | "armed"
  *
  * 关闭优先于接管：关掉之后就不该再提示"你接管了"。
  */
+export type FollowableContent = {
+  type: "text" | "binary"
+  content: string
+}
+
+/**
+ * 写盘事件是否值得把右栏切过去。
+ *
+ * - 空文本 / 只有空白：打开后只是“1 行 1 列 0 字符”的空编辑器，不是有效产物。
+ * - 未知二进制：没有可视化预览，只会停在二进制占位。
+ * - 图片：服务端走 text/base64 返回，内容为空说明文件不存在或还没落盘。
+ * - Office（除 csv）与音视频：有专用预览通道，二进制读取不回内容，按扩展名放行。
+ */
+export function hasFollowableContent(path: string | undefined, content: FollowableContent | undefined): boolean {
+  if (!path || !content) return false
+  if (getFileMediaPreviewFormat(path)) return true
+  if (isImagePreviewPath(path)) return content.content.length > 0
+  if (isOfficeBinaryPreviewPath(path)) return true
+  if (content.type === "binary") return false
+  return content.content.trim().length > 0
+}
+
 export function followChipState(input: {
   enabled: boolean
   active: boolean

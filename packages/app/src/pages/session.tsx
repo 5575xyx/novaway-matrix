@@ -112,6 +112,7 @@ import {
   beginFollow,
   endFollow,
   followTab,
+  hasFollowableContent,
   liveFollowState,
   setLiveFollowState,
   takeSidebar,
@@ -1477,8 +1478,10 @@ export default function Page(props: { embedded?: boolean } = {}) {
    * 合并后只跟最后落盘的那个，观感是"跟着最新产物走"。
    */
   let followTimer: ReturnType<typeof setTimeout> | undefined
-  let followPending: { tab: string; path: string } | undefined
+  let followPending: { tab: string; path: string; token: number } | undefined
+  let followToken = 0
   const cancelFollow = () => {
+    followToken++
     if (followTimer) clearTimeout(followTimer)
     followTimer = undefined
     followPending = undefined
@@ -1530,19 +1533,30 @@ export default function Page(props: { embedded?: boolean } = {}) {
     if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
     const normalized = untrack(() => file.normalize(raw))
     if (!normalized || isExcludedPath(normalized)) return
-    followPending = { tab: file.tab(normalized), path: normalized }
+    const token = ++followToken
+    followPending = { tab: file.tab(normalized), path: normalized, token }
     if (followTimer) clearTimeout(followTimer)
     followTimer = setTimeout(() => {
       followTimer = undefined
       const target = followPending
       followPending = undefined
-      if (!target || layout.chatFocus()) return
+      if (!target || target.token !== followToken) return
+      if (layout.chatFocus()) return
       if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
-      // 面板真正打开时**再打一次**跟写标记：从写盘事件到预览挂载之间还隔着
-      // 跟随防抖、面板动画与文件读取，只在 watcher 那一刻打点的话，窗口容易
-      // 在预览挂载前就过期 —— 预览一挂载内容就已经是全文，打字机永远不会开始。
-      markLiveWrite(target.path)
-      switchFollow(target.tab)
+      // 先读一次盘内容再决定是否打开：空文件、缺失文件或没有可视化预览的二进制
+      // 打开也只是空白/占位标签，不该打断用户当前看的内容。
+      void untrack(() => file.load(target.path, { force: true, background: true })).then(() => {
+        if (target.token !== followToken) return
+        if (layout.chatFocus()) return
+        if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
+        const state = untrack(() => file.get(target.path))
+        if (state?.error || !hasFollowableContent(target.path, state?.content)) return
+        // 面板真正打开时**再打一次**跟写标记：从写盘事件到预览挂载之间还隔着
+        // 跟随防抖、面板动画与文件读取，只在 watcher 那一刻打点的话，窗口容易
+        // 在预览挂载前就过期 —— 预览一挂载内容就已经是全文，打字机永远不会开始。
+        markLiveWrite(target.path)
+        switchFollow(target.tab)
+      })
     }, 250)
   }
 
