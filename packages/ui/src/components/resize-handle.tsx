@@ -8,6 +8,8 @@ export interface ResizeHandleProps extends Omit<JSX.HTMLAttributes<HTMLDivElemen
   min: number
   max: number
   onResize: (size: number) => void
+  /** Preview during a drag, then clear with undefined on commit or cancellation. */
+  onPreviewSize?: (size: number | undefined) => void
   onCollapse?: () => void
   collapseThreshold?: number
 }
@@ -20,6 +22,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
     "min",
     "max",
     "onResize",
+    "onPreviewSize",
     "onCollapse",
     "collapseThreshold",
     "class",
@@ -47,7 +50,13 @@ export function ResizeHandle(props: ResizeHandleProps) {
 
     // 拖动期间按帧合并：mousemove 在高回报率下每秒可发上千次，逐次写布局会把
     // 拖拽变成一堆排队中的重算。这里只保证「每帧应用到最后的指针位置」。
-    const applySize = createFrameCoalescer<number>((size) => local.onResize(size))
+    let applied = startSize
+    const applySize = createFrameCoalescer<number>((size) => {
+      if (size === applied) return
+      applied = size
+      if (local.onPreviewSize) local.onPreviewSize(size)
+      else local.onResize(size)
+    })
 
     const finish = () => {
       cancel = undefined
@@ -60,6 +69,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
       window.removeEventListener("pointercancel", interrupt)
       window.removeEventListener("keydown", escape, true)
       document.removeEventListener("visibilitychange", interrupt)
+      local.onPreviewSize?.(undefined)
     }
     const interrupt = () => {
       applySize.cancel()
@@ -70,7 +80,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
       event.preventDefault()
       event.stopPropagation()
       interrupt()
-      local.onResize(startSize)
+      if (!local.onPreviewSize) local.onResize(startSize)
     }
 
     const onMouseMove = (moveEvent: MouseEvent) => {
@@ -89,8 +99,9 @@ export function ResizeHandle(props: ResizeHandleProps) {
     }
 
     const onMouseUp = () => {
-      finish()
       applySize.flush()
+      if (local.onPreviewSize && applied !== startSize) local.onResize(applied)
+      finish()
 
       const threshold = local.collapseThreshold ?? 0
       if (local.onCollapse && threshold > 0 && current < threshold) {

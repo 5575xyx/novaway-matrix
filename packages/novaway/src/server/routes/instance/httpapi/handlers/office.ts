@@ -8,7 +8,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { File } from "@/file"
 import { FileWatcher } from "@/file/watcher"
 import { OfficePlatform } from "@/office/platform"
-import { editPptx as applyPptxEdit } from "@novaway/core/office/pptx-edit"
+import { editPptx as applyPptxEdit, readPptxDocument } from "@novaway/core/office/pptx-edit"
 import { createDocumentAsync } from "@novaway/core/office/create"
 import type { OfficeOp } from "@novaway/core/office/engine/contract"
 import { formatOfPath } from "@/office/document-file"
@@ -219,7 +219,16 @@ export const officeHandlers = HttpApiBuilder.group(InstanceHttpApi, "office", (h
       if (existed) return yield* bad("同名文件已经存在：" + relative)
 
       const created = yield* Effect.tryPromise({
-        try: () => createDocumentAsync(relative, { title: ctx.payload.title, body: ctx.payload.body }),
+        try: async () => {
+          const template = ctx.payload.pptxTemplateBase64
+          if (template === undefined) return createDocumentAsync(relative, ctx.payload)
+          if (!/\.pptx$/i.test(relative) || ctx.payload.body || ctx.payload.slideLayout)
+            throw new Error("模板仅用于新建独立的 PPTX 文件")
+          if (template.length > 8 * 1024 * 1024) throw new Error("模板文件过大")
+          const bytes = Buffer.from(template, "base64")
+          if (!(await readPptxDocument(bytes)).slideCount) throw new Error("模板中没有可用的幻灯片")
+          return { kind: "presentation", bytes }
+        },
         catch: (error) => bad(error instanceof Error ? error.message.slice(0, 400) : String(error).slice(0, 400)),
       })
 

@@ -102,6 +102,8 @@ describe("session learning evidence", () => {
     expect(compare([...repair, timed(check(0), 8, 11)])).toBeUndefined()
     expect(compare([...repair, timed(check(0), 10, 11)])?.change).toBe("recovery")
     expect(compare([timed(check(1), 1, 5), skill, timed(check(0), 4, 8)])).toBeUndefined()
+    expect(compare([timed(check(1), 1, 5), timed(skill, 3, 6), timed(check(0), 7, 8)])).toBeUndefined()
+    expect(compare([timed(check(0), 1, 5), timed(skill, 3, 6), timed(check(1), 7, 8)])).toBeUndefined()
     expect(compare([check(1), timed(skill, 1, 5), timed(check(0), 4, 8)])).toBeUndefined()
     const baseline = check(1, "app", false, "(fail) original\n0 pass\n1 skip\n1 fail")
     const substituted = check(0, "app", false, "(skip) original\n1 pass\n1 skip\n0 fail")

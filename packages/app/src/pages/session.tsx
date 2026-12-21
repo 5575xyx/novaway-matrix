@@ -1,5 +1,5 @@
 import { PaneDropPreview } from "./session/pane-drop-preview"
-import { dockPaneTab, splitAxis, type SplitEdge } from "./session/pane-layout"
+import { dockPaneTab, splitAxis, updatePaneLayout, type PaneResize, type SplitEdge } from "./session/pane-layout"
 import { chatGroups, chatTabGroup, hasOpenChatTabs, measureChatPanes, openSplitChat } from "./session/chat-pane-layout"
 import { CHAT_SESSION_DRAG, chatDropCandidates } from "./session/chat-drop"
 import { pathKey } from "@/utils/path-key"
@@ -426,9 +426,12 @@ export default function Page(props: { embedded?: boolean } = {}) {
     const areaRect = area.getBoundingClientRect()
     setTabOffset(areaRect.left - barRect.left)
   })
+  const [chatResize, setChatResize] = createSignal<PaneResize>()
   const geometry = createMemo(() => {
-    const root = chatPanes()?.root
-    if (props.embedded || !groups().length || root?.kind !== "split" || !chatSize().width) return
+    const panes = chatPanes()
+    if (props.embedded || !groups().length || panes?.root.kind !== "split" || !chatSize().width) return
+    const preview = chatResize()
+    const root = preview ? updatePaneLayout(panes, preview).root : panes.root
     return measureChatPanes(root, chatSize().width, chatSize().height)
   })
   const paneStyle = (id?: string) => {
@@ -1692,12 +1695,13 @@ export default function Page(props: { embedded?: boolean } = {}) {
     if (!ownsChatFocus()) return
     const path = event.composedPath()
     const target = path.find((item): item is HTMLElement => item instanceof HTMLElement)
+    if (isEditableTarget(target)) return
     const activeElement = deepActiveElement()
 
     const protectedTarget = path.some(
       (item) => item instanceof HTMLElement && item.closest("[data-prevent-autofocus]") !== null,
     )
-    if (protectedTarget || isEditableTarget(target)) return
+    if (protectedTarget) return
 
     if (activeElement) {
       const isProtected = activeElement.closest("[data-prevent-autofocus]")
@@ -2912,9 +2916,6 @@ export default function Page(props: { embedded?: boolean } = {}) {
         <div
           class="relative size-full min-h-0 overflow-hidden flex flex-col gap-1"
           classList={{ "p-1": !props.embedded }}
-          style={{
-            "--workspace-side-pane-width": sidePaneOpen() ? `min(${layout.sidePane.width()}px, 60vw)` : "0px",
-          }}
         >
           <Show when={!props.embedded}>
             <WorkspaceTitlebar ref={setTitlebar} sidePaneAvailable={isDesktop()} sidePaneOpen={sidePaneOpen()}>
@@ -3301,20 +3302,35 @@ export default function Page(props: { embedded?: boolean } = {}) {
                 {(key) => {
                   const divider = () => geometry()!.dividers.find((item) => item.path.join("/") === key)!
                   const vertical = () => divider().direction === "right"
-                  let drag: { pointer: number; origin: number; ratio: number; span: number } | undefined
+                  let drag: { handle: HTMLElement; pointer: number; origin: number; ratio: number; span: number } | undefined
                   const applyRatio = createFrameCoalescer<number>((ratio) => {
-                    layout.chatCompanion.update({ type: "resize", path: divider().path, ratio })
+                    setChatResize({ type: "resize", path: divider().path, ratio })
                   })
-                  onCleanup(applyRatio.cancel)
-                  const move = (event: PointerEvent) => {
+                  const stop = () => {
+                    if (!drag) return
+                    const active = drag
+                    drag = undefined
+                    window.removeEventListener("blur", stop)
+                    window.removeEventListener("keydown", escape, true)
+                    if (active.handle.hasPointerCapture(active.pointer)) active.handle.releasePointerCapture(active.pointer)
+                    applyRatio.cancel()
+                    setChatResize(undefined)
+                  }
+                  const escape = (event: KeyboardEvent) => {
+                    if (event.key !== "Escape") return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    stop()
+                  }
+                  onCleanup(stop)
+                  const ratioAt = (event: PointerEvent) => {
                     if (!drag || drag.pointer !== event.pointerId) return
                     const point = vertical() ? event.clientX : event.clientY
-                    applyRatio.push(drag.ratio + (point - drag.origin) / drag.span)
+                    return drag.ratio + (point - drag.origin) / drag.span
                   }
                   const cancel = (event: PointerEvent) => {
                     if (drag?.pointer !== event.pointerId) return
-                    drag = undefined
-                    applyRatio.cancel()
+                    stop()
                   }
                   return (
                     <div
@@ -3335,21 +3351,30 @@ export default function Page(props: { embedded?: boolean } = {}) {
                         height: `${divider().height}px`,
                       }}
                       onPointerDown={(event) => {
-                        if (event.button !== 0 || drag || divider().span <= 0) return
+                        if (event.button !== 0 || !event.isPrimary || drag || divider().span <= 0) return
                         drag = {
+                          handle: event.currentTarget,
                           pointer: event.pointerId,
                           origin: vertical() ? event.clientX : event.clientY,
                           ratio: divider().ratio,
                           span: divider().span,
                         }
                         event.currentTarget.setPointerCapture(event.pointerId)
+                        window.addEventListener("blur", stop)
+                        window.addEventListener("keydown", escape, true)
                       }}
-                      onPointerMove={move}
+                      onPointerMove={(event) => {
+                        const ratio = ratioAt(event)
+                        if (ratio !== undefined) applyRatio.push(ratio)
+                      }}
                       onPointerUp={(event) => {
-                        if (drag?.pointer !== event.pointerId) return
-                        move(event)
-                        applyRatio.flush()
-                        drag = undefined
+                        const ratio = ratioAt(event)
+                        if (ratio === undefined || !drag) return
+                        const changed = ratio !== drag.ratio
+                        batch(() => {
+                          if (changed) layout.chatCompanion.update({ type: "resize", path: divider().path, ratio })
+                          stop()
+                        })
                       }}
                       onPointerCancel={cancel}
                       onLostPointerCapture={cancel}

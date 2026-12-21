@@ -130,6 +130,17 @@ const DialogEditGoal = lazy(() =>
   import("@/components/dialog-edit-goal").then((module) => ({ default: module.DialogEditGoal })),
 )
 
+// Match the first @ in the token at the caret, including tokens with multiple @ signs.
+function mentionStart(text: string, cursor: number) {
+  if (!text.includes("@")) return -1
+  let start = -1
+  for (let i = Math.min(cursor, text.length) - 1; i >= 0; i--) {
+    if (/\s/.test(text[i]!)) break
+    if (text[i] === "@") start = i
+  }
+  return start
+}
+
 function PromptDialogLoading(props: { title: string }) {
   const language = useLanguage()
   return (
@@ -468,6 +479,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const inset = 8
   const space = `${inset}px`
 
+  const atEditorEnd = (range: Range) => {
+    if (range.startContainer === editorRef) return range.startOffset === editorRef.childNodes.length
+    const last = editorRef.lastChild
+    return (
+      last === range.startContainer && last.nodeType === Node.TEXT_NODE && range.startOffset === last.nodeValue?.length
+    )
+  }
+
   const scrollCursorIntoView = () => {
     const container = scrollRef
     const selection = window.getSelection()
@@ -476,10 +495,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const range = selection.getRangeAt(0)
     if (!editorRef.contains(range.startContainer)) return
 
-    const cursor = getCursorPosition(editorRef)
-    const length = promptLength(prompt.current().filter((part) => part.type !== "image"))
-    if (cursor >= length) {
-      container.scrollTop = container.scrollHeight
+    if (container.scrollHeight <= container.clientHeight) return
+    if (atEditorEnd(range)) {
+      const bottom = container.scrollHeight - container.clientHeight
+      if (container.scrollTop < bottom) container.scrollTop = bottom
       return
     }
 
@@ -1796,6 +1815,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const isImeComposing = (event: KeyboardEvent) => event.isComposing || composing() || event.keyCode === 229
 
   const handleBlur = () => {
+    prompt.flush()
     closePopover()
     setComposing(false)
   }
@@ -1875,12 +1895,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       .current()
       .map((p) => ("content" in p ? p.content : ""))
       .join("")
-    const textBeforeCursor = rawText.substring(0, cursorPosition)
-    const atMatch = textBeforeCursor.match(/@(\S*)$/)
+    const start = mentionStart(rawText, cursorPosition)
     const content = `@${name} `
 
-    if (atMatch) {
-      const start = atMatch.index ?? cursorPosition - atMatch[0].length
+    if (start >= 0) {
       setRangeEdge(editorRef, range, "start", start)
       setRangeEdge(editorRef, range, "end", cursorPosition)
     }
@@ -2166,6 +2184,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   )
 
   const parseFromDOM = (): Prompt => {
+    const only = editorRef.firstChild
+    if (only && only === editorRef.lastChild && only.nodeType === Node.TEXT_NODE) {
+      const content = only.nodeValue
+      if (content && !/[\r\u200B]/.test(content)) {
+        return [{ type: "text", content, start: 0, end: content.length }]
+      }
+    }
     const parts: Prompt = []
     let position = 0
     let buffer = ""
@@ -2332,7 +2357,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const handleInput = () => {
     const rawParts = parseFromDOM()
     const images = imageAttachments()
-    const cursorPosition = getCursorPosition(editorRef)
+    const selection = window.getSelection()
+    const cursorPosition =
+      selection?.rangeCount && atEditorEnd(selection.getRangeAt(0))
+        ? promptLength(rawParts)
+        : getCursorPosition(editorRef)
     const rawText =
       rawParts.length === 1 && rawParts[0]?.type === "text"
         ? rawParts[0].content
@@ -2359,15 +2388,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const shellMode = store.mode === "shell"
 
     if (!shellMode) {
-      const atMatch = rawText.includes("@") ? rawText.substring(0, cursorPosition).match(/@(\S*)$/) : null
+      const start = mentionStart(rawText, cursorPosition)
       const slashMatch = rawText.match(/^\/(\S+)(?:[\t ]+([\s\S]*))?$/)
       // Trailing text is only accepted for a known slash command (`/compact x`),
       // so a message that merely starts with a slash path is not treated as one.
       const slashKnown = !!slashMatch && slashCommands().some((cmd) => cmd.trigger === slashMatch[1])
 
-      if (atMatch) {
+      if (start >= 0) {
         if (store.popover !== "at") setAtScope(undefined)
-        atOnInput(atMatch[1])
+        atOnInput(rawText.slice(start + 1, cursorPosition))
         setStore("popover", "at")
       } else if (slashMatch && (slashMatch[2] === undefined || slashKnown)) {
         slashOnInput(slashMatch[1])
@@ -2382,7 +2411,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     resetHistoryNavigation()
 
     mirror.input = true
-    prompt.set([...rawParts, ...images], cursorPosition)
+    prompt.edit([...rawParts, ...images], cursorPosition)
     queueScroll()
   }
 
@@ -2408,13 +2437,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .current()
         .map((p) => ("content" in p ? p.content : ""))
         .join("")
-      const textBeforeCursor = rawText.substring(0, cursorPosition)
-      const atMatch = textBeforeCursor.match(/@(\S*)$/)
+      const start = mentionStart(rawText, cursorPosition)
       const pill = createPill(part)
       const gap = document.createTextNode(" ")
 
-      if (atMatch) {
-        const start = atMatch.index ?? cursorPosition - atMatch[0].length
+      if (start >= 0) {
         setRangeEdge(editorRef, range, "start", start)
         setRangeEdge(editorRef, range, "end", cursorPosition)
       }
@@ -2853,10 +2880,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       if (event.altKey || event.ctrlKey || event.metaKey) return
-      const { collapsed } = getCaretState()
+      const { collapsed, cursorPosition } = getCaretState()
       if (!collapsed) return
 
-      const cursorPosition = getCursorPosition(editorRef)
       const textContent = prompt
         .current()
         .map((part) => ("content" in part ? part.content : ""))

@@ -1814,16 +1814,27 @@ export function MessageTimeline(props: {
   })
 
   // 虚拟行即使已挂载，也可能在视口外或尚未测量（visibility:hidden）。
+  // A divider drag often leaves the same row visible for many frames. Verify
+  // its current bounds first without retaining a row evicted by the virtualizer.
+  let visibleRow: WeakRef<HTMLElement> | undefined
   const hasVisibleRow = () => {
     const root = listRoot
     if (!root || root.clientHeight <= 0) return false
     const viewport = root.getBoundingClientRect()
-    const rows = root.querySelectorAll<HTMLElement>('[data-timeline-row]:not([data-timeline-row="bottom-spacer"])')
-    for (const row of rows) {
+    const visible = (row: HTMLElement) => {
       const rect = row.getBoundingClientRect()
-      if (rect.height <= 0) continue
-      if (rect.bottom <= viewport.top + 1 || rect.top >= viewport.bottom - 1) continue
-      if (getComputedStyle(row).visibility === "visible") return true
+      if (rect.height <= 0 || rect.bottom <= viewport.top + 1 || rect.top >= viewport.bottom - 1) return false
+      return getComputedStyle(row).visibility === "visible"
+    }
+    const previous = visibleRow?.deref()
+    const selector = '[data-timeline-row]:not([data-timeline-row="bottom-spacer"])'
+    if (previous && root.contains(previous) && previous.matches(selector) && visible(previous)) return true
+    visibleRow = undefined
+    const rows = root.querySelectorAll<HTMLElement>(selector)
+    for (const row of rows) {
+      if (row === previous || !visible(row)) continue
+      visibleRow = new WeakRef(row)
+      return true
     }
     return false
   }
@@ -1838,7 +1849,8 @@ export function MessageTimeline(props: {
     const handle = virtualizer
     const anchor = widthAnchor ?? previewAnchor
     if (!handle || !anchor) return
-    const position = resolveTimelineViewportAnchor(anchor, timelineRowKeys())
+    const rows = rowIndex()
+    const position = resolveTimelineViewportAnchor(anchor, rows.keys, rows.positions)
     if (position) root.scrollTop = handle.getItemOffset(position.index) + position.offset
   }
 
@@ -1927,11 +1939,12 @@ export function MessageTimeline(props: {
 
   createEffect(() => {
     if (typeof window === "undefined") return
+    let timers: ReturnType<typeof setTimeout>[] = []
     const onOverlayClosed = () => {
       recoverViewport()
       // 动画结束后再校验一次：面板卸载/布局回稳是两帧之后的事。
-      setTimeout(recoverViewport, 120)
-      setTimeout(recoverViewport, 1100)
+      timers.forEach(clearTimeout)
+      timers = [120, 1100].map((delay) => setTimeout(recoverViewport, delay))
     }
     const onVisibility = () => {
       if (document.visibilityState === "visible") onOverlayClosed()
@@ -1940,6 +1953,7 @@ export function MessageTimeline(props: {
     window.addEventListener("novaway:overlay-closed", onOverlayClosed)
     document.addEventListener("visibilitychange", onVisibility)
     onCleanup(() => {
+      timers.forEach(clearTimeout)
       window.removeEventListener("focus", onOverlayClosed)
       window.removeEventListener("novaway:overlay-closed", onOverlayClosed)
       document.removeEventListener("visibilitychange", onVisibility)
@@ -2149,8 +2163,8 @@ export function MessageTimeline(props: {
       recoverViewport()
       return
     }
-    const keys = timelineRowKeys()
-    const position = resolveTimelineViewportAnchor(anchor, keys)
+    const rows = rowIndex()
+    const position = resolveTimelineViewportAnchor(anchor, rows.keys, rows.positions)
     if (props.shouldAnchorBottom() || !position) {
       widthAnchor = undefined
       return
@@ -2201,6 +2215,7 @@ export function MessageTimeline(props: {
       if (blank || widthAnchor) return
       widthAnchor = captureViewportAnchor(handle)
       widthAnchorFrames = 12
+      widthAnchorTicks = 0
       if (widthAnchorFrame === undefined) widthAnchorFrame = requestAnimationFrame(widthAnchorTick)
     },
   )

@@ -482,6 +482,189 @@ test("isolated Electron window renders all three columns and restores a file", a
   }
 })
 
+test("Electron typing and divider latency during streaming", async ({ baseURL }, info) => {
+  const app = await launchRenderer(info.outputPath("renderer-interactions.cjs"))
+  try {
+    const page = await app.firstWindow()
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(error.message))
+    const code = Array.from({ length: 1500 }, (_, i) => "export const item" + i + " = " + i).join("\n")
+    await openFixture(page, true, undefined, messages, { "demo.ts": async () => code }, false, undefined, {
+      origin: baseURL,
+      extraTasks: 500,
+    })
+    const panel = page.locator("#side-pane")
+    await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+    await panel.getByRole("treeitem", { name: "demo.ts", exact: true }).click()
+    await expect(panel.locator(".cm-content").first()).toBeVisible()
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    await editor.click()
+    await page.keyboard.insertText("检查任务执行中的输入延迟。".repeat(150))
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send("Performance.enable")
+    const stream = await page.evaluateHandle(
+      ({ sessionID, lastAssistant, textPart }) => {
+        let n = 0
+        const timer = setInterval(
+          () =>
+            window.interactionFixture!.push({
+              type: "message.part.delta",
+              properties: {
+                sessionID,
+                messageID: lastAssistant,
+                partID: textPart,
+                field: "text",
+                delta: " perf-" + n++,
+              },
+            }),
+          65,
+        )
+        return () => {
+          clearInterval(timer)
+          return n
+        }
+      },
+      { sessionID, lastAssistant, textPart },
+    )
+    await expect(page.getByText(/perf-5/).first()).toBeAttached()
+    const counters = async () =>
+      Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]))
+    const measure = async (phase: string, action: () => Promise<void>) => {
+      const probe = await page.evaluateHandle(() => {
+        const frames: number[] = []
+        const inputs: number[] = []
+        const keys: number[] = []
+        const slowKeys: number[] = []
+        const events = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (entry.name === "keydown") slowKeys.push(entry.duration)
+          }
+        })
+        events.observe({ type: "event", durationThreshold: 16 })
+        const tasks: number[] = []
+        const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => e.duration)))
+        observer.observe({ type: "longtask" })
+        let last = 0
+        const tick = (now: number) => {
+          if (last) frames.push(now - last)
+          last = now
+          frame = requestAnimationFrame(tick)
+        }
+        let frame = requestAnimationFrame(tick)
+        const key = (event: KeyboardEvent) => {
+          if (event.key.length === 1) requestAnimationFrame(() => keys.push(performance.now() - event.timeStamp))
+        }
+        const input = (event: Event) => {
+          requestAnimationFrame(() => inputs.push(performance.now() - event.timeStamp))
+        }
+        document.addEventListener("keydown", key, true)
+        document.addEventListener("input", input, true)
+        return async () => {
+          await new Promise(requestAnimationFrame)
+          cancelAnimationFrame(frame)
+          document.removeEventListener("keydown", key, true)
+          document.removeEventListener("input", input, true)
+          observer.disconnect()
+          events.disconnect()
+          const stats = (items: number[]) => {
+            items.sort((a, b) => a - b)
+            return {
+              n: items.length,
+              p95: items[Math.floor(items.length * 0.95)],
+              max: items.at(-1),
+              slow: items.filter((ms) => ms > 34).length,
+            }
+          }
+          return {
+            frames: stats(frames),
+            inputToFrame: stats(inputs),
+            keyToFrame: stats(keys),
+            reportedKeyDurations: stats(slowKeys),
+            tasks,
+          }
+        }
+      })
+      const before = await counters()
+      await action()
+      const sample = await probe.evaluate((stop) => stop())
+      const after = await counters()
+      const ms = Object.fromEntries(
+        ["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration"].map((name) => [
+          name,
+          Math.round(1000 * (after[name] - before[name])),
+        ]),
+      )
+      console.info("interaction", phase, JSON.stringify({ ...sample, ms }))
+      expect(sample.frames.n).toBeGreaterThan(10)
+      return sample
+    }
+    const typed = await measure("typing", async () => {
+      await page.keyboard.type("typingLatency".repeat(8), { delay: 20 })
+      for (let i = 0; i < 16; i++) {
+        await cdp.send("Input.imeSetComposition", { text: "ni", selectionStart: 2, selectionEnd: 2 })
+        await cdp.send("Input.insertText", { text: "你" })
+      }
+    })
+    await expect(editor).toContainText("typingLatency".repeat(8) + "你".repeat(16))
+    expect(typed.inputToFrame.n).toBeGreaterThanOrEqual(120)
+    expect(typed.keyToFrame.n).toBeGreaterThanOrEqual(104)
+    if (process.env.PLAYWRIGHT_PRODUCTION === "1") expect.soft(typed.inputToFrame.p95).toBeLessThan(50)
+    const box = (await editor.boundingBox())!
+    const clip = await editor.evaluate((el) => el.parentElement!.getBoundingClientRect().toJSON())
+    const y = Math.max(clip.y, box.y) + 14
+    const moveCaret = async () => {
+      for (let i = 0; i < 24; i++) {
+        await page.mouse.click(box.x + 30 + (i % 8) * 14, y, { delay: 24 })
+      }
+    }
+    await measure("caret-click", moveCaret)
+    await expect(editor).toBeFocused()
+    await page.keyboard.press("Control+Shift+p")
+    const dialog = page.locator('[data-component="dialog"]').first()
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    const clicks = await measure("after-dialog", moveCaret)
+    if (process.env.PLAYWRIGHT_PRODUCTION === "1") expect.soft(clicks.tasks.length).toBeLessThan(5)
+    await expect(editor).toBeFocused()
+    for (const side of ["left", "right"]) {
+      const handle =
+        side === "left"
+          ? page.locator('[data-component="resize-handle"]').first()
+          : panel.locator(':scope > [data-component="resize-handle"]')
+      const box = (await handle.boundingBox())!
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      const drag = await measure(side, async () => {
+        for (let i = 0; i < 2; i++) {
+          await page.mouse.move(x + 125, y, { steps: 35 })
+          expect((await handle.boundingBox())!.x - box.x).toBeGreaterThan(105)
+          await page.mouse.move(x, y, { steps: 35 })
+        }
+      })
+      await page.mouse.up()
+      if (process.env.PLAYWRIGHT_PRODUCTION === "1") expect.soft(drag.frames.p95, side).toBeLessThan(50)
+    }
+    const updates = await stream.evaluate((stop) => stop())
+    expect(updates).toBeGreaterThan(30)
+    await expect(page.getByText("perf-" + (updates - 1)).first()).toBeAttached()
+    // Same compositor and window, without the application's editor or active deltas.
+    await page.evaluate(() => {
+      const input = document.createElement("textarea")
+      input.style.cssText = "position:fixed;inset:20px;z-index:9999;width:400px;height:180px"
+      input.value = "检查任务执行中的输入延迟。".repeat(150)
+      document.body.append(input)
+      input.focus()
+    })
+    await measure("native-textarea-idle", () => page.keyboard.type("typingLatency".repeat(8), { delay: 20 }))
+    expect(errors).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
+
 test("Electron streaming scroll soak with a concurrent code task", async ({ baseURL }, info) => {
   const seconds = Number(process.env.NOVAWAY_ELECTRON_SOAK_SECONDS ?? 0)
   test.skip(!seconds, "Set NOVAWAY_ELECTRON_SOAK_SECONDS for a sustained run")

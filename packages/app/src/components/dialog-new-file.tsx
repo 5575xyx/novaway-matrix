@@ -11,6 +11,11 @@ import { useFile } from "@/context/file"
 import { formatGroups, resolveNewFile } from "./new-file-model"
 import { sheetImport, sheetImportBody } from "@novaway/core/office/sheet-import"
 import { NewSheetPreview } from "./new-sheet-preview"
+import { NewSlidePreview } from "./new-slide-preview"
+import { NewPptTemplatePicker, type NewPptTemplate } from "./new-ppt-template"
+import { bytesToBase64 } from "@/pages/session/office-preview-utils"
+import { createStore } from "solid-js/store"
+import type { SlideLayout } from "@novaway/core/office/slide-layout"
 
 /**
  * 新建文件（「+ 新建」浮层）。
@@ -52,6 +57,8 @@ export function DialogNewFile(props: {
   const [body, setBody] = createSignal("")
   const sections = createMemo(() => body().split("\f"))
   const inputs: HTMLTextAreaElement[] = []
+  let outline!: HTMLTextAreaElement
+  const [slideLayout, setSlideLayout] = createSignal<SlideLayout>("standard")
   let active = 0
   const changeSection = (index: number, remove: number, ...parts: string[]) => {
     const next = sections().slice()
@@ -87,7 +94,7 @@ export function DialogNewFile(props: {
   const hints: Record<string, string> = {
     docx: "输入正文，使用 # 标记小标题",
     xlsx: "粘贴表格，以制表符或逗号分列",
-    pptx: "输入首页要点，每行一条",
+    pptx: "# 项目进展\n本月成果\n# 下一步计划\n关键里程碑",
     pdf: "输入或粘贴正文，按 A4 自动换行、分页",
   }
   const [extension, setExtension] = createSignal("md")
@@ -104,6 +111,8 @@ export function DialogNewFile(props: {
   })
   const resolved = createMemo(() => resolveNewFile(name().trim(), extension().trim().replace(/^\./, "")))
   const selectedFormat = () => resolved().format
+  const [ppt, setPpt] = createStore<{ browse: boolean; selected?: NewPptTemplate }>({ browse: false })
+  const fromTemplate = () => selectedFormat()?.id === "pptx" && ppt.browse
   const [textColumns, setTextColumns] = createSignal<number[]>([])
   const sheet = createMemo(() =>
     selectedFormat()?.id === "xlsx" && body() ? sheetImport(sections().join("\n")) : undefined,
@@ -144,7 +153,7 @@ export function DialogNewFile(props: {
   }
 
   const submit = async () => {
-    if (creating() || sheet()?.problem) return
+    if (creating() || sheet()?.problem || (fromTemplate() && !ppt.selected)) return
     const target = finalPath()
     if (!target) {
       setError(
@@ -166,15 +175,27 @@ export function DialogNewFile(props: {
       if (isNativeBinary) {
         const data = sheet()
         const title = (target.split(/[\\/]/).pop() ?? target).replace(/\.[^.]+$/, "")
+        const template = fromTemplate() ? ppt.selected : undefined
+        const payload = template
+          ? {
+              pptxTemplateBase64: await fetch(template.template).then(async (response) => {
+                if (!response.ok) throw new Error("模板加载失败，请重新选择")
+                return bytesToBase64(new Uint8Array(await response.arrayBuffer()))
+              }),
+            }
+          : {
+              slideLayout: selectedFormat()?.id === "pptx" ? slideLayout() : undefined,
+              body: data
+                ? sheetImportBody(data.rows, textColumns())
+                : selectedFormat()?.id === "docx"
+                  ? body()
+                  : sections().join("\n"),
+            }
         const result = await sdk.client.office.document.create({
           directory: sdk.directory,
           path: target,
           title,
-          body: data
-            ? sheetImportBody(data.rows, textColumns())
-            : selectedFormat()?.id === "docx"
-              ? body()
-              : sections().join("\n"),
+          ...payload,
         })
         if (!result.data?.path) throw new Error("未收到文件创建结果")
       } else if (external) {
@@ -228,6 +249,7 @@ export function DialogNewFile(props: {
             variant="primary"
             disabled={
               creating() ||
+              (fromTemplate() && !ppt.selected) ||
               !!sheet()?.problem ||
               finalPath().length === 0 ||
               (externalDirectory() && selectedFormat()?.binary)
@@ -351,105 +373,146 @@ export function DialogNewFile(props: {
                 </For>
               </div>
               <Show when={group.id === "office" && selectedFormat()?.binary}>
-                <Show
-                  when={selectedFormat()?.id === "docx"}
-                  fallback={
-                    <label class="mt-2 flex flex-col gap-1 text-13-medium text-foreground">
-                      初始内容（可选）
-                      <textarea
-                        aria-label="初始内容"
-                        rows={selectedFormat()?.id === "pdf" || selectedFormat()?.id === "xlsx" ? 4 : 2}
-                        class="w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-13-regular outline-none focus:border-interactive-focus"
-                        placeholder={hints[selectedFormat()!.id]}
-                        value={sections().join("\n")}
-                        onInput={(event) => {
-                          setBody(event.currentTarget.value)
-                          if (!event.currentTarget.value) setTextColumns([])
-                        }}
-                      />
-                    </label>
-                  }
-                >
-                  <div class="mt-3 flex flex-wrap items-center gap-1 text-12-regular text-foreground">
-                    <span class="mr-auto text-13-medium">初始内容（可选）</span>
-                    <For each={["正文", "标题 1", "标题 2", "标题 3"]}>
-                      {(label, level) => (
+                <Show when={selectedFormat()?.id === "pptx"}>
+                  <div class="mt-3 flex gap-1 text-13-medium">
+                    <For each={["从大纲创建", "从模板新建"]}>
+                      {(label, i) => (
                         <button
                           type="button"
-                          class="rounded px-2 py-1 hover:bg-hover"
-                          title={"将当前行设为" + label}
-                          onClick={() => formatLine(level())}
+                          class="rounded-md border border-border px-3 py-1 hover:bg-hover aria-pressed:border-interactive-focus aria-pressed:bg-hover"
+                          aria-pressed={ppt.browse === (i() === 1)}
+                          onClick={() => setPpt("browse", i() === 1)}
                         >
                           {label}
                         </button>
                       )}
                     </For>
-                    <button
-                      type="button"
-                      class="rounded border border-border px-2 py-1 hover:bg-hover"
-                      title="在光标处插入分页符（Ctrl / ⌘ + Enter）"
-                      onClick={splitSection}
-                    >
-                      插入分页
-                    </button>
-                  </div>
-                  <div class="mt-1 max-h-64 overflow-auto">
-                    <Index each={sections()}>
-                      {(part, index) => (
-                        <>
-                          <Show when={index > 0}>
-                            <div class="flex items-center gap-2 py-1 text-11-regular text-foreground-subtle">
-                              <span class="flex-1 border-t border-dashed border-border" />
-                              分页符
-                              <button
-                                type="button"
-                                class="rounded px-2 py-1 hover:bg-hover"
-                                aria-label={"移除第 " + index + " 个分页符"}
-                                onClick={() => {
-                                  const previous = sections()[index - 1] ?? ""
-                                  const separator =
-                                    previous && part() && !previous.endsWith("\n") && !part().startsWith("\n")
-                                      ? "\n"
-                                      : ""
-                                  changeSection(index - 1, 2, previous + separator + part())
-                                  focusSection(index - 1, previous.length)
-                                }}
-                              >
-                                移除
-                              </button>
-                              <span class="flex-1 border-t border-dashed border-border" />
-                            </div>
-                          </Show>
-                          <textarea
-                            ref={(element) => {
-                              inputs[index] = element
-                            }}
-                            aria-label={index ? "分页后内容 " + index : "初始内容"}
-                            rows={4}
-                            class="block w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-13-regular outline-none focus:border-interactive-focus"
-                            placeholder={index ? "从新的一页开始输入" : hints.docx}
-                            value={part()}
-                            onFocus={() => {
-                              active = index
-                            }}
-                            onInput={(event) => changeSection(index, 1, event.currentTarget.value)}
-                            onKeyDown={(event) => {
-                              if (event.isComposing || event.key !== "Enter" || !(event.ctrlKey || event.metaKey))
-                                return
-                              event.preventDefault()
-                              event.stopPropagation()
-                              splitSection()
-                            }}
-                          />
-                        </>
-                      )}
-                    </Index>
                   </div>
                 </Show>
-                <Show when={sheet()}>
-                  {(data) => (
-                    <NewSheetPreview data={data()} textColumns={textColumns()} setTextColumns={setTextColumns} />
-                  )}
+                <Show
+                  when={!fromTemplate()}
+                  fallback={
+                    <NewPptTemplatePicker
+                      selected={ppt.selected}
+                      choose={(item) => setPpt("selected", item)}
+                      hasDraft={!!body().trim()}
+                    />
+                  }
+                >
+                  <Show
+                    when={selectedFormat()?.id === "docx"}
+                    fallback={
+                      <label class="mt-2 flex flex-col gap-1 text-13-medium text-foreground">
+                        初始内容（可选）
+                        <textarea
+                          aria-label="初始内容"
+                          ref={outline}
+                          rows={selectedFormat()?.id === "pptx" ? 6 : 4}
+                          class="w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-13-regular outline-none focus:border-interactive-focus"
+                          placeholder={hints[selectedFormat()!.id]}
+                          value={sections().join("\n")}
+                          onInput={(event) => {
+                            setBody(event.currentTarget.value)
+                            if (!event.currentTarget.value) setTextColumns([])
+                          }}
+                        />
+                      </label>
+                    }
+                  >
+                    <div class="mt-2 text-12-regular text-foreground-subtle">
+                      A4 · 中文正文宋体 12 磅 · 1.5 倍行距 · 正文首行缩进两字
+                    </div>
+                    <div class="mt-3 flex flex-wrap items-center gap-1 text-12-regular text-foreground">
+                      <span class="mr-auto text-13-medium">初始内容（可选）</span>
+                      <For each={["正文", "标题 1", "标题 2", "标题 3"]}>
+                        {(label, level) => (
+                          <button
+                            type="button"
+                            class="rounded px-2 py-1 hover:bg-hover"
+                            title={"将当前行设为" + label}
+                            onClick={() => formatLine(level())}
+                          >
+                            {label}
+                          </button>
+                        )}
+                      </For>
+                      <button
+                        type="button"
+                        class="rounded border border-border px-2 py-1 hover:bg-hover"
+                        title="在光标处插入分页符（Ctrl / ⌘ + Enter）"
+                        onClick={splitSection}
+                      >
+                        插入分页
+                      </button>
+                    </div>
+                    <div class="mt-1 max-h-64 overflow-auto">
+                      <Index each={sections()}>
+                        {(part, index) => (
+                          <>
+                            <Show when={index > 0}>
+                              <div class="flex items-center gap-2 py-1 text-11-regular text-foreground-subtle">
+                                <span class="flex-1 border-t border-dashed border-border" />
+                                分页符
+                                <button
+                                  type="button"
+                                  class="rounded px-2 py-1 hover:bg-hover"
+                                  aria-label={"移除第 " + index + " 个分页符"}
+                                  onClick={() => {
+                                    const previous = sections()[index - 1] ?? ""
+                                    const separator =
+                                      previous && part() && !previous.endsWith("\n") && !part().startsWith("\n")
+                                        ? "\n"
+                                        : ""
+                                    changeSection(index - 1, 2, previous + separator + part())
+                                    focusSection(index - 1, previous.length)
+                                  }}
+                                >
+                                  移除
+                                </button>
+                                <span class="flex-1 border-t border-dashed border-border" />
+                              </div>
+                            </Show>
+                            <textarea
+                              ref={(element) => {
+                                inputs[index] = element
+                              }}
+                              aria-label={index ? "分页后内容 " + index : "初始内容"}
+                              rows={4}
+                              class="block w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-13-regular outline-none focus:border-interactive-focus"
+                              placeholder={index ? "从新的一页开始输入" : hints.docx}
+                              value={part()}
+                              onFocus={() => {
+                                active = index
+                              }}
+                              onInput={(event) => changeSection(index, 1, event.currentTarget.value)}
+                              onKeyDown={(event) => {
+                                if (event.isComposing || event.key !== "Enter" || !(event.ctrlKey || event.metaKey))
+                                  return
+                                event.preventDefault()
+                                event.stopPropagation()
+                                splitSection()
+                              }}
+                            />
+                          </>
+                        )}
+                      </Index>
+                    </div>
+                  </Show>
+                  <Show when={selectedFormat()?.id === "pptx"}>
+                    <NewSlidePreview
+                      title={resolved().base}
+                      body={sections().join("\n")}
+                      update={setBody}
+                      input={outline}
+                      layout={slideLayout()}
+                      setLayout={setSlideLayout}
+                    />
+                  </Show>
+                  <Show when={sheet()}>
+                    {(data) => (
+                      <NewSheetPreview data={data()} textColumns={textColumns()} setTextColumns={setTextColumns} />
+                    )}
+                  </Show>
                 </Show>
               </Show>
             </fieldset>

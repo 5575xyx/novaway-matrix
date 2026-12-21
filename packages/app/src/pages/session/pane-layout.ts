@@ -50,6 +50,7 @@ export function balancePaneRun(
 
 type Group = { tabs: string[]; active: string | undefined }
 export type PaneLayout = { root: PaneNode; groups: Record<string, Group>; focused: string }
+export type PaneResize = { type: "resize"; path: ("first" | "second")[]; ratio: number }
 
 export type PaneAction =
   | { type: "open"; group: string; tab: string; index?: number }
@@ -65,7 +66,7 @@ export type PaneAction =
       direction: SplitDirection
       before?: boolean
     }
-  | { type: "resize"; path: ("first" | "second")[]; ratio: number }
+  | PaneResize
 
 export function dockPaneTab(layout: PaneLayout, tab: string, target: string, allowNew = false): PaneAction | undefined {
   if (!Object.hasOwn(layout.groups, target)) return

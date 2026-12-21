@@ -77,6 +77,7 @@ type Block =
       align?: Align
       /** 左缩进，pt */
       indent?: number
+      firstLineIndent?: number
       before?: number
       after?: number
       /** 行距倍数（相对字号），默认 1.45。 */
@@ -132,13 +133,15 @@ function measure(text: string, size: number, font: PDFFont): number {
 }
 
 /** 断行：中文逐字可断，西文优先在空格处断；超长单词硬断。 */
-function wrapText(text: string, size: number, maxWidth: number, font: PDFFont): string[] {
+function wrapText(text: string, size: number, maxWidth: number, font: PDFFont, firstLineIndent = 0): string[] {
   if (text === "") return [""]
   const lines: string[] = []
   let line = ""
   let lineWidth = 0
+  let available = maxWidth - firstLineIndent
   const flush = () => {
     lines.push(line)
+    available = maxWidth
     line = ""
     lineWidth = 0
   }
@@ -160,13 +163,13 @@ function wrapText(text: string, size: number, maxWidth: number, font: PDFFont): 
   for (const token of tokens) {
     const tokenWidth = measure(token, size, font)
     if (token === " " && line === "") continue
-    if (tokenWidth > maxWidth && line !== "") flush()
-    if (lineWidth + tokenWidth <= maxWidth || line === "") {
+    if (tokenWidth > available && line !== "") flush()
+    if (lineWidth + tokenWidth <= available || line === "") {
       // 单个 token 本身就超宽：按字符硬断。
-      if (token !== " " && tokenWidth > maxWidth) {
+      if (token !== " " && tokenWidth > available) {
         for (const char of token) {
           const width = measure(char, size, font)
-          if (line !== "" && lineWidth + width > maxWidth) flush()
+          if (line !== "" && lineWidth + width > available) flush()
           line += char
           lineWidth += width
         }
@@ -276,7 +279,8 @@ class Writer {
     const lineHeight = size * (block.lineHeight ?? 1.45)
     const indent = block.indent ?? 0
     const width = Math.max(20, this.contentWidth - indent)
-    const lines = wrapText(block.text, size, width, block.bold ? this.fonts.bold : this.fonts.regular)
+    const first = Math.min(block.firstLineIndent ?? 0, width - 20)
+    const lines = wrapText(block.text, size, width, block.bold ? this.fonts.bold : this.fonts.regular, first)
     // 标题连同下一段首行排得下时，避免标题孤悬在页尾。
     if (block.keepNext && next?.kind === "text") {
       const required =
@@ -288,11 +292,12 @@ class Writer {
       if (required <= this.metrics.height - this.metrics.top - this.metrics.bottom) this.ensure(required)
     }
     this.cursor += block.before ?? 0
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
       this.ensure(lineHeight)
       const lineWidth = measure(line, size, block.bold ? this.fonts.bold : this.fonts.regular)
       const align = block.align ?? "left"
-      const offset = align === "center" ? (width - lineWidth) / 2 : align === "right" ? width - lineWidth : 0
+      const offset =
+        align === "center" ? (width - lineWidth) / 2 : align === "right" ? width - lineWidth : index === 0 ? first : 0
       this.drawLine(line, this.left + indent + Math.max(0, offset), this.cursor, size, block.bold === true, block.color)
       this.cursor += lineHeight
     }
@@ -540,6 +545,8 @@ function docxBlocks(
       size?: number
       color?: string
       lineSpacing?: number
+      firstLineIndent?: number
+      indent?: number
       inTable?: boolean
       list?: { kind: "bullet" | "number"; level: number }
     }>
@@ -586,7 +593,8 @@ function docxBlocks(
     }
     const named = namedStyle(paragraph.style)
     const headingSize = named && !named.title ? HEADING_SIZES[Math.min(named.level, 6)] : undefined
-    const size = paragraph.size ?? (named?.title ? 22 : (headingSize ?? 11))
+    const prose = paragraph.style === "BodyText"
+    const size = paragraph.size ?? (named?.title ? 22 : (headingSize ?? (prose ? 12 : 11)))
     let prefix = ""
     if (paragraph.list) {
       listCounter = lastList && paragraph.list.kind === "number" ? listCounter + 1 : 1
@@ -605,13 +613,14 @@ function docxBlocks(
           text: prefix + text,
           keepNext: !!named,
           size,
-          bold: paragraph.bold ?? (named !== undefined && named.level > 0),
+          bold: paragraph.bold ?? !!named,
           ...(paragraph.color ? { color: paragraph.color } : {}),
           ...(named?.title ? { align: "center" as Align } : { align: alignOf(paragraph.align) }),
-          indent: paragraph.list ? 12 * ((paragraph.list.level ?? 0) + 1) : 0,
-          before: named ? (named.title ? 10 : 12) : 0,
-          after: named ? 6 : 4,
-          lineHeight: paragraph.lineSpacing ?? 1.45,
+          indent: paragraph.indent ?? (paragraph.list ? 12 * ((paragraph.list.level ?? 0) + 1) : 0),
+          firstLineIndent: paragraph.firstLineIndent ?? (prose ? 24 : 0),
+          before: named && !named.title ? ([0, 18, 14, 12][named.level] ?? 12) : 0,
+          after: named ? ([16, 6, 5, 4][named.level] ?? 6) : prose ? 6 : 4,
+          lineHeight: paragraph.lineSpacing ?? (named ? (named.title ? 1.2 : 1.25) : prose ? 1.5 : 1.45),
         })
       if (text) prefix = ""
       start = end
@@ -914,9 +923,25 @@ async function writePptx(
     page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(1, 1, 1) })
     const nodes = state.nodes.filter((node) => node.slide === slide)
     for (const chart of charts.filter((item) => item.slide === slide)) {
-      const { box, series } = chart
+      const series = chart.series
+      const titleHeight = chart.title && chart.box.h >= 110 ? 22 : 0
+      const box = { ...chart.box, y: chart.box.y + titleHeight, h: chart.box.h - titleHeight }
+      if (titleHeight) {
+        drawCjkLines(page, doc, {
+          text: chart.title,
+          x: box.x,
+          top: chart.box.y,
+          size: Math.min(15, Math.max(1, box.w) / chart.title.length),
+        })
+      }
       const labels = series[0]?.points ?? []
       const values = series.flatMap((s) => s.points.map((point) => point.value))
+      const round = chart.kind === "pie" || chart.kind === "doughnut"
+      const sum = values.reduce((a, b) => a + b, 0)
+      const palette = ["2563EB", "158677", "DB842C", "705CAB", "B23B53", "475569", "0891B2", "A16207"]
+      const low = values.reduce((n, value) => Math.min(n, value), 0)
+      const span = values.reduce((n, value) => Math.max(n, value), 0) - low || 1
+      const footer = 24 + series.length * 13
       if (
         !labels.length ||
         values.length > 48 ||
@@ -924,18 +949,86 @@ async function writePptx(
         box.h < 80 ||
         box.w < 100 ||
         !values.every(Number.isFinite) ||
+        !Number.isFinite(span) ||
+        (round &&
+          (series.length !== 1 ||
+            values.some((v) => v < 0) ||
+            !Number.isFinite(sum) ||
+            sum <= 0 ||
+            labels.length > Math.floor((box.h - 20) / 13))) ||
+        (chart.kind === "line" && (box.h < footer + 50 || labels.length * 18 > box.w)) ||
         series.some((s) => s.points.length !== labels.length || s.points.some((p, i) => p.label !== labels[i]?.label))
       ) {
         drawCjkLines(page, doc, { text: "请在演示文稿中查看原始图表", x: box.x, top: box.y, size: 11 })
         continue
       }
-      const low = Math.min(0, ...values)
-      const span = Math.max(0, ...values) - low || 1
+      const caption = (text: string, x: number, top: number, width: number, color: string, max = 12) => {
+        const size = Math.min(max, width / Math.max(1, Array.from(text).length))
+        drawCjkLines(page, doc, { text, x, top, size, color })
+      }
+      if (round) {
+        const radius = Math.min(box.w * 0.26, (box.h - 30) / 2)
+        const x = box.x + radius + 4
+        const y = height - box.y - box.h / 2 - 8
+        const legend = box.x + box.w * 0.57
+        const step = Math.min(24, (box.h - 20) / labels.length)
+        caption(series[0]!.name, box.x, box.y, box.w, "26374D")
+        let start = (chart.angle * Math.PI) / 180
+        labels.forEach((point, i) => {
+          const color = palette[i % palette.length]!
+          const sweep = (point.value / sum) * Math.PI * 2
+          if (sweep > 0) {
+            const count = Math.max(2, Math.ceil(sweep * 32))
+            const arc = Array.from({ length: count + 1 }, (_, k) => start + (sweep * k) / count)
+            const coords = (angle: number, r: number) => `${Math.sin(angle) * r} ${-Math.cos(angle) * r}`
+            const outside = arc.map((a) => coords(a, radius))
+            const inside = chart.hole ? arc.reverse().map((a) => coords(a, radius * chart.hole)) : ["0 0"]
+            page.drawSvgPath("M " + outside.concat(inside).join(" L ") + " Z", { x, y, color: colorOf(color) })
+          }
+          start += sweep
+          const top = box.y + 18 + (box.h - 20 - step * labels.length) / 2 + i * step
+          page.drawRectangle({ x: legend, y: height - top - 10, width: 8, height: 8, color: colorOf(color) })
+          caption(point.label + "  " + point.value, legend + 12, top, box.w * 0.43 - 12, "26374D")
+        })
+        continue
+      }
+      if (chart.kind === "line") {
+        const slot = box.w / labels.length
+        const bottom = height - box.y - box.h + footer
+        const py = (value: number) => bottom + ((value - low) / span) * (box.h - footer - 26)
+        const px = (i: number) => box.x + slot * (i + 0.5)
+        page.drawLine({
+          start: { x: box.x, y: py(0) },
+          end: { x: box.x + box.w, y: py(0) },
+          thickness: 0.6,
+          color: rgb(0.6, 0.65, 0.7),
+        })
+        series.forEach((s, j) => {
+          const color = palette[j]!
+          const width = box.w / series.length
+          caption(s.name, box.x + width * j, box.y, width - 4, color)
+          s.points.forEach((point, i) => {
+            const x = px(i)
+            const y = py(point.value)
+            if (i)
+              page.drawLine({
+                start: { x: px(i - 1), y: py(s.points[i - 1]!.value) },
+                end: { x, y },
+                color: colorOf(color),
+                thickness: 1.8,
+              })
+            page.drawCircle({ x, y, size: 2.8, color: colorOf(color) })
+            const top = height - bottom + 6
+            if (!j) caption(point.label, x - slot * 0.4, top, slot * 0.8, "475569", 11)
+            caption(String(point.value), x - slot * 0.4, top + 14 + j * 13, slot * 0.8, color, 10)
+          })
+        })
+        continue
+      }
       const scale = (box.h - 70) / span
       const zero = height - box.y - box.h + 34 - low * scale
       const group = box.w / labels.length
       const bar = (group * 0.68) / series.length
-      const palette = ["2563EB", "158677", "DB842C", "705CAB", "B23B53", "475569"]
       page.drawLine({ start: { x: box.x, y: zero }, end: { x: box.x + box.w, y: zero }, thickness: 0.6 })
       series.forEach((s, j) => {
         const color = palette[j]!
@@ -1032,18 +1125,43 @@ function drawParagraphs(
   fonts: Fonts,
   shrink: boolean,
 ) {
-  let top = box.y
-  const limit = box.y + box.h + 4
-  paragraphs.forEach((text, index) => {
-    const style = styles[index] ?? {}
-    const size = Math.max(8, Math.min(72, style.size ?? (shrink ? 14 : 18)))
-    const lineHeight = size * 1.3
-    for (const line of wrapText(text, size, Math.max(20, box.w), style.bold ? fonts.bold : fonts.regular)) {
-      if (top + size > limit) return
-      paintLine(page, doc, line, box.x, top, size, style.bold === true, style.color, fonts)
-      top += lineHeight
+  // Fit the whole text frame before painting. Measuring after wrapping keeps CJK and Latin lines in sync.
+  const layout = (scale: number) => {
+    let top = 0
+    const rows = paragraphs.flatMap((text, index) => {
+      const style = styles[index] ?? {}
+      const size = Math.max(8, Math.min(72, style.size ?? (shrink ? 14 : 18)) * scale)
+      const font = style.bold ? fonts.bold : fonts.regular
+      return wrapText(text, size, Math.max(20, box.w), font).map((line) => {
+        const row = { line, top, size, style }
+        top += size * 1.3
+        return row
+      })
+    })
+    const last = rows.at(-1)
+    return { rows, height: last ? last.top + last.size : 0 }
+  }
+  const limit = box.h + 4
+  let result = layout(1)
+  if (result.height > limit) {
+    let low = 0
+    let high = 1
+    result = layout(0)
+    for (let i = 0; i < 6 && result.height <= limit; i++) {
+      const scale = (low + high) / 2
+      const candidate = layout(scale)
+      if (candidate.height > limit) {
+        high = scale
+        continue
+      }
+      low = scale
+      result = candidate
     }
-  })
+  }
+  for (const row of result.rows) {
+    if (row.top + row.size > limit) break
+    paintLine(page, doc, row.line, box.x, box.y + row.top, row.size, row.style.bold === true, row.style.color, fonts)
+  }
 }
 
 // ---------------------------------------------------------------------------

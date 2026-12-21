@@ -193,24 +193,38 @@ type PromptCacheEntry = {
 function createPromptSession(dir: string, id: string | undefined) {
   const legacy = `${dir}/prompt${id ? "/" + id : ""}.v2`
 
-  const [store, setStore, _, ready] = persisted(
-    Persist.scoped(dir, id, "prompt", [legacy]),
-    createStore<{
-      prompt: Prompt
-      cursor?: number
-      context: {
-        items: (ContextItem & { key: string })[]
-      }
-    }>({
-      prompt: clonePrompt(DEFAULT_PROMPT),
-      cursor: undefined,
-      context: {
-        items: [],
-      },
-    }),
-  )
+  const draft = createStore<{
+    prompt: Prompt
+    cursor?: number
+    context: { items: (ContextItem & { key: string })[] }
+  }>({ prompt: clonePrompt(DEFAULT_PROMPT), cursor: undefined, context: { items: [] } })
+  const [store, setStore, _, ready] = persisted(Persist.scoped(dir, id, "prompt", [legacy]), draft)
 
   const actions = createPromptActions(setStore)
+  const edits = createPromptActions(draft[1])
+  let pause: number | undefined
+  let deadline: number | undefined
+  const cancelSave = () => {
+    if (deadline === undefined) return
+    window.clearTimeout(pause)
+    window.clearTimeout(deadline)
+    pause = undefined
+    deadline = undefined
+    window.removeEventListener("pagehide", flush)
+    window.removeEventListener("blur", flush)
+    document.removeEventListener("visibilitychange", onVisibility)
+  }
+  const flush = () => {
+    if (deadline === undefined) return
+    cancelSave()
+    // The persisted setter serializes the current store, including attachments.
+    // Reuse the cursor so flushing never replaces the editor's live parts.
+    setStore("cursor", store.cursor)
+  }
+  const onVisibility = () => {
+    if (document.hidden) flush()
+  }
+  onCleanup(flush)
   const [goal, setGoal] = createStore<PromptGoalState>({
     goalMode: false,
     longTaskEnabled: false,
@@ -259,8 +273,27 @@ function createPromptSession(dir: string, id: string | undefined) {
         ])
       },
     },
-    set: actions.set,
-    reset: actions.reset,
+    edit(parts: Prompt, cursor: number) {
+      // Until hydration completes use the persisted setter to guard against a late read.
+      if (!ready()) return actions.set(parts, cursor)
+      edits.set(parts, cursor)
+      window.clearTimeout(pause)
+      pause = window.setTimeout(flush, 300)
+      if (deadline !== undefined) return
+      deadline = window.setTimeout(flush, 2000)
+      window.addEventListener("pagehide", flush)
+      window.addEventListener("blur", flush)
+      document.addEventListener("visibilitychange", onVisibility)
+    },
+    flush,
+    set(parts: Prompt, cursor?: number) {
+      cancelSave()
+      actions.set(parts, cursor)
+    },
+    reset() {
+      cancelSave()
+      actions.reset()
+    },
   }
 }
 
@@ -335,6 +368,8 @@ export const { use: usePrompt, provider: PromptProvider } = createSimpleContext(
         return session().goal
       },
       draft: pick,
+      edit: (parts: Prompt, cursor: number) => session().edit(parts, cursor),
+      flush: () => session().flush(),
       ready: () => session().ready,
       current: () => session().current(),
       cursor: () => session().cursor(),

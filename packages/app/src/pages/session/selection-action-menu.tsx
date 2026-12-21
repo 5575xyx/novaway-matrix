@@ -36,11 +36,6 @@ export function SelectionActionMenu(props: {
       setAnchor(undefined)
       return
     }
-    const value = selection.toString().trim()
-    if (!value) {
-      setAnchor(undefined)
-      return
-    }
     // 只在**消息区**内的选区上出现：侧栏、输入框里的选区不该弹这个菜单。
     const range = selection.getRangeAt(0)
     const node = range.commonAncestorContainer
@@ -54,6 +49,11 @@ export function SelectionActionMenu(props: {
       setAnchor(undefined)
       return
     }
+    const value = selection.toString().trim()
+    if (!value) {
+      setAnchor(undefined)
+      return
+    }
     const rect = range.getBoundingClientRect()
     if (rect.width === 0 && rect.height === 0) {
       setAnchor(undefined)
@@ -64,26 +64,39 @@ export function SelectionActionMenu(props: {
   }
 
   createEffect(() => {
+    let pending: number | undefined
+    const clear = () => {
+      window.clearTimeout(pending)
+      pending = undefined
+      setAnchor(undefined)
+    }
     const onPointerUp = () => {
       // 用 setTimeout 而不是 rAF：窗口被遮挡/最小化时 rAF 会被节流甚至完全不跑，
       // 菜单就永远不出现（实测在后台窗口里复现过）。定时器仍会执行。
-      setTimeout(readSelection, 0)
+      if (pending !== undefined) return
+      pending = window.setTimeout(() => {
+        pending = undefined
+        readSelection()
+      }, 0)
     }
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setAnchor(undefined)
+        clear()
         return
       }
+      if (event.isComposing || (event.target instanceof HTMLElement && event.target.isContentEditable)) return
+      const selection = window.getSelection()
+      if (!selection || selection.isCollapsed || !props.container()?.contains(selection.anchorNode)) return
       onPointerUp()
     }
     const onSelectionChange = () => {
       const selection = window.getSelection()
-      if (!selection || selection.isCollapsed) setAnchor(undefined)
+      if (!selection || selection.isCollapsed) clear()
     }
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
       if (target instanceof Element && target.closest("[data-selection-action-menu]")) return
-      setAnchor(undefined)
+      clear()
     }
 
     document.addEventListener("pointerup", onPointerUp)
@@ -91,6 +104,7 @@ export function SelectionActionMenu(props: {
     document.addEventListener("keyup", onKeyUp)
     document.addEventListener("selectionchange", onSelectionChange)
     onCleanup(() => {
+      window.clearTimeout(pending)
       document.removeEventListener("pointerup", onPointerUp)
       document.removeEventListener("pointerdown", onPointerDown)
       document.removeEventListener("keyup", onKeyUp)

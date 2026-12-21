@@ -7803,6 +7803,8 @@ export class Document extends HeyApiClient {
       directory?: string
       workspace?: string
       path?: string
+      slideLayout?: "standard" | "compare" | "brief"
+      pptxTemplateBase64?: string
       title?: string
       body?: string
     },
@@ -7816,6 +7818,8 @@ export class Document extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "body", key: "path" },
+            { in: "body", key: "slideLayout" },
+            { in: "body", key: "pptxTemplateBase64" },
             { in: "body", key: "title" },
             { in: "body", key: "body" },
           ],
@@ -11208,7 +11212,7 @@ export class Session3 extends HeyApiClient {
         variant?: string
       }
       time?: {
-        archived?: number
+        archived?: number | null
       }
     },
     options?: Options<never, ThrowOnError>,

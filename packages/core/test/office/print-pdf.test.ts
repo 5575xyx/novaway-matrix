@@ -178,6 +178,27 @@ describe("导出 PDF（引擎级排版）", () => {
     expect(text).toContain("要点一")
   })
 
+  test("pptx：长正文换行后缩放，导出保留末行和次页", async () => {
+    const body = "# 业务回顾\n" + "季度任务".repeat(175) + "\n末条核对\n# 接续计划\n-12%"
+    const { bytes } = createDocument("report.pptx", { body })
+    const opened = await pptxEngine.open(bytes)
+    if (!opened.ok) throw new Error(opened.error.message)
+    expect(opened.data.slideCount).toBe(2)
+    expect(opened.data.nodes.map((node) => node.paragraphs[0])).toEqual([
+      "业务回顾",
+      "季度任务".repeat(175),
+      "接续计划",
+      "-12%",
+    ])
+    const exported = await pptxEngine.export!(opened.data, "pdf", bytes)
+    if (!exported.ok) throw new Error(exported.error.message)
+    const doc = await PDFDocument.load(exported.data)
+    expect(doc.getPageCount()).toBe(2)
+    const text = await pdfText(exported.data)
+    expect(text).toContain("末条核对")
+    expect(text).toContain("接续计划")
+  })
+
   test("html（富文本）：标题、列表、引用段落有层级", async () => {
     const html = "<html><body><h1>标题</h1><p>正文</p><ul><li>条目</li></ul><blockquote>引用</blockquote></body></html>"
     const state = await openWith<any>(richEngine, new TextEncoder().encode(html))

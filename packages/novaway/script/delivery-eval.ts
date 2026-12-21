@@ -200,6 +200,9 @@ const cases = [
   ["D193", "权限等待期间清单被改写时拒绝旧操作并返回新编号", "tool/todoedit", "rejects stale checklist operations after concurrent changes during permission checks"],
   ["D194", "跨目标插入后按新编号恢复编辑且不暴露其他目标内容", "tool/todoedit", "returns shifted positions without revealing the concurrent goal"],
   ["D195", "同一模型响应的多次编辑不能复用过期编号或覆盖新清单", "tool/todoedit", "one model response cannot reuse shifted positions or overwrite new work"],
+  ["D196", "询问进度时暂停执行，带有后续操作的指令继续处理", "workflow-guard", "only standalone progress questions pause execution"],
+  ["D197", "续做清单时核对项目、修订后的项数和优先项", "session/numbered-request", "numbered continuations bind only to the active project and revised count"],
+  ["D198", "查询进度不挤掉工作记录，也不作为项目经验", "session/learning", "progress checks do not displace work or turn status reports into project experience"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")

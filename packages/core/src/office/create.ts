@@ -11,8 +11,11 @@ import { kindOfPath, officeFormatOf, type DocumentKind } from "./engine/registry
 import { buildZip } from "./pptx-edit"
 import { createPdf } from "./pdf/engine"
 import { sheetImport } from "./sheet-import"
+import { slideOutline } from "./slide-outline"
+import { slideFrames, type SlideLayout } from "./slide-layout"
 
 export type CreateOptions = {
+  slideLayout?: SlideLayout
   /** 文件类型；不传就按扩展名推断。 */
   kind?: DocumentKind
   /** 标题：写进正文 / core properties / 第一张幻灯片。 */
@@ -63,23 +66,36 @@ function rootRels(main: string): string {
 const DOCX_STYLES =
   `${XML_HEAD}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
   '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="宋体"/>' +
-  '<w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault>' +
-  '<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
+  '<w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr></w:rPrDefault>' +
+  '<w:pPrDefault><w:pPr><w:widowControl/><w:spacing w:after="120" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
   '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
+  '<w:style w:type="paragraph" w:styleId="BodyText"><w:name w:val="Body Text"/><w:basedOn w:val="Normal"/><w:qFormat/>' +
+  '<w:pPr><w:ind w:firstLine="480"/><w:jc w:val="both"/></w:pPr></w:style>' +
+  ["TableHeader", "TableText"]
+    .map(
+      (name, i) =>
+        `<w:style w:type="paragraph" w:styleId="${name}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/>` +
+        '<w:pPr><w:spacing w:before="60" w:after="60" w:line="288" w:lineRule="auto"/>' +
+        (i ? "" : '<w:jc w:val="center"/>') +
+        "</w:pPr><w:rPr>" +
+        (i ? "" : '<w:b/><w:color w:val="183A60"/>') +
+        '<w:sz w:val="21"/></w:rPr></w:style>',
+    )
+    .join("") +
   '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/>' +
-  '<w:pPr><w:jc w:val="center"/><w:spacing w:after="240"/></w:pPr>' +
-  '<w:rPr><w:b/><w:sz w:val="56"/><w:szCs w:val="56"/></w:rPr></w:style>' +
+  '<w:next w:val="BodyText"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:after="320" w:line="288" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>' +
+  '<w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="44"/><w:szCs w:val="44"/></w:rPr></w:style>' +
   '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/>' +
   '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:color w:val="595959"/><w:sz w:val="28"/></w:rPr></w:style>' +
-  '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/>' +
-  '<w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr>' +
-  '<w:rPr><w:b/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style>' +
-  '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/>' +
-  '<w:pPr><w:keepNext/><w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="1"/></w:pPr>' +
-  '<w:rPr><w:b/><w:sz w:val="30"/><w:szCs w:val="30"/></w:rPr></w:style>' +
-  '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/>' +
-  '<w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="2"/></w:pPr>' +
-  '<w:rPr><w:b/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>' +
+  [36, 30, 26]
+    .map(
+      (size, level) =>
+        `<w:style w:type="paragraph" w:styleId="Heading${level + 1}"><w:name w:val="heading ${level + 1}"/><w:basedOn w:val="Normal"/>` +
+        '<w:next w:val="BodyText"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/>' +
+        `<w:spacing w:before="${[360, 280, 240][level]}" w:after="${120 - level * 20}" w:line="300" w:lineRule="auto"/><w:outlineLvl w:val="${level}"/></w:pPr>` +
+        `<w:rPr><w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr></w:style>`,
+    )
+    .join("") +
   '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/>' +
   '<w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:i/><w:color w:val="595959"/></w:rPr></w:style>' +
   '<w:style w:type="paragraph" w:styleId="NoSpacing"><w:name w:val="No Spacing"/><w:basedOn w:val="Normal"/>' +
@@ -99,7 +115,12 @@ export function docxFromBlocks(title: string, blocks: readonly DocxBlock[]): Uin
   for (const block of blocks) {
     if (block.pageBreak) paragraphs.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
     if (block.text.trim() || block.heading) {
-      paragraphs.push(docxParagraph(block.text, block.heading ? "Heading" + block.heading : undefined))
+      const prose =
+        /[\u3400-\u9fff]/.test(block.text) &&
+        !/^(?:\s|[-*•·]|\d+[.、)]|[一二三四五六七八九十]+、|[（(])/.test(block.text)
+      paragraphs.push(
+        docxParagraph(block.text, block.heading ? "Heading" + block.heading : prose ? "BodyText" : undefined),
+      )
     }
     if (!block.table) continue
     const columns = block.table[0]?.length
@@ -118,11 +139,13 @@ export function docxFromBlocks(title: string, blocks: readonly DocxBlock[]): Uin
           '"/><w:shd w:fill="' +
           fill +
           '"/></w:tcPr>' +
-          docxParagraph(value) +
+          docxParagraph(value, i ? "TableText" : "TableHeader") +
           "</w:tc>"
         )
       })
-      return "<w:tr>" + (i === 0 ? "<w:trPr><w:tblHeader/></w:trPr>" : "") + cells.join("") + "</w:tr>"
+      return (
+        "<w:tr><w:trPr><w:cantSplit/>" + (i === 0 ? "<w:tblHeader/>" : "") + "</w:trPr>" + cells.join("") + "</w:tr>"
+      )
     })
     paragraphs.push(
       '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>' +
@@ -400,21 +423,33 @@ const PPTX_LAYOUT =
   "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>" +
   "</p:sldLayout>"
 
-function pptxSlideXml(title: string, lines: string[]): string {
-  const paragraphs = [title, ...lines]
-    .map((text) => '<a:p><a:r><a:rPr lang="zh-CN" dirty="0"/><a:t>' + escapeXml(text) + "</a:t></a:r></a:p>")
-    .join("")
+function pptxSlideXml(slide: PptxSlideInput, layout: SlideLayout): string {
+  const shapes = slideFrames(slide.title, slide.lines, layout).map((frame, index) => {
+    const paragraphs = frame.texts
+      .map(
+        (text) =>
+          `<a:p><a:r><a:rPr lang="zh-CN" sz="${frame.size * 100}" b="${frame.bold ? 1 : 0}">` +
+          `<a:solidFill><a:srgbClr val="${frame.color}"/></a:solidFill>` +
+          `</a:rPr><a:t>${escapeXml(text)}</a:t></a:r></a:p>`,
+      )
+      .join("")
+    return (
+      `<p:sp><p:nvSpPr><p:cNvPr id="${index + 2}" name="${index ? "Content " + index : "Title 1"}"/>` +
+      '<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>' +
+      `<p:spPr><a:xfrm><a:off x="${frame.x * 12700}" y="${frame.y * 12700}"/>` +
+      `<a:ext cx="${frame.w * 12700}" cy="${frame.h * 12700}"/></a:xfrm>` +
+      '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>' +
+      '<p:txBody><a:bodyPr wrap="square" lIns="0" rIns="0" tIns="0" bIns="0"><a:normAutofit/></a:bodyPr><a:lstStyle/>' +
+      paragraphs +
+      "</p:txBody></p:sp>"
+    )
+  })
   return (
     `${XML_HEAD}<p:sld${NS_P}>` +
     "<p:cSld><p:spTree>" +
     '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
     '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>' +
-    '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>' +
-    '<p:spPr><a:xfrm><a:off x="838200" y="838200"/><a:ext cx="10515600" cy="1825625"/></a:xfrm>' +
-    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>' +
-    '<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>' +
-    paragraphs +
-    "</p:txBody></p:sp>" +
+    shapes.join("") +
     "</p:spTree></p:cSld>" +
     "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>" +
     "</p:sld>"
@@ -424,11 +459,14 @@ function pptxSlideXml(title: string, lines: string[]): string {
 export type PptxSlideInput = { title: string; lines: readonly string[] }
 
 /** 用多张幻灯片生成 pptx；旧格式（odp）转换和新建共用。 */
-export function pptxFromSlides(title: string, slides: readonly PptxSlideInput[]): Uint8Array {
+export function pptxFromSlides(
+  title: string,
+  slides: readonly PptxSlideInput[],
+  layout: SlideLayout = "standard",
+): Uint8Array {
   const list = slides.length > 0 ? slides : [{ title, lines: [] }]
   const slideIds: string[] = []
   const slideRels: string[] = []
-  const slideParts: Array<{ name: string; data: Uint8Array }> = []
   const slideContentTypes: string[] = []
   const slideFiles: Array<{ name: string; data: Uint8Array }> = []
 
@@ -448,9 +486,8 @@ export function pptxFromSlides(title: string, slides: readonly PptxSlideInput[])
         part +
         '" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>',
     )
-    slideFiles.push({ name: part, data: utf8(pptxSlideXml(slide.title, [...slide.lines])) })
+    slideFiles.push({ name: part, data: utf8(pptxSlideXml(slide, layout)) })
   }
-  void slideParts
 
   const presentation =
     `${XML_HEAD}<p:presentation${NS_P}>` +
@@ -508,14 +545,6 @@ export function pptxFromSlides(title: string, slides: readonly PptxSlideInput[])
     entries.push({ name: "ppt/slides/_rels/slide" + (index + 1) + ".xml.rels", data: utf8(slideRelsXml) })
   }
   return buildZip(entries)
-}
-
-function pptxBytes(title: string, body?: string): Uint8Array {
-  const lines = (body ?? "")
-    .split(String.fromCharCode(10))
-    .map((line) => line.replace(/^[-*#]+\s*/, "").trim())
-    .filter((line) => line !== "")
-  return pptxFromSlides(title, [{ title, lines }])
 }
 
 // ---------------------------------------------------------------------------
@@ -618,7 +647,7 @@ export function createDocument(path: string, options: CreateOptions = {}): Creat
     return { kind, bytes: docxBytes(title, options.body) }
   }
   if (kind === "presentation" && officeFormatOf(path) === "pptx") {
-    return { kind, bytes: pptxBytes(title, options.body) }
+    return { kind, bytes: pptxFromSlides(title, slideOutline(title, options.body ?? ""), options.slideLayout) }
   }
   if (kind === "spreadsheet" && officeFormatOf(path) === "xlsx") {
     return { kind, bytes: xlsxBytes(title, options.body) }

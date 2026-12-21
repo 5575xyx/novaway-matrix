@@ -5,10 +5,55 @@ import { randomUUID } from "node:crypto"
 import JSZip from "jszip"
 import { pdfEngine, readPdfText } from "../../core/src/office/pdf/engine"
 import { readXlsxDocument } from "../../core/src/office/engine/xlsx"
+import { readSlideCharts } from "../../core/src/office/pptx-edit"
 
 test.use({ channel: "chrome", video: "off", trace: "off" })
 const root = resolve(process.cwd(), "e2e", "fixtures")
 const slug = Buffer.from(root).toString("base64url")
+
+test("右侧面板从 PPT 模板新建可编辑副本", async ({ page }) => {
+  test.setTimeout(100_000)
+  const name = "template-" + randomUUID().slice(0, 8)
+  const path = resolve(root, name + ".pptx")
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto("/" + slug + "/session")
+  await page
+    .getByRole("button", { name: /Add panel tab|新增面板标签/ })
+    .first()
+    .click({ timeout: 30000 })
+  await page.getByRole("menuitem", { name: /New file|新建文件/ }).click()
+  const form = page.locator('[data-wb="new-file"]')
+  await form.getByPlaceholder("输入文件名").fill(name + ".pptx")
+  const outline = form.getByLabel("初始内容", { exact: true })
+  await outline.fill("大纲草稿")
+  await form.getByRole("button", { name: "从模板新建" }).click()
+  const create = page.getByRole("button", { name: "创建并打开" })
+  await expect(create).toBeDisabled()
+  await form.getByLabel("搜索 PPT 模板").fill("财务")
+  await form.getByRole("button", { name: /Finance 金融数据/ }).click()
+  await form.getByRole("button", { name: "预览第 3 页" }).click()
+  await expect(form.getByAltText(/第 3 页预览/)).toHaveJSProperty("complete", true)
+  await form.getByRole("button", { name: "从大纲创建" }).click()
+  await expect(outline).toHaveValue("大纲草稿")
+  await form.getByRole("button", { name: "从模板新建" }).click()
+  try {
+    await create.click()
+    const panel = page.locator('[data-pane-tab="office"]:visible')
+    const notes = panel.locator(".notes-pane textarea").first()
+    await expect(notes).toBeVisible({ timeout: 40000 })
+    const source = await readFile(resolve("public/assets/office-ppt-templates/pptx/finance/template.pptx"))
+    expect((await readFile(path)).equals(source)).toBe(true)
+    await notes.fill("季度复盘")
+    await notes.blur()
+    await panel.getByRole("button", { name: "保存改动", exact: true }).click()
+    await expect(panel.getByRole("button", { name: "已保存", exact: true })).toBeVisible()
+    const zip = await JSZip.loadAsync(await readFile(path))
+    expect(zip.file(/^ppt\/slides\/slide\d+\.xml$/)).toHaveLength(6)
+    expect(await zip.file("ppt/notesSlides/notesSlide1.xml")!.async("string")).toContain("季度复盘")
+  } finally {
+    await unlink(path).catch(() => undefined)
+  }
+})
 
 for (const [label, ext, selector] of [
   ["文字文档", "docx", "[contenteditable]"],
@@ -44,6 +89,32 @@ for (const [label, ext, selector] of [
     const initial = form.getByLabel("初始内容", { exact: true })
     if (ext === "pdf") await expect(form.getByLabel("文件扩展名")).toHaveValue("pdf")
     await initial.fill(ext === "pdf" ? "初始内容\n" + "项目进展\n".repeat(48) + "末页核对" : "初始内容")
+    if (ext === "pptx") {
+      await initial.fill("# 业务回顾\n" + "新增客户\n".repeat(17) + "末条核对")
+      await form.getByRole("button", { name: "内容较多，拆为 2 页" }).click()
+      await expect(initial).toHaveValue(/业务回顾（续 1）[\s\S]*末条核对/)
+      await form.getByRole("button", { name: "撤销调整" }).click()
+      await initial.fill("# 下一步计划\n- 客户验收\n# 项目进展\n- 完成联调\n-12%")
+      const slides = form.locator('[data-component="new-slide-preview"]')
+      await expect(slides.getByRole("listitem")).toHaveCount(2)
+      await slides.getByRole("button", { name: "上移第 2 页" }).click()
+      await slides.getByRole("button", { name: "复制第 1 页" }).click()
+      await expect(slides.getByRole("listitem")).toHaveCount(3)
+      await slides.getByRole("button", { name: "删除第 2 页" }).click()
+      await slides.getByRole("button", { name: "添加幻灯片" }).click()
+      await slides.getByRole("button", { name: "撤销调整" }).click()
+      await expect(initial).toHaveValue("# 项目进展\n- 完成联调\n-12%\n# 下一步计划\n- 客户验收")
+      await slides.getByRole("button", { name: "项目进展", exact: true }).click()
+      const thumbnail = slides.locator('[data-component="slide-thumbnail"]')
+      await slides.getByRole("button", { name: "重点简报" }).click()
+      await expect(thumbnail.locator("div")).toHaveCount(2)
+      await slides.getByRole("button", { name: "左右对照" }).click()
+      await expect(thumbnail.locator("div")).toHaveCount(3)
+      await expect(thumbnail.locator("div").last()).toHaveText("-12%")
+      await slides.getByRole("button", { name: "下一页", exact: true }).click()
+      await expect(thumbnail.locator("div")).toHaveCount(2)
+      await expect(thumbnail).toContainText("客户验收")
+    }
     if (ext === "xlsx") {
       await initial.fill('客户,"金额')
       await expect(form.getByRole("alert")).toContainText("B2")
@@ -116,6 +187,11 @@ for (const [label, ext, selector] of [
       }
       expect((await readFile(path)).subarray(0, 2).toString()).toBe("PK")
       if (ext === "docx") {
+        const word = await JSZip.loadAsync(await readFile(path))
+        const styles = await word.file("word/styles.xml")!.async("string")
+        expect(styles).toContain('w:firstLine="480"')
+        expect(styles).toContain("w:widowControl")
+        expect(await word.file("word/document.xml")!.async("string")).toContain('w:val="BodyText"')
         await editor.click()
         await page.keyboard.press("ControlOrMeta+End")
         await page.keyboard.type(" edited")
@@ -222,6 +298,48 @@ for (const [label, ext, selector] of [
           .map((entry) => entry.async("string")),
       )
       expect(content.join("")).toContain("edited")
+      if (ext === "pptx") {
+        expect(zip.file(/^ppt\/slides\/slide\d+\.xml$/)).toHaveLength(2)
+        const first = await zip.file("ppt/slides/slide1.xml")!.async("string")
+        expect(first.match(/<p:sp>/g)).toHaveLength(3)
+        expect(first).toContain("Content 2")
+        expect(first).toContain("项目进展")
+        expect(first).toContain("-12%")
+        expect(await zip.file("ppt/slides/slide2.xml")!.async("string")).toContain("客户验收")
+        const host = panel.locator("[data-office-editor-host]")
+        await host
+          .getByText(/^(插入|Insert)$/)
+          .first()
+          .click({ timeout: 5000 })
+        await host
+          .getByText(/^(图表|Chart)$/)
+          .first()
+          .click({ timeout: 5000 })
+        await page.getByRole("button", { name: /^(折线图|Line)$/ }).click({ timeout: 5000 })
+        const design = host.getByRole("button", { name: /^(图表设计|Chart Design)$/ })
+        await expect(design).toBeVisible()
+        const editData = host.getByRole("button", { name: /^(编辑数据|Edit Data)$/ })
+        if (!(await editData.isVisible())) await design.click()
+        await editData.click({ timeout: 5000 })
+        const chart = page.locator(".chart-data-modal")
+        const amount = chart.locator('input[inputmode="decimal"]').first()
+        await expect(amount).toHaveValue("4.3")
+        await amount.fill("-17.25")
+        await chart.locator(".btn-primary").click()
+        await expect(chart).toBeHidden()
+        await panel.getByRole("button", { name: "保存改动", exact: true }).click({ timeout: 10000 })
+        await expect(panel.getByRole("button", { name: "已保存", exact: true })).toBeVisible()
+        const savedDeck = new Uint8Array(await readFile(path))
+        const charts = await readSlideCharts(savedDeck)
+        expect(charts[0]?.kind).toBe("line")
+        expect(charts[0]?.series[0]?.points).toHaveLength(4)
+        expect(charts[0]?.series[0]?.points[0]?.value).toBe(-17.25)
+        const files = await JSZip.loadAsync(savedDeck)
+        const books = files.file(/^ppt\/embeddings\/[^/]+\.xlsx$/)
+        expect(books).toHaveLength(1)
+        const source = await readXlsxDocument(await books[0].async("uint8array"))
+        expect(source.sheets[0].cells.find((cell) => cell.ref === "B2")?.value).toBe(-17.25)
+      }
       if (ext === "xlsx") {
         const workbook = await readXlsxDocument(new Uint8Array(await readFile(path)))
         const values = Object.fromEntries(workbook.sheets[0].cells.map((cell) => [cell.ref, cell.value]))
@@ -259,6 +377,16 @@ for (const [label, ext, selector] of [
         const download = await wait
         const exported = await readFile(await download.path())
         expect(exported.subarray(0, 4).toString("hex")).toBe(magic)
+        if (ext === "pptx" && target === "PDF") {
+          const pages = await readPdfText(new Uint8Array(exported))
+          expect(pages).toHaveLength(2)
+          expect(pages[0].text).toContain("完成联调")
+          expect(pages[0].text).toContain("-12%")
+          expect(pages[0].text).not.toContain("请在演示文稿中查看原始图表")
+          expect(pages[0].text).toContain("-17.25")
+          expect(pages[0].text).toContain("2.8")
+          expect(pages[1].text).toContain("客户验收")
+        }
         if (ext === "xlsx" && target === "PDF") {
           const pages = await readPdfText(new Uint8Array(exported))
           expect(pages[0].text).toContain("110.25")

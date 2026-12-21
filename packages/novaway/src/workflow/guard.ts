@@ -114,6 +114,7 @@ export function requestsReadOnly(text: string): boolean {
 
 // A status question is a read-only interlude, not a new task revision.
 export function progressInquiry(text: string) {
+  if (/^(?:请)?(?:现在|目前|当前)?(?:完成了多少|还剩多少(?:工作|任务)?|进展(?:怎么样|如何|怎样)|(?:任务)?完成了吗|做完了吗)[？?。！!.]*$/u.test(text.trim())) return true
   return /^(?:(?:请)?(?:现在|目前|当前)?(?:的)?(?:任务)?(?:进度(?:怎么样|如何|怎样|到哪了|到哪里了)?|做到哪(?:一?步|里)?了|还剩(?:下)?哪些(?:任务|工作|步骤|没做)|还有哪些(?:没做完|没完成|未完成))|(?:请)?(?:只)?(?:汇报|报告|说|同步)(?:一下|下)?(?:当前|目前|现在)?(?:的)?(?:任务)?进度|(?:what(?:'s| is) (?:the )?(?:current )?(?:status|progress)|status update|how is it going|what remains))[？?。！!.]*$/iu.test(text.trim())
 }
 

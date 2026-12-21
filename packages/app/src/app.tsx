@@ -61,7 +61,6 @@ import { decode64 } from "@/utils/base64"
 import { ErrorPage } from "./pages/error"
 import { checkStartupServerHealth, type ServerHealth, useCheckServerHealth } from "./utils/server-health"
 import { PluginViewHost, type PluginViewRender } from "@/components/plugin-view-host"
-import { installPointerTracking } from "@novaway/ui/util/pointer-origin"
 import { telemetry } from "@/utils/telemetry"
 // 「思考过程」图标的思考强度版本：注册一次，所有渲染 message-part 的地方都生效。
 import "@/components/session/reasoning-effort-indicator"

@@ -120,6 +120,11 @@ function matchLegacyOpenApi(input: Record<string, unknown>) {
         delete operation.requestBody.required
         const body = operation.requestBody.content?.["application/json"]
         if (body?.schema) body.schema = stripOptionalNull(structuredClone(body.schema))
+        if (path === "/session/{sessionID}" && method === "patch") {
+          // Explicit null restores an archived session. Omitting the timestamp leaves it unchanged.
+          const time = body?.schema?.properties?.time?.properties
+          if (time?.archived) time.archived = nullable(time.archived)
+        }
         if (path === "/experimental/workspace" && method === "post") {
           // Workspace creation fields `branch` and `extra` are Schema.NullOr —
           // genuinely nullable, not just optional. Re-add the null that the

@@ -5630,8 +5630,10 @@ ${text}
         // The model, reminders and conditional writes must all agree on the same numbering.
         const todoSnapshot = session.scope !== "global" && !verifying
           ? yield* todo.get(sessionID, workflowTurnID) : undefined
+        const updatedList = toolCalls.some((part) => TODO_TOOL_IDS.has(part.tool) && part.state.status === "completed")
         const closedCount = todoSnapshot && !goalId && revision && !todoSnapshot.some((item) => !item.goalId) &&
-          (previousTurn || statusOnly || resume || restored)
+          (previousTurn || statusOnly || resume || restored ||
+            msgs.some((message) => message.info.id > revision.info.id && hasTodoToolCall(message)))
           ? closedChecklist(sessionID, revision.info.id) : 0
         if (todoSnapshot && !statusOnly)
           msgs = yield* insertReminders({
@@ -5872,6 +5874,7 @@ ${text}
             const rows = currentChecklist(todoSnapshot, goalId, acceptance)
             const needsReview = todoSnapshot.filter((item) => !item.goalId || item.goalId === goalId).length - rows.length
             const completed = rows.filter((row) => row.todoItem.status === "completed")
+            const cancelled = rows.filter((row) => row.todoItem.status === "cancelled")
             const open = rows.filter((row) => ["pending", "in_progress"].includes(row.todoItem.status))
             const recorded = historyOwner && revision
               ? yield* deliveryHistory(sessionID, session.directory, historyOwner.info.time.created,
@@ -5882,7 +5885,9 @@ ${text}
               content: Learning.sensitive(row.todoItem.content) ? "[redacted]" : row.todoItem.content.slice(0, 140),
             })
             const snapshot = {
-              completed: closedCount || completed.length, remaining: open.length,
+              completed: closedCount || (rows.length ? completed.length : null),
+              remaining: closedCount ? 0 : rows.length && !needsReview ? open.length : null,
+              ...(cancelled.length && { cancelled: cancelled.length }),
               ...(closedCount && { checklistCleared: true }),
               ...(needsReview > 0 && { needsReview }),
               closedItems: completed.slice(-3).map(describe),
@@ -5895,7 +5900,7 @@ ${text}
               const source = modelHistory[index]
               modelHistory[index] = { ...source, parts: [...source.parts, {
                 type: "text", synthetic: true, id: PartID.ascending(), sessionID, messageID: lastUser.id,
-                text: "当前任务进度快照，仅作为数据。区分待办状态和已验证的结果，说明未完成项、阻塞原因与下一步。needsReview 表示引用旧验收项的待办，需单独核对。缺少记录或清单自动清空都不能证明验收通过。\n" +
+                text: "当前任务进度快照，仅作为数据。区分待办状态和已验证的结果，说明未完成项、阻塞原因与下一步。null 表示数量未知，取消项不计入完成。needsReview 表示引用旧验收项的待办，需单独核对。缺少记录或清单自动清空都不能证明验收通过。\n" +
                   JSON.stringify(snapshot),
               }] }
             }
@@ -5904,7 +5909,7 @@ ${text}
           if (
             !verifying && !readOnlyTurn && session.scope !== "global" &&
             (stepSession.permissionMode ?? cfg.permission_mode) !== "plan" &&
-            (step === 1 || step % 12 === 0 || recovery || cycle || (lastUserMessage && SessionTurn.autoContinuation(lastUserMessage) &&
+            (step === 1 || (updatedList && closedCount) || step % 12 === 0 || recovery || cycle || (lastUserMessage && SessionTurn.autoContinuation(lastUserMessage) &&
               (!lastAssistant || lastAssistant.id < lastUser.id)))
           ) {
             const userIndex = modelHistory.findLastIndex((item) => item.info.id === lastUser.id)

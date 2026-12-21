@@ -40,6 +40,7 @@ export const OfficeDocumentCreateTool = Tool.define<typeof CreateParameters, Rec
         "XLSX sheets: [{name,rows}]. Cells are text, numbers, null or {formula:'=SUM(B2:B4)',format:'percent'} (format optional).",
         "Only local cell references, arithmetic and common aggregate functions. Excel recalculates on open.",
         "PPTX slides: [{title,lines:[string]}] or replace lines with table or chart:{categories:[string],series:[{name,values:[number]}]}.",
+        "For text slides set layout to standard, compare (first half left, second half right), or brief (key takeaway at left).",
         "Charts are editable clustered columns. Optional source and notes. For revisions read then use office_document_edit or office_pptx_edit.",
       ].join(" "),
       parameters: CreateParameters,

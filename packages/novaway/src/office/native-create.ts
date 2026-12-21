@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { docxFromBlocks, xlsxFromSheets } from "@novaway/core/office/create"
 import { engineFor, officeFormatOf } from "@novaway/core/office/engine/registry"
 import { readSlideCharts } from "@novaway/core/office/pptx-edit"
+import { slideFrames } from "@novaway/core/office/slide-layout"
 
 const Table = Schema.Array(Schema.Array(Schema.Union([Schema.String, Schema.Number])))
 const Cell = Schema.Union([
@@ -40,6 +41,7 @@ export const CreateParameters = Schema.Struct({
       Schema.Struct({
         title: Schema.String,
         lines: Schema.optional(Schema.Array(Schema.String)),
+        layout: Schema.optional(Schema.Literals(["standard", "compare", "brief"])),
         chart: Schema.optional(Chart),
         table: Schema.optional(Table),
         source: Schema.optional(Schema.String),
@@ -64,19 +66,38 @@ async function presentation(title: string, slides: NonNullable<NativeDocument["s
     if (!spec.title.trim() || [lines.length, spec.table, spec.chart].filter(Boolean).length !== 1)
       throw new Error("每页需提供标题和一种内容（lines、table 或 chart）")
     slide.background = { color: "F7F9FC" }
-    slide.addText(spec.title, {
-      objectName: "Title 1",
-      x: 0.8,
-      y: 0.42,
-      w: 11.7,
-      h: 0.9,
-      color: "18304C",
-      fontFace,
-      fontSize: 29,
-      bold: true,
-      margin: 0,
-      fit: "shrink",
-    })
+    if (lines.length && spec.layout) {
+      for (const [i, frame] of slideFrames(spec.title, lines, spec.layout).entries()) {
+        slide.addText(frame.texts.join("\n"), {
+          objectName: i ? "Content " + i : "Title 1",
+          x: frame.x / 72,
+          y: frame.y / 72,
+          w: frame.w / 72,
+          h: frame.h / 72,
+          fontFace,
+          fontSize: frame.size,
+          color: frame.color,
+          bold: frame.bold,
+          margin: 0,
+          valign: "top",
+          fit: "shrink",
+        })
+      }
+    }
+    if (!lines.length || !spec.layout)
+      slide.addText(spec.title, {
+        objectName: "Title 1",
+        x: 0.8,
+        y: 0.42,
+        w: 11.7,
+        h: 0.9,
+        color: "18304C",
+        fontFace,
+        fontSize: 29,
+        bold: true,
+        margin: 0,
+        fit: "shrink",
+      })
     const area = { x: 0.8, y: 1.55, w: 11.7, h: 5.05 }
     if (spec.chart) {
       const labels = [...spec.chart.categories]
@@ -113,7 +134,7 @@ async function presentation(title: string, slides: NonNullable<NativeDocument["s
         { ...area, autoPage: false, fontFace, color: "18304C", fontSize: 16, margin: 0.1, valign: "middle" },
       )
     }
-    if (lines.length)
+    if (lines.length && !spec.layout)
       slide.addText(lines.join("\n"), {
         ...area,
         fontFace,

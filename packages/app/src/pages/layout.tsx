@@ -24,6 +24,7 @@ import { useLayout, LocalProject, sidePaneSideChatTabId, type AppModeConfig } fr
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { ElicitationDialog } from "@/components/elicitation-dialog"
 import { createMountTransition } from "@/utils/mount-transition"
+import { lastPointerOrigin } from "@novaway/ui/util/pointer-origin"
 import { useGlobalSync } from "@/context/global-sync"
 import { Persist, persisted } from "@/utils/persist"
 import { base64Encode } from "@novaway/core/util/encode"
@@ -584,6 +585,24 @@ export default function Layout(props: ParentProps) {
   const knowledgeTransition = createMountTransition(() => state.knowledgePage.open)
   const archiveTransition = createMountTransition(() => state.archivePage.open)
   const materialsTransition = createMountTransition(() => state.materialsPage.open)
+  // Sample the pointer only when an overlay starts opening or closing. Inherited
+  // variables on the document root invalidate the whole chat on every click.
+  const panelOrigin = createMemo(
+    on(
+      [
+        settingsTransition.closing,
+        databaseTransition.closing,
+        extensionsTransition.closing,
+        teamTransition.closing,
+        arenaTransition.closing,
+        automationTransition.closing,
+        knowledgeTransition.closing,
+        archiveTransition.closing,
+        materialsTransition.closing,
+      ],
+      () => lastPointerOrigin(),
+    ),
+  )
 
   // 这里**刻意不做**路由级的入场重放。
   //
@@ -3104,11 +3123,6 @@ export default function Layout(props: ParentProps) {
   const sidebarVisible = () => layout.sidebar.expanded() && !layout.chatFocus()
   const side = createMemo(() => RAIL_WIDTH + (sidebarVisible() ? panel() : 0))
 
-  createEffect(() => {
-    const dialogLeft = side() + 4
-    document.documentElement.style.setProperty("--dialog-left-margin", `${dialogLeft}px`)
-  })
-
   // The active workspace gets the foreground lane. Desktop can open the inbox
   // independently; the Web sidebar still verifies its first workspace alongside it.
   const sessionDirectory = () => (isGlobalChatRoute() ? "global-chat" : currentDir())
@@ -4921,7 +4935,7 @@ export default function Layout(props: ParentProps) {
                 style={{
                   width: `${side()}px`,
                   "--mode-accent": modeAccent(),
-                  "transition-duration": "var(--transition-panel-ms, 320ms)",
+                  "transition-duration": state.sizing ? "0s" : "var(--transition-panel-ms, 320ms)",
                   "transition-timing-function": "var(--transition-panel-ease, cubic-bezier(0.22, 1, 0.36, 1))",
                 }}
               >
@@ -4987,7 +5001,7 @@ export default function Layout(props: ParentProps) {
                     }}
                     style={{
                       width: sidebarVisible() ? `${panel()}px` : "0px",
-                      "transition-duration": "var(--transition-panel-ms, 320ms)",
+                      "transition-duration": state.sizing ? "0s" : "var(--transition-panel-ms, 320ms)",
                       "transition-timing-function": "var(--transition-panel-ease, cubic-bezier(0.22, 1, 0.36, 1))",
                     }}
                     aria-hidden={!sidebarVisible()}
@@ -5013,6 +5027,7 @@ export default function Layout(props: ParentProps) {
                   min={264}
                   max={typeof window === "undefined" ? 1000 : window.innerWidth * 0.5}
                   onResize={layout.sidebar.resize}
+                  onPreviewSize={layout.sidebar.previewWidth}
                 />
               </div>
             </Show>
@@ -5060,7 +5075,7 @@ export default function Layout(props: ParentProps) {
             <div
               classList={{
                 "absolute inset-0": true,
-                "xl:inset-y-1 xl:right-1 xl:left-[var(--main-left)]": true,
+                "xl:inset-y-1 xl:right-1": true,
                 "z-20": true,
                 // 与侧栏宽度用同一个时长/缓动，两边才会同步（否则侧栏收完了主区还在滑）。
                 "transition-[left] motion-reduce:transition-none": layoutReady() && !state.sizing,
@@ -5068,10 +5083,8 @@ export default function Layout(props: ParentProps) {
               style={{
                 // 侧栏现在是 flush 的（左/上/下贴边，见上面 nav 的注释），4px 间隙由会话侧自己的
                 // `p-1` 提供，所以这里不能再加一次 4，否则间隙变成 8px。
-                "--main-left": showSidebar() ? `${side()}px` : "0px",
-                "--frame-page-right": framePageRight(),
-                "--frame-page-bottom": framePageBottom(),
-                "transition-duration": "var(--transition-panel-ms, 320ms)",
+                left: desktopSidebar() && showSidebar() ? `${side()}px` : "0px",
+                "transition-duration": state.sizing ? "0s" : "var(--transition-panel-ms, 320ms)",
                 "transition-timing-function": "var(--transition-panel-ease, cubic-bezier(0.22, 1, 0.36, 1))",
               }}
             >
@@ -5114,6 +5127,15 @@ export default function Layout(props: ParentProps) {
               </main>
 
               {/* 内容页面只覆盖主工作区的内容区域；会话 Header 和唯一的窗口控制按钮始终保留。 */}
+              <div
+                class="contents"
+                style={{
+                  "--frame-page-right": framePageRight(),
+                  "--frame-page-bottom": framePageBottom(),
+                  "--last-pointer-x": panelOrigin() ? `${panelOrigin()!.x}px` : undefined,
+                  "--last-pointer-y": panelOrigin() ? `${panelOrigin()!.y}px` : undefined,
+                }}
+              >
               <Suspense fallback={<FramePageFallback label={language.t("common.loading")} />}>
                 <Show when={settingsTransition.mounted()}>
                   <section
@@ -5247,6 +5269,7 @@ export default function Layout(props: ParentProps) {
                   </section>
                 </Show>
               </Suspense>
+              </div>
             </div>
           </div>
         </div>

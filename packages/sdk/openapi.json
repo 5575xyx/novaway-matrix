@@ -16729,6 +16729,13 @@
                   "path": {
                     "type": "string"
                   },
+                  "slideLayout": {
+                    "type": "string",
+                    "enum": ["standard", "compare", "brief"]
+                  },
+                  "pptxTemplateBase64": {
+                    "type": "string"
+                  },
                   "title": {
                     "type": "string"
                   },
@@ -26881,7 +26888,14 @@
                     "type": "object",
                     "properties": {
                       "archived": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "additionalProperties": false

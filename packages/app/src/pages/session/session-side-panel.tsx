@@ -3,7 +3,7 @@ import "./panel-tools.css"
 import { useTerminal } from "@/context/terminal"
 import { bindTabStrip } from "./tab-strip"
 import { measureChatPanes } from "./chat-pane-layout"
-import { dockPaneTab, splitAxis, updatePaneLayout, type PaneNode, type SplitEdge } from "./pane-layout"
+import { dockPaneTab, splitAxis, updatePaneLayout, type PaneNode, type PaneResize, type SplitEdge } from "./pane-layout"
 import { mergeToolPanes, orientToolSplit, splitToolPane, toolPaneLeaves, toolTabGroup } from "./tool-pane-layout"
 import { openPaneContextMenu } from "./pane-context-menu"
 import { PreviewPanel } from "@/pages/session/preview-panel"
@@ -533,7 +533,11 @@ export function SessionSidePanel(props: {
   const tools = layout.sidePane.tools
   const groups = createMemo(() => toolPaneLeaves(tools().root))
   const [size, setSize] = createSignal({ width: 0, height: 0 })
-  const geometry = createMemo(() => measureChatPanes(tools().root, size().width, size().height, true))
+  const [resize, setResize] = createStore<{ tools?: PaneResize; secondary?: number }>({})
+  const geometry = createMemo(() => {
+    const root = resize.tools ? updatePaneLayout(tools(), resize.tools).root : tools().root
+    return measureChatPanes(root, size().width, size().height, true)
+  })
   const bounds = (group: SidePaneGroup) => geometry().groups[group]
   const visiblePaneIds = createMemo(() => {
     const ids = legacy() ? [tab(), secondary()?.tab] : groups().map((id) => tools().groups[id].active)
@@ -673,6 +677,7 @@ export function SessionSidePanel(props: {
               min={SIDE_PANE_TREE_MIN_WIDTH}
               max={SIDE_PANE_TREE_MAX_WIDTH}
               onResize={(next) => layout.sidePane.resizeTree(next)}
+              onPreviewSize={layout.sidePane.previewTreeWidth}
             />
           </Show>
         </div>
@@ -1117,7 +1122,7 @@ export function SessionSidePanel(props: {
     const fileHost = id === "preview" || id === "office"
     const fileTabs = id === "preview" ? workspaceFileTabs : officeFileTabs
     const activeFile = id === "preview" ? activeWorkspaceFileTab : activeOfficeFileTab
-    const ratio = () => secondary()?.ratio
+    const ratio = () => resize.secondary ?? secondary()?.ratio
     return (
       <div
         class="side-pane-content min-h-0 min-w-0 flex flex-col"
@@ -1206,7 +1211,7 @@ export function SessionSidePanel(props: {
         "transition-[width,border-width] will-change-[width] motion-reduce:transition-none": true,
       }}
       style={{
-        width: "var(--workspace-side-pane-width)",
+        width: open() ? `min(${layout.sidePane.width()}px, 60vw)` : "0px",
         // 收起时连边框一起删掉：只把颜色设透明的话 1px 边框还在，
         // 面板「宽度 0」实测会剩 2px（左右边框），动画收不到底、还会留一条竖线。
         "border-width": open() ? undefined : "0px",
@@ -1244,6 +1249,7 @@ export function SessionSidePanel(props: {
           layout.sidePane.resize(Math.min(max, Math.max(320, width)))
         }}
         onResize={(next) => layout.sidePane.resize(next)}
+        onPreviewSize={layout.sidePane.previewWidth}
       />
       <Show when={open()}>
         <div
@@ -1325,6 +1331,12 @@ export function SessionSidePanel(props: {
                       <SidePaneDivider
                         axis={divider().direction}
                         ratio={1 - divider().ratio}
+                        onPreview={(ratio) =>
+                          setResize(
+                            "tools",
+                            ratio === undefined ? undefined : { type: "resize", path: divider().path, ratio: 1 - ratio },
+                          )
+                        }
                         onRatio={(ratio) =>
                           layout.sidePane.updateTools((panes) =>
                             updatePaneLayout(panes, { type: "resize", path: divider().path, ratio: 1 - ratio }),
@@ -1346,7 +1358,8 @@ export function SessionSidePanel(props: {
               {(pane) => (
                 <SidePaneDivider
                   axis={pane().axis}
-                  ratio={pane().ratio}
+                  ratio={resize.secondary ?? pane().ratio}
+                  onPreview={(ratio) => setResize("secondary", ratio)}
                   onRatio={(ratio) => layout.sidePane.setSecondaryRatio(ratio)}
                   onClose={() => layout.sidePane.closeSecondary()}
                   onClosePanel={() => layout.sidePane.close()}
@@ -1383,6 +1396,7 @@ export function SessionSidePanel(props: {
 function SidePaneDivider(props: {
   axis: SidePaneSplitAxis
   ratio: number
+  onPreview: (ratio: number | undefined) => void
   onRatio: (ratio: number) => void
   onClose: () => void
   onClosePanel: () => void
@@ -1396,7 +1410,7 @@ function SidePaneDivider(props: {
   onCleanup(() => endDrag?.())
 
   const onPointerDown = (event: PointerEvent) => {
-    if (event.button !== 0) return
+    if (event.button !== 0 || !event.isPrimary) return
     const handle = el
     const host = handle?.parentElement
     if (!handle || !host || endDrag) return
@@ -1409,15 +1423,20 @@ function SidePaneDivider(props: {
     const initial = props.ratio
     handle.setPointerCapture(pointer)
     setDragging(true)
-    const applyRatio = createFrameCoalescer<number>(props.onRatio)
+    const applyRatio = createFrameCoalescer<number>(props.onPreview)
+    const ratioAt = (next: PointerEvent) => {
+      const position = vertical ? next.clientY : next.clientX
+      return Math.min(0.85, Math.max(0.15, initial - (position - origin) / span))
+    }
     const move = (next: PointerEvent) => {
       if (next.pointerId !== pointer) return
-      const position = vertical ? next.clientY : next.clientX
-      applyRatio.push(initial - (position - origin) / span)
+      applyRatio.push(ratioAt(next))
     }
     const stop = () => {
       endDrag = undefined
-      window.removeEventListener("blur", interrupt)
+      applyRatio.cancel()
+      props.onPreview(undefined)
+      window.removeEventListener("blur", stop)
       window.removeEventListener("keydown", escape, true)
       handle.removeEventListener("pointermove", move)
       handle.removeEventListener("pointerup", up)
@@ -1428,28 +1447,22 @@ function SidePaneDivider(props: {
     }
     const up = (next: PointerEvent) => {
       if (next.pointerId !== pointer) return
-      move(next)
-      applyRatio.flush()
+      const ratio = ratioAt(next)
+      if (ratio !== initial) props.onRatio(ratio)
       stop()
     }
     const cancel = (next: PointerEvent) => {
       if (next.pointerId !== pointer) return
-      applyRatio.cancel()
-      stop()
-    }
-    const interrupt = () => {
-      applyRatio.cancel()
       stop()
     }
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
       event.preventDefault()
       event.stopPropagation()
-      interrupt()
-      props.onRatio(initial)
+      stop()
     }
-    endDrag = interrupt
-    window.addEventListener("blur", interrupt)
+    endDrag = stop
+    window.addEventListener("blur", stop)
     window.addEventListener("keydown", escape, true)
     handle.addEventListener("pointermove", move)
     handle.addEventListener("pointerup", up)

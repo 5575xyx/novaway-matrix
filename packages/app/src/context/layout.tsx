@@ -991,6 +991,9 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       makeEventListener(window, "resize", () => setViewportWidth(window.innerWidth))
     }
 
+    // Keep pointer movement out of the persisted workspace snapshot.
+    const [preview, setPreview] = createStore<{ sidebar?: number; pane?: number; tree?: number }>({})
+    const sidebarWidth = createMemo(() => preview.sidebar ?? store.sidebar.width)
     const MAX_SESSION_KEYS = 50
     const PENDING_MESSAGE_TTL_MS = 2 * 60 * 1000
     const usage = {
@@ -1531,7 +1534,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         toggleExpanded() {
           setStore("sidebar", "expanded", (x) => !(x ?? true))
         },
-        width: createMemo(() => store.sidebar.width),
+        width: sidebarWidth,
+        previewWidth: (width?: number) => setPreview("sidebar", width),
         resize(width: number) {
           setStore("sidebar", "width", width)
         },
@@ -1683,8 +1687,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         toggleTree() {
           updateSidePane({ type: "setTree", value: !(readSidePane().tree ?? false) })
         },
-        /** 内嵌文件树宽度：拖动分割线时写回持久化。 */
-        treeWidth: createMemo(() => readSidePane().treeWidth ?? DEFAULT_SIDE_PANE_TREE_WIDTH),
+        treeWidth: createMemo(() => preview.tree ?? readSidePane().treeWidth ?? DEFAULT_SIDE_PANE_TREE_WIDTH),
+        previewTreeWidth: (width?: number) => setPreview("tree", width),
         resizeTree(width: number) {
           writeSidePane({
             treeWidth: Math.min(SIDE_PANE_TREE_MAX_WIDTH, Math.max(SIDE_PANE_TREE_MIN_WIDTH, Math.round(width))),
@@ -1694,7 +1698,9 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
          * Keep the empty launcher compact. Opening a tool restores the full working width.
          */
         maxWidth: createMemo(() => Math.floor(viewportWidth() * 0.6)),
+        previewWidth: (width?: number) => setPreview("pane", width),
         width: createMemo(() => {
+          if (preview.pane !== undefined) return preview.pane
           const pane = readSidePane()
           if (pane?.widthCustom && typeof pane.width === "number")
             return Math.min(Math.floor(viewportWidth() * 0.6), Math.max(320, pane.width))
@@ -1703,7 +1709,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           const ideal = Math.round(width * (width < 1200 ? 0.5 : 0.45))
           if (width < 1280 || store.sidebar.expanded === false) return Math.max(320, ideal)
           // Leave room for the visible sidebar, frame gutters and a readable conversation.
-          return Math.max(320, Math.min(ideal, width - Math.max(DEFAULT_SIDEBAR_WIDTH, store.sidebar.width) - 64 - 440))
+          return Math.max(320, Math.min(ideal, width - Math.max(DEFAULT_SIDEBAR_WIDTH, sidebarWidth()) - 64 - 440))
         }),
         open() {
           setChatFocus(false)

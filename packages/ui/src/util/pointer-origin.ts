@@ -19,11 +19,6 @@ function install() {
     "pointerdown",
     (event) => {
       current = { x: event.clientX, y: event.clientY }
-      // 根节点也记一份：整帧面板（settings / 数据库 / 扩展…）在 CSS 里
-      // 直接用 `transform-origin: var(--last-pointer-x) var(--last-pointer-y)`
-      // 就能从点击处展开，不需要每个面板各自接 JS。
-      document.documentElement.style.setProperty("--last-pointer-x", event.clientX + "px")
-      document.documentElement.style.setProperty("--last-pointer-y", event.clientY + "px")
       // 顺带给 `[data-pressable]` 元素写入涟漪中心，CSS 里用 :active 播放。
       const target = event.target as Element | null
       const pressable = target?.closest?.("[data-pressable]") as HTMLElement | null

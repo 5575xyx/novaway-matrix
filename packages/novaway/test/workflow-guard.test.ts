@@ -3,11 +3,12 @@ import { continuesTaskScope, isInquiry, progressInquiry, refinesTaskScope, reque
 
 describe("explicit task scope", () => {
   test("only standalone progress questions pause execution", () => {
-    for (const text of ["现在进度怎么样？", "请汇报一下当前进度", "还有哪些没完成", "What is the current status?"]) {
+    for (const text of ["现在进度怎么样？", "请汇报一下当前进度", "还有哪些没完成", "What is the current status?",
+      "目前进展如何？", "现在完成了多少", "做完了吗？", "还剩多少工作？"]) {
       expect(progressInquiry(text)).toBe(true)
       expect(continuesTaskScope(text)).toBe(true)
     }
-    for (const text of ["当前进度如何？然后继续修复", "实现进度条", "如何查询进度？", "修复‘进度怎么样’按钮"])
+    for (const text of ["当前进度如何？然后继续修复", "做完了吗？没做完继续", "实现进度条", "如何查询进度？", "修复‘进度怎么样’按钮"])
       expect(progressInquiry(text)).toBe(false)
   })
   test("new constraints preserve prior scope but require fresh verification", () => {

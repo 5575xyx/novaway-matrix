@@ -129,7 +129,7 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
       executed: number; skipped: number; filtered: number; failures: Set<string>; truncated: boolean
     }>()
     const successful = new Map<string, Evidence>()
-    type Check = { ok: boolean; executed: number; skipped: number }
+    type Check = { ok: boolean; executed: number; skipped: number; end: number }
     const before = new Map<string, Check | undefined>()
     const after = new Map<string, Check | undefined>()
     const compare = turn === current && !hasOptedOut && !!user.text && turn.messages.length <= 24 &&
@@ -216,6 +216,8 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
           (failures.delete(key) || !!wasRecovered)
         if (compare && part.tool === "skill" && !failed && !metadata?.fork &&
           typeof metadata?.name === "string" && typeof metadata.revision === "string") {
+          // A check still running when the skill loads cannot establish its baseline.
+          if ([...before.values()].some((check) => check && check.end > start)) before.clear()
           skill = { name: metadata.name, revision: metadata.revision }
           skillAt = state.status === "completed" ? state.time?.end ?? 0 : 0
         }
@@ -226,6 +228,7 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
             start >= skillAt && start >= editedAt && typeof exitCode === "number" && (passedTests || (exitCode !== 0 && (summary.failed ?? 0) > 0)))
             checks.set(key, {
               ok: passedTests,
+              end: state.time?.end ?? 0,
               executed,
               skipped,
             })

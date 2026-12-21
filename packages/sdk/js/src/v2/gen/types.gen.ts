@@ -13196,6 +13196,8 @@ export type OfficePptxTemplateFillResponse = OfficePptxTemplateFillResponses[key
 export type OfficeDocumentCreateData = {
   body?: {
     path: string
+    slideLayout?: "standard" | "compare" | "brief"
+    pptxTemplateBase64?: string
     title?: string
     body?: string
   }
@@ -16059,7 +16061,7 @@ export type SessionUpdateData = {
       variant?: string
     }
     time?: {
-      archived?: number
+      archived?: number | null
     }
   }
   path: {

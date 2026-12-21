@@ -662,6 +662,7 @@ workflow.instance(
     yield* server.llm.text("Reviewed.")
     yield* prompt.loop({ sessionID: session.id })
     expect(yield* todo.get(session.id, original.id)).toEqual([])
+    expect(JSON.stringify((yield* server.llm.hits).at(-1)?.body)).toContain("本版清单已有 2 项标记完成")
     yield* compactConversation(original)
     const ask = Effect.fnUntraced(function* (text: string) {
       yield* user(session.id, text)
@@ -676,7 +677,18 @@ workflow.instance(
     expect(resumed).toContain("本版清单已有 2 项标记完成")
     expect(resumed).not.toContain("多步骤任务先确认依赖关系")
     yield* ask("第二项改为检查教程")
-    expect(yield* ask("进度如何？")).not.toContain("checklistCleared")
+    const amended = (yield* ask("进度如何？")).replaceAll("\\", "")
+    expect(amended).not.toContain("checklistCleared")
+    expect(amended).toContain('"remaining":null')
+    const latest = yield* user(session.id, "继续")
+    yield* todo.update({ sessionID: session.id, turnID: latest.id, todos: [
+      { content: "old example", priority: "low", status: "cancelled" },
+      { content: "tutorial", priority: "high", status: "pending" },
+    ] })
+    const pending = (yield* ask("做完了吗？")).replaceAll("\\", "")
+    expect(pending).toContain('"cancelled":1')
+    expect(pending).toContain('"completed":0')
+    expect(pending).toContain('"remaining":1')
   }),
   { git: true },
   60_000,
@@ -1812,18 +1824,19 @@ learning.instance(
       for (const session of [first, child, second]) {
         const history = yield* seed(session.id, { finish: "tool-calls" })
         yield* Effect.promise(() => SkillUsage.record({ name, revision, directory: session.directory }))
-        const at = Date.now()
-        for (const call of [
+        // A recovery requires a rerun started after the failure finished.
+        const at = Date.now() - 3
+        for (const [index, call] of [
           { tool: "bash", input: { command: "bun test" }, output: "0 pass\n1 fail", metadata: { exit: 1 } },
           { tool: "skill", input: { name }, output: "loaded", metadata: { name, revision } },
           { tool: "bash", input: { command: "bun test" }, output: "1 pass\n0 fail", metadata: { exit: 0 } },
-        ]) {
+        ].entries()) {
           yield* sessions.updatePart({
             id: PartID.ascending(), messageID: history.assistant.id, sessionID: session.id,
             type: "tool", tool: call.tool, callID: PartID.ascending(),
             state: {
               status: "completed", input: call.input, title: call.tool, output: call.output,
-              metadata: call.metadata, time: { start: at, end: at },
+              metadata: call.metadata, time: { start: at + index, end: at + index + 1 },
             },
           })
         }

@@ -17,8 +17,14 @@ export function timelineScrollTrail(keys: readonly string[], mounted: ReadonlySe
   return trail
 }
 
-export function resolveTimelineViewportAnchor(anchor: TimelineViewportAnchor, keys: readonly string[]) {
-  const index = keys.indexOf(anchor.key)
+export function resolveTimelineViewportAnchor(
+  anchor: TimelineViewportAnchor,
+  keys: readonly string[],
+  positions?: ReadonlyMap<string, number>,
+) {
+  const hint = positions?.get(anchor.key)
+  // Duplicate rows are collapsed in the virtual list but not in the source positions.
+  const index = hint !== undefined && keys[hint] === anchor.key ? hint : keys.indexOf(anchor.key)
   if (index < 0) return
   return { index, offset: anchor.offset }
 }

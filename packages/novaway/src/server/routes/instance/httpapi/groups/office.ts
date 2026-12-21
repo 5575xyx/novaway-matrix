@@ -311,6 +311,8 @@ export const OfficeDocumentExportPayload = Schema.Struct({
 
 export const OfficeDocumentCreatePayload = Schema.Struct({
   path: Schema.String,
+  slideLayout: Schema.optional(Schema.Literals(["standard", "compare", "brief"])),
+  pptxTemplateBase64: Schema.optional(Schema.String),
   /** 标题：写进正文 / 第一张幻灯片；不传就用文件名。 */
   title: Schema.optional(Schema.String),
   /** 初始正文：Markdown 风格的空行分段，生成对应的段落 / 幻灯片行。 */

@@ -521,6 +521,10 @@ export async function readSlideCharts(bytes: Uint8Array) {
   const zip = await readZip(bytes)
   const charts: Array<{
     slide: number
+    kind: "column" | "line" | "pie" | "doughnut" | "unsupported"
+    title: string
+    hole: number
+    angle: number
     box: PptxBox
     series: { name: string; points: { label: string; value: number }[] }[]
   }> = []
@@ -541,18 +545,51 @@ export async function readSlideCharts(bytes: Uint8Array) {
       const name = target && normalizePart(part.slice(0, part.lastIndexOf("/")), target)
       const chart = name && /^ppt\/charts\/[^/]+\.xml$/.test(name) && zip.entries.find((item) => item.name === name)
       const data = chart ? new TextDecoder().decode(await entryData(zip.bytes, chart)) : ""
-      const columns = /<c:barDir\b[^>]*val="col"/.test(data) && /<c:grouping\b[^>]*val="clustered"/.test(data)
-      const series = columns
-        ? [...data.matchAll(/<c:ser>([\s\S]*?)<\/c:ser>/g)].map(([body]) => {
-            const labels = points(body.match(/<c:cat>([\s\S]*?)<\/c:cat>/)?.[1] ?? "")
-            const values = points(body.match(/<c:val>([\s\S]*?)<\/c:val>/)?.[1] ?? "")
-            return {
-              name: decodeXml(body.match(/<c:tx>[\s\S]*?<c:v>([^<]*)<\/c:v>/)?.[1] ?? ""),
-              points: [...values].map(([key, value]) => ({ label: labels.get(key) ?? "", value: Number(value) })),
-            }
-          })
-        : []
-      charts.push({ slide: index + 1, box: block.box, series })
+      // A combination chart may have multiple scales. Never collapse its series onto a single axis.
+      const plots = [...data.matchAll(/<c:(\w+Chart)\b[^>]*>([\s\S]*?)<\/c:\1>/g)]
+      const plot = plots.length === 1 ? plots[0] : undefined
+      const xmlPlot = plot?.[2] ?? ""
+      const titleXml = data.split("<c:plotArea", 1)[0]?.match(/<c:title\b[^>]*>([\s\S]*?)<\/c:title>/)?.[1] ?? ""
+      const title = [...titleXml.matchAll(/<(a:t|c:v)\b[^>]*>([^<]*)<\/\1>/g)].map((m) => decodeXml(m[2]!)).join("")
+      const grouping = xmlPlot.match(/<c:grouping\b[^>]*val="([^"]+)"/)?.[1]
+      const type = plot?.[1]
+      const kind =
+        type === "barChart" && /<c:barDir\b[^>]*val="col"/.test(xmlPlot) && grouping === "clustered"
+          ? "column"
+          : type === "lineChart" && (!grouping || grouping === "standard")
+            ? "line"
+            : type === "pieChart"
+              ? "pie"
+              : type === "doughnutChart"
+                ? "doughnut"
+                : "unsupported"
+      const hole =
+        kind === "doughnut"
+          ? Math.min(90, Math.max(1, Number(xmlPlot.match(/<c:holeSize\b[^>]*val="(\d+)"/)?.[1] ?? 50))) / 100
+          : 0
+      const angle = Number(xmlPlot.match(/<c:firstSliceAng\b[^>]*val="(\d+)"/)?.[1] ?? 0) % 360
+      const series =
+        kind !== "unsupported"
+          ? [...xmlPlot.matchAll(/<c:ser\b[^>]*>([\s\S]*?)<\/c:ser>/g)].map(([body]) => {
+              const labels = points(body.match(/<c:cat>([\s\S]*?)<\/c:cat>/)?.[1] ?? "")
+              const cache = body.match(/<c:val>([\s\S]*?)<\/c:val>/)?.[1] ?? ""
+              const values = points(cache)
+              const count = Number(cache.match(/<c:ptCount\b[^>]*val="(\d+)"/)?.[1] ?? values.size)
+              return {
+                name: decodeXml(body.match(/<c:tx>[\s\S]*?<c:v>([^<]*)<\/c:v>/)?.[1] ?? ""),
+                points:
+                  count !== values.size || labels.size > values.size
+                    ? []
+                    : [...values]
+                        .sort(([a], [b]) => Number(a) - Number(b))
+                        .map(([key, value], i) => ({
+                          label: labels.get(key) ?? String(Number(key) + 1),
+                          value: i === Number(key) && value.trim() ? Number(value) : NaN,
+                        })),
+              }
+            })
+          : []
+      charts.push({ slide: index + 1, box: block.box, series, kind, hole, angle, title })
     }
   }
   return charts
