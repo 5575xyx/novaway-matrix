@@ -89,7 +89,7 @@ NovaWay Desktop 功能面广，已有大量自动化测试，也实现了 sideca
 ## 2026-12-12 整改记录（以此节为准，前文保留为整改前快照）
 
 - 外部发布已区分待核实结果并从重试列表排除；数据库写确认和分页已绑定原请求。仍需真实平台测试账号和测试数据库验收。
-- Desktop 的 Node 服务构建不再内联共享网关 API Key。发布只传网关地址；需鉴权时配置运行时 `NOVAWAY_GATEWAY_API_KEY` 或本地 builtin Provider 凭据。不要把凭据写入地址。此项不改变独立 CLI 的构建策略。若以前的包包含共享凭据，需在服务端评估轮换；重新打包不会撤销旧凭据。
+- Desktop 的 Node 服务构建不再内联共享网关 API Key。发布只传网关地址；需鉴权时配置运行时 `NOVAWAY_GATEWAY_API_KEY` 或本地 builtin Provider 凭据。不要把凭据写入地址。此项不改变独立 CLI 的构建策略。若以前的包包含共享凭据，需在服务端评估轮换；重新打包不会撤销旧凭据。（2026-12-21 追加：该变更导致本地与安装包的 builtin 提供商没有任何模型。为恢复内置模型可用性，桌面端已重新从 `.env.local` / GitHub Secret `NOVAWAY_GATEWAY_API_KEY` 在构建期内联 `NOVAWAY_GATEWAY_EMBED_KEY`；上文的凭据风险仍然成立，后续应改为按用户签发可撤销的短期令牌或代理。）
 - PostgreSQL、MySQL 系列、SQL Server 开启 TLS 后验证证书，按配置 ID 和 TLS 选项隔离连接缓存。SSH 转发保留数据库原主机名。使用内部 CA 时应先让运行环境信任该 CA，并用与证书匹配的主机名连接；不自动回退到明文。尚未通过真实 DB/SSH 矩阵验收。
 - Windows prod 需要仓库变量 `NOVAWAY_WINDOWS_PUBLISHER`（签名证书的发布者名称）以及 Azure OIDC 和 Trusted Signing 配置，见 `.github/workflows/publish-desktop.yml`；不允许自签兜底。macOS prod 必须配置 Apple 证书与公证凭据。正式渠道不再接受无法认领的本地安装包，不支持自动降级；需要紧急回退时应以更高版本重新发布已验证的代码。
 - `publish-desktop.yml` 在所有矩阵任务通过后，集中校验清单中的版本、文件大小和 SHA-512，合并同平台不同架构，再先上传安装包后上传更新清单。独立的 `publish.yml` 并未改成相同的分阶段流程。此处为代码层整改，不能替代真实签名、公证、旧版升级与故障恢复演练。

@@ -83,8 +83,10 @@ jobs:
       HAS_APPLE_NOTARIZATION: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_API_KEY_PATH != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_ISSUER != '' }}
       # Secrets 不能直接用于 step.if；只有 Azure 登录、签名配置与发布者名称齐全时才启用正式签名。
       HAS_AZURE_WINDOWS_SIGNING: ${{ secrets.AZURE_CLIENT_ID != '' && secrets.AZURE_TENANT_ID != '' && secrets.AZURE_SUBSCRIPTION_ID != '' && secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME != '' && secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE != '' && secrets.AZURE_TRUSTED_SIGNING_ENDPOINT != '' && vars.NOVAWAY_WINDOWS_PUBLISHER != '' }}
-      # Desktop 只打包网关地址，凭据由用户在运行时提供。
+      # 内置模型网关地址与密钥。build-node.ts 在构建期把两者内联进 server bundle；
+      # 与 publish.yml / build.ts 保持一致，密钥未配置时为空，回退运行时凭据。
       NOVAWAY_GATEWAY_EMBED_URL: ${{ secrets.NOVAWAY_GATEWAY_URL }}
+      NOVAWAY_GATEWAY_EMBED_KEY: ${{ secrets.NOVAWAY_GATEWAY_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
