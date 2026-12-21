@@ -18,9 +18,9 @@ export function parseProtocol(value: unknown): Protocol | undefined {
     .toLowerCase()
     .replace(/^\/?v1(?:beta)?\//, "")
     .replace(/[\s_./-]/g, "")
-  if (["chat", "chatcompletions", "openaichat", "openaichatcompletions", "openaicompatible"].includes(key))
+  if (["chat", "chatcompletions", "openaichat", "openaichatcompletions", "openaicompatible", "openai"].includes(key))
     return "chat"
-  if (["responses", "responsesapi", "openairesponses"].includes(key)) return "responses"
+  if (["responses", "responsesapi", "openairesponses", "openairesponse"].includes(key)) return "responses"
   if (["anthropic", "messages", "anthropicmessages"].includes(key)) return "anthropic"
   if (["gemini", "googlegemini", "generatecontent", "streamgeneratecontent"].includes(key)) return "gemini"
   return undefined

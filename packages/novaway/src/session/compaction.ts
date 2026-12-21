@@ -986,7 +986,7 @@ export const layer = Layer.effect(
             if (part.type === "compaction") continue
             const replayPart =
               part.type === "file" && MessageV2.isMedia(part.mime)
-                ? { type: "text" as const, text: `[Attached ${part.mime}: ${part.filename ?? "file"}]`, metadata: {} }
+                ? { type: "text" as const, text: MessageV2.mediaPlaceholder(part.mime, part.filename), metadata: {} }
                 : part
             if (replayPart.type === "text") marked = true
             yield* session.updatePart({

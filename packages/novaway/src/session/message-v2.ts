@@ -41,6 +41,11 @@ interface FetchDecompressionError extends Error {
 export const SYNTHETIC_ATTACHMENT_PROMPT = "Attached media from tool result:"
 export { isMedia }
 
+/** 模型无法查看媒体附件时注入的文本：明确告知不可读，避免模型去工作区查找同名文件。 */
+export function mediaPlaceholder(mime: string, filename?: string) {
+  return `[附件内容不可读：${mime}${filename ? ` (${filename})` : ""}。当前模型无法直接查看该附件，不要在工作区查找或读取同名文件；请直接告知用户无法查看附件内容。]`
+}
+
 export const AbortedError = NamedError.create("MessageAbortedError", { message: Schema.String })
 export const StructuredOutputError = NamedError.create("StructuredOutputError", {
   message: Schema.String,
@@ -722,7 +727,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
           if (options?.stripMedia && isMedia(part.mime)) {
             userMessage.parts.push({
               type: "text",
-              text: `[Attached ${part.mime}: ${part.filename ?? "file"}]`,
+              text: mediaPlaceholder(part.mime, part.filename),
             })
           } else {
             userMessage.parts.push({

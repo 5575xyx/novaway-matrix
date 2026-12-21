@@ -1391,7 +1391,8 @@ describe("session.compaction.process", () => {
         expect(part?.type).toBe("compaction")
         expect(part?.tail_start_id).toBeUndefined()
         expect(captured).toContain("recent image turn")
-        expect(captured).toContain("Attached image/png: big.png")
+        expect(captured).toContain("附件内容不可读：image/png (big.png)")
+        expect(captured).toContain("不要在工作区查找或读取同名文件")
       }).pipe(withCompaction({ llm: stub.layer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 100 }) }))
     },
     { git: true },
@@ -1516,7 +1517,12 @@ describe("session.compaction.process", () => {
       expect(last && SessionTurn.replayOf(last)).toBe(replay.id)
       expect(last?.parts.some((part) => part.type === "text" && part.text === "image")).toBe(true)
       expect(
-        last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
+        last?.parts.some(
+          (part) =>
+            part.type === "text" &&
+            part.text.includes("附件内容不可读：image/png (cat.png)") &&
+            part.text.includes("不要在工作区查找或读取同名文件"),
+        ),
       ).toBe(true)
     }),
   )

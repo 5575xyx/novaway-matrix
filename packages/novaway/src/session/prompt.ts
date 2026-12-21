@@ -229,6 +229,10 @@ const VISION_DESCRIBE_SYSTEM_PROMPT = [
 ].join("\n")
 
 const VISION_DESCRIPTION_MARKER = "[图片内容识别结果]"
+const VISION_FAILURE_MARKER = "[图片内容识别失败]"
+const VISION_FAILURE_TEXT =
+  `${VISION_FAILURE_MARKER}\n当前没有可用的多模态模型完成图片识别，附件图片内容对当前模型不可见。` +
+  "不要在工作区查找这些图片文件，请直接告知用户无法查看图片内容。"
 const NL = String.fromCharCode(10)
 
 type HookResult = {
@@ -4104,8 +4108,9 @@ ${text}
       return yield* loop({ sessionID, resume: true, reason })
     })
 
-    // 在已配置的提供方中挑选一个支持图片输入的模型，优先同提供方，其次内置网关，最后任意提供方。
-    const findVisionModel = Effect.fn("SessionPrompt.findVisionModel")(function* (preferred: Provider.Model) {
+    // 在已配置的提供方中挑选支持图片输入的模型，优先同提供方，其次内置网关，最后任意提供方；
+    // 每档按上下文窗口降序，作为视觉识别失败时逐个回退的候选列表。
+    const findVisionModels = Effect.fn("SessionPrompt.findVisionModels")(function* (preferred: Provider.Model) {
       const providers = yield* provider.list()
       const matches: Array<{ providerID: ProviderID; model: Provider.Model }> = []
       for (const [providerID, info] of Object.entries(providers)) {
@@ -4114,46 +4119,62 @@ ${text}
           matches.push({ providerID: ProviderID.make(providerID), model })
         }
       }
-      if (matches.length === 0) return undefined
-      const best = (items: Array<{ providerID: ProviderID; model: Provider.Model }>) =>
-        items.sort((a, b) => (b.model.limit?.context ?? 0) - (a.model.limit?.context ?? 0))[0]?.model
-      return (
-        best(matches.filter((item) => item.providerID === preferred.providerID)) ??
-        best(matches.filter((item) => item.providerID === ProviderID.builtin)) ??
-        best(matches)
+      const ordered = (items: Array<{ providerID: ProviderID; model: Provider.Model }>) =>
+        items
+          .toSorted((a, b) => (b.model.limit?.context ?? 0) - (a.model.limit?.context ?? 0))
+          .map((item) => item.model)
+      const same = matches.filter((item) => item.providerID === preferred.providerID)
+      const builtin = matches.filter(
+        (item) => item.providerID === ProviderID.builtin && item.providerID !== preferred.providerID,
       )
+      const rest = matches.filter(
+        (item) => item.providerID !== preferred.providerID && item.providerID !== ProviderID.builtin,
+      )
+      return [...ordered(same), ...ordered(builtin), ...ordered(rest)]
     })
 
-    // 使用多模态模型识别图片，返回识别文本；失败由调用方降级处理。
+    // 使用多模态模型逐个尝试识别图片，返回识别文本；全部失败由调用方降级处理。
     const describeImages = Effect.fn("SessionPrompt.describeImages")(function* (input: {
-      visionModel: Provider.Model
+      visionModels: Provider.Model[]
       agent: Agent.Info
       lastUser: MessageV2.User
       parts: MessageV2.Part[]
       sessionID: SessionID
     }) {
-      const messages = yield* MessageV2.toModelMessagesEffect(
-        [{ info: input.lastUser, parts: input.parts }],
-        input.visionModel,
-      )
-      return yield* llm
-        .stream({
-          user: input.lastUser,
-          agent: input.agent,
-          system: [VISION_DESCRIBE_SYSTEM_PROMPT],
-          tools: {},
-          model: input.visionModel,
-          sessionID: input.sessionID,
-          retries: 2,
-          messages,
-        })
-        .pipe(
-          Stream.filter((e): e is Extract<LLM.Event, { type: "text-delta" }> => e.type === "text-delta"),
-          Stream.map((e) => e.text),
-          Stream.mkString,
-          Effect.orDie,
+      for (const visionModel of input.visionModels) {
+        const messages = yield* MessageV2.toModelMessagesEffect(
+          [{ info: input.lastUser, parts: input.parts }],
+          visionModel,
         )
-        .pipe(Effect.map((text) => text.trim()))
+        const description = yield* llm
+          .stream({
+            user: input.lastUser,
+            agent: input.agent,
+            system: [VISION_DESCRIBE_SYSTEM_PROMPT],
+            tools: {},
+            model: visionModel,
+            sessionID: input.sessionID,
+            retries: 0,
+            messages,
+          })
+          .pipe(
+            Stream.filter((e): e is Extract<LLM.Event, { type: "text-delta" }> => e.type === "text-delta"),
+            Stream.map((e) => e.text),
+            Stream.mkString,
+            Effect.orDie,
+            Effect.map((text) => text.trim()),
+            Effect.catchCause((cause) => {
+              log.error("image recognition failed for vision model, trying next candidate", {
+                provider: visionModel.providerID,
+                model: visionModel.id,
+                error: Cause.squash(cause),
+              })
+              return Effect.succeed(undefined)
+            }),
+          )
+        if (description) return description
+      }
+      return undefined
     })
 
     /**
@@ -5546,39 +5567,39 @@ ${text}
             (p): p is MessageV2.FilePart => p.type === "file" && p.mime.startsWith("image/"),
           )
           const alreadyDescribed = visionUserMsg?.parts.some(
-            (p) => p.type === "text" && p.synthetic && p.text.startsWith(VISION_DESCRIPTION_MARKER),
+            (p) =>
+              p.type === "text" &&
+              p.synthetic &&
+              (p.text.startsWith(VISION_DESCRIPTION_MARKER) || p.text.startsWith(VISION_FAILURE_MARKER)),
           )
           if (visionUserMsg && visionImageParts?.length && !alreadyDescribed) {
-            const visionModel = yield* findVisionModel(model)
-            if (visionModel) {
-              const description = yield* describeImages({
-                visionModel,
-                agent,
-                lastUser,
-                parts: visionUserMsg.parts,
-                sessionID,
-              }).pipe(
-                Effect.catchCause((cause) => {
-                  log.error("image recognition failed, falling back to attachment placeholder", {
-                    error: Cause.squash(cause),
-                  })
-                  return Effect.succeed(undefined)
-                }),
-              )
-              if (description) {
-                const descriptionPart: MessageV2.TextPart = {
-                  id: PartID.ascending(),
+            const visionModels = yield* findVisionModels(model)
+            const description = visionModels.length
+              ? yield* describeImages({
+                  visionModels,
+                  agent,
+                  lastUser,
+                  parts: visionUserMsg.parts,
                   sessionID,
-                  messageID: lastUser.id,
-                  type: "text",
-                  synthetic: true,
-                  text: `${VISION_DESCRIPTION_MARKER}\n${description}`,
-                }
-                yield* sessions.updatePart(descriptionPart)
-                // 同步更新内存中的消息，确保当前步骤主模型也能看到识别结果。
-                visionUserMsg.parts.push(descriptionPart)
-              }
+                })
+              : undefined
+            if (!description) {
+              log.error("image recognition failed, falling back to attachment placeholder", {
+                candidates: visionModels.map((item) => `${item.providerID}/${item.id}`),
+              })
             }
+            const descriptionPart: MessageV2.TextPart = {
+              id: PartID.ascending(),
+              sessionID,
+              messageID: lastUser.id,
+              type: "text",
+              synthetic: true,
+              text: description ? `${VISION_DESCRIPTION_MARKER}\n${description}` : VISION_FAILURE_TEXT,
+            }
+            yield* sessions.updatePart(descriptionPart)
+            // 同步更新内存中的消息，确保当前步骤主模型也能看到识别结果或失败说明，
+            // 且后续步骤不会因缺少持久化标记而重复调用图片识别。
+            visionUserMsg.parts.push(descriptionPart)
           }
         }
 

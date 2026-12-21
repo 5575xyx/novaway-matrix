@@ -5885,6 +5885,217 @@ it.instance(
 )
 
 it.instance(
+  "falls back to the next vision model candidate when the first one fails",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        provider: {
+          test: {
+            name: "Test",
+            id: "test",
+            env: [],
+            npm: "@ai-sdk/openai-compatible",
+            models: {
+              "test-model": {
+                id: "test-model",
+                name: "Test Model",
+                attachment: false,
+                reasoning: false,
+                temperature: false,
+                tool_call: true,
+                release_date: "2025-01-01",
+                limit: { context: 100000, output: 10000 },
+                cost: { input: 0, output: 0 },
+                options: {},
+              },
+              "test-vision-a": {
+                id: "test-vision-a",
+                name: "Test Vision A",
+                attachment: true,
+                reasoning: false,
+                temperature: false,
+                tool_call: true,
+                release_date: "2025-01-01",
+                limit: { context: 300000, output: 10000 },
+                cost: { input: 0, output: 0 },
+                modalities: { input: ["text", "image"], output: ["text"] },
+                options: {},
+              },
+              "test-vision-b": {
+                id: "test-vision-b",
+                name: "Test Vision B",
+                attachment: true,
+                reasoning: false,
+                temperature: false,
+                tool_call: true,
+                release_date: "2025-01-01",
+                limit: { context: 200000, output: 10000 },
+                cost: { input: 0, output: 0 },
+                modalities: { input: ["text", "image"], output: ["text"] },
+                options: {},
+              },
+            },
+            options: { apiKey: "test-key", baseURL: url },
+          },
+        },
+        agent: {
+          build: {
+            model: "test/test-model",
+          },
+        },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Vision fallback",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+
+      yield* llm.error(429, { error: { message: "quota exhausted" } })
+      yield* llm.text("第二候选识别出蓝色圆形")
+      yield* llm.text("好的，已经看到蓝色圆形")
+
+      const result = yield* prompt.prompt({
+        sessionID: session.id,
+        agent: "build",
+        parts: [
+          { type: "text", text: "图片里有什么？" },
+          {
+            type: "file",
+            mime: "image/png",
+            filename: "circle.png",
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+          },
+        ],
+      })
+
+      expect(result.info.role).toBe("assistant")
+      const replyText = result.parts.filter((p) => p.type === "text").map((p) => p.text)
+      expect(replyText.includes("好的，已经看到蓝色圆形")).toBe(true)
+
+      const hits = yield* llm.hits
+      expect(hits.map((hit) => hit.body.model)).toEqual(["test-vision-a", "test-vision-b", "test-model"])
+
+      const storedMessages = yield* sessions.messages({ sessionID: session.id })
+      const userMsg = storedMessages.find((m) => m.info.role === "user")
+      expect(userMsg).toBeDefined()
+      const stored = yield* MessageV2.get({ sessionID: session.id, messageID: userMsg!.info.id })
+      const synthetic = stored.parts.filter((p): p is MessageV2.TextPart => p.type === "text" && p.synthetic === true)
+      expect(synthetic.some((p) => p.text === "[图片内容识别结果]\n第二候选识别出蓝色圆形")).toBe(true)
+
+      const mainBody = JSON.stringify(hits.at(-1)?.body)
+      expect(mainBody).toContain("第二候选识别出蓝色圆形")
+      expect(mainBody).not.toContain("iVBORw0KGgo")
+
+      yield* sessions.remove(session.id)
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
+  "persists image recognition failure and does not retry on later steps",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        provider: {
+          test: {
+            name: "Test",
+            id: "test",
+            env: [],
+            npm: "@ai-sdk/openai-compatible",
+            models: {
+              "test-model": {
+                id: "test-model",
+                name: "Test Model",
+                attachment: false,
+                reasoning: false,
+                temperature: false,
+                tool_call: true,
+                release_date: "2025-01-01",
+                limit: { context: 100000, output: 10000 },
+                cost: { input: 0, output: 0 },
+                options: {},
+              },
+              "test-vision": {
+                id: "test-vision",
+                name: "Test Vision",
+                attachment: true,
+                reasoning: false,
+                temperature: false,
+                tool_call: true,
+                release_date: "2025-01-01",
+                limit: { context: 200000, output: 10000 },
+                cost: { input: 0, output: 0 },
+                modalities: { input: ["text", "image"], output: ["text"] },
+                options: {},
+              },
+            },
+            options: { apiKey: "test-key", baseURL: url },
+          },
+        },
+        agent: {
+          build: {
+            model: "test/test-model",
+          },
+        },
+      }))
+      const { directory } = yield* TestInstance
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({
+        title: "Vision failure",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+      })
+      const file = path.join(directory, "note.txt")
+      yield* Effect.promise(() => Bun.write(file, "evidence"))
+
+      yield* llm.error(429, { error: { message: "quota exhausted" } })
+      yield* llm.tool("read", { filePath: file })
+      yield* llm.text("图片无法读取")
+
+      const result = yield* prompt.prompt({
+        sessionID: session.id,
+        agent: "build",
+        parts: [
+          { type: "text", text: "图片里有什么？" },
+          {
+            type: "file",
+            mime: "image/png",
+            filename: "unknown.png",
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+          },
+        ],
+      })
+
+      expect(result.info.role).toBe("assistant")
+      const hits = yield* llm.hits
+      expect(hits.map((hit) => hit.body.model)).toEqual(["test-vision", "test-model", "test-model"])
+
+      const storedMessages = yield* sessions.messages({ sessionID: session.id })
+      const userMsg = storedMessages.find((m) => m.info.role === "user")
+      expect(userMsg).toBeDefined()
+      const stored = yield* MessageV2.get({ sessionID: session.id, messageID: userMsg!.info.id })
+      const failure = stored.parts.find(
+        (p): p is MessageV2.TextPart =>
+          p.type === "text" && p.synthetic === true && p.text.startsWith("[图片内容识别失败]"),
+      )
+      expect(failure).toBeDefined()
+
+      for (const hit of hits.slice(1)) {
+        const body = JSON.stringify(hit.body)
+        expect(body).toContain("[图片内容识别失败]")
+        expect(body).toContain("不要在工作区查找")
+        expect(body).not.toContain("iVBORw0KGgo")
+      }
+
+      yield* sessions.remove(session.id)
+    }),
+  { git: true },
+  30_000,
+)
+
+it.instance(
   "converts local office files into text-only prompt context",
   () =>
     Effect.gen(function* () {

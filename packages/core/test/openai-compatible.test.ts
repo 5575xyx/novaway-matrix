@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { parseProtocol } from "@novaway/core/model-protocol"
 import { parseRemoteProviderModels, resolveOpenAICompatibleEndpoint } from "@novaway/core/openai-compatible"
 
 describe("OpenAI-compatible endpoint", () => {
@@ -27,6 +28,25 @@ describe("OpenAI-compatible endpoint", () => {
     ])
     expect(parseRemoteProviderModels({ models: [{ name: "models/g", displayName: "G" }] })).toEqual([
       { id: "g", name: "G", protocol: "gemini" },
+    ])
+  })
+
+  test("maps gateway endpoint type names to bundled protocols", () => {
+    expect(parseProtocol("openai")).toBe("chat")
+    expect(parseProtocol("openai-response")).toBe("responses")
+    expect(parseProtocol("openai-responses")).toBe("responses")
+    expect(
+      parseRemoteProviderModels({
+        data: [
+          { id: "chat-first", supported_endpoint_types: ["openai", "openai-response", "anthropic"] },
+          { id: "responses-first", supported_endpoint_types: ["openai-response", "anthropic"] },
+          { id: "anthropic-first", supported_endpoint_types: ["anthropic", "openai"] },
+        ],
+      }).map((model) => [model.id, model.protocol]),
+    ).toEqual([
+      ["chat-first", "chat"],
+      ["responses-first", "responses"],
+      ["anthropic-first", "anthropic"],
     ])
   })
 
