@@ -54,6 +54,36 @@ type Metadata = {
   todos: Todo.Info[]
   /** The process lane subsequent work belongs to (used for parallel todo lanes). */
   focusPosition?: number
+  storagePosition?: number
+}
+
+// Keep storage positions even when other goals occupy slots in the session.
+function checklistView(items: readonly Todo.Info[], ctx: Tool.Context<Metadata>) {
+  const rows = items.flatMap((item, position) =>
+    ctx.turnID && item.goalId && item.goalId !== ctx.extra?.goalId ? [] : [{ item, position }],
+  )
+  const active = rows.filter((row) => row.item.status === "in_progress")
+  return {
+    rows,
+    todos: rows.map((row) => row.item),
+    focus(position = active.length === 1 ? active[0].position : undefined) {
+      if (position === undefined) return {}
+      const index = rows.findIndex((row) => row.position === position)
+      return index < 0 ? {} : { focusPosition: index, storagePosition: position }
+    },
+  }
+}
+
+function changedChecklist(items: Todo.Info[], ctx: Tool.Context<Metadata>) {
+  const view = checklistView(items, ctx)
+  return {
+    title: "Checklist changed",
+    output: [
+      "No changes applied. The checklist changed during this operation. Reconcile the latest items before retrying.",
+      JSON.stringify(view.rows.map(({ item, position }) => ({ ...item, position }))),
+    ].join("\n"),
+    metadata: { todos: view.todos },
+  }
 }
 
 export const TodoWriteTool = Tool.define<typeof Parameters, Metadata, Todo.Service>(
@@ -67,6 +97,7 @@ export const TodoWriteTool = Tool.define<typeof Parameters, Metadata, Todo.Servi
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context<Metadata>) =>
         Effect.gen(function* () {
+          const current = ctx.todoSnapshot ?? (yield* todo.get(ctx.sessionID, ctx.turnID))
           yield* ctx.ask({
             permission: "todowrite",
             patterns: ["*"],
@@ -74,31 +105,32 @@ export const TodoWriteTool = Tool.define<typeof Parameters, Metadata, Todo.Servi
             metadata: {},
           })
 
-          const previous = yield* todo.get(ctx.sessionID, ctx.turnID)
+          const previous = checklistView(current, ctx)
+          if (checklistView(params.todos, ctx).rows.length !== params.todos.length)
+            return {
+              title: "todowrite",
+              output: "No changes applied. Only include ordinary items or items for the current goal.",
+              metadata: { todos: previous.todos },
+            }
           // Claude Code clears the stored list once every item is completed:
           // a finished checklist should not linger in the panel (or in the next
           // request) and the model already has the result it wrote.
           const allDone = params.todos.length > 0 && params.todos.every((item) => item.status === "completed")
           const stored = allDone && params.todos.every((item) => !item.goalId) ? [] : params.todos
-          yield* todo.update({
+          const applied = yield* todo.update({
+            expected: current,
             sessionID: ctx.sessionID,
             turnID: ctx.turnID,
             todos: stored,
           })
-          yield* announceTodoChanges(hooks, ctx.sessionID, previous, params.todos)
+          if (!applied) return changedChecklist(yield* todo.get(ctx.sessionID, ctx.turnID), ctx)
+          yield* announceTodoChanges(hooks, ctx.sessionID, previous.todos, params.todos)
 
+          const view = checklistView(yield* todo.get(ctx.sessionID, ctx.turnID), ctx)
           return {
-            title: `${stored.filter((x) => x.status !== "completed").length} todos`,
-            output: JSON.stringify(stored, null, 2),
-            metadata: (() => {
-              const active = stored
-                .map((item, index) => (item.status === "in_progress" ? index : -1))
-                .filter((index) => index >= 0)
-              return {
-                ...(active.length === 1 ? { focusPosition: active[0] } : {}),
-                todos: stored,
-              }
-            })(),
+            title: `${view.todos.filter((x) => x.status !== "completed").length} todos`,
+            output: JSON.stringify(view.rows.map(({ item, position }) => ({ ...item, position })), null, 2),
+            metadata: { todos: view.todos, ...view.focus() },
           }
         }),
     } satisfies Tool.DefWithoutID<typeof Parameters, Metadata>
@@ -167,6 +199,7 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
       parameters: TodoEditParameters,
       execute: (params: Schema.Schema.Type<typeof TodoEditParameters>, ctx: Tool.Context<Metadata>) =>
         Effect.gen(function* () {
+          const current = ctx.todoSnapshot ?? (yield* todo.get(ctx.sessionID, ctx.turnID))
           yield* ctx.ask({
             permission: "todoedit",
             patterns: ["*"],
@@ -174,13 +207,13 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
             metadata: {},
           })
 
-          const current = yield* todo.get(ctx.sessionID, ctx.turnID)
+          const before = checklistView(current, ctx)
           // 越界与缺参在这里拦下,而不是让 updateSingle 抛异常:抛异常会被工具包装层 orDie 变成缺陷,
           // 直接打死会话;返回可读文本则让模型自己改参数重试。
           const rejected = (message: string) => ({
             title: "todoedit",
             output: message,
-            metadata: { todos: current } satisfies Metadata,
+            metadata: { todos: before.todos } satisfies Metadata,
           })
           const inRange =
             params.position === undefined ||
@@ -198,29 +231,39 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
           if ((params.action === "add" || params.action === "edit") && !params.content?.trim())
             return rejected(`action "${params.action}" needs non-empty content.`)
 
+          if (ctx.turnID && params.action === "add" && params.goalId && params.goalId !== ctx.extra?.goalId)
+            return rejected("Only add ordinary items or items for the current goal.")
+          if (params.action !== "add" && !before.rows.some((row) => row.position === params.position))
+            return rejected("This position belongs to another goal. Use the original positions in the current checklist.")
+
           let focusedPosition: number | undefined
           if (params.nextPosition !== undefined) {
             const target = params.nextPosition
             if (
               params.action !== "complete" || !Number.isInteger(target) ||
               current[target]?.status !== "pending" || current[params.position!]?.status !== "in_progress" ||
-              current.some((item, index) => item.goalId || (item.status === "in_progress" && index !== params.position))
+              current[target].goalId || current[params.position!].goalId ||
+              before.rows.some((row) => row.item.goalId || (row.item.status === "in_progress" && row.position !== params.position))
             ) return rejected("nextPosition needs a single active ordinary item to complete and a pending target. Otherwise use separate actions.")
-            yield* todo.update({
+            const applied = yield* todo.update({
+              expected: current,
               sessionID: ctx.sessionID,
               turnID: ctx.turnID,
-              todos: current.map((item, index) => index === params.position
+              todos: before.rows.map(({ item, position: index }) => index === params.position
                 ? { ...item, status: "completed" }
                 : index === target ? { ...item, status: "in_progress" } : item),
             })
+            if (!applied) return changedChecklist(yield* todo.get(ctx.sessionID, ctx.turnID), ctx)
           } else if (params.action === "add") {
-            yield* todo.add({
+            const applied = yield* todo.add({
+              expected: current,
               sessionID: ctx.sessionID,
               turnID: ctx.turnID,
               content: params.content!.trim(),
               priority: params.priority,
               goalId: params.goalId,
             })
+            if (!applied) return changedChecklist(yield* todo.get(ctx.sessionID, ctx.turnID), ctx)
           } else if (params.action === "focus") {
             const focused = current[params.position!]
             if (focused?.status !== "in_progress") {
@@ -229,50 +272,43 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
             focusedPosition = params.position
           } else if (params.action === "remove") {
             // remove 不能走 updateSingle:那里只有一个字段可改,空 set 会让 drizzle 抛 "No values to set"。
-            yield* todo.remove({ sessionID: ctx.sessionID, turnID: ctx.turnID, position: params.position! })
+            const applied = yield* todo.remove({
+              sessionID: ctx.sessionID, turnID: ctx.turnID, position: params.position!, expected: current,
+            })
+            if (!applied) return changedChecklist(yield* todo.get(ctx.sessionID, ctx.turnID), ctx)
           } else {
             const status = STATUS_BY_ACTION[params.action]
-            yield* todo.updateSingle({
+            const applied = yield* todo.updateSingle({
+              expected: current,
               sessionID: ctx.sessionID,
               turnID: ctx.turnID,
               position: params.position!,
               ...(status === undefined ? {} : { status }),
               ...(params.action === "edit" ? { content: params.content!.trim() } : {}),
             })
+            if (!applied) return changedChecklist(yield* todo.get(ctx.sessionID, ctx.turnID), ctx)
           }
 
           const next = yield* todo.get(ctx.sessionID, ctx.turnID)
-          const done = next.filter((item) => item.status === "completed").length
+          if (focusedPosition !== undefined && !Todo.matchesSnapshot(next, current)) return changedChecklist(next, ctx)
+          const view = checklistView(next, ctx)
+          const done = view.todos.filter((item) => item.status === "completed").length
           // Same rule as todowrite: a fully completed checklist is dropped.
-          const allDone = next.length > 0 && next.every((item) => item.status === "completed")
-          const clear = allDone && next.every((item) => !item.goalId)
-          if (clear) yield* todo.update({ sessionID: ctx.sessionID, turnID: ctx.turnID, todos: [] })
-          yield* announceTodoChanges(hooks, ctx.sessionID, current, next)
+          const clear = done > 0 && done === view.todos.length && view.todos.every((item) => !item.goalId) &&
+            (yield* todo.update({ sessionID: ctx.sessionID, turnID: ctx.turnID, todos: [], expected: next }))
+          yield* announceTodoChanges(hooks, ctx.sessionID, before.todos, view.todos)
           return {
             title: `todoedit: ${params.action}`,
             output: [
-              next.map((item, index) => `${index}. ${MARK[item.status] ?? "[ ]"} ${item.content}`).join("\n") ||
+              view.rows.map(({ item, position }) => `${position}. ${MARK[item.status] ?? "[ ]"} ${item.content}`).join("\n") ||
                 "(no todos)",
-              `${done}/${next.length} completed`,
+              `${done}/${view.todos.length} completed`,
               ...(focusedPosition === undefined
                 ? []
                 : [`Focused item ${focusedPosition}: ${next[focusedPosition]?.content ?? ""}`]),
               ...(clear ? ["All items are complete; the checklist was cleared."] : []),
             ].join("\n"),
-            metadata: (() => {
-              const automaticFocus =
-                focusedPosition ??
-                (() => {
-                  const active = next
-                    .map((item, index) => (item.status === "in_progress" ? index : -1))
-                    .filter((index) => index >= 0)
-                  return active.length === 1 ? active[0] : undefined
-                })()
-              return {
-                ...(automaticFocus === undefined ? {} : { focusPosition: automaticFocus }),
-                todos: clear ? [] : next,
-              }
-            })(),
+            metadata: { ...view.focus(focusedPosition), todos: clear ? [] : view.todos },
           }
         }),
     } satisfies Tool.DefWithoutID<typeof TodoEditParameters, Metadata>

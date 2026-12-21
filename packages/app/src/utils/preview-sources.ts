@@ -30,6 +30,7 @@ export function isHtmlPath(path: string): boolean {
 }
 
 export function isExcludedPath(path: string): boolean {
+  if (/(?:^|[\\/])\.novaway[\\/]skill-usage\.json(?:\.[\da-f-]+\.tmp)?$/i.test(path)) return true
   const segments = path.split(/[\\/]+/)
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index].toLowerCase()

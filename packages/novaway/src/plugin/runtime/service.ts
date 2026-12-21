@@ -110,7 +110,15 @@ export const layer: Layer.Layer<Service> = Layer.effect(
             loaded.delete(id)
             return
           }
-          if (host.state(instance.id, instance.scope)?.status === "active" && previous) return
+          // Another NovaWay process may have retired the old marketplace directory.
+          const active = previous && host.state(instance.id, instance.scope)?.status === "active"
+          if (
+            active &&
+            instance.location.kind === "directory" &&
+            previous.root === instance.location.root &&
+            previous.manifest.version === instance.manifest.version
+          )
+            return
           const plugin = yield* Effect.try({
             try: () => {
               const identity = createHash("sha256")
@@ -128,7 +136,16 @@ export const layer: Layer.Layer<Service> = Layer.effect(
             catch: (error) => failure(error, instance.id),
           }).pipe(
             Effect.tap((plugin) =>
-              Effect.tryPromise({ try: () => host.load(plugin), catch: (error) => failure(error, instance.id) }),
+              Effect.tryPromise({
+                try: () => {
+                  if (active) {
+                    host.deactivate(instance.id, instance.scope)
+                    loaded.delete(id)
+                  }
+                  return host.load(plugin)
+                },
+                catch: (error) => failure(error, instance.id),
+              }),
             ),
             Effect.catch((error) =>
               persistIf(shouldPersist, instance, false, "failed", error).pipe(Effect.andThen(Effect.fail(error))),

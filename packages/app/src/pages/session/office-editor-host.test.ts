@@ -1,13 +1,38 @@
 import { describe, expect, test } from "bun:test"
-import { officeEditorMountFor, type OfficeEditorContext, type OfficeEditorMount } from "./office-editor-host"
+import { officeEditorMountFor, type OfficeEditorContext } from "./office-editor-host"
 import {
   confirmOfficeEditorClose,
+  readOfficeSelection,
   registerOfficeEditorCloseGuard,
   registerOfficeEditorSave,
   saveOfficeEditor,
 } from "./office-editor-session"
 
 describe("office editor host", () => {
+  test("ignores selections from a replaced editor, including late responses", async () => {
+    const first = registerOfficeEditorSave(
+      "sheet.xlsx",
+      async () => {},
+      undefined,
+      async () => ({ text: "old" }),
+    )
+    const pending = readOfficeSelection("sheet.xlsx")
+    const second = registerOfficeEditorSave(
+      "sheet.xlsx",
+      async () => {},
+      undefined,
+      async () => ({
+        text: "new",
+        label: "销售!B2",
+      }),
+    )
+    first()
+    expect(await pending).toBeUndefined()
+    expect(await readOfficeSelection("sheet.xlsx")).toEqual({ text: "new", label: "销售!B2" })
+    second()
+    expect(await readOfficeSelection("sheet.xlsx")).toBeUndefined()
+  })
+
   test("blocks closing a dirty editor until its registered guard allows it", async () => {
     let allowed = false
     const unregister = registerOfficeEditorCloseGuard("deck.pptx", async () => allowed)
@@ -88,8 +113,8 @@ describe("office editor host", () => {
   })
 
   test("editor context contract carries container, bytes, name and callbacks", () => {
-    const context = {
-      container: {} as HTMLElement,
+    const context: OfficeEditorContext = {
+      container: document.createElement("div"),
       bytes: new Uint8Array([1, 2, 3]),
       name: "report.docx",
       onDirty: () => {},

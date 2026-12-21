@@ -196,6 +196,10 @@ const cases = [
   ["D189", "中文序号批量修订保留未改要求，冲突需解决", "session/numbered-request", "Chinese ordinal edits preserve sibling tasks and reject ambiguous changes"],
   ["D190", "区分任务修订与长期工作习惯", "session/learning", "a task correction triggers review without turning product workflows into habits"],
   ["D191", "跨目标待办隔离且保留原始位置，过期成果不计入当前进度", "session/todo-reminder", "goal reminders preserve original positions and exclude unrelated or retired progress"],
+  ["D192", "待办写入和连续切换保护其他目标并区分显示和存储位置", "tool/todoedit", "protects other goals across checklist replacement and sequential edits"],
+  ["D193", "权限等待期间清单被改写时拒绝旧操作并返回新编号", "tool/todoedit", "rejects stale checklist operations after concurrent changes during permission checks"],
+  ["D194", "跨目标插入后按新编号恢复编辑且不暴露其他目标内容", "tool/todoedit", "returns shifted positions without revealing the concurrent goal"],
+  ["D195", "同一模型响应的多次编辑不能复用过期编号或覆盖新清单", "tool/todoedit", "one model response cannot reuse shifted positions or overwrite new work"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")

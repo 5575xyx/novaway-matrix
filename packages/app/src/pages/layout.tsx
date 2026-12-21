@@ -1093,9 +1093,12 @@ export default function Layout(props: ParentProps) {
       new Set([currentDir(), ...layout.projects.all().map((project) => project.worktree)].filter(Boolean)),
     ) as string[]
 
-    if (mode.group === "office") void ensureOfficePlugin(candidates)
-
     layout.mode.select(mode.id)
+    // Refresh the destination project, which can differ from the previous mode's project.
+    if (mode.group === "office") {
+      const destination = layout.projects.list()[0]?.worktree
+      void ensureOfficePlugin(destination ? [destination] : candidates)
+    }
 
     if (mode.id === "operations") {
       // 运营工作台没有运营项目时也不能落到空白首页：优先打开插件声明的工作台 Surface，
@@ -3713,6 +3716,7 @@ export default function Layout(props: ParentProps) {
             <button
               type="button"
               class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              data-slot="sidebar-project-open"
               aria-label={projectName()}
               onClick={() => {
                 if (!isExpanded()) toggleExpand()
@@ -3731,7 +3735,9 @@ export default function Layout(props: ParentProps) {
               <Show when={layout.pinned.project(directory)}>
                 <Icon name="pin" size="small" class="shrink-0 text-foreground-subtlest" />
               </Show>
-              <span class="text-ui-caption text-foreground font-medium truncate min-w-0">{projectName()}</span>
+              <span data-slot="sidebar-project-name" class="text-ui-caption text-foreground font-medium truncate min-w-0">
+                {projectName()}
+              </span>
               {/* 项目有多少任务：分组头右侧的圆角计数
                   （只用缩进不写数字的话，收起时完全看不出里面有东西）。 */}
               <Show when={projectTaskCount() > 0}>
@@ -4000,6 +4006,7 @@ export default function Layout(props: ParentProps) {
         {/* 会话操作：用 flex-1 标签保持左对齐，避免 Button 的居中样式覆盖 justify-start。 */}
         <div data-component="sidebar-actions" class="flex shrink-0 flex-col gap-1 px-2 pb-2">
           <Button
+            data-slot="sidebar-new-task"
             variant="ghost"
             size="large"
             class="w-full justify-start gap-2 text-foreground"

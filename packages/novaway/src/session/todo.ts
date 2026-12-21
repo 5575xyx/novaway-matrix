@@ -32,8 +32,18 @@ const legacyScope = "legacy"
 const turnScope = (turnID: string) => "turn:" + turnID
 const goalScope = (goalID: string) => "goal:" + goalID
 
+type Snapshot = { sessionID: SessionID; turnID?: string; expected?: readonly Info[] }
+
+export function matchesSnapshot(items: readonly Info[], expected: readonly Info[]) {
+  return items.length === expected.length && items.every((item, index) => {
+    const old = expected[index]
+    return item.goalId === old.goalId && item.content === old.content &&
+      item.status === old.status && item.priority === old.priority
+  })
+}
+
 export interface Interface {
-  readonly update: (input: { sessionID: SessionID; turnID?: string; todos: Info[] }) => Effect.Effect<void>
+  readonly update: (input: Snapshot & { todos: Info[] }) => Effect.Effect<boolean>
   readonly get: (sessionID: SessionID, turnID?: string) => Effect.Effect<Info[]>
   readonly activate: (input: {
     sessionID: SessionID
@@ -41,21 +51,17 @@ export interface Interface {
     resumeFrom?: string
     links?: ReadonlyMap<string, string>
   }) => Effect.Effect<void>
-  readonly add: (input: {
-    sessionID: SessionID
-    turnID?: string
+  readonly add: (input: Snapshot & {
     content: string
     priority?: Info["priority"]
     goalId?: string
-  }) => Effect.Effect<Info>
-  readonly updateSingle: (input: {
+  }) => Effect.Effect<Info | undefined>
+  readonly updateSingle: (input: Snapshot & {
     position: number
-    sessionID: SessionID
-    turnID?: string
     status?: Info["status"]
     content?: string
-  }) => Effect.Effect<Info>
-  readonly remove: (input: { sessionID: SessionID; turnID?: string; position: number }) => Effect.Effect<void>
+  }) => Effect.Effect<Info | undefined>
+  readonly remove: (input: Snapshot & { position: number }) => Effect.Effect<boolean>
   readonly getByGoal: (input: { goalId: string; sessionID: SessionID }) => Effect.Effect<Info[]>
 }
 
@@ -137,20 +143,24 @@ export const layer = Layer.effect(
       yield* publishUpdated(input.sessionID, input.turnID, true)
     })
 
-    const update = Effect.fn("Todo.update")(function* (input: {
-      sessionID: SessionID
-      turnID?: string
-      todos: Info[]
-    }) {
+    // Compare inside the write transaction. A different goal can shift every visible index.
+    const checkedRows = (db: Database.TxOrDb, input: Snapshot) => {
+      const visible = db.select().from(TodoTable).where(visibleWhere(input.sessionID, input.turnID))
+        .orderBy(asc(TodoTable.position), asc(TodoTable.scope_id)).all()
+      return input.expected && !matchesSnapshot(visible.map(toInfo), input.expected) ? undefined : visible
+    }
+
+    const update = Effect.fn("Todo.update")(function* (input: Parameters<Interface["update"]>[0]) {
       const currentScope = input.turnID ? turnScope(input.turnID) : legacyScope
-      yield* Effect.sync(() =>
+      const applied = yield* Effect.sync(() =>
         Database.transaction((db) => {
+          if (input.expected && !checkedRows(db, input)) return false
           db.delete(TodoTable)
             .where(and(eq(TodoTable.session_id, input.sessionID), eq(TodoTable.scope_id, currentScope)))
             .run()
 
           if (!input.turnID) {
-            if (input.todos.length === 0) return
+            if (input.todos.length === 0) return true
             db.insert(TodoTable)
               .values(
                 input.todos.map((todo, position) => ({
@@ -164,7 +174,7 @@ export const layer = Layer.effect(
                 })),
               )
               .run()
-            return
+            return true
           }
 
           const goalScopes = new Set(input.todos.flatMap((todo) => (todo.goalId ? [goalScope(todo.goalId)] : [])))
@@ -183,22 +193,19 @@ export const layer = Layer.effect(
             position,
           }))
           if (values.length > 0) db.insert(TodoTable).values(values).run()
-        }),
+          return true
+        }, { behavior: "immediate" }),
       )
-      yield* publishUpdated(input.sessionID, input.turnID)
+      if (applied) yield* publishUpdated(input.sessionID, input.turnID)
+      return applied
     })
 
-    const add = Effect.fn("Todo.add")(function* (input: {
-      sessionID: SessionID
-      turnID?: string
-      content: string
-      priority?: Info["priority"]
-      goalId?: string
-    }) {
+    const add = Effect.fn("Todo.add")(function* (input: Parameters<Interface["add"]>[0]) {
       const result = yield* Effect.sync(() =>
         Database.transaction((db) => {
           const scope = input.turnID ? (input.goalId ? goalScope(input.goalId) : turnScope(input.turnID)) : legacyScope
-          const visible = db.select().from(TodoTable).where(visibleWhere(input.sessionID, input.turnID)).all()
+          const visible = checkedRows(db, input)
+          if (!visible) return undefined
           const position = Math.max(-1, ...visible.map((row) => row.position)) + 1
           db.insert(TodoTable)
             .values({
@@ -217,27 +224,17 @@ export const layer = Layer.effect(
             priority: input.priority ?? "medium",
             goalId: input.goalId,
           }
-        }),
+        }, { behavior: "immediate" }),
       )
-      yield* publishUpdated(input.sessionID, input.turnID)
+      if (result) yield* publishUpdated(input.sessionID, input.turnID)
       return result
     })
 
-    const updateSingle = Effect.fn("Todo.updateSingle")(function* (input: {
-      position: number
-      sessionID: SessionID
-      turnID?: string
-      status?: Info["status"]
-      content?: string
-    }) {
+    const updateSingle = Effect.fn("Todo.updateSingle")(function* (input: Parameters<Interface["updateSingle"]>[0]) {
       const result = yield* Effect.sync(() =>
         Database.transaction((db) => {
-          const visible = db
-            .select()
-            .from(TodoTable)
-            .where(visibleWhere(input.sessionID, input.turnID))
-            .orderBy(asc(TodoTable.position), asc(TodoTable.scope_id))
-            .all()
+          const visible = checkedRows(db, input)
+          if (!visible) return undefined
           const row = visible[input.position]
           if (!row) throw new Error(`Todo not found at position ${input.position}`)
           db.update(TodoTable)
@@ -258,27 +255,17 @@ export const layer = Layer.effect(
             ...(input.status !== undefined ? { status: input.status } : {}),
             ...(input.content !== undefined ? { content: input.content } : {}),
           })
-        }),
+        }, { behavior: "immediate" }),
       )
-      yield* publishUpdated(input.sessionID, input.turnID)
+      if (result) yield* publishUpdated(input.sessionID, input.turnID)
       return result
     })
 
-    const remove = Effect.fn("Todo.remove")(function* (input: {
-      sessionID: SessionID
-      turnID?: string
-      position: number
-    }) {
-      yield* Effect.sync(() =>
+    const remove = Effect.fn("Todo.remove")(function* (input: Parameters<Interface["remove"]>[0]) {
+      const applied = yield* Effect.sync(() =>
         Database.transaction((db) => {
-          const visible = db
-            .select()
-            .from(TodoTable)
-            .where(visibleWhere(input.sessionID, input.turnID))
-            .orderBy(asc(TodoTable.position), asc(TodoTable.scope_id))
-            .all()
-          const row = visible[input.position]
-          if (!row) return
+          const row = checkedRows(db, input)?.[input.position]
+          if (!row) return false
           db.delete(TodoTable)
             .where(
               and(
@@ -288,9 +275,11 @@ export const layer = Layer.effect(
               ),
             )
             .run()
-        }),
+          return true
+        }, { behavior: "immediate" }),
       )
-      yield* publishUpdated(input.sessionID, input.turnID)
+      if (applied) yield* publishUpdated(input.sessionID, input.turnID)
+      return applied
     })
 
     const getByGoal = Effect.fn("Todo.getByGoal")(function* (input: { goalId: string; sessionID: SessionID }) {

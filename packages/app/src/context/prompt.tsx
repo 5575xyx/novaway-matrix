@@ -124,7 +124,7 @@ function clonePrompt(prompt: Prompt): Prompt {
 function contextItemKey(item: ContextItem) {
   if (item.type === "quote") {
     const comment = item.comment?.trim()
-    const path = item.path ?? ""
+    const path = JSON.stringify([item.path, item.label])
     return `quote:${path}:${checksum(item.text) ?? item.text}:${checksum(comment ?? "") ?? comment ?? ""}`
   }
   const start = item.selection?.startLine

@@ -8,14 +8,13 @@ import { FileIcon } from "@novaway/ui/file-icon"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useFile } from "@/context/file"
-import { formatGroups, NEW_FILE_FORMATS, withExtension, type NewFileFormat } from "./new-file-model"
+import { formatGroups, resolveNewFile } from "./new-file-model"
 
 /**
  * 新建文件（「+ 新建」浮层）。
  *
  * 按「Office 文档 / 文本与网页 / 代码与数据」分组。文本类走 `file.write`
- * 直接落字符串；docx / xlsx / pptx 走 `office.document.create`，由服务端
- * 写入器生成真正的 OOXML 包（不能拿空文本冒充二进制文件）。
+ * 直接落字符串；docx / xlsx / pptx / pdf 走 `office.document.create`。
  *
  * 创建完由调用方打开成右侧标签，用户看到的就是一个可以直接编辑的视图。
  */
@@ -46,12 +45,16 @@ export function DialogNewFile(props: {
     })
   })
   const workspaceDirectory = sdk.directory.replace(/\\/g, "/").replace(/\/$/, "")
-  const [format, setFormat] = createSignal<NewFileFormat>(
-    NEW_FILE_FORMATS.find((item) => item.id === "markdown") ?? NEW_FILE_FORMATS[0]!,
-  )
   const [directory, setDirectory] = createSignal(props.directory ?? sdk.directory)
   const [name, setName] = createSignal("")
-  const [extension, setExtension] = createSignal(format().extension)
+  const [body, setBody] = createSignal("")
+  const hints: Record<string, string> = {
+    docx: "输入正文，使用 # 标记小标题",
+    xlsx: "粘贴表格，以制表符或逗号分列",
+    pptx: "输入首页要点，每行一条",
+    pdf: "输入单页 A4 内容，长行自动折行",
+  }
+  const [extension, setExtension] = createSignal("md")
   const [browsing, setBrowsing] = createSignal(false)
   const [creating, setCreating] = createSignal(false)
   const [error, setError] = createSignal("")
@@ -63,12 +66,24 @@ export function DialogNewFile(props: {
       !selected.startsWith(`${workspaceDirectory}/`)
     )
   })
+  const resolved = createMemo(() => resolveNewFile(name().trim(), extension().trim().replace(/^\./, "")))
+  const selectedFormat = () => resolved().format
+  // The PDF writer creates one A4 page and does not paginate overflowing lines.
+  const initialContent = createMemo(() => {
+    if (selectedFormat()?.id !== "pdf") return body()
+    return body()
+      .trim()
+      .split(/\r?\n/)
+      .flatMap((line) => line.match(/.{1,38}/gu) ?? [""])
+      .join("\n")
+  })
+  const pdfOverflow = () => selectedFormat()?.id === "pdf" && initialContent().split("\n").length > 32
   const finalPath = createMemo(() => {
     const value = name().trim()
     const suffix = extension().trim().replace(/^\./, "")
     if (value.length === 0 || /[\\/]/.test(value) || !suffix || /[\\/.]/.test(suffix)) return ""
     const selected = directory().trim().replace(/\\/g, "/").replace(/\/$/, "")
-    const filename = withExtension(value, suffix)
+    const filename = resolved().filename
     if (/^[A-Za-z]:\//.test(selected) || selected.startsWith("/")) {
       if (selected === workspaceDirectory) return filename
       if (selected.startsWith(`${workspaceDirectory}/`))
@@ -94,7 +109,7 @@ export function DialogNewFile(props: {
   }
 
   const submit = async () => {
-    if (creating()) return
+    if (creating() || pdfOverflow()) return
     const target = finalPath()
     if (!target) {
       setError(
@@ -111,16 +126,22 @@ export function DialogNewFile(props: {
     try {
       const external = externalDirectory()
       if (external && !platform.writeLocalFileText) throw new Error("工作区外保存需要桌面版")
-      const isNativeBinary = format().binary && extension().trim().replace(/^\./, "") === format().extension
+      const isNativeBinary = selectedFormat()?.binary
       if (external && isNativeBinary) throw new Error("Office 和 PDF 文件目前只能创建在工作区内")
       if (isNativeBinary) {
         const title = (target.split(/[\\/]/).pop() ?? target).replace(/\.[^.]+$/, "")
-        await sdk.client.office.document.create({ directory: sdk.directory, path: target, title })
+        const result = await sdk.client.office.document.create({
+          directory: sdk.directory,
+          path: target,
+          title,
+          body: initialContent(),
+        })
+        if (!result.data?.path) throw new Error("未收到文件创建结果")
       } else if (external) {
-        const ok = await platform.writeLocalFileText!(target, format().template)
+        const ok = await platform.writeLocalFileText!(target, selectedFormat()?.template ?? "")
         if (!ok) throw new Error("无法写入所选位置")
       } else {
-        await file.write(target, format().template)
+        await file.write(target, selectedFormat()?.template ?? "")
       }
       dialog.close()
       props.onCreate(external ? target : file.normalize(target))
@@ -167,10 +188,9 @@ export function DialogNewFile(props: {
             variant="primary"
             disabled={
               creating() ||
+              pdfOverflow() ||
               finalPath().length === 0 ||
-              (externalDirectory() &&
-                format().binary &&
-                extension().trim().replace(/^\./, "") === format().extension) ||
+              (externalDirectory() && selectedFormat()?.binary) ||
               !extension().trim() ||
               /[\\/.]/.test(extension().trim().replace(/^\./, ""))
             }
@@ -197,6 +217,12 @@ export function DialogNewFile(props: {
                 onInput={(event) => {
                   setName(event.currentTarget.value)
                   if (error()) setError("")
+                }}
+                onBlur={() => {
+                  const current = resolved()
+                  if (!current.format || current.base === name().trim() || !current.base) return
+                  setExtension(current.filename.slice(current.base.length + 1))
+                  setName(current.base)
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.isComposing) void submit()
@@ -233,11 +259,7 @@ export function DialogNewFile(props: {
           <Show when={finalPath()}>
             <span class="text-12-regular text-foreground-subtle [overflow-wrap:anywhere]">将创建：{finalPath()}</span>
           </Show>
-          <Show
-            when={
-              externalDirectory() && format().binary && extension().trim().replace(/^\./, "") === format().extension
-            }
-          >
+          <Show when={externalDirectory() && selectedFormat()?.binary}>
             <span class="text-11-regular text-critical-base">Office 和 PDF 文件目前只能创建在工作区内</span>
           </Show>
           <Show when={!extension().trim() || /[\\/.]/.test(extension().trim().replace(/^\./, ""))}>
@@ -245,6 +267,11 @@ export function DialogNewFile(props: {
           </Show>
           <Show when={error()}>
             <span class="text-12-regular text-critical-base">{error()}</span>
+          </Show>
+          <Show when={pdfOverflow()}>
+            <span role="alert" class="text-12-regular text-critical-base">
+              内容超出单页 A4，请精简到 32 行以内，或新建文字文档后导出 PDF。
+            </span>
           </Show>
         </div>
         <label class="wb-search">
@@ -275,10 +302,10 @@ export function DialogNewFile(props: {
                       type="button"
                       data-action={`new-file-format-${item.id}`}
                       title={[item.label + ` (.${item.extension})`, item.hint].filter(Boolean).join(" — ")}
-                      aria-pressed={format().id === item.id}
+                      aria-pressed={selectedFormat()?.id === item.id}
                       class="flex min-w-0 items-center gap-2 text-left"
                       onClick={() => {
-                        setFormat(item)
+                        setName(resolved().base)
                         setExtension(item.extension)
                       }}
                     >
@@ -290,6 +317,19 @@ export function DialogNewFile(props: {
                   )}
                 </For>
               </div>
+              <Show when={group.id === "office" && selectedFormat()?.binary}>
+                <label class="mt-2 flex flex-col gap-1 text-13-medium text-foreground">
+                  初始内容（可选）
+                  <textarea
+                    aria-label="初始内容"
+                    rows={2}
+                    class="w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-13-regular outline-none focus:border-interactive-focus"
+                    placeholder={hints[selectedFormat()!.id]}
+                    value={body()}
+                    onInput={(event) => setBody(event.currentTarget.value)}
+                  />
+                </label>
+              </Show>
             </fieldset>
           )}
         </For>

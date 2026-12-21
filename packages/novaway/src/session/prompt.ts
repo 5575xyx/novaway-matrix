@@ -269,8 +269,9 @@ function latestTodoFocusPosition(messages: MessageV2.WithParts[]): number | unde
       const part = parts[partIndex]
       if (part?.type !== "tool" || !TODO_TOOL_IDS.has(part.tool)) continue
       const metadata = (part.state as any)?.metadata
-      const position = metadata?.focusPosition
+      const position = metadata?.storagePosition ?? metadata?.focusPosition
       if (Number.isInteger(position) && position >= 0) return position
+      if (Array.isArray(metadata?.todos)) return undefined
     }
   }
   return undefined
@@ -1508,6 +1509,7 @@ export const layer = Layer.effect(
 
     const insertReminders = Effect.fn("SessionPrompt.insertReminders")(function* (input: {
       goalId?: string
+      todoSnapshot: Todo.Info[]
       criteria: readonly Criterion[]
       messages: MessageV2.WithParts[]
       agent: Agent.Info
@@ -1683,9 +1685,7 @@ export const layer = Layer.effect(
         !Permission.disabled(["todowrite"], input.agent.permission).has("todowrite")
       const reminder = yield* Effect.gen(function* () {
         if (!canRemind || !assistant) return
-        const todos = yield* todo
-          .get(input.session.id, input.turnID)
-          .pipe(Effect.catch(() => Effect.succeed([] as Todo.Info[])))
+        const todos = input.todoSnapshot
         const scoped = currentChecklist(todos, input.goalId, input.criteria).map((row) => row.todoItem)
         const stale = decideStaleTodoReminder({ sessionID: input.session.id, messages: input.messages, todos: scoped })
         if (!stale && !decideTodoReminder({ messages: input.messages, enabled: true })) return
@@ -1906,6 +1906,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
 
     const resolveTools = Effect.fn("SessionPrompt.resolveTools")(function* (input: {
       goalId?: string
+      todoSnapshot?: Todo.Info[]
       agent: Agent.Info
       model: Provider.Model
       session: Session.Info
@@ -1941,7 +1942,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
         messageID: input.processor.message.id,
         turnID: input.turnID,
         callID: options.toolCallId,
-        extra: { model: input.model, bypassAgentCheck: input.bypassAgentCheck, promptOps, claimTeamRunStatusWait },
+        extra: { model: input.model, goalId: input.goalId, bypassAgentCheck: input.bypassAgentCheck, promptOps, claimTeamRunStatusWait },
         agent: input.agent.name,
         messages: input.messages,
         metadata: (val) =>
@@ -2011,6 +2012,7 @@ NOTE: At any point in time through this workflow you should feel free to ask the
                 if (input.recovery?.matches(item.id, args)) return yield* Effect.fail(new Error(input.recovery.refusal))
                 yield* enforceTaskAccess(item.id)
                 const ctx = context(args, options)
+                if (TODO_TOOL_IDS.has(item.id)) ctx.todoSnapshot = input.todoSnapshot
                 if (item.id === "task" && input.criteria?.length && ctx.extra) {
                   ctx.extra.verificationCriteria = JSON.stringify(input.criteria)
                   if (input.verificationBrief) ctx.extra.verificationBrief = input.verificationBrief
@@ -5527,8 +5529,13 @@ ${text}
           : hasToolCalls && session.scope !== "global" ? msgs : []
         const cycle = !verifying && inspectionCycle(recent)
         const recovery = toolRecovery(recent)
-        if (session.scope !== "global" && !verifying)
-          msgs = yield* insertReminders({ messages: msgs, agent, session, turnID: workflowTurnID, goalId, criteria: acceptance })
+        // The model, reminders and conditional writes must all agree on the same numbering.
+        const todoSnapshot = session.scope !== "global" && !verifying
+          ? yield* todo.get(sessionID, workflowTurnID) : undefined
+        if (todoSnapshot)
+          msgs = yield* insertReminders({
+            messages: msgs, agent, session, turnID: workflowTurnID, goalId, criteria: acceptance, todoSnapshot,
+          })
 
         // 主模型不支持图片输入时，把图片识别交给多模态子代理完成，
         // 识别结果以合成文本写入用户消息，主模型继续用文本处理对话。
@@ -5635,6 +5642,7 @@ ${text}
               ? {}
               : yield* resolveTools({
                   goalId,
+                  todoSnapshot,
                   agent,
                   session: stepSession,
                   model,
@@ -5767,13 +5775,13 @@ ${text}
           ) {
             const userIndex = modelHistory.findLastIndex((item) => item.info.id === lastUser.id)
             const complex = acceptance.length > 1 || ["l2", "l3", "l4"].includes(workflowState?.route ?? "")
-            if (userIndex >= 0 && (acceptance.length || complex || previousTurn || hasToolCalls || lastUser.id !== workflowTurnID || resume)) {
+            const hasChecklist = todoSnapshot?.some((item) => !item.goalId || item.goalId === goalId)
+            if (userIndex >= 0 && (hasChecklist || acceptance.length || complex || previousTurn || hasToolCalls || lastUser.id !== workflowTurnID || resume)) {
               // Acceptance and assignment state survive independently of checklist tool availability.
               const canPlan = tools.todowrite && tools.todoedit && lastUser.tools?.todowrite !== false &&
                 lastUser.tools?.todoedit !== false &&
                 !Permission.disabled(["todowrite", "todoedit"], Permission.merge(agent.permission, stepSession.permission ?? [])).size
-              const saved = canPlan ? yield* todo.get(sessionID, workflowTurnID).pipe(Effect.option) : undefined
-              const plan = saved?._tag === "Some" ? planCheckpoint(saved.value, complex, acceptance, !!recovery || !!cycle, goalId)
+              const plan = canPlan && todoSnapshot ? planCheckpoint(todoSnapshot, complex, acceptance, !!recovery || !!cycle, goalId)
                 : planCheckpoint([], false, acceptance)
               const workers = revision && (resume || previousTurn || step > 1 || lastUser.id !== revision.info.id)
                 ? assignmentCheckpoint(sessionID, historyOwner.info.id, revision.info.id) : undefined

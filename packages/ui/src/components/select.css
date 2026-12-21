@@ -116,7 +116,7 @@
       outline: none;
     }
 
-    > *:not([role="presentation"]) + *:not([role="presentation"]) {
+    > [data-slot="select-select-item"] + [data-slot="select-select-item"] {
       margin-top: 2px;
     }
   }

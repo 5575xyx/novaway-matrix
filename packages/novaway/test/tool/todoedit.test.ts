@@ -42,21 +42,21 @@ const ctx = (sessionID: SessionID): Tool.Context => ({
 type ToolResult = {
   title: string
   output: string
-  metadata: { todos: Todo.Info[]; focusPosition?: number; truncated: boolean }
+  metadata: { todos: Todo.Info[]; focusPosition?: number; storagePosition?: number; truncated: boolean }
 }
 
-const call = (args: unknown, sessionID: SessionID) =>
+const call = (args: unknown, sessionID: SessionID, context = ctx(sessionID)) =>
   Effect.gen(function* () {
     const def = yield* Tool.init(yield* TodoEditTool)
     const execute = def.execute as unknown as (args: unknown, context: Tool.Context) => Effect.Effect<ToolResult>
-    return yield* execute(args, ctx(sessionID))
+    return yield* execute(args, context)
   })
 
-const callWrite = (todos: unknown[], sessionID: SessionID) =>
+const callWrite = (todos: unknown[], sessionID: SessionID, context = ctx(sessionID)) =>
   Effect.gen(function* () {
     const def = yield* Tool.init(yield* TodoWriteTool)
     const execute = def.execute as unknown as (args: unknown, context: Tool.Context) => Effect.Effect<ToolResult>
-    return yield* execute({ todos }, ctx(sessionID))
+    return yield* execute({ todos }, context)
   })
 
 const seed = (sessionID: SessionID, items: Array<{ content: string; status?: string; priority?: string }>) =>
@@ -74,6 +74,119 @@ const seed = (sessionID: SessionID, items: Array<{ content: string; status?: str
 const rows = (sessionID: SessionID) => Todo.Service.use((svc) => svc.get(sessionID))
 
 describe("todoedit", () => {
+  it.instance("one model response cannot reuse shifted positions or overwrite new work", () =>
+    Effect.gen(function* () {
+      const sessionID = freshSession()
+      const service = yield* Todo.Service
+      const turnID = "batch"
+      const first = { content: "first", priority: "high", status: "pending" }
+      const second = { ...first, content: "second" }
+      const third = { ...first, content: "third" }
+      yield* service.update({ sessionID, turnID, todos: [first, second, third] })
+      const context = { ...ctx(sessionID), turnID, todoSnapshot: yield* service.get(sessionID, turnID) }
+      yield* call({ action: "remove", position: 0 }, sessionID, context)
+      const stale = yield* call({ action: "complete", position: 1 }, sessionID, context)
+      expect(stale.output).toContain("No changes applied")
+      expect(stale.metadata.todos).toEqual([second, third])
+      expect((yield* callWrite([first], sessionID, context)).output).toContain("No changes applied")
+      expect(yield* service.get(sessionID, turnID)).toEqual([second, third])
+      const refreshed = { ...context, todoSnapshot: stale.metadata.todos }
+      yield* call({ action: "complete", position: 0 }, sessionID, refreshed)
+      expect(yield* service.get(sessionID, turnID)).toEqual([{ ...second, status: "completed" }, third])
+    }),
+  )
+
+  it.instance("rejects stale checklist operations after concurrent changes during permission checks", () =>
+    Effect.gen(function* () {
+      const service = yield* Todo.Service
+      const first = { content: "first", priority: "high", status: "in_progress" }
+      const second = { content: "second", priority: "medium", status: "pending" }
+      for (const args of [
+        { action: "add", content: "new requirement" },
+        { action: "remove", position: 0 },
+        { action: "complete", position: 0 },
+        { action: "focus", position: 0 },
+        { action: "complete", position: 0, nextPosition: 1 },
+        { action: "replace" },
+      ]) {
+        const sessionID = freshSession()
+        const turnID = "current"
+        yield* service.update({ sessionID, turnID, todos: [first, second] })
+        const replacement = { ...first, content: "new requirement" }
+        const context = {
+          ...ctx(sessionID),
+          turnID,
+          ask: () => service.update({ sessionID, turnID, todos: [replacement, second] }).pipe(Effect.asVoid),
+        }
+        const result = args.action === "replace"
+          ? yield* callWrite([], sessionID, context)
+          : yield* call(args, sessionID, context)
+        expect(result.output).toContain("No changes applied")
+        expect(result.output).toContain("new requirement")
+        expect(result.metadata.focusPosition).toBeUndefined()
+        expect(yield* service.get(sessionID, turnID)).toEqual([replacement, second])
+      }
+    }),
+  )
+
+  it.instance("returns shifted positions without revealing the concurrent goal", () =>
+    Effect.gen(function* () {
+      const sessionID = freshSession()
+      const service = yield* Todo.Service
+      const first = { content: "first", priority: "high", status: "in_progress" }
+      const hidden = { ...first, content: "private", goalId: "other" }
+      yield* service.update({ sessionID, turnID: "current", todos: [first] })
+      const context = {
+        ...ctx(sessionID),
+        turnID: "current",
+        ask: () => service.update({ sessionID, turnID: "parallel", todos: [hidden] }).pipe(Effect.asVoid),
+      }
+      const result = yield* call({ action: "remove", position: 0 }, sessionID, context)
+      expect(result.output).toContain('"position":1')
+      expect(result.output).not.toContain("private")
+      expect(result.metadata.todos).toEqual([first])
+      expect(yield* service.get(sessionID, "current")).toEqual([hidden, first])
+      yield* call({ action: "remove", position: 1 }, sessionID, { ...ctx(sessionID), turnID: "current" })
+      expect(yield* service.get(sessionID, "current")).toEqual([hidden])
+    }),
+  )
+
+  it.instance("protects other goals across checklist replacement and sequential edits", () =>
+    Effect.gen(function* () {
+      const sessionID = freshSession()
+      const service = yield* Todo.Service
+      const context = { ...ctx(sessionID), turnID: "turn1", extra: { goalId: "current" } }
+      const hidden = { content: "unrelated", goalId: "other", status: "in_progress", priority: "high" }
+      yield* service.update({ sessionID, turnID: "previous", todos: [hidden] })
+      const first = { content: "first", status: "in_progress", priority: "high" }
+      const second = { ...first, content: "second", status: "pending" }
+      const written = yield* callWrite([first, second], sessionID, context)
+      expect(written.metadata.focusPosition).toBe(0)
+      expect(written.metadata.storagePosition).toBe(1)
+      expect(written.output).not.toContain("unrelated")
+      const before = yield* service.get(sessionID, context.turnID)
+      yield* callWrite([{ ...hidden, status: "completed" }], sessionID, context)
+      for (const args of [
+        { action: "remove", position: 0 },
+        { action: "add", goalId: "other", content: "wrong" },
+        { action: "complete", position: 1, nextPosition: 0 },
+        { action: "focus", position: 0 },
+      ]) {
+        const result = yield* call(args, sessionID, context)
+        expect(result.output).not.toContain("unrelated")
+        expect(result.metadata.todos.map((item) => item.content)).toEqual(["first", "second"])
+      }
+      expect(yield* service.get(sessionID, context.turnID)).toEqual(before)
+      const result = yield* call({ action: "complete", position: 1, nextPosition: 2 }, sessionID, context)
+      expect(result.output).toContain("2. [>] second")
+      expect(result.output).toContain("1/2 completed")
+      expect(result.metadata.focusPosition).toBe(1)
+      expect(result.metadata.storagePosition).toBe(2)
+      yield* call({ action: "complete", position: 2 }, sessionID, context)
+      expect(yield* service.get(sessionID, context.turnID)).toEqual([hidden])
+    }),
+  )
+
   it.instance("switches sequential steps in one call and rejects invalid transitions without partial completion", () =>
     Effect.gen(function* () {
       const sessionID = freshSession()

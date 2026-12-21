@@ -134,6 +134,7 @@ export const mountSheetsEditor: OfficeEditorMount = async (host) => {
   }
   let lastEditorBytes: Uint8Array | undefined
   return {
+    assistant: editor.assistant,
     save: async () => {
       lastEditorBytes = await editor.save()
       return restoreTemplateBytes(lastEditorBytes, host.name)

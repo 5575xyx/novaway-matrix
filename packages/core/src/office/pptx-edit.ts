@@ -516,6 +516,48 @@ export async function editPptxSlides(bytes: Uint8Array, ops: readonly PptxSlideO
   }
 }
 
+// Read only the local chart cache. Never follow linked workbooks or network URLs.
+export async function readSlideCharts(bytes: Uint8Array) {
+  const zip = await readZip(bytes)
+  const charts: Array<{
+    slide: number
+    box: PptxBox
+    series: { name: string; points: { label: string; value: number }[] }[]
+  }> = []
+  const points = (xml: string) =>
+    new Map(
+      [...xml.matchAll(/<c:pt\b[^>]*\bidx="(\d+)"[^>]*>\s*<c:v>([^<]*)<\/c:v>/g)].map((m) => [m[1]!, decodeXml(m[2]!)]),
+    )
+  for (const [index, part] of (await slideParts(zip)).entries()) {
+    const entry = zip.entries.find((item) => item.name === part)
+    if (!entry) continue
+    const xml = new TextDecoder().decode(await entryData(zip.bytes, entry))
+    if (!xml.includes("<c:chart")) continue
+    const rels = await readSlideRels(zip, part)
+    for (const block of scanBlocks(xml)) {
+      if (block.tag !== "graphicFrame" || !block.box) continue
+      const id = block.body.match(/<c:chart\b[^>]*\br:id="([^"]+)"/)?.[1]
+      const target = id && rels.get(id)
+      const name = target && normalizePart(part.slice(0, part.lastIndexOf("/")), target)
+      const chart = name && /^ppt\/charts\/[^/]+\.xml$/.test(name) && zip.entries.find((item) => item.name === name)
+      const data = chart ? new TextDecoder().decode(await entryData(zip.bytes, chart)) : ""
+      const columns = /<c:barDir\b[^>]*val="col"/.test(data) && /<c:grouping\b[^>]*val="clustered"/.test(data)
+      const series = columns
+        ? [...data.matchAll(/<c:ser>([\s\S]*?)<\/c:ser>/g)].map(([body]) => {
+            const labels = points(body.match(/<c:cat>([\s\S]*?)<\/c:cat>/)?.[1] ?? "")
+            const values = points(body.match(/<c:val>([\s\S]*?)<\/c:val>/)?.[1] ?? "")
+            return {
+              name: decodeXml(body.match(/<c:tx>[\s\S]*?<c:v>([^<]*)<\/c:v>/)?.[1] ?? ""),
+              points: [...values].map(([key, value]) => ({ label: labels.get(key) ?? "", value: Number(value) })),
+            }
+          })
+        : []
+      charts.push({ slide: index + 1, box: block.box, series })
+    }
+  }
+  return charts
+}
+
 /** 列出每一页的可编辑对象：形状文字/格式、表格单元格、图片、几何。 */
 export async function readPptxLayout(bytes: Uint8Array, slides?: readonly number[]): Promise<PptxLayoutNode[]> {
   const zip = await readZip(bytes)

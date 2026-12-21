@@ -10,7 +10,9 @@ import { createInterceptorRuntime } from "@/plugin/runtime/hooks"
 import { createHost, type HostRegistries, type Plugin } from "@/plugin/runtime/host"
 import { PluginRuntimeService } from "@/plugin/runtime/service"
 import { Effect, Layer, ManagedRuntime } from "effect"
-import { provideInstance } from "../fixture/fixture"
+import { provideInstance, tmpdir } from "../fixture/fixture"
+import type { Instance } from "@/plugin/host"
+import path from "node:path"
 import type { Manifest } from "@novaway/plugin-api"
 
 function setup() {
@@ -31,6 +33,41 @@ const manifest: Manifest = {
 }
 
 describe("PluginRuntimeHost", () => {
+  test("refresh replaces a retired marketplace skill without duplicating registrations", async () => {
+    await using tmp = await tmpdir()
+    const plugin = (version: string): Instance => ({
+      id: "office-suite",
+      status: "installed",
+      scope: "global",
+      origin: "extension",
+      adapter: "v2",
+      location: { kind: "directory", root: path.join(tmp.path, version), label: "plugin" },
+      manifest: {
+        name: "office-suite",
+        version,
+        apiVersion: 2,
+        kind: "declarative",
+        contributes: { skills: [{ id: "office-copilot", description: "Office", source: { file: "./SKILL.md" } }] },
+      },
+      issues: [],
+      diagnostics: [],
+      contributions: 1,
+    })
+    for (const version of ["4.4.0", "4.4.1"]) {
+      await Bun.write(path.join(tmp.path, version, "SKILL.md"), "Office " + version)
+    }
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* PluginRuntimeService.Service
+        const host = yield* service.get
+        for (const version of ["4.4.0", "4.4.1", "4.4.1"]) {
+          yield* service.activateOnDemand(plugin(version))
+          expect(host.registries.skills.list().map((item) => item.root)).toEqual([path.join(tmp.path, version)])
+        }
+      }).pipe(Effect.provide(PluginRuntimeService.defaultLayer), provideInstance(tmp.path), Effect.scoped),
+    )
+  })
+
   test("host service keeps registries isolated per directory instance", async () => {
     const readHost = (directory: string) =>
       Effect.gen(function* () {

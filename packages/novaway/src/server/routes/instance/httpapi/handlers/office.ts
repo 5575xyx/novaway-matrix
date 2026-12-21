@@ -223,9 +223,12 @@ export const officeHandlers = HttpApiBuilder.group(InstanceHttpApi, "office", (h
         catch: (error) => bad(error instanceof Error ? error.message.slice(0, 400) : String(error).slice(0, 400)),
       })
 
-      yield* Effect.promise(async () => {
-        await mkdir(path.dirname(target), { recursive: true })
-        await writeFile(target, created.bytes)
+      yield* Effect.tryPromise({
+        try: async () => {
+          await mkdir(path.dirname(target), { recursive: true })
+          await writeFile(target, created.bytes, { flag: "wx" })
+        },
+        catch: (error) => bad(error instanceof Error ? error.message : "创建文件失败"),
       })
       yield* announceWrite(target, false)
 

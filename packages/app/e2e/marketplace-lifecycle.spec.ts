@@ -2364,11 +2364,11 @@ test("workspace launcher previews follow the active tool in both color schemes",
   const tools = page.locator('[data-component="side-pane-empty"]')
   const start = page.locator('[data-component="sidebar-actions"]:visible > button').first()
   await expect(start).toBeInViewport()
-  await expect(tools.locator('[data-launcher="super-agent"]')).toBeVisible()
+  await expect(tools.locator('[data-launcher="super-agent"]')).toHaveCount(0)
   for (const mode of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: mode, reducedMotion: "reduce" })
     await expect(page.locator("html")).toHaveAttribute("data-color-scheme", mode)
-    for (const tool of ["terminal", "super-agent"]) {
+    for (const tool of ["terminal"]) {
       await tools.locator(`[data-launcher="${tool}"]`).hover()
       await expect(tools.locator(`[data-preview="${tool}"]`)).toHaveCSS("opacity", "1")
       await expect(tools.locator('[data-preview="default"]')).toHaveCSS("opacity", "0")

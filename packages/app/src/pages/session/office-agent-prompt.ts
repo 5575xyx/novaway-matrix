@@ -18,9 +18,12 @@ export function officeAgentSyntheticText(input: {
   skillName?: string
 }) {
   const action = zenActions.find((item) => item.id === input.actionID) ?? zenActions[0]
+  const nativeOffice =
+    "新建 Word、Excel 或 PowerPoint 时优先使用 office_document_create，以便右侧 Office 面板跟随制作。已有文件或指定模板先读取，按要求用 office_document_edit 或 office_pptx_edit 局部修改并重读核对。工具未显示时先用 tool_search 查询。"
   if (input.coordinator && input.skillName) {
     return [
       `调用 skill 加载「${input.skillName}」。以本轮需求和附件决定任务与交付格式，支持跨场景组合。界面上次选择的「${action.title}」仅作提示，用户明确的目标优先。`,
+      nativeOffice,
       "如需在会话直接展示可导出的正式正文，首行为 # 办公产物，第二行用 <!-- office-kind:data --> 标注类型，按实际成果把 data 替换为 document、data、web、design、meeting、task、communication、knowledge 或 ppt。仅交付附件时省略上述正文标记。只为已生成且复读确认的最终文件逐行输出 :nova-file-citation{path=工作区相对路径}，不引用中间文件。",
       ...(input.quickMode ? ["优先直接完成，非关键缺失项标为待确认。关键歧义、覆盖文件和对外操作仍须确认。"] : []),
       ...(action.id === "ppt"
@@ -65,7 +68,8 @@ export function officeAgentSyntheticText(input: {
     ...scenario.memoryFocus.map((item, index) => `${index + 1}. ${item}`),
     "",
     `你现在处于 NovaWay 禅意模式（办公模式），当前办公场景是「${action.title}」。`,
-    `请按「${action.meta}」场景处理用户输入，优先输出可直接复制使用的办公产物。`,
+    `请按「${action.meta}」场景处理用户输入，优先输出可直接使用的办公产物。`,
+    nativeOffice,
     ...(input.skillName ? [`开始处理前请调用 skill 工具加载「${input.skillName}」Skill，并按插件流程组织结果。`] : []),
     "简单问答、局部修改和沟通草稿直接回应。正式交付时以「# 办公产物」标记正文。只有值得复用时才在正文后单列「# 可沉淀记忆/可进化建议」。",
     "不要把未确认的偏好写成确定事实。",

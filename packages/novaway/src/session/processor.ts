@@ -67,6 +67,7 @@ export interface Interface {
 }
 
 type ToolCall = {
+  officeDraft?: { buffer: string; length: number; sent: number }
   partID: MessageV2.ToolPart["id"]
   messageID: MessageV2.ToolPart["messageID"]
   sessionID: MessageV2.ToolPart["sessionID"]
@@ -327,6 +328,9 @@ export const layer = Layer.effect(
               metadata: value.providerExecuted ? { providerExecuted: true } : undefined,
             } satisfies MessageV2.ToolPart)
             ctx.toolcalls[value.id] = {
+              ...(value.toolName === "office_document_create"
+                ? { officeDraft: { buffer: "", length: 0, sent: 0 } }
+                : {}),
               done: yield* Deferred.make<void>(),
               partID: part.id,
               messageID: part.messageID,
@@ -335,10 +339,30 @@ export const layer = Layer.effect(
             return
 
           case "tool-input-delta":
-            return
-
           case "tool-input-end": {
-            // TODO(v2): Temporary dual-write while migrating session messages to v2 events.
+            // Transient preview only. The validated tool call remains the sole input for writes.
+            const call = ctx.toolcalls[value.id]
+            const draft = call?.officeDraft
+            if (draft && call) {
+              const now = Date.now()
+              if (value.type === "tool-input-delta" && draft.length < 131072) {
+                const chunk = value.delta.slice(0, 131072 - draft.length)
+                draft.buffer += chunk
+                draft.length += chunk.length
+              }
+              if (draft.buffer && (value.type === "tool-input-end" || now - draft.sent >= 120)) {
+                yield* session.updatePartDelta({
+                  sessionID: call.sessionID,
+                  messageID: call.messageID,
+                  partID: call.partID,
+                  field: "officeDraft",
+                  delta: draft.buffer,
+                })
+                draft.sent = now
+                draft.buffer = ""
+              }
+            }
+            if (value.type === "tool-input-delta") return
             if (flags.experimentalEventSystem) {
               yield* events.publish(SessionEvent.Tool.Input.Ended, {
                 sessionID: ctx.sessionID,

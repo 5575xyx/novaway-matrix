@@ -39,7 +39,7 @@ import { ProviderSetupTool } from "./provider-setup"
 import { LspSetupTool } from "./lsp-setup"
 import { OfficeSetupTool } from "./office-setup"
 import { OfficePptxEditTool, OfficePptxReadTool } from "./office-pptx"
-import { OfficeDocumentEditTool, OfficeDocumentExportTool, OfficeDocumentReadTool } from "./office-doc"
+import { OfficeDocumentCreateTool, OfficeDocumentEditTool, OfficeDocumentExportTool, OfficeDocumentReadTool } from "./office-doc"
 import { TempFilesTool } from "./temp_files"
 import { VerifyTool } from "./verify"
 import { ReviewDocumentTool } from "./review"
@@ -605,6 +605,7 @@ export const layer: Layer.Layer<
     const officePptxRead = yield* OfficePptxReadTool
     const officePptxEdit = yield* OfficePptxEditTool
     // DOCX / HTML / Markdown / 纯文本：同一套 OfficeOp，和右侧面板共用引擎。
+    const officeDocumentCreate = yield* OfficeDocumentCreateTool
     const officeDocumentRead = yield* OfficeDocumentReadTool
     const officeDocumentEdit = yield* OfficeDocumentEditTool
     const officeDocumentExport = yield* OfficeDocumentExportTool
@@ -877,6 +878,7 @@ export const layer: Layer.Layer<
           office_setup: Tool.init(officeSetup as any),
           office_pptx_read: Tool.init(officePptxRead as any),
           office_pptx_edit: Tool.init(officePptxEdit as any),
+          office_document_create: Tool.init(officeDocumentCreate),
           office_document_read: Tool.init(officeDocumentRead as any),
           office_document_edit: Tool.init(officeDocumentEdit as any),
           office_document_export: Tool.init(officeDocumentExport as any),
@@ -1034,6 +1036,7 @@ export const layer: Layer.Layer<
           // PPTX 原地改字：先 read 拿 shapeId，再 edit 只改那一段。
           tool.office_pptx_read,
           tool.office_pptx_edit,
+          tool.office_document_create,
           tool.office_document_read,
           tool.office_document_edit,
           tool.office_document_export,

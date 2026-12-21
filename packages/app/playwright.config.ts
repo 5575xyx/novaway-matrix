@@ -31,7 +31,12 @@ if (process.env.PLAYWRIGHT_JUNIT_OUTPUT) {
 export default defineConfig({
   testDir: "./e2e",
   testMatch: officeFixturesOnly
-    ? ["**/office.spec.ts", "**/office-file-panel.spec.ts", "**/office-legacy-file-panel.spec.ts"]
+    ? [
+        "**/office.spec.ts",
+        "**/office-canvas.spec.ts",
+        "**/office-file-panel.spec.ts",
+        "**/office-legacy-file-panel.spec.ts",
+      ]
     : interactionFixturesOnly
       ? "**/interaction-performance.spec.ts"
       : marketFixturesOnly

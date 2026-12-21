@@ -1501,6 +1501,16 @@ export default function Page(props: { embedded?: boolean } = {}) {
   }
   const switchFollow = (tab: string) => {
     setLiveFollowState(beginFollow(liveFollowState(), layout.sidePane.opened()))
+    // Editable deliverables stay open after the turn, including multi-file Office tasks.
+    if (isOfficePreviewPath(file.pathFromTab(tab))) {
+      const state = liveFollowState()
+      if (state.hijacked) return
+      setLiveFollowState({ ...state, wasOpen: true })
+      void tabs().open(tab)
+      tabs().setActive(tab)
+      layout.sidePane.add("office")
+      return
+    }
     const step = followTab(liveFollowState(), tab)
     setLiveFollowState(step.state)
     if (step.state.hijacked) return
@@ -1511,8 +1521,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
     if (side.collapse) layout.sidebar.setExpanded(false)
     void tabs().open(tab)
     tabs().setActive(tab)
-    const followedPath = file.pathFromTab(tab)
-    layout.sidePane.add(followedPath && isOfficePreviewPath(followedPath) ? "office" : "preview")
+    layout.sidePane.add("preview")
     // 上一个自动标签在这一刻才关：先切走再关，避免中途把用户眼前的内容清空。
     for (const stale of step.close) tabs().close(stale)
   }

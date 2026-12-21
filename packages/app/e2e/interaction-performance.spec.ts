@@ -407,6 +407,11 @@ async function measureStreamingScroll(page: Page) {
       p95: gaps[113], max: gaps.at(-1), slow: gaps.filter((ms) => ms > 34).length }
   }, { messageID: lastAssistant, partID: textPart })
   console.info("stream-scroll", sample)
+  // Measure first-time row mounts separately from repeated, cached scrolling.
+  if (process.env.PLAYWRIGHT_PRODUCTION === "1") {
+    await expect(viewport.locator('[data-slot="timeline-recovery-window"]')).toHaveCount(0)
+    expect(sample.p95).toBeLessThan(50)
+  }
   expect(sample.wheelReads).toBe(0)
   expect(sample.up).toBeGreaterThan(2000)
   expect(sample.down).toBeGreaterThan(1000)
@@ -587,10 +592,16 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
     const start = Date.now()
     let moves = 0
     let peak = await gap()
+    let returned = 0
+    let turnGap = peak
     while (Date.now() - start < seconds * 1000) {
       await page.mouse.wheel(0, moves % 80 < 40 ? -72 : 72)
       moves++
-      if (moves % 80 === 40) peak = Math.max(peak, await gap())
+      if (moves % 80 === 40) {
+        turnGap = await gap()
+        peak = Math.max(peak, turnGap)
+      }
+      if (moves % 80 === 0 && turnGap - (await gap()) > 1000) returned++
     }
     const metrics = await Promise.all(probes.map((probe) => probe.evaluate((stop) => stop())))
     const after = await Promise.all(windows.map((w) => w.counters()))
@@ -610,8 +621,10 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
         .first(),
     ).toBeAttached()
     const end = await samples()
-    console.info("electron-soak", JSON.stringify({ seconds, moves, peak, updates, baseline, end, metrics, errors }))
+    console.info("electron-soak", JSON.stringify({ seconds, moves, peak, returned, updates, baseline, end, metrics, errors }))
     expect(errors).toEqual([])
+    for (const sample of [...baseline, ...end]) expect(sample.recovery).toBe(0)
+    expect(returned).toBeGreaterThan(0)
     expect(peak).toBeGreaterThan(2000)
     for (const metric of metrics) {
       expect(metric.frames).toBeGreaterThan(seconds)

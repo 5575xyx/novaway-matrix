@@ -646,14 +646,17 @@ workflow.instance(
       const instance = yield* TestInstance
       const filePath = path.join(instance.directory, "note.txt")
       yield* Effect.promise(() => Bun.write(filePath, "checklist-evidence"))
+      const todo = yield* Todo.Service
+      // Another goal owns the first slot. The current model cannot create or mutate it.
+      const unrelated = { content: "Unrelated", status: "pending", priority: "medium", goalId: "goal_other" }
+      yield* todo.update({ sessionID: session.id, turnID: "other", todos: [unrelated] })
       yield* server.llm.tool("todowrite", { todos: [
         { content: "Out of scope", status: "cancelled", priority: "medium" },
         { content: "Inspect the note", status: "pending", priority: "high" },
-        { content: "Unrelated", status: "pending", priority: "medium", goalId: "goal_other" },
       ] })
       yield* server.llm.text("Done.")
       yield* server.llm.tool("read", { filePath })
-      yield* server.llm.tool("todoedit", { action: "complete", position: 1 })
+      yield* server.llm.tool("todoedit", { action: "complete", position: 2 })
       yield* server.llm.text("Checked the note.")
       yield* user(session.id, "Inspect the note")
       yield* prompt.loop({ sessionID: session.id })
@@ -665,7 +668,8 @@ workflow.instance(
         part.type === "text" && part.synthetic && part.text.startsWith("<checklist-review>") ? [part.text] : [],
       ))
       expect(reviews).toHaveLength(1)
-      expect(reviews[0]).toContain('"position":1')
+      expect(reviews[0]).toContain('"position":2')
+      expect(yield* todo.getByGoal({ sessionID: session.id, goalId: unrelated.goalId })).toEqual([unrelated])
       expect(reviews[0]).toContain("Inspect the note")
       expect(reviews[0]).not.toContain("Unrelated")
       expect(reviews[0]).not.toContain("Out of scope")
@@ -726,6 +730,39 @@ workflow.instance(
       const reviews = history.flatMap((message) => message.parts.flatMap((part) =>
         part.type === "text" && part.synthetic && part.metadata?.checklistTurn ? [part.metadata.remaining] : []))
       expect(reviews).toEqual([1, 1, 1, 1])
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "a delayed model edit cannot remove a replacement at the same position",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const todo = yield* Todo.Service
+      const session = yield* sessions.create({ title: "Delayed checklist", permissionMode: "bypassPermissions" })
+      const request = yield* user(session.id, "Review the document and its examples.")
+      const scope = { sessionID: session.id, turnID: request.id }
+      yield* todo.add({ ...scope, content: "Review old examples" })
+      const gate = defer<void>()
+      yield* server.llm.push(reply().wait(gate.promise).tool("todoedit", { action: "remove", position: 0 }).toolCalls())
+      yield* server.llm.tool("todoedit", { action: "complete", position: 0 })
+      yield* server.llm.text("Reviewed the revised examples.")
+      const running = yield* prompt.loop({ sessionID: session.id }).pipe(Effect.forkChild)
+      yield* awaitWithTimeout(server.llm.wait(1), "model request did not start", "15 seconds")
+      const replacement = { content: "Review revised examples", status: "pending", priority: "high" }
+      yield* todo.update({ ...scope, todos: [replacement] })
+      gate.resolve(undefined)
+      yield* Fiber.join(running)
+      const hits = yield* server.llm.hits
+      expect(JSON.stringify(hits[0].body)).toContain("Review old examples")
+      expect(JSON.stringify(hits[1].body)).toContain("No changes applied")
+      expect(JSON.stringify(hits[1].body)).toContain(replacement.content)
+      expect(JSON.stringify(hits[2].body)).toContain("1/1 completed")
+      expect(yield* todo.get(session.id, request.id)).toEqual([])
     }),
   { git: true },
   60_000,

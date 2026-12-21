@@ -68,6 +68,7 @@ import {
 } from "@/pages/session/office-preview-utils"
 import { officeExportTargets } from "@/pages/session/office-export-targets"
 import { officeEditorKey, saveOfficeEditor, snapshotOfficeEditor } from "@/pages/session/office-editor-session"
+import { OfficeSelectionButton } from "./office-selection-button"
 import { ConfirmDialog } from "@/components/dialog-confirm"
 import type { OfficeFilePreviewProps } from "@/pages/session/office-file-preview"
 import { getFileMediaPreviewFormat } from "@/pages/session/file-preview-media"
@@ -128,12 +129,7 @@ import {
   uniqueLines,
   type TextEdit,
 } from "@novaway/core/office/text/commands"
-import {
-  replaceAll,
-  replaceMatch,
-  searchMatches,
-  type SearchMatch,
-} from "@novaway/core/office/text/search"
+import { replaceAll, replaceMatch, searchMatches, type SearchMatch } from "@novaway/core/office/text/search"
 import {
   dateText,
   insertCallout,
@@ -1919,11 +1915,10 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   /** Office 编辑器的结构化选区（正文/单元格/幻灯片元素）加入当前会话。 */
   const addOfficeSelectionToTask = (text: string, source?: string, comment?: string) => {
     const p = path()
-    const value = text.trim()
-    if (!p || !value) return
+    if (!p || !text.trim()) return
     prompt.context.add({
       type: "quote",
-      text: value,
+      text,
       label: source ? `${p} · ${source}` : `${p} · ${language.t("session.selection.quoteLabel")}`,
       path: p,
       comment,
@@ -2432,6 +2427,9 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     }
   }
 
+  const [imagePage, setImagePage] = createSignal("1")
+  createEffect(on(path, () => setImagePage("1")))
+  const nativeExport = () => /\.(docx|xlsx|pptx)$/i.test(path() ?? "") && !file.isExternal(path()!)
   const runExport = async (target: string) => {
     const current = path()
     if (!current || exporting()) return
@@ -2444,8 +2442,11 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
       ) {
         return
       }
-      // PNG 一次一页：默认出预览里正在看的那一页（PDF），其它格式是第 1 页。
-      const page = target === "png" && officeFormatOf(current) === "pdf" ? pdfViewPage() : undefined
+      if (file.isExternal(current)) throw new Error("请先把文件放入工作区再导出")
+      if (officeDirty() || saving()) throw new Error("请先保存当前改动再导出")
+      const page =
+        target !== "png" ? undefined : officeFormatOf(current) === "pdf" ? pdfViewPage() : Number(imagePage())
+      if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) throw new Error("请输入从 1 开始的页码")
       const request = (password?: string) =>
         sdk.client.office.document.export({
           directory: sdk.directory,
@@ -2490,7 +2491,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
       const url = URL.createObjectURL(new Blob([payload], { type: mime }))
       const anchor = document.createElement("a")
       anchor.href = url
-      anchor.download = `${stem}.${target}`
+      anchor.download = page === undefined ? `${stem}.${target}` : `${stem}-${page}.png`
       anchor.style.display = "none"
       document.body.append(anchor)
       anchor.click()
@@ -4515,7 +4516,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     }
     if (path() && officeFormatOf(path() ?? "") !== "pdf") {
       output.push({ id: "print", label: language.t("session.filePreview.print"), onSelect: printPreview })
-      if (platform.printToPdf) {
+      if (platform.printToPdf && !nativeExport()) {
         output.push({
           id: "export-pdf",
           label: language.t("session.filePreview.exportPdf"),
@@ -4655,6 +4656,80 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                   }
                 />
               )}
+            </Show>
+            <Show when={nativeExport()}>
+              <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-ui-xs text-foreground-subtle">
+                <button
+                  type="button"
+                  class="nw-panel-action"
+                  disabled={saving() || !officeDirty()}
+                  onClick={() => void saveMountedOfficeEditor()}
+                >
+                  {saving() ? "保存中…" : officeDirty() ? "保存改动" : "已保存"}
+                </button>
+                <button
+                  type="button"
+                  class="nw-panel-action"
+                  disabled={exporting()}
+                  onClick={() => void saveOfficeCopy()}
+                >
+                  另存副本
+                </button>
+                <button
+                  type="button"
+                  class="nw-panel-action"
+                  title="将已保存的文件添加到当前对话，输入修改要求后发送"
+                  onClick={() => {
+                    const target = path()
+                    if (!target) return
+                    if (officeDirty() || saving()) {
+                      showToast({ title: "请先保存当前改动，再交给 AI" })
+                      return
+                    }
+                    prompt.context.add({ type: "file", path: target })
+                    requestAnimationFrame(() =>
+                      document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus(),
+                    )
+                  }}
+                >
+                  交给 AI
+                </button>
+                <OfficeSelectionButton
+                  directory={editorDirectory}
+                  path={path()!}
+                  dirty={officeDirty()}
+                  onQuote={addOfficeSelectionToTask}
+                />
+                <button
+                  type="button"
+                  class="nw-panel-action ml-auto"
+                  disabled={exporting()}
+                  onClick={() => void runExport("pdf")}
+                >
+                  导出 PDF
+                </button>
+                <label class="flex items-center gap-1">
+                  第
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    aria-label="导出图片页码"
+                    class="w-14 rounded border border-border bg-transparent px-1"
+                    value={imagePage()}
+                    onInput={(e) => setImagePage(e.currentTarget.value)}
+                  />
+                  页
+                </label>
+                <button
+                  type="button"
+                  class="nw-panel-action"
+                  disabled={exporting()}
+                  onClick={() => void runExport("png")}
+                >
+                  导出 PNG
+                </button>
+              </div>
             </Show>
             {/*
             崩溃恢复提示：上次没保存就退出（或强杀）时，草稿是从本地存储里捞回来的。
@@ -5462,7 +5537,9 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                                       </Show>
                                       <span>{editorStats().lines} 行</span>
                                       <span>{editorStats().characters} 字符</span>
-                                      <Show when={editorStats().words >= 0}><span>{editorStats().words} 词</span></Show>
+                                      <Show when={editorStats().words >= 0}>
+                                        <span>{editorStats().words} 词</span>
+                                      </Show>
                                     </span>
                                   }
                                   zoom={{

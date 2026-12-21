@@ -154,6 +154,17 @@ export function withExtension(name: string, extension: string): string {
   return base.includes(".") ? name : name + "." + extension
 }
 
+/** A typed format wins. Keep version numbers such as Q1.2 in Office filenames. */
+export function resolveNewFile(name: string, extension: string) {
+  const suffix = extension.trim().replace(/^\./, "").toLowerCase()
+  const typed = name.match(/\.([^.]+)$/)?.[1]?.toLowerCase()
+  const explicit = NEW_FILE_FORMATS.find((item) => item.extension === typed)
+  const choice = NEW_FILE_FORMATS.find((item) => item.extension === suffix)
+  const format = explicit ?? (!typed || choice?.binary ? choice : undefined)
+  const filename = format?.binary && !explicit ? name + "." + format.extension : withExtension(name, extension)
+  return { format, filename, base: explicit ? name.slice(0, name.lastIndexOf(".")) : name }
+}
+
 /** 按分组给 UI 用。 */
 export function formatGroups(): Array<{ id: "office" | "text" | "code"; label: string; items: NewFileFormat[] }> {
   return [

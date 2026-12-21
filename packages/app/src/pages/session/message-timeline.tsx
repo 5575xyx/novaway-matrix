@@ -1772,6 +1772,7 @@ export function MessageTimeline(props: {
   let recoverAttempts = 0
   let recoveryAnchorFrame: number | undefined
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+  let recoveryFrame: number | undefined
   let restoreViewportPadding: (() => void) | undefined
   let disposed = false
   const sideChat = useSideChat()
@@ -1852,7 +1853,7 @@ export function MessageTimeline(props: {
 
   const nudgeViewport = () => {
     const root = listRoot
-    if (disposed || !root?.isConnected || recoveryTimer !== undefined) return
+    if (disposed || !root?.isConnected || recoveryTimer !== undefined || recoveryFrame !== undefined) return
     if (props.hasScrollGesture()) return deferRecovery()
     if (root.clientHeight === 0) return
     // 最后一行是底部留白，只有它时没有需要恢复的消息。
@@ -1881,8 +1882,11 @@ export function MessageTimeline(props: {
     recoveryTimer = setTimeout(() => {
       root.style.paddingBottom = padding
       restoreViewportPadding = undefined
-      recoveryTimer = setTimeout(() => {
-        recoveryTimer = undefined
+      recoveryTimer = undefined
+      // Timers can fire repeatedly before the first paint. Let ResizeObserver
+      // measure the restored viewport before counting a failed recovery.
+      const check = () => {
+        recoveryFrame = undefined
         if (sessionKey() !== key || listRoot !== root || !root.isConnected) return
         if (props.hasScrollGesture()) return deferRecovery()
         if (root.clientHeight === 0) return
@@ -1901,7 +1905,10 @@ export function MessageTimeline(props: {
           return
         }
         setVirtualGeneration((value) => value + 1)
-      }, 32)
+      }
+      recoveryFrame = requestAnimationFrame(() => {
+        recoveryFrame = requestAnimationFrame(check)
+      })
     }, 32)
     restoreViewportPadding = () => {
       root.style.paddingBottom = padding
@@ -2067,8 +2074,9 @@ export function MessageTimeline(props: {
   const [readingHistory, setReadingHistory] = createSignal(false)
   const deferStreaming = createMemo(() => readingHistory() && !props.shouldAnchorBottom())
   let readingTimer: ReturnType<typeof setTimeout> | undefined
+  const readingIdleMs = 250
   const finishReading = () => {
-    const remaining = 120 - (performance.now() - lastReadingScroll)
+    const remaining = readingIdleMs - (performance.now() - lastReadingScroll)
     if (remaining > 0) {
       readingTimer = setTimeout(finishReading, remaining)
       return
@@ -2102,7 +2110,7 @@ export function MessageTimeline(props: {
       lastReadingScroll = performance.now()
       if (!readingTimer) {
         setReadingHistory(true)
-        readingTimer = setTimeout(finishReading, 120)
+        readingTimer = setTimeout(finishReading, readingIdleMs)
       }
     }
     props.onMarkScrollGesture(event.currentTarget)
@@ -2200,6 +2208,7 @@ export function MessageTimeline(props: {
   onCleanup(() => {
     disposed = true
     if (recoveryTimer !== undefined) clearTimeout(recoveryTimer)
+    if (recoveryFrame !== undefined) cancelAnimationFrame(recoveryFrame)
     if (recoveryAnchorFrame !== undefined) cancelAnimationFrame(recoveryAnchorFrame)
     if (fallbackFrame !== undefined) cancelAnimationFrame(fallbackFrame)
     restoreViewportPadding?.()

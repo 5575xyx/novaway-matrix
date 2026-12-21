@@ -2855,7 +2855,7 @@ html:is([data-density="compact"], [data-density="comfortable"])
   summary:hover {
     color: var(--nw-ink);
   }
-  > div + div {
+  > [data-slot="review-navigator-toolbar"] + [data-slot="review-tree"] {
     margin: 5px 4px 0;
     background: var(--background);
     border-color: var(--nw-line);

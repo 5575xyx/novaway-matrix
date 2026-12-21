@@ -4495,7 +4495,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               </div>
             </div>
 
-            <div class="min-w-0 max-w-full">
+            <div data-slot="composer-options" class="min-w-0 max-w-full">
               <div
                 aria-hidden={store.mode !== "normal"}
                 inert={store.mode !== "normal"}

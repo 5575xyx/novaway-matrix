@@ -3,6 +3,29 @@ import type { Prompt } from "@/context/prompt"
 import { buildRequestParts } from "./build-request-parts"
 
 describe("buildRequestParts", () => {
+  test("sends the selected cells and instruction without attaching the whole workbook", () => {
+    const quote = {
+      path: "report.xlsx",
+      label: "report.xlsx · 销售!A1:B2",
+      text: "地区\t金额\n华南\t380",
+      comment: "生成公式，先给建议",
+    }
+    const result = buildRequestParts({
+      prompt: [],
+      context: [{ key: "cells", type: "quote", ...quote }],
+      images: [],
+      text: "",
+      messageID: "msg_selection",
+      sessionID: "ses_selection",
+      sessionDirectory: "/repo",
+    })
+    expect(result.requestParts.some((part) => part.type === "file")).toBe(false)
+    expect(result.requestParts.find((part) => part.type === "text" && part.synthetic)).toMatchObject({
+      text: "引用片段（report.xlsx · 销售!A1:B2）：\n修改要求：生成公式，先给建议\n> 地区\t金额\n> 华南\t380",
+      metadata: { quote },
+    })
+  })
+
   test("builds typed request and optimistic parts without cast path", () => {
     const prompt: Prompt = [
       { type: "text", content: "hello", start: 0, end: 5 },

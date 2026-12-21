@@ -56,7 +56,9 @@ import { createDraftScope } from "@/pages/session/editor-memory"
 import { forgetTextHistory } from "@/pages/session/text-history"
 import { useSideChat } from "@/pages/session/use-side-chat"
 import { setSessionHandoff } from "@/pages/session/handoff"
-import { hijackLiveFollow } from "@/pages/session/live-follow"
+import { beginFollow, hijackLiveFollow, liveFollowState, setLiveFollowState } from "@/pages/session/live-follow"
+import { useSettings } from "@/context/settings"
+import { OfficeDraft, type OfficeActivity } from "./office-canvas"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { drainQueuedOpenFiles, queuedOpenFiles } from "@/pages/layout/open-files"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
@@ -103,6 +105,9 @@ const sidePaneTabs: Array<{
   { id: "android-emulator", icon: "smartphone", labelKey: "sidePane.tab.androidEmulator" },
 ]
 
+// Office is a file host, not a separate creation tool. Super-Agent stays available for existing
+// tabs, but is not offered as a launcher entry.
+const launcherTabs = sidePaneTabs.filter((item) => item.id !== "office" && item.id !== "super-agent")
 const sidePaneTabMeta = (tab: string) => sidePaneTabs.find((item) => item.id === tab) ?? sidePaneTabs[0]
 const workspaceOnlyTabs = new Set<SidePaneTab>(["preview", "office", "terminal", "review", "super-agent"])
 
@@ -153,10 +158,24 @@ export function SessionSidePanel(props: {
   const dialog = useDialog()
   const paneLoading = () => (
     <div class="nw-loading-lines" role="status" aria-label={language.t("common.loading")}>
-      <i /><i /><i />
+      <i />
+      <i />
+      <i />
     </div>
   )
   const { params, sessionKey, tabs } = useSessionLayout()
+  const settings = useSettings()
+  const [officeActivity, setOfficeActivity] = createSignal<OfficeActivity>()
+  const drafts = new Map<string, string>()
+  const resetOffice = () => {
+    drafts.clear()
+    setOfficeActivity(undefined)
+  }
+  createEffect(
+    on(sessionKey, () => {
+      resetOffice()
+    }),
+  )
   const [androidEmulatorReady, setAndroidEmulatorReady] = createSignal(false)
   const [androidEmulatorStatusLoaded, setAndroidEmulatorStatusLoaded] = createSignal(false)
   const updateAndroidEmulatorReadiness = (status: AndroidEmulatorStatusSnapshot) => {
@@ -288,7 +307,82 @@ export function SessionSidePanel(props: {
     layout.sidePane.add(hostForFileTab(tab), group)
   }
 
-  /** 新建一个文本类文件并直接打开：右侧面板从「看文件」变成「造文件」。 */
+  const followOffice = () => props.workspaceAvailable && !layout.chatFocus() && settings.general.liveFileFollow()
+  const revealOffice = () => {
+    if (liveFollowState().hijacked) return false
+    setLiveFollowState(beginFollow(liveFollowState(), layout.sidePane.opened()))
+    layout.sidePane.add("office")
+    return true
+  }
+  onCleanup(
+    sdk.event.on("message.part.delta", (event) => {
+      const data = event.properties
+      if (data.sessionID !== params.id || data.field !== "officeDraft" || !followOffice()) return
+      const raw = ((drafts.get(data.partID) ?? "") + data.delta).slice(0, 131072)
+      drafts.set(data.partID, raw)
+      if (officeActivity()?.id !== data.partID && !revealOffice()) return
+      setOfficeActivity({ id: data.partID, status: "AI 正在起草", raw })
+    }),
+  )
+  onCleanup(
+    sdk.event.on("message.part.updated", (event) => {
+      const part = event.properties.part
+      if (
+        part.type !== "tool" ||
+        part.sessionID !== params.id ||
+        !["office_document_create", "office_document_edit", "office_pptx_edit"].includes(part.tool)
+      )
+        return
+      const state = part.state
+      if (state.status !== "pending") drafts.delete(part.id)
+      if (!followOffice()) return
+      if (state.status === "pending" || state.status === "running") {
+        if (officeActivity()?.id !== part.id && !revealOffice()) return
+        const create = part.tool === "office_document_create"
+        setOfficeActivity({
+          id: part.id,
+          status: create ? (state.status === "pending" ? "AI 正在起草" : "准备创建文件") : "AI 正在修改文件",
+          input: create ? state.input : { filePath: state.input.filePath },
+        })
+        return
+      }
+      if (officeActivity()?.id === part.id) setOfficeActivity(undefined)
+      if (state.status !== "completed" || typeof state.input.filePath !== "string") return
+      const path = file.normalize(state.input.filePath)
+      if (!path || !isOfficePreviewPath(path)) return
+      const target = file.tab(path)
+      if (!revealOffice()) {
+        const key = sessionKey()
+        showToast({
+          title: "Office 文件已更新",
+          description: path,
+          actions: [
+            {
+              label: "打开",
+              onClick: () => {
+                if (key === sessionKey()) {
+                  openFileTab(target)
+                }
+              },
+            },
+          ],
+        })
+        return
+      }
+      const current = liveFollowState()
+      setLiveFollowState({ ...current, wasOpen: true, tabs: current.tabs.filter((item) => item !== target) })
+      openFileTab(target)
+    }),
+  )
+  onCleanup(
+    sdk.event.on("session.status", (event) => {
+      if (event.properties.sessionID === params.id && event.properties.status.type === "idle") resetOffice()
+    }),
+  )
+  createEffect(() => {
+    if (!followOffice()) resetOffice()
+  })
+
   const openNewFile = (group?: SidePaneGroup) => {
     void import("@/components/dialog-new-file").then((x) => {
       void dialog.show(() => (
@@ -380,6 +474,7 @@ export function SessionSidePanel(props: {
       () => openedTabs().length,
       (count, previous) => {
         const active = layout.sidePane.activeTab()
+        if (active === "office") return
         const decision = resolveFileHostCleanup({
           count,
           previous,
@@ -1083,7 +1178,10 @@ export function SessionSidePanel(props: {
                   </Show>
                 </div>
               </Show>
-              <Show when={activeFile()} keyed fallback={emptyPane()}>
+              <Show when={id === "office" && officeActivity()}>
+                {(activity) => <OfficeDraft activity={activity()} />}
+              </Show>
+              <Show when={activeFile()} keyed fallback={id === "office" && officeActivity() ? null : emptyPane()}>
                 {renderPane}
               </Show>
             </div>
@@ -1638,9 +1736,8 @@ function SidePaneAddTabMenu(props: {
             <DropdownMenu.Separator />
           </Show>
           <For
-            each={sidePaneTabs.filter(
+            each={launcherTabs.filter(
               (item) =>
-                item.id !== "office" &&
                 (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)) &&
                 (item.id !== "android-emulator" || props.androidEmulatorReady),
             )}
@@ -1877,10 +1974,9 @@ function SidePaneEmptyState(props: {
                 </span>
               </button>
               <For
-                each={sidePaneTabs.filter(
+                each={launcherTabs.filter(
                   (item) =>
                     item.id !== "preview" &&
-                    item.id !== "office" &&
                     (props.workspaceAvailable || !workspaceOnlyTabs.has(item.id)) &&
                     (item.id !== "android-emulator" || props.androidEmulatorReady),
                 )}

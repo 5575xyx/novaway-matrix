@@ -4,6 +4,8 @@ import type { OfficeEditor, OfficeEditorContext, OfficeEditorMount } from "./off
 export function createOfficeEditorLifecycle(options: {
   context: Omit<OfficeEditorContext, "signal" | "onDirty" | "onSaveRequest">
   mount: OfficeEditorMount
+  recovered?: Uint8Array
+  recovery?: Pick<ReturnType<typeof import("./office-recovery").createOfficeRecovery>, "schedule" | "clear" | "dispose">
   beforeSave?: (baseline: Uint8Array) => Promise<string | false | undefined>
   validate?: (source: Uint8Array, output: Uint8Array, signal: AbortSignal) => Promise<void>
   write: (bytes: Uint8Array, baseline?: string) => Promise<void>
@@ -18,6 +20,34 @@ export function createOfficeEditorLifecycle(options: {
   let saving: Promise<void> | undefined
   let serializedSnapshot: { bytes: Uint8Array; revision: number } | undefined
   let serializing = false
+  let checkpoint: Promise<void> | undefined
+  let restored = !!options.recovered
+
+  const capture = async () => {
+    const current = editor
+    if (!current || !dirty || controller.signal.aborted) return
+    if (saving || serializing) {
+      options.recovery?.schedule(capture)
+      return
+    }
+    const pending = serialize(current)
+    checkpoint = pending.then(
+      () => undefined,
+      () => undefined,
+    )
+    try {
+      const snapshot = await pending
+      if (controller.signal.aborted || !dirty) return
+      if (revision !== snapshot.revision) {
+        options.recovery?.schedule(capture)
+        return
+      }
+      return { bytes: snapshot.bytes, baseline }
+    } finally {
+      checkpoint = undefined
+      options.onIdle?.()
+    }
+  }
 
   const changeDirty = (value: boolean) => {
     if (controller.signal.aborted) return
@@ -25,6 +55,8 @@ export function createOfficeEditorLifecycle(options: {
       revision++
       serializedSnapshot = undefined
     }
+    if (value && !serializing) options.recovery?.schedule(capture)
+    if (!value && dirty) options.recovery?.clear()
     dirty = value
     options.onDirty(value)
   }
@@ -49,6 +81,7 @@ export function createOfficeEditorLifecycle(options: {
   }
 
   const performSave = async () => {
+    if (checkpoint) await checkpoint
     const current = editor
     if (!current || !dirty || controller.signal.aborted) return
     const token = options.beforeSave ? await options.beforeSave(baseline.slice()) : undefined
@@ -67,6 +100,7 @@ export function createOfficeEditorLifecycle(options: {
     await options.write(bytes, token)
     if (controller.signal.aborted) return
     baseline = bytes.slice()
+    restored = false
     // Edits made during disk IO still need saving; do not reset their undo baseline.
     if (revision !== version) return
     await current.markSaved?.(bytes)
@@ -86,10 +120,11 @@ export function createOfficeEditorLifecycle(options: {
   const ready = (async () => {
     const mounted = await options.mount({
       ...options.context,
+      bytes: options.recovered ?? options.context.bytes,
       signal: controller.signal,
       // Serializers may announce a clean document before the host has written a byte.
       onDirty: (value) => {
-        if (!value && (serializing || saving)) return
+        if (!value && (serializing || saving || restored)) return
         changeDirty(value)
       },
       onSaveRequest: requestSave,
@@ -99,6 +134,10 @@ export function createOfficeEditorLifecycle(options: {
       return false
     }
     editor = mounted
+    if (restored) {
+      dirty = true
+      options.onDirty(true)
+    }
     return true
   })().catch((error: unknown) => {
     controller.abort()
@@ -109,6 +148,7 @@ export function createOfficeEditorLifecycle(options: {
     ready,
     save,
     async snapshot() {
+      if (checkpoint) await checkpoint
       const current = editor
       if (!current || controller.signal.aborted) return undefined
       try {
@@ -133,6 +173,7 @@ export function createOfficeEditorLifecycle(options: {
     dispose() {
       if (controller.signal.aborted) return
       controller.abort()
+      options.recovery?.dispose()
       serializedSnapshot = undefined
       editor?.dispose()
       editor = undefined

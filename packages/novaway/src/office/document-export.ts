@@ -34,6 +34,7 @@ const MIME: Record<string, string> = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   png: "image/png",
+  pdf: "application/pdf",
 }
 
 /** 二进制目标（docx/xlsx/pptx）没法塞进 UTF-8 字符串，HTTP 层要按 base64 传。 */

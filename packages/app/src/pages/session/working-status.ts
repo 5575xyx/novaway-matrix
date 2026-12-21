@@ -143,6 +143,7 @@ const TOOL_ACTIVITY: Record<string, WorkingActivityKey> = {
   generate_narration: "session.working.voice",
   office_pptx_read: "session.working.document",
   office_pptx_edit: "session.working.document",
+  office_document_create: "session.working.document",
   office_document_read: "session.working.document",
   office_document_edit: "session.working.document",
   office_document_export: "session.working.document",

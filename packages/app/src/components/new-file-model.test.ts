@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { NEW_FILE_FORMATS, formatGroups, withExtension } from "./new-file-model"
+import { NEW_FILE_FORMATS, formatGroups, resolveNewFile, withExtension } from "./new-file-model"
 
 describe("新建文件", () => {
+  test("手写办公扩展名也使用原生写入器，版本号不吞掉扩展名", () => {
+    for (const ext of ["docx", "xlsx", "pptx", "pdf"]) {
+      const typed = resolveNewFile("季度报告." + ext.toUpperCase(), "md")
+      expect(typed.format?.binary).toBe(true)
+      expect(typed.base).toBe("季度报告")
+      expect(resolveNewFile("预算v1.2", ext).filename).toBe("预算v1.2." + ext)
+      expect(resolveNewFile("清单.txt", ext).format?.binary).toBeUndefined()
+    }
+  })
   test("没写扩展名时补上所选格式的后缀", () => {
     expect(withExtension("notes/today", "md")).toBe("notes/today.md")
     expect(withExtension("today", "html")).toBe("today.html")

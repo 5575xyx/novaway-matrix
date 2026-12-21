@@ -20,7 +20,9 @@ import { ConfirmDialog } from "@/components/dialog-confirm"
 import { officeEditorMountFor } from "./office-editor-host"
 import { runSheetTask } from "./office-sheet-task"
 import { createOfficeEditorLifecycle } from "./office-editor-lifecycle"
-import { bytesToBase64 } from "./office-preview-utils"
+import { bytesToBase64, documentBytesSha256 } from "./office-preview-utils"
+import { createOfficeRecovery, previousBackup, removeBackup, type OfficeBackup } from "./office-recovery"
+import { createStore } from "solid-js/store"
 import { registerOfficeEditorSave } from "./office-editor-session"
 import {
   detachOfficeEditor,
@@ -68,9 +70,34 @@ export function OfficeEditorHost(props: {
   const [failed, setFailed] = createSignal<string | undefined>()
   const [loading, setLoading] = createSignal(true)
   let active: KeepAliveEntry | undefined
+  const [backup, setBackup] = createStore({
+    candidate: undefined as OfficeBackup | undefined,
+    matches: false,
+    warning: "",
+    status: undefined as (() => string) | undefined,
+  })
+  let restore: OfficeBackup | undefined
+  const inspectBackup = async (entry: KeepAliveEntry, scope: string) => {
+    if (!entry.recovery) return
+    const item = await previousBackup(scope, entry.recovery.id)
+    if (active !== entry || !item) return
+    const hash = await documentBytesSha256(base64ToBytesCompat(entry.base64))
+    if (active === entry) setBackup({ candidate: item, matches: hash === item.baseline })
+  }
+  const downloadVersion = (bytes: Uint8Array, label: string) => {
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(new Blob([bytes as BlobPart]))
+    link.download = (props.path.split(/[\\/]/).pop() ?? props.path).replace(/(\.[^.]+)$/, "-" + label + "$1")
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  const [modified, setModified] = createSignal(false)
+  const [externalChange, setExternalChange] = createSignal(false)
   let unregisterSave: (() => void) | undefined
 
   onMount(() => {
+    // The native Office toolbar captures on demand. Only PDF uses the floating menu.
+    if (!props.onQuoteSelection) return
     const readQuoteSelection = async (event?: PointerEvent | KeyboardEvent) => {
       const target = event?.target
       if (!(target instanceof Node) || !mountPoint?.contains(target)) return
@@ -136,7 +163,11 @@ export function OfficeEditorHost(props: {
     const directory = sdk.directory
     const write = props.writeBytes
     const check = props.beforeSave
-    entry.bindings.onDirty = props.onDirty
+    entry.bindings.onDirty = (dirty) => {
+      setModified(dirty)
+      if (!dirty) setExternalChange(false)
+      props.onDirty?.(dirty)
+    }
     entry.bindings.beforeSave = check ? (baseline) => check(baseline, entry.path) : undefined
     entry.bindings.write = async (bytes, expectedBaselineSha256) => {
       if (sdk.directory !== directory || sdk.client !== client) throw new Error("工作区已切换，已停止保存。")
@@ -155,9 +186,29 @@ export function OfficeEditorHost(props: {
     active = entry
     attachOfficeEditor(entry)
     bind(entry)
+    setModified(entry.session.dirty())
+    setExternalChange(!!entry.recovery && entry.session.dirty() && entry.base64 !== props.base64)
+    setBackup({ candidate: undefined, matches: false, warning: "", status: entry.recovery?.status })
+    if (!entry.session.dirty() && !restore) {
+      void inspectBackup(entry, JSON.stringify([sdk.url, entry.key])).catch(() => {
+        if (active === entry) setBackup("warning", "无法读取本地恢复副本，请及时手动保存。")
+      })
+    }
+    restore = undefined
     mountPoint?.appendChild(entry.container)
     unregisterSave?.()
-    unregisterSave = registerOfficeEditorSave(officeTabKey(entry), entry.session.save, () => entry.session.snapshot())
+    unregisterSave = registerOfficeEditorSave(
+      officeTabKey(entry),
+      entry.session.save,
+      () => entry.session.snapshot(),
+      async () => {
+        const field = document.activeElement
+        if (field instanceof HTMLTextAreaElement && entry.container.contains(field) && field.closest(".notes-pane")) {
+          return { text: field.value.slice(field.selectionStart, field.selectionEnd), label: "演讲者备注" }
+        }
+        return entry.session.assistant.reference()
+      },
+    )
     props.onDirty?.(entry.session.dirty())
     setLoading(true)
     void entry.ready.then(
@@ -183,6 +234,7 @@ export function OfficeEditorHost(props: {
         // 有未保存改动时，磁盘刷新也不重建：保住用户正在编辑的内容。
         if (active && active.key === key && active.session.dirty()) {
           bind(active)
+          setExternalChange(!!active.recovery && active.base64 !== base64)
           return
         }
         // 本实例上一次挂的编辑器先摘走保活（base64/路径变化才会走到这里）。
@@ -213,6 +265,10 @@ export function OfficeEditorHost(props: {
         const container = document.createElement("div")
         container.className = "h-full w-full"
         const entry: KeepAliveEntry = {
+          recovery:
+            /\.(docx|xlsx|pptx)$/i.test(path) && (!props.closeGuardPath || props.closeGuardPath === path)
+              ? createOfficeRecovery(JSON.stringify([sdk.url, key]), restore)
+              : undefined,
           key,
           path,
           tabPath: props.closeGuardPath ?? path,
@@ -228,6 +284,8 @@ export function OfficeEditorHost(props: {
           ready: undefined!,
         }
         const session = createOfficeEditorLifecycle({
+          recovery: entry.recovery,
+          recovered: restore?.bytes,
           context: { container, bytes: base64ToBytesCompat(base64), name: path.split("/").pop() ?? path },
           mount,
           beforeSave: (baseline) => entry.bindings.beforeSave?.(baseline) ?? Promise.resolve(undefined),
@@ -238,7 +296,11 @@ export function OfficeEditorHost(props: {
             if (result.problem)
               throw new Error(`${result.problem}未覆盖原文件。可另存副本保留编辑内容，但副本可能不含原有功能。`)
           },
-          write: (bytes, expected) => entry.bindings.write(bytes, expected),
+          write: async (bytes, expected) => {
+            await entry.bindings.write(bytes, expected)
+            if (entry.recovery) entry.base64 = bytesToBase64(bytes)
+            if (active === entry) setExternalChange(false)
+          },
           onDirty: (dirty) => entry.bindings.onDirty?.(dirty),
           onIdle: () => {
             if (!entry.attached) trimParked()
@@ -264,7 +326,10 @@ export function OfficeEditorHost(props: {
                   description={`“${name}”有未保存的更改。关闭后这些更改将丢失。`}
                   confirmText="仍然关闭"
                   variant="danger"
-                  onConfirm={() => finish(true)}
+                  onConfirm={() => {
+                    entry.recovery?.clear()
+                    finish(true)
+                  }}
                   onClose={() => {
                     dialog.close()
                     finish(false)
@@ -300,6 +365,78 @@ export function OfficeEditorHost(props: {
 
   return (
     <div ref={root} class="relative flex h-full min-h-0 flex-col">
+      <Show when={externalChange() && modified()}>
+        <div
+          role="alert"
+          class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 text-ui-sm"
+        >
+          <span class="min-w-40 flex-1">原文件已更新。当前编辑内容已保留，请先对照版本再保存。</span>
+          <button
+            class="nw-panel-action"
+            onClick={() => downloadVersion(base64ToBytesCompat(props.base64), "磁盘版本")}
+          >
+            下载磁盘版本
+          </button>
+        </div>
+      </Show>
+      <Show when={backup.warning || backup.status?.()}>
+        <div role="status" class="shrink-0 border-b border-border px-3 py-1 text-ui-xs text-foreground-subtle">
+          {backup.warning || backup.status?.()}
+        </div>
+      </Show>
+      <Show when={backup.candidate}>
+        {(item) => (
+          <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 text-ui-sm">
+            <span class="flex-1 min-w-40">
+              发现 {new Date(item().time).toLocaleString()} 的本地草稿。
+              {backup.matches ? "恢复后需手动保存。" : "原文件已变化，请下载副本对照。"}
+            </span>
+            <Show when={backup.matches && !modified()}>
+              <button
+                class="nw-panel-action"
+                disabled={loading()}
+                onClick={() => {
+                  if (!active || active.session.dirty() || active.session.busy()) return
+                  restore = item()
+                  disposeOfficeEditor(active.key)
+                  active = undefined
+                  setAttempt((value) => value + 1)
+                }}
+              >
+                恢复到编辑器
+              </button>
+            </Show>
+            <button class="nw-panel-action" onClick={() => downloadVersion(item().bytes, "恢复副本")}>
+              下载草稿
+            </button>
+            <button
+              class="nw-panel-action"
+              onClick={() => {
+                const value = item()
+                void dialog.show(() => (
+                  <ConfirmDialog
+                    open
+                    variant="danger"
+                    title="删除本地草稿？"
+                    description="仅删除这份恢复副本，原文件保持不变。"
+                    confirmText="删除草稿"
+                    onClose={() => dialog.close()}
+                    onConfirm={() => {
+                      void removeBackup(value)
+                        .then(() => {
+                          if (backup.candidate?.id === value.id) setBackup("candidate", undefined)
+                        })
+                        .catch(() => setBackup("warning", "删除草稿失败，请重试。"))
+                    }}
+                  />
+                ))
+              }}
+            >
+              删除草稿
+            </button>
+          </div>
+        )}
+      </Show>
       {loading() && (
         <div class="absolute inset-0 z-10 flex items-center justify-center px-6 text-12-regular text-foreground-subtle">
           正在打开 {props.path.split("/").pop()} …

@@ -11,6 +11,7 @@ import {
   editPptxMeta,
   editPptxSlides,
   readPptxDocument,
+  readSlideCharts,
   type PptxLayoutNode,
   type PptxShapeOp,
   type PptxSlideMeta,
@@ -397,7 +398,9 @@ export const pptxEngine: OfficeEngine<PptxState> = {
       const { printToPdf } = await import("../pdf/print")
       // 幻灯片上的图片也要画出来：节点里已经记了媒体关系，按页补齐字节和框。
       const images = bytes ? await pptxPrintImages(bytes, state) : []
-      return ok(await printToPdf("pptx", state, images.length > 0 ? { slideImages: images } : {}))
+      const charts = bytes ? await readSlideCharts(bytes) : []
+      const slideCharts = charts.map((chart) => ({ ...chart, box: boxEmuToPt(chart.box) }))
+      return ok(await printToPdf("pptx", state, { slideImages: images, slideCharts }))
     }
     return fail("unsupported_format", "PPTX 不能导出成 " + target, "支持 pdf / md / txt / html")
   },

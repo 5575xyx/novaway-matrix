@@ -20,6 +20,9 @@ test("识别 HTML 扩展名，大小写不敏感", () => {
 })
 
 test("构建产物与依赖目录被排除", () => {
+  expect(isExcludedPath(".novaway/skill-usage.json")).toBe(true)
+  expect(isExcludedPath(".novaway\\skill-usage.json.74682a29-0871-4c2e-925b-d0ee90ca5bc5.tmp")).toBe(true)
+  expect(isExcludedPath("reports/skill-usage.json")).toBe(false)
   expect(isExcludedPath("node_modules/lib/index.html")).toBe(true)
   expect(isExcludedPath("src/pages/node_modules/index.html")).toBe(true)
   expect(isExcludedPath(".git/hooks/index.html")).toBe(true)

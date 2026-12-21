@@ -160,6 +160,35 @@ describe("文档导出", () => {
 })
 
 describe("PNG 导出", () => {
+  test("PPTX 原生柱状图从关系文件定位，不遗漏图表数据", async () => {
+    const writer = new ZipWriter(new BlobWriter("application/zip"))
+    await writer.add("ppt/presentation.xml", new TextReader("<p:presentation/>"))
+    await writer.add(
+      "ppt/slides/slide1.xml",
+      new TextReader(
+        '<p:sld><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4"/></p:nvGraphicFramePr>' +
+          '<p:xfrm><a:off x="0" y="0"/><a:ext cx="5080000" cy="2540000"/></p:xfrm>' +
+          '<a:graphic><a:graphicData><c:chart r:id="rId8"/></a:graphicData></a:graphic></p:graphicFrame></p:sld>',
+      ),
+    )
+    await writer.add(
+      "ppt/slides/_rels/slide1.xml.rels",
+      new TextReader('<Relationships><Relationship Id="rId8" Target="../charts/chart7.xml"/></Relationships>'),
+    )
+    await writer.add(
+      "ppt/charts/chart7.xml",
+      new TextReader(
+        '<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser>' +
+          '<c:cat><c:strLit><c:pt idx="0"><c:v>Jan</c:v></c:pt></c:strLit></c:cat>' +
+          '<c:val><c:numLit><c:pt idx="0"><c:v>120</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart>',
+      ),
+    )
+    const bytes = new Uint8Array(await (await writer.close()).arrayBuffer())
+    const result = await exportDocumentAs(bytes, "pptx", "png", { scale: 1 })
+    if (!result.ok) throw new Error(JSON.stringify(result))
+    expect(await bluePixels(result.data.bytes)).toBeGreaterThan(10000)
+  })
+
   test("DOCX → PNG：默认第 1 页、2 倍分辨率", async () => {
     const docx = await createDocumentAsync("report.docx", { title: "标题", body: "正文一段" })
     const result = await exportDocumentAs(docx.bytes, "docx", "png")

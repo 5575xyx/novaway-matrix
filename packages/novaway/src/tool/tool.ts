@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import type { MessageV2 } from "../session/message-v2"
+import type { Todo } from "../session/todo"
 import type { Permission } from "../permission"
 import type { SessionID, MessageID } from "../session/schema"
 import * as Truncate from "./truncate"
@@ -18,6 +19,8 @@ export type Context<M extends Metadata = Metadata> = {
   messageID: MessageID
   /** Stable external user turn anchor; synthetic continuation messages keep the same value. */
   turnID?: string
+  /** Checklist at model dispatch, before streamed tool arguments or permission waits. */
+  todoSnapshot?: readonly Todo.Info[]
   agent: string
   /** Working directory override (worktree-isolated sessions). */
   directory?: string

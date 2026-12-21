@@ -49,6 +49,7 @@ export type PrintOptions = {
   images?: readonly PrintImage[]
   /** 幻灯片插图（PPTX 的 ppt/media）：按占位框等比缩放。 */
   slideImages?: readonly PrintSlideImage[]
+  slideCharts?: Awaited<ReturnType<typeof import("../pptx-edit").readSlideCharts>>
 }
 
 type Metrics = { width: number; height: number; top: number; right: number; bottom: number; left: number }
@@ -878,6 +879,7 @@ async function writePptx(
   },
   fonts: Fonts,
   images: readonly PrintSlideImage[] = [],
+  charts: PrintOptions["slideCharts"] = [],
 ) {
   const width = Math.max(240, Math.min(2400, state.size?.w || 960))
   const height = Math.max(180, Math.min(2400, state.size?.h || 540))
@@ -886,6 +888,61 @@ async function writePptx(
     const page = doc.addPage([width, height])
     page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(1, 1, 1) })
     const nodes = state.nodes.filter((node) => node.slide === slide)
+    for (const chart of charts.filter((item) => item.slide === slide)) {
+      const { box, series } = chart
+      const labels = series[0]?.points ?? []
+      const values = series.flatMap((s) => s.points.map((point) => point.value))
+      if (
+        !labels.length ||
+        values.length > 48 ||
+        series.length > 6 ||
+        box.h < 80 ||
+        box.w < 100 ||
+        !values.every(Number.isFinite) ||
+        series.some((s) => s.points.length !== labels.length || s.points.some((p, i) => p.label !== labels[i]?.label))
+      ) {
+        drawCjkLines(page, doc, { text: "请在演示文稿中查看原始图表", x: box.x, top: box.y, size: 11 })
+        continue
+      }
+      const low = Math.min(0, ...values)
+      const span = Math.max(0, ...values) - low || 1
+      const scale = (box.h - 70) / span
+      const zero = height - box.y - box.h + 34 - low * scale
+      const group = box.w / labels.length
+      const bar = (group * 0.68) / series.length
+      const palette = ["2563EB", "158677", "DB842C", "705CAB", "B23B53", "475569"]
+      page.drawLine({ start: { x: box.x, y: zero }, end: { x: box.x + box.w, y: zero }, thickness: 0.6 })
+      series.forEach((s, j) => {
+        const color = palette[j]!
+        drawCjkLines(page, doc, { text: s.name, x: box.x + (box.w * j) / series.length, top: box.y, size: 13, color })
+        s.points.forEach((p, i) => {
+          const x = box.x + group * (i + 0.16) + bar * j
+          const y = zero + p.value * scale
+          page.drawRectangle({
+            x,
+            y: Math.min(zero, y),
+            width: bar * 0.96,
+            height: Math.abs(y - zero),
+            color: colorOf(color),
+          })
+          const text = String(p.value)
+          const size = Math.min(12, bar / (text.length * 0.6))
+          drawCjkLines(page, doc, {
+            text,
+            x: x + bar * 0.48 - text.length * size * 0.25,
+            top: height - y + (p.value < 0 ? 1 : -size - 3),
+            size,
+          })
+          if (!j)
+            drawCjkLines(page, doc, {
+              text: p.label,
+              x: box.x + group * (i + 0.5) - p.label.length * 5,
+              top: box.y + box.h - 17,
+              size: 12,
+            })
+        })
+      })
+    }
     for (const image of images.filter((item) => item.slide === slide)) {
       await drawSlideImage(page, doc, image)
     }
@@ -983,7 +1040,7 @@ export async function printToPdf(
   }
 
   if (format === "pptx") {
-    await writePptx(doc, state as Parameters<typeof writePptx>[1], fonts, options.slideImages ?? [])
+    await writePptx(doc, state as Parameters<typeof writePptx>[1], fonts, options.slideImages, options.slideCharts)
     return doc.save()
   }
 

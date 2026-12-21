@@ -6,7 +6,6 @@ import { base64Encode } from "@novaway/core/util/encode"
 import { Binary } from "@novaway/core/util/binary"
 import { useNavigate, useParams } from "@solidjs/router"
 import { batch, createSignal, type Accessor } from "solid-js"
-import type { FileSelection } from "@/context/file"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
@@ -297,15 +296,6 @@ type PromptSubmitInput = {
   createLongTask?: (text: string) => Promise<string | undefined>
 }
 
-type CommentItem = {
-  path: string
-  selection?: FileSelection
-  comment?: string
-  commentID?: string
-  commentOrigin?: "review" | "file"
-  preview?: string
-}
-
 export function createPromptSubmit(input: PromptSubmitInput) {
   const navigate = useNavigate()
   const sdk = useSDK()
@@ -384,20 +374,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         })
       })
       .finally(() => stopping.delete(sessionID))
-  }
-
-  const restoreCommentItems = (draft: ReturnType<typeof prompt.draft>, items: CommentItem[]) => {
-    for (const item of items) {
-      draft.context.add({
-        type: "file",
-        path: item.path,
-        selection: item.selection,
-        comment: item.comment,
-        commentID: item.commentID,
-        commentOrigin: item.commentOrigin,
-        preview: item.preview,
-      })
-    }
   }
 
   const seed = (dir: string, info: Session) => {
@@ -624,10 +600,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const destination = isNewSession
       ? prompt.draft({ dir: globalChat ? projectDirectory : base64Encode(sessionDirectory), id: session.id })
       : source
-    const commentItems = context.filter(
-      (item): item is Extract<ContextItem, { type: "file" }> & { key: string } =>
-        item.type === "file" && !!item.comment?.trim(),
-    )
+    // A quoted instruction is consumed by this turn just like a file comment.
+    const commentItems = context.filter((item) => !!item.comment?.trim())
     type ClearedDraft = { prompt: Prompt; context: ReturnType<typeof source.context.items> }
     const clearInput = (items: { key: string }[] = []): ClearedDraft | undefined => {
       if (source.current() !== rawPrompt || source.context.items() !== context) return
@@ -642,14 +616,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return { prompt: destination.current(), context: destination.context.items() }
     }
 
-    const restoreInput = (cleared: ClearedDraft | undefined, comments: CommentItem[]) => {
+    const restoreInput = (cleared: ClearedDraft | undefined, comments: ContextItem[]) => {
       if (!cleared || destination.current() !== cleared.prompt || destination.context.items() !== cleared.context) {
         return false
       }
       const cursor = input.promptLength(rawPrompt)
       destination.set(rawPrompt, cursor)
       const restoredPrompt = destination.current()
-      restoreCommentItems(destination, comments)
+      for (const item of comments) destination.context.add(item)
       if (prompt.draft() !== destination) return true
       if (input.mode() === "normal") input.setMode(mode)
       requestAnimationFrame(() => {
@@ -666,7 +640,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       title: string,
       description: string | undefined,
       cleared: ClearedDraft | undefined,
-      comments: CommentItem[] = [],
+      comments: ContextItem[] = [],
     ) => {
       const restored = restoreInput(cleared, comments)
       showToast({

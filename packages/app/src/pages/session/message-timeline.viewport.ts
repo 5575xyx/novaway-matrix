@@ -2,13 +2,16 @@ export type TimelineViewportAnchor = { key: string; offset: number }
 
 // A turn can span several rows. Retain recently crossed rows on reversals
 // without mounting unseen history. The timeline releases them on scroll idle.
-const trailRows = 32
+const trailRows = 48
 export function timelineScrollTrail(keys: readonly string[], mounted: ReadonlySet<string>, first: number, last: number) {
   const trail: string[] = []
-  for (let i = Math.max(0, first - trailRows); i <= first && i < keys.length; i++) {
+  // Measurements can shift either viewport edge by several items in one frame.
+  // Cover both sides of each edge, even for a range full of zero-height rows.
+  const headEnd = Math.min(first + 8, last)
+  for (let i = Math.max(0, first - trailRows); i <= headEnd && i < keys.length; i++) {
     if (mounted.has(keys[i]!)) trail.push(keys[i]!)
   }
-  for (let i = Math.max(first + 1, last); i <= last + trailRows && i < keys.length; i++) {
+  for (let i = Math.max(headEnd + 1, last - 8); i <= last + trailRows && i < keys.length; i++) {
     if (mounted.has(keys[i]!)) trail.push(keys[i]!)
   }
   return trail

@@ -23,6 +23,7 @@ export type OfficeEditorBindings = {
 }
 
 export type KeepAliveEntry = {
+  recovery?: ReturnType<typeof import("./office-recovery").createOfficeRecovery>
   /** 缓存键：目录 + 挂载路径（旧格式转换后的现代副本路径）。 */
   key: string
   /** 编辑器实际挂载的路径（保存/读回按它定位）。 */

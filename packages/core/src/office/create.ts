@@ -90,14 +90,48 @@ function docxParagraph(text: string, style?: string): string {
   return `<w:p>${props}<w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`
 }
 
-export type DocxBlock = { text: string; heading?: number }
+export type DocxBlock = { text: string; heading?: number; table?: readonly (readonly string[])[] }
 
 /** 用一组段落（可带标题级别）生成 docx；旧格式转换也走这里。 */
 export function docxFromBlocks(title: string, blocks: readonly DocxBlock[]): Uint8Array {
   const paragraphs = [docxParagraph(title, "Title")]
   for (const block of blocks) {
-    if (block.text.trim() === "" && block.heading === undefined) continue
-    paragraphs.push(docxParagraph(block.text, block.heading ? "Heading" + block.heading : undefined))
+    if (block.text.trim() || block.heading) {
+      paragraphs.push(docxParagraph(block.text, block.heading ? "Heading" + block.heading : undefined))
+    }
+    if (!block.table) continue
+    const columns = block.table[0]?.length
+    if (!columns || columns > 63 || block.table.some((row) => row.length !== columns))
+      throw new Error("Word 表格需要 1 至 63 列，且各行列数一致")
+    const width = Math.floor(9026 / columns)
+    const borders = ["top", "bottom", "left", "right", "insideH", "insideV"]
+      .map((edge) => "<w:" + edge + ' w:val="single" w:sz="4" w:color="D5E1ED"/>')
+      .join("")
+    const rows = block.table.map((row, i) => {
+      const cells = row.map((value) => {
+        const fill = i === 0 ? "D9E8F8" : i % 2 ? "FFFFFF" : "F2F6FA"
+        return (
+          '<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="' +
+          width +
+          '"/><w:shd w:fill="' +
+          fill +
+          '"/></w:tcPr>' +
+          docxParagraph(value) +
+          "</w:tc>"
+        )
+      })
+      return "<w:tr>" + (i === 0 ? "<w:trPr><w:tblHeader/></w:trPr>" : "") + cells.join("") + "</w:tr>"
+    })
+    paragraphs.push(
+      '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>' +
+        borders +
+        "</w:tblBorders></w:tblPr><w:tblGrid>" +
+        ('<w:gridCol w:w="' + width + '"/>').repeat(columns) +
+        "</w:tblGrid>" +
+        rows.join("") +
+        "</w:tbl>",
+      docxParagraph(""),
+    )
   }
   const document =
     `${XML_HEAD}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"` +
@@ -111,11 +145,13 @@ export function docxFromBlocks(title: string, blocks: readonly DocxBlock[]): Uin
     '<Default Extension="xml" ContentType="application/xml"/>' +
     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
     '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+    '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>' +
     '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
     "</Types>"
   const documentRels =
     `${XML_HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>' +
     "</Relationships>"
   return buildZip([
     { name: "[Content_Types].xml", data: utf8(contentTypes) },
@@ -123,6 +159,15 @@ export function docxFromBlocks(title: string, blocks: readonly DocxBlock[]): Uin
     { name: "docProps/core.xml", data: utf8(coreProps(title)) },
     { name: "word/document.xml", data: utf8(document) },
     { name: "word/styles.xml", data: utf8(DOCX_STYLES) },
+    {
+      name: "word/settings.xml",
+      data: utf8(
+        XML_HEAD +
+          '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:compat>' +
+          '<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>' +
+          "</w:compat></w:settings>",
+      ),
+    },
     { name: "word/_rels/document.xml.rels", data: utf8(documentRels) },
   ])
 }
@@ -147,26 +192,50 @@ const XLSX_STYLES =
   '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-  '<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>' +
+  '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+  '<xf numFmtId="10" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>' +
   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
   "</styleSheet>"
 
-function sheetCell(ref: string, value: string): string {
-  if (value === "") return ""
+export type SheetValue = string | number | null | { formula: string; format?: "percent" }
+
+function sheetCell(ref: string, value: SheetValue): string {
+  if (value === "" || value === null) return ""
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error("无效数字 " + ref)
+    return '<c r="' + ref + '"><v>' + value + "</v></c>"
+  }
+  if (typeof value === "object") {
+    const formula = value.formula.trim().replace(/^=/, "")
+    // This creation path accepts local arithmetic and common aggregate functions only.
+    const tokens = formula
+      .replace(/\b(?:SUM|AVERAGE|MAX|MIN|COUNT|ROUND|IF|IFERROR|ABS|SUMIF|COUNTIF)\s*(?=\()/gi, "")
+      .replace(/\$?[A-Z]{1,3}\$?[1-9]\d{0,6}\b/gi, "")
+    if (!formula || formula.length > 8192 || /[^\d\s.,:()+*/^%<>=-]/.test(tokens))
+      throw new Error("仅支持表内算术与常用统计公式 " + ref)
+    return (
+      '<c r="' + ref + '"' + (value.format === "percent" ? ' s="1"' : "") + "><f>" + escapeXml(formula) + "</f></c>"
+    )
+  }
+  if (value.length > 32767) throw new Error("单元格文本过长 " + ref)
   return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`
 }
 
-export type XlsxSheetInput = { name: string; rows: readonly (readonly string[])[] }
+export type XlsxSheetInput = { name: string; rows: readonly (readonly SheetValue[])[]; header?: boolean }
 
 /** 用多张工作表生成 xlsx；旧格式（ods/xls）转换和新建共用。 */
 export function xlsxFromSheets(title: string, sheets: readonly XlsxSheetInput[]): Uint8Array {
   const list = sheets.length > 0 ? sheets : [{ name: "Sheet1", rows: [] }]
-  const sheetXml = (rows: readonly (readonly string[])[]) =>
-    `${XML_HEAD}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` +
+  const sheetXml = (rows: XlsxSheetInput["rows"], header?: boolean) =>
+    `${XML_HEAD}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    (header
+      ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultColWidth="18" defaultRowHeight="18"/>'
+      : "") +
+    "<sheetData>" +
     rows
       .map((row, rowIndex) => {
         const cells = row
-          .map((value, colIndex) => sheetCell(columnName(colIndex) + String(rowIndex + 1), String(value ?? "")))
+          .map((value, colIndex) => sheetCell(columnName(colIndex) + String(rowIndex + 1), value))
           .join("")
         return `<row r="${rowIndex + 1}">${cells}</row>`
       })
@@ -187,7 +256,7 @@ export function xlsxFromSheets(title: string, sheets: readonly XlsxSheetInput[])
         (entry) => `<sheet name="${escapeXml(entry.name)}" sheetId="${entry.index + 1}" r:id="rId${entry.index + 1}"/>`,
       )
       .join("") +
-    "</sheets></workbook>"
+    '</sheets><calcPr fullCalcOnLoad="1"/></workbook>'
   const contentTypes =
     `${XML_HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
@@ -218,7 +287,10 @@ export function xlsxFromSheets(title: string, sheets: readonly XlsxSheetInput[])
     { name: "docProps/core.xml", data: utf8(coreProps(title)) },
     { name: "xl/workbook.xml", data: utf8(workbook) },
     { name: "xl/_rels/workbook.xml.rels", data: utf8(workbookRels) },
-    ...entries.map((entry) => ({ name: entry.part, data: utf8(sheetXml(list[entry.index]!.rows)) })),
+    ...entries.map((entry) => ({
+      name: entry.part,
+      data: utf8(sheetXml(list[entry.index]!.rows, list[entry.index]!.header)),
+    })),
     { name: "xl/styles.xml", data: utf8(XLSX_STYLES) },
   ])
 }

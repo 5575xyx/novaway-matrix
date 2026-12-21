@@ -14,6 +14,7 @@ import { engineFor, officeFormatOf } from "@novaway/core/office/engine/registry"
 import { formatOutline, outlineOf } from "@novaway/core/office/outline"
 import { readPdfText } from "@novaway/core/office/pdf/engine"
 import { DocumentOp } from "@/office/ops-schema"
+import { CreateParameters, createNativeDocument, type NativeDocument } from "@/office/native-create"
 import { editDocumentFile } from "@/office/document-sessions"
 import { exportDocumentAs, normalizeExportTarget } from "@/office/document-export"
 import { toOfficeOp } from "@/office/ops-schema"
@@ -27,6 +28,50 @@ const permissionRoot = (instance: { directory: string; worktree: string }) =>
   instance.worktree === "/" ? instance.directory : instance.worktree
 
 const resolve = (root: string, target: string) => (path.isAbsolute(target) ? target : path.join(root, target))
+
+export const OfficeDocumentCreateTool = Tool.define<typeof CreateParameters, Record<string, never>, Bus.Service>(
+  "office_document_create",
+  Effect.gen(function* () {
+    const bus = yield* Bus.Service
+    return {
+      description: [
+        "Directly create and save one new editable Office file. Use before scripts. Never overwrite.",
+        "Pass filePath, title and exactly one content array. DOCX sections: [{heading,text,table:[[string,number]]}].",
+        "XLSX sheets: [{name,rows}]. Cells are text, numbers, null or {formula:'=SUM(B2:B4)',format:'percent'} (format optional).",
+        "Only local cell references, arithmetic and common aggregate functions. Excel recalculates on open.",
+        "PPTX slides: [{title,lines:[string]}] or replace lines with table or chart:{categories:[string],series:[{name,values:[number]}]}.",
+        "Charts are editable clustered columns. Optional source and notes. For revisions read then use office_document_edit or office_pptx_edit.",
+      ].join(" "),
+      parameters: CreateParameters,
+      execute: (params: NativeDocument, ctx: Tool.Context) =>
+        Effect.gen(function* () {
+          const root = permissionRoot(yield* InstanceState.context)
+          const filepath = path.resolve(root, params.filePath)
+          const relative = path.relative(root, filepath)
+          if (!/\.(docx|xlsx|pptx)$/i.test(filepath)) throw new Error("仅支持新建 DOCX、XLSX 和 PPTX")
+          yield* assertExternalDirectoryEffect(ctx, filepath)
+          yield* ctx.ask({ permission: "edit", patterns: [relative], always: ["*"], metadata: { filepath } })
+          const bytes = yield* Effect.promise(() => createNativeDocument(params))
+          yield* Effect.promise(async () => {
+            ctx.abort.throwIfAborted()
+            await mkdir(path.dirname(filepath), { recursive: true })
+            await writeFile(filepath, bytes, { flag: "wx" })
+          })
+          yield* bus.publish(File.Event.Edited, { file: filepath })
+          yield* bus.publish(FileWatcher.Event.Updated, { file: filepath, event: "add" })
+          return {
+            title: "新建 " + path.basename(filepath),
+            metadata: {},
+            output: [
+              "已创建可编辑文件 " + relative + "，" + bytes.length + " 字节。宿主已解析生成的文档。",
+              params.sheets ? "公式需要在 Excel 打开后重算。" : "尚未进行视觉验收。",
+              ":nova-file-citation{path=" + relative.replaceAll("\\", "/") + "}",
+            ].join("\n"),
+          }
+        }),
+    }
+  }),
+)
 
 const ReadParameters = Schema.Struct({
   filePath: Schema.String.annotate({

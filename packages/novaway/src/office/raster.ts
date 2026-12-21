@@ -101,6 +101,9 @@ async function openDocument(bytes: Uint8Array) {
   // legacy 构建才带 Node 需要的 canvas / 二进制读取兜底；类型声明是官方的，
   // 但 DocumentInitParameters 里暂时没有 isEvalSupported，用一次断言补上。
   const pdfjs = (await import("pdfjs-dist/legacy/build/pdf.mjs")) as typeof import("pdfjs-dist")
+  // Electron may not identify as Node. Register the matching in-process worker
+  // before getDocument so it never tries to resolve a browser worker URL.
+  await import("pdfjs-dist/legacy/build/pdf.worker.mjs")
   const getDocument = pdfjs.getDocument as (source: Record<string, unknown>) => { promise: Promise<PDFDocumentProxy> }
   // pdf.js 会「接管」传进去的缓冲区，复制一份，别让调用方的字节被 detach。
   const data = new Uint8Array(bytes.length)

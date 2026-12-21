@@ -168,6 +168,7 @@ export function useBackgroundSection(
                 <button
                   type="button"
                   class="min-w-0 flex-1 text-left"
+                  data-slot="background-task-open"
                   title={job.title ?? job.id}
                   onClick={() => openJob(job)}
                 >

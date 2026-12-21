@@ -14,6 +14,8 @@ function fixture(
   options: {
     validate?: (source: Uint8Array, output: Uint8Array, signal: AbortSignal) => Promise<void>
     save?: OfficeEditor["save"]
+    recovery?: Parameters<typeof createOfficeEditorLifecycle>[0]["recovery"]
+    recovered?: Uint8Array
     beforeSave?: (baseline: Uint8Array) => Promise<string | false>
     write?: (bytes: Uint8Array, token?: string) => Promise<void>
   } = {},
@@ -38,6 +40,8 @@ function fixture(
       }
     },
     beforeSave: options.beforeSave,
+    recovery: options.recovery,
+    recovered: options.recovered,
     validate: options.validate,
     write:
       options.write ??
@@ -52,6 +56,56 @@ function fixture(
 }
 
 describe("Office file generation lifecycle", () => {
+  test("a restored editor starts unsaved and still checks the original disk baseline", async () => {
+    let baseline: Uint8Array | undefined
+    const f = fixture({
+      recovered: new Uint8Array([7]),
+      beforeSave: async (source) => {
+        baseline = source
+        return false
+      },
+    })
+    await f.lifecycle.ready
+    expect(f.context().bytes).toEqual(new Uint8Array([7]))
+    f.context().onDirty(false)
+    expect(f.lifecycle.dirty()).toBeTrue()
+    await f.lifecycle.save()
+    expect(baseline).toEqual(new Uint8Array([1]))
+    expect(f.writes).toHaveLength(0)
+    expect(f.lifecycle.dirty()).toBeTrue()
+    f.lifecycle.dispose()
+  })
+
+  test("manual save waits for a background snapshot and writes the latest edit", async () => {
+    const first = deferred<Uint8Array>()
+    let calls = 0
+    let cleared = 0
+    let capture!: () => Promise<unknown>
+    const f = fixture({
+      save: async () => (++calls === 1 ? first.promise : new Uint8Array([9])),
+      recovery: {
+        schedule: (run) => {
+          capture = run
+        },
+        clear: () => {
+          cleared++
+        },
+        dispose: () => {},
+      },
+    })
+    await f.lifecycle.ready
+    f.context().onDirty(true)
+    const backup = capture()
+    f.context().onDirty(true)
+    const saving = f.lifecycle.save()
+    expect(f.writes).toHaveLength(0)
+    first.resolve(new Uint8Array([4]))
+    expect(await backup).toBeUndefined()
+    await saving
+    expect(f.writes).toEqual([new Uint8Array([9])])
+    expect(cleared).toBe(1)
+    f.lifecycle.dispose()
+  })
   test("late mount after disposal releases only its own editor and ignores stale dirty callbacks", async () => {
     const mount = deferred<OfficeEditor>()
     let context!: OfficeEditorContext
