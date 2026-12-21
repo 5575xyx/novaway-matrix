@@ -181,6 +181,16 @@ const cases = [
   ["D174", "执行权到期时拒绝原进程续租并允许新进程接管", "super-agent/store", "atomically claims, renews, and transfers an expired worker lease"],
   ["D175", "重载最新计划不恢复已删除的任务", "super-agent/store", "reloading a revised plan never restores a removed task from the mutation log"],
   ["D176", "并发合并保留已删除步骤的删除结果并拒绝过期写入", "super-agent/graph", "concurrent plan changes preserve removals and reject conflicting worker results"],
+  ["D177", "按文末指令拆解编号清单并应用后续修改", "session/numbered-request", "binds outcome lists with a trailing instruction and applies corrections in original order"],
+  ["D178", "区分直接任务、示例和编号缺失的清单", "session/numbered-request", "recognizes direct numbered tasks without promoting questions, examples or broken numbering"],
+  ["D179", "截断的偏好不能成为永久规则", "session/learning", "a compressed preference cannot lose its exception and become a permanent rule"],
+  ["D180", "需求重新编号只沿用唯一且未变的计划引用，拒绝旧验收结果", "session/numbered-request", "only unique unchanged checklist links survive renumbering and old results never pass"],
+  ["D181", "更新待办不重置重复命令失败记录", "session/tool-recovery", "checklist updates cannot reset a repeated command failure"],
+  ["D182", "重复粘贴和催促不能单独作为长期工作习惯的依据", "session/learning", "duplicate requests and nudges alone cannot establish a permanent workflow"],
+  ["D183", "重规划失败只允许当前执行器落库一次", "super-agent/store", "only the current worker can consume a pending replan and record its fallback once"],
+  ["D184", "定向验收期间修改文件后必须重新测试", "super-agent/store", "an edit during targeted verification requires a fresh test before completion"],
+  ["D185", "新报告不能使修改前的测试结果重新生效", "super-agent/validity", "a new report cannot refresh test evidence captured before a workspace edit"],
+  ["D186", "最终验收等待文件写入，基线测试仍可先跑", "super-agent/planner", "acceptance tests wait for native writes but baseline diagnostics stay runnable"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")

@@ -265,6 +265,19 @@ describe("verification evidence", () => {
   }))
   const image = { mime: "image/png", url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=" }
 
+  test("verification report correction can reuse tools but not discard failures or stale evidence", () => {
+    const reply = (text: string) => ({
+      info: { role: "assistant", time: { created: 13, completed: 14 }, finish: "stop" },
+      parts: [{ type: "text", text }],
+    })
+    const check = (prior: string, since = 10) =>
+      observeVerification([msg(recorded), reply(prior), reply(REPORT("PASS"))], false, since).verdict
+    expect(check("VERDICT: PASS")).toBe("PASS")
+    expect(check("VERDICT: PASS", 13)).toBe("UNVERIFIED")
+    expect(check("### Check: login\nResult: FAIL\nVERDICT: PASS")).toBe("FAIL")
+    expect(check("VERDICT: PARTIAL")).not.toBe("PASS")
+  })
+
   test("compact corrections bind current criteria and cannot erase a failed review", () => {
     const criteria = ["login", "logout"].map((text, i) => ({ id: `C${i + 1}-0123456789ab`, text }))
     const run = { ...recorded[0], state: { ...recorded[0].state, output: "login passed\nlogout passed\nexpired token rejected" } }

@@ -58,6 +58,13 @@ test("repeated case failures across repairs change strategy without exposing fix
   expect(hint).toContain("Derive the expected result independently")
   expect(hint).not.toMatch(/secret|private/)
   expect(testFollowup([prior, edit("app.ts"), last])).toContain("public entry point")
+  const todo = { info: first.info, parts: [{ type: "tool", tool: "todoedit", state: {
+    status: "completed", input: { position: 1 },
+  } }] }
+  expect(testFollowup([prior, todo, change, todo, last, todo])).toBe(hint)
+  expect(testFollowup([prior, todo, change, todo])).toContain("rerun")
+  expect(testFollowup([prior, { ...todo, info: { role: "user" } }, change, last])).not.toContain("Switch strategy")
+  expect(testFollowup([prior, { ...todo, parts: [...todo.parts, { type: "patch" }] }, change, last])).not.toContain("Switch strategy")
   for (const rounds of [
     [prior, change, run(8, "different")], [prior, change, run(8, "private test", "other")],
     [prior, change, run(4, "private test")], [prior, last],
@@ -365,6 +372,15 @@ test("diagnostic exits and reading a failed test log do not trigger recovery", (
   expect(repeated("robocopy src dst", 8)?.tool).toBe("bash")
   expect(repeated("cat test.log", 0, "1 pass\n1 fail")).toBeUndefined()
   expect(repeated("cd app && bun test | tee test.log", 0, "1 pass\n1 fail")?.tool).toBe("bash")
+})
+
+test("checklist updates cannot reset a repeated command failure", () => {
+  const todo = { info: first.info, parts: [{ type: "tool", tool: "todoedit", state: {
+    status: "completed", input: { position: 0 },
+  } }] }
+  expect(toolRecovery([first, todo, second, todo])?.matches("bash", input)).toBe(true)
+  expect(toolRecovery([first, { ...todo, parts: [...todo.parts, { type: "patch" }] }, second])).toBeUndefined()
+  expect(toolRecovery([first, { ...todo, info: { role: "user" } }, second])).toBeUndefined()
 })
 
 test("repeated command failures ignore cosmetic descriptions but allow changed execution inputs", () => {

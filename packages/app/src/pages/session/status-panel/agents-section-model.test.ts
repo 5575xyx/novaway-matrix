@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { TeamMemberView, TeamTaskView } from "@novaway/sdk/v2"
-import { currentTask, isIdle, memberStat, taskProgress, visibleMembers } from "./agents-section-model"
+import { currentTask, isIdle, taskProgress } from "./agents-section-model"
 import { activeWorkers, leadOnlyInProgress, openTasks, taskOwnerName } from "./agents-section-model"
 
 const member = (input: Partial<TeamMemberView> & { name: string }): TeamMemberView => ({
@@ -19,33 +19,6 @@ const task = (input: Partial<TeamTaskView> & { id: string }): TeamTaskView => ({
 })
 
 describe("agents section model", () => {
-  test("visibleMembers hides archived and puts lead first", () => {
-    const list = visibleMembers([
-      member({ name: "worker-b", status: "active" }),
-      member({ name: "lead", role: "lead" }),
-      member({ name: "archived", status: "archived" }),
-    ])
-    expect(list.map((item) => item.name)).toEqual(["lead", "worker-b"])
-  })
-
-  test("visibleMembers sorts active ahead of idle", () => {
-    const list = visibleMembers([
-      member({ name: "idle-one", status: "idle" }),
-      member({ name: "active-one", status: "active" }),
-    ])
-    expect(list.map((item) => item.name)).toEqual(["active-one", "idle-one"])
-  })
-
-  test("memberStat shows active/total while working", () => {
-    const members = [
-      member({ name: "a", status: "active" }),
-      member({ name: "b", status: "idle" }),
-      member({ name: "c", status: "archived" }),
-    ]
-    expect(memberStat(members)).toBe("1/2")
-    expect(memberStat([member({ name: "a", status: "idle" })])).toBe("1")
-  })
-
   test("taskProgress counts completed tasks", () => {
     expect(taskProgress([task({ id: "1", status: "completed" }), task({ id: "2" })])).toEqual({ done: 1, total: 2 })
     expect(taskProgress([])).toEqual({ done: 0, total: 0 })
@@ -78,6 +51,16 @@ describe("agents section model", () => {
     expect(taskOwnerName(task({ id: "1", ownerSessionID: "ses_worker-a" }), members)).toBe("worker-a")
     expect(taskOwnerName(task({ id: "2", ownerSessionID: "ses_unknown" }), members)).toBeUndefined()
     expect(taskOwnerName(task({ id: "3" }), members)).toBeUndefined()
+  })
+
+  test("a finished worker leaves the roster and can return on a later assignment", () => {
+    const worker = member({ name: "verifier", status: "active" })
+    const roster = [worker, member({ name: "old", status: "archived" })]
+    expect(activeWorkers(roster)).toEqual([worker])
+    worker.status = "idle"
+    expect(activeWorkers(roster)).toEqual([])
+    worker.status = "active"
+    expect(activeWorkers(roster)).toEqual([worker])
   })
 
   test("activeWorkers ignores the lead and idle members", () => {

@@ -317,6 +317,42 @@ async function openFixture(
   return { archiveCalls: () => archiveCalls }
 }
 
+test("tool failures update the badge without opening the active fold in auto mode", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("settings.v3", JSON.stringify({ appearance: { toolDetails: "auto" } }))
+  })
+  await openFixture(page, true)
+  const fold = page.locator('[data-component="turn-fold-trigger"][data-working="true"]').last()
+  await expect(fold).toHaveAttribute("aria-expanded", "false", { timeout: 40_000 })
+  const fail = (suffix: string) => page.evaluate(({ suffix, sessionID, lastAssistant }) => {
+    const end = Date.now()
+    window.interactionFixture!.push({
+      type: "message.part.updated",
+      properties: {
+        part: {
+          id: "part_perf_31_" + suffix,
+          callID: "call_perf_31_" + suffix,
+          messageID: lastAssistant,
+          sessionID,
+          type: "tool",
+          tool: "bash",
+          state: { status: "error", input: { command: "false" }, error: "Failed", time: { start: end - 10, end } },
+        },
+      },
+    })
+  }, { suffix, sessionID, lastAssistant })
+  const badge = fold.locator('[data-slot="fold-failure"]')
+  await fail("c")
+  await expect(badge).toContainText("1")
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
+  await fold.click()
+  await fail("d")
+  await expect(badge).toContainText("2")
+  await expect(fold).toHaveAttribute("aria-expanded", "true")
+  await fold.click()
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
+})
+
 test("scrolling both ways keeps streamed text attached without measuring each wheel", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 960 })
   await openFixture(page, true)
@@ -369,6 +405,7 @@ async function measureStreamingScroll(page: Page) {
       p95: gaps[113], max: gaps.at(-1), slow: gaps.filter((ms) => ms > 34).length }
   }, { messageID: lastAssistant, partID: textPart })
   console.info("stream-scroll", sample)
+  expect(sample.wheelReads).toBe(0)
   expect(sample.up).toBeGreaterThan(2000)
   expect(sample.down).toBeGreaterThan(1000)
   await expect(page.getByText(/streaming-119/).first()).toBeAttached()
@@ -385,7 +422,7 @@ test("isolated Electron window renders all three columns and restores a file", a
     app.setPath("userData", __dirname)
     app.whenReady().then(() => {
       const win = new BrowserWindow({
-        show: false, width: 1600, height: 960,
+        show: false, frame: false, titleBarStyle: "hidden", width: 1600, height: 960,
         webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true }
       })
       win.webContents.setFrameRate(60)
@@ -411,6 +448,13 @@ test("isolated Electron window renders all three columns and restores a file", a
     )
     await expect(page.locator('[data-slot="task-title"]').first()).toBeVisible()
     await expect(page.locator('[data-component="prompt-input"]').first()).toBeVisible()
+    const bar = page.locator('[data-component="workspace-titlebar"]')
+    await expect(bar).toHaveCSS("-webkit-app-region", "drag")
+    const tabs = bar.locator('[data-slot="titlebar-chat-tabs"]')
+    const strip = tabs.locator('[data-slot="chat-group-strip"]').first()
+    await expect(strip).toHaveCSS("-webkit-app-region", "no-drag")
+    await expect(bar.locator('[data-action="toggle-right-panel"]')).toHaveCSS("-webkit-app-region", "no-drag")
+    await expect(tabs).not.toHaveCSS("-webkit-app-region", "no-drag")
     await measureStreamingScroll(page)
     const panel = page.locator("#side-pane")
     await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
@@ -611,21 +655,20 @@ test("project metadata refresh keeps existing sidebar task rows mounted", async 
   await expect(row).toHaveAttribute("data-test-mount-marker", "original")
 })
 
-test("only the visible sidebar mounts its tasks; drawer and desktop share collapse and archive state", async ({
+test("only the visible sidebar mounts its tasks; drawer and desktop show only roots and share archive state", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const fixture = await openFixture(page)
   const desktop = page.locator('[data-component="sidebar-nav-desktop"]')
   const mobile = page.locator('[data-component="sidebar-nav-mobile"]')
-  const child = page.locator(`${taskRow}[data-level="2"]`).filter({ hasText: "Child performance task" })
-  await expect(child).toBeVisible({ timeout: 40_000 })
+  const child = page.locator(taskRow).filter({ hasText: "Child performance task" })
+  await expect(desktop.locator(taskRow)).toBeVisible({ timeout: 40_000 })
+  await expect(child).toHaveCount(0)
   await expect(mobile).toHaveCount(0)
   await expect.poll(fixture.archiveCalls, { timeout: 30_000 }).toBe(1)
 
-  const expand = page.locator(`${taskRow}[data-level="1"]`).getByRole("button", { expanded: true })
-  await expand.click()
-  await expect(child).toHaveCount(0)
+  await expect(desktop.locator("button[data-row-action][aria-expanded]")).toHaveCount(0)
   await page.setViewportSize({ width: 1100, height: 800 })
   await expect(desktop).toHaveCount(0)
   await expect(mobile.locator(taskRow)).toHaveCount(0)
@@ -636,14 +679,13 @@ test("only the visible sidebar mounts its tasks; drawer and desktop share collap
   await expect(mobile).toBeFocused()
   await expect(mobile.locator(`${taskRow}[data-level="1"]`)).toBeVisible()
   await expect(child).toHaveCount(0)
-  await mobile.locator(`${taskRow}[data-level="1"]`).locator("button[data-row-action][aria-expanded=false]").click()
-  await expect(child).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(trigger).toBeFocused()
   await expect(mobile).toHaveAttribute("inert", "")
   await expect(mobile.locator(taskRow)).toHaveCount(0)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await expect(child).toBeVisible()
+  await expect(desktop.locator(taskRow)).toBeVisible()
+  await expect(child).toHaveCount(0)
   await expect(mobile).toHaveCount(0)
   expect(fixture.archiveCalls()).toBe(1)
 
@@ -655,11 +697,13 @@ test("only the visible sidebar mounts its tasks; drawer and desktop share collap
   const today = desktop.getByRole("button", { name: /^(Today|今天)$/ })
   await expect(today).toHaveAttribute("aria-expanded", "true")
   await expect(today).toHaveText(/(Today|今天)\s*1/)
-  await expect(child).toHaveCount(1)
-  await today.click()
+  await expect(desktop.locator(taskRow)).toHaveCount(1)
   await expect(child).toHaveCount(0)
   await today.click()
-  await expect(child).toBeVisible()
+  await expect(desktop.locator(taskRow)).toHaveCount(0)
+  await today.click()
+  await expect(desktop.locator(taskRow)).toBeVisible()
+  await expect(child).toHaveCount(0)
 })
 
 async function streamText(page: Page, marker: string) {
@@ -675,6 +719,85 @@ async function streamText(page: Page, marker: string) {
     { lastAssistant, textPart, marker },
   )
 }
+
+test("wheel scrolling during streaming defers viewport recovery scans until idle", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page, true)
+  const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
+  await expect(page.getByText("An answer in progress", { exact: true })).toBeVisible({ timeout: 40_000 })
+  await streamText(page, "Wheel start")
+  await expect(page.getByText("Wheel start paragraph 9.", { exact: true })).toBeInViewport()
+  const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+  await viewport.hover()
+  await page.mouse.wheel(0, -640)
+  await expect.poll(gap).toBeGreaterThan(250)
+  await viewport.evaluate((el) => {
+    const query = el.querySelectorAll.bind(el)
+    el.dataset.scans = "0"
+    Object.defineProperty(el, "querySelectorAll", {
+      configurable: true,
+      value(selector: string) {
+        if (selector.startsWith("[data-timeline-row]:not(")) el.dataset.scans = String(Number(el.dataset.scans) + 1)
+        return query(selector)
+      },
+    })
+  })
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Performance.enable")
+  const metrics = async () =>
+    Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]))
+  const before = await metrics()
+  const frames = await viewport.evaluateHandle((el) => {
+    let mounts = 0
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLElement && (node.hasAttribute("data-timeline-row") || node.querySelector("[data-timeline-row]"))) mounts++
+        }
+      }
+    })
+    observer.observe(el, { childList: true, subtree: true })
+    const gaps: number[] = []
+    let previous = 0
+    const sample = (now: number) => {
+      if (previous) gaps.push(now - previous)
+      previous = now
+      frame = requestAnimationFrame(sample)
+    }
+    let frame = requestAnimationFrame(sample)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      return { gaps: gaps.sort((a, b) => a - b), mounts }
+    }
+  })
+  for (let i = 0; i < 32; i++) {
+    await page.mouse.wheel(0, i % 16 < 8 ? -44 : 44)
+    if (i % 4 === 0) {
+      await viewport.evaluate(() => window.dispatchEvent(new Event("novaway:overlay-closed")))
+      await streamText(page, "Wheel update")
+    }
+  }
+  const { gaps, mounts } = await frames.evaluate((stop) => stop())
+  await frames.dispose()
+  const after = await metrics()
+  await cdp.detach()
+  const renderedDuringScroll = await viewport.getByText("Wheel update paragraph 9.", { exact: true }).count()
+  console.info("streaming-wheel", {
+    mounts,
+    layoutMs: Math.round(1000 * (after.LayoutDuration - before.LayoutDuration)),
+    styleMs: Math.round(1000 * (after.RecalcStyleDuration - before.RecalcStyleDuration)),
+    renderedDuringScroll,
+    frames: gaps.length,
+    p95FrameMs: gaps[Math.floor(gaps.length * 0.95)],
+    over50ms: gaps.filter((gap) => gap > 50).length,
+  })
+  expect(await viewport.getAttribute("data-scans")).toBe("0")
+  await expect(page.getByText("Wheel update paragraph 9.", { exact: true })).toHaveCount(8)
+  await expect.poll(() => viewport.getAttribute("data-scans").then(Number)).toBeGreaterThan(0)
+  await viewport.evaluate((el) => Reflect.deleteProperty(el, "querySelectorAll"))
+  expect(await gap()).toBeGreaterThan(150)
+})
 
 test("streaming follows new content, quiet tool work stays idle, and scrolling up pauses follow", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })

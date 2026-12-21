@@ -90,6 +90,14 @@ it("replanning distinguishes outdated tasks from missing current requirements", 
   const body = planCheckpoint([old, todo(criteria[0].id, "completed"), todo(criteria[1].id, "cancelled")], true, criteria)!
   expect(body).toContain("旧版或未知验收项")
   expect(body).toContain("：" + criteria[1].id + "，共 1 项")
+  const recovery = planCheckpoint([old, ...Array.from({ length: 12 }, (_, i) => todo("step " + i))], true, criteria, true)!
+  const data = JSON.parse(recovery.split("\n").at(-1)!)
+  expect(data.needsReview.map((item: { position: number }) => item.position)).toEqual([0])
+  expect(data.items.map((item: { position: number }) => item.position)).toEqual([5, 6, 7, 8, 9, 10, 11, 12])
+  expect(data.remaining).toBe(13)
+  const removed = JSON.parse(planCheckpoint([old], true, [])!.split("\n").at(-1)!)
+  expect(removed.items).toEqual([])
+  expect(removed.reviewCount).toBe(1)
   const complete = planCheckpoint(criteria.map((item) => todo(item.id)), true, criteria)!
   expect(complete).not.toContain("未关联待办")
   expect(complete).not.toContain("旧版或未知验收项")

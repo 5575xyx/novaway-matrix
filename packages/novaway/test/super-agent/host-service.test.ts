@@ -29,14 +29,17 @@ describe("Super-Agent production host lifecycle", () => {
     expect(first.watchdog.active).toBe(false)
   })
 
-  test("automatically dispatches persisted Agent tasks through the runtime registry", async () => {
+  test.each(["failure", "recover", "pause", "restart", "success"])("durable agent dispatch handles %s", async (scenario) => {
     const directory = `host-agent-${Date.now()}`
     let dispatches = 0
+    let replans = 0
     const taskID = "agent-task"
     let current: SuperAgentRun = {
       id: `host-agent-run-${Date.now()}`,
       goal: {
         text: "run an Agent task",
+        planningMode: "model",
+        executionConfig: { verifier: "judge" },
         constraints: [],
         acceptanceCriteria: [],
         source: "user",
@@ -75,12 +78,17 @@ describe("Super-Agent production host lifecycle", () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     }
+    if (scenario === "restart") {
+      current.graph.nodes[0].status = "failed"
+      current.graph.pendingReplan = { taskID, code: "agent_failed", fallback: "failed" }
+    }
     const store = {
+      appendEvent: () => Effect.void,
       list: () => Effect.succeed([current]),
       get: () => Effect.succeed(current),
       operations: () => Effect.succeed([]),
       updateGraph: (_runID: string, graph: SuperAgentRun["graph"], expectedVersion: number) => {
-        if (current.graph.version !== expectedVersion) return Effect.succeed(undefined)
+        if (current.status !== "running" || current.graph.version !== expectedVersion) return Effect.succeed(undefined)
         current = { ...current, graph: { ...graph, version: expectedVersion + 1 } }
         return Effect.succeed(current)
       },
@@ -89,6 +97,7 @@ describe("Super-Agent production host lifecycle", () => {
         return Effect.succeed({ run: current, event: {} as never })
       },
       reserveBudget: () => Effect.succeed({} as never),
+      settleBudget: () => Effect.succeed({} as never),
       releaseBudget: () => Effect.succeed(undefined),
     } as never
     const runtimes = new AgentRuntimeRegistry()
@@ -114,18 +123,36 @@ describe("Super-Agent production host lifecycle", () => {
         },
         execute: async () => {
           dispatches += 1
+          if (scenario === "success" && dispatches === 2) return "alternate completed"
           throw new Error("fixture failure")
         },
       }),
     )
     const host = ensureSuperAgentHost({ directory } as never, store, {
-      execution: { registry: {} as never, permission: {} as never, delegation: runtimes },
+      execution: {
+        registry: {} as never, permission: {} as never, delegation: runtimes,
+        replan: scenario === "failure" ? undefined : async ({ run }) => {
+          replans++
+          if (scenario === "pause") current = { ...current, status: "paused" }
+          return {
+            ...run.graph, planHash: "alternate",
+            edges: [],
+            nodes: run.graph.nodes.filter((node) => node.id === taskID).map((node) => ({
+              ...node, status: "ready" as const, attempts: 0, input: { agentID: "fixture-agent", alternate: true },
+            })),
+          }
+        },
+      },
     })
     for (let attempt = 0; attempt < 60 && current.status === "running"; attempt += 1) await Bun.sleep(50)
     await disposeInstance(directory)
-    expect(dispatches).toBeGreaterThanOrEqual(1)
-    expect(current.status).toBe("failed")
-    expect(current.graph.nodes.find((task) => task.id === taskID)?.status).toBe("failed")
+    const success = scenario === "success"
+    expect(dispatches).toBe(scenario === "recover" || success ? 2 : 1)
+    expect(replans).toBe(scenario === "failure" ? 0 : scenario === "pause" || success ? 1 : 2)
+    expect(current.graph.planHash).toBe(["recover", "restart", "success"].includes(scenario) ? "alternate" : "fixture")
+    // Even a successful replacement must wait for verification when the judge is unavailable.
+    expect(current.status).toBe(success ? "needs_review" : scenario === "pause" ? "paused" : "failed")
+    expect(current.graph.nodes.find((task) => task.id === taskID)?.status).toBe(success ? "succeeded" : "failed")
     expect(host.execution?.active).toBe(false)
   })
 })

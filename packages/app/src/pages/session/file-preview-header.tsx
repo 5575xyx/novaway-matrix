@@ -14,6 +14,7 @@ import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { Icon, type IconProps } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { getDirectory, getFilename } from "@novaway/core/util/path"
+import type { SessionDiffStyle } from "@/context/session-diff"
 import { useLanguage } from "@/context/language"
 import { PREVIEW_ACTIVE_CLASS } from "./office-ribbon"
 
@@ -50,6 +51,7 @@ export type FilePreviewHeaderProps = {
   /** 编辑按钮文案：文档是「编辑」，PDF 这类是「工具」。 */
   editLabel?: string
   onToggleEditing: () => void
+  diffToggle?: { target: SessionDiffStyle; select: (style: SessionDiffStyle) => void }
   onFind?: () => void
   /** 撤销 / 重做：由宿主路由到当前文件真正在用的那条历史栈。 */
   onUndo?: () => void
@@ -354,6 +356,24 @@ export function FilePreviewHeader(props: FilePreviewHeaderProps) {
               </DropdownMenu.Portal>
             </DropdownMenu>
           </div>
+        </Show>
+        <Show when={props.diffToggle}>
+          {(toggle) => {
+            const label = () =>
+              [language.t("session.review.diffStyle.toggle"), language.t(`session.review.diffStyle.${toggle().target}`)].join(" · ")
+            return (
+              <IconButton
+                icon="split-panes"
+                variant="ghost"
+                size="small"
+                class="shrink-0 text-foreground-subtle"
+                classList={{ "rotate-90": toggle().target === "unified" }}
+                aria-label={label()}
+                title={label()}
+                onClick={() => toggle().select(toggle().target)}
+              />
+            )
+          }}
         </Show>
         <Show when={props.onFind}>
           <IconButton

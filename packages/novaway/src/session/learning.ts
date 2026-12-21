@@ -6,6 +6,7 @@ import { BackgroundJobTable } from "@/background/job.sql"
 import { InstanceState } from "@/effect/instance-state"
 import { Database, eq } from "@/storage/db"
 import type { MessageV2 } from "./message-v2"
+import { continuesTaskScope } from "../workflow/guard"
 import { passedExecution, recordedCases, recordedSummary } from "../verify/summary"
 
 const log = Log.create({ service: "session.learning" })
@@ -62,6 +63,7 @@ export type Evidence = {
   recovered?: boolean
   passedTests?: boolean
   failed?: boolean
+  truncated?: boolean
 }
 export type Window = {
   entries: Evidence[]
@@ -108,6 +110,7 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
       messageID: turn.id,
       role: "user",
       text: sensitive(turn.text) ? "" : turn.text.slice(0, 3000),
+      ...(turn.text.length > 3000 && { truncated: true }),
     }
     const failures = new Set<string>()
     const coverage = new Map<string, {
@@ -230,12 +233,13 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
   const correction =
     /(?:不对|纠正|更正|不是.{0,30}而是|说错|搞错|应该改|actually|correction|instead of|that's wrong)/i.test(latestText)
   const decision =
+    explicitStatement(latestText, latestText) ||
     /(?:决定|以后|今后|统一使用|始终|请记住|记住|从现在起|we decided|from now on|always use|remember that)/i.test(
       latestText,
     )
   const recovery = entries.some((entry) => entry.turnID === current?.id && entry.recovered)
   const userTurns = selected.map((turn) => normalized(turn.text)).filter(Boolean)
-  const repeated = userTurns.slice(0, -1).includes(normalized(latestText))
+  const repeated = !continuesTaskScope(latestText) && userTurns.slice(0, -1).includes(normalized(latestText))
   // Drop older non-user records first; keep source IDs and roles even when text is truncated.
   while (JSON.stringify(entries).length > Math.max(2, maxChars) && entries.length) {
     const nonUser = entries.findIndex((entry) => entry.role !== "user")
@@ -245,6 +249,7 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
     }
     const longest = entries.reduce((a, b) => (a.text.length > b.text.length ? a : b))
     if (longest.text.length > 32) {
+      longest.truncated = true
       longest.text = longest.text.slice(0, Math.floor(longest.text.length / 2))
       continue
     }
@@ -316,10 +321,10 @@ const normalized = (text: string) => text.trim().toLocaleLowerCase().replace(/\s
 function explicitStatement(text: string, content: string) {
   const request = normalized(text).replace(/[.!。！]+$/u, "")
   if (!/^(?:(?:please )?(?:remember\b|always\b|from now on\b)|i prefer\b|(?:请|帮我)?记住|以后|今后|从现在起|始终|默认|我偏好|我喜欢|我的偏好|本项目|本仓库|当前项目|全局|所有项目|仅本会话)/iu.test(request)) return false
-  if (/(?:仅限|只限|仅|只)?(?:本次|这次|本轮|这回)|\b(?:this time|for this (?:turn|reply|request) only)\b|[“”「」`]|(?:示例|例如|example)\s*[:：]/iu.test(request)) return false
+  if (/[?？]$|(?:仅限|只限|仅|只)?(?:本次|这次|本轮|这回)|\b(?:this time|for this (?:turn|reply|request) only)\b|[“”「」`]|(?:示例|例如|example)\s*[:：]/iu.test(request)) return false
   const fact = normalized(content).replace(/[.!。！]+$/u, "")
   return !!fact && (request === fact ||
-    request.replace(/^(?:(?:please )?remember(?: that)?\b|please\b|(?:请|帮我)?记住)[：:\s]*/iu, "") === fact)
+    request.replace(/^(?:(?:please )?remember(?: that)?\b|please\b|(?:请|帮我)?记住)[：:,，\s]*/iu, "") === fact)
 }
 
 export function cited(draft: Grounding, context: Window) {
@@ -327,6 +332,7 @@ export function cited(draft: Grounding, context: Window) {
     context.entries.filter(
       (entry) =>
         entry.messageID === citation.messageID &&
+        !(entry.role === "user" && entry.truncated) &&
         citation.quote.trim().length >= 4 &&
         entry.text.includes(citation.quote.trim()),
     ),
@@ -401,8 +407,12 @@ export function evolutionEvidence(
         entry.text,
       ),
   )
+  // A reminder to continue or the same pasted request twice is not independent
+  // evidence of a durable workflow. Verified recoveries still count.
+  const requests = evidence.filter((entry) => entry.role === "user" && !continuesTaskScope(entry.text))
   return explicit || evidence.some((entry) => entry.turnID === context.sourceMessageID && entry.recovered) ||
-    new Set(evidence.map((entry) => entry.turnID)).size >= 2
+    (requests.some((entry) => entry.turnID === context.sourceMessageID) &&
+      new Set(requests.map((entry) => normalized(entry.text))).size >= 2)
 }
 
 /** Bounded, relevant records, not an unbounded second conversation transcript. */

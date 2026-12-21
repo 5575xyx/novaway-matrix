@@ -27,6 +27,7 @@ import { Virtualizer, type VirtualizerHandle } from "virtua/solid"
 import { Button } from "@novaway/ui/button"
 import { ContextMenu } from "@novaway/ui/context-menu"
 import { Card } from "@novaway/ui/card"
+import { Markdown } from "@novaway/ui/markdown"
 import { SessionErrorCard } from "@/components/session/session-error-card"
 import {
   ContextToolGroup,
@@ -112,6 +113,7 @@ import {
 import {
   resolveTimelineViewportAnchor,
   timelineRecoveryWindow,
+  timelineScrollTrail,
   type TimelineViewportAnchor,
 } from "./message-timeline.viewport"
 import { createTurnTime } from "./message-timeline.timing"
@@ -988,6 +990,7 @@ export function MessageTimeline(props: {
   setScrollRef: (el: HTMLDivElement | undefined) => void
   onScheduleScrollState: (el: HTMLDivElement) => void
   onAutoScrollHandleScroll: () => void
+  onPauseFollow: () => void
   onMarkScrollGesture: (target?: EventTarget | null) => void
   hasScrollGesture: () => boolean
   onUserScroll: () => void
@@ -1619,7 +1622,9 @@ export function MessageTimeline(props: {
     })
     return result
   })
-  const keepMounted = createMemo(() => {
+  const mountedRows = new Set<string>()
+  const [scrollTrail, setScrollTrail] = createSignal<string[]>([], { equals: sameKeys })
+  const liveRows = createMemo(() => {
     const id = activeMessageID()
     const keys = timelineRowKeys()
     if (!id) return
@@ -1635,6 +1640,18 @@ export function MessageTimeline(props: {
       if (row._tag === "AssistantPart" || row._tag === "UserMessage") break
     }
     return retained.length ? retained : undefined
+  })
+  const keepMounted = createMemo(() => {
+    const live = liveRows()
+    const trail = scrollTrail()
+    if (!trail.length) return live
+    const positions = rowIndex().positions
+    const indexes = [...(live ?? [])]
+    for (const key of trail) {
+      const index = positions.get(key)
+      if (index !== undefined) indexes.push(index)
+    }
+    return indexes
   })
   createEffect(on(timelineRowKeys, scheduleMeasuredBottomAnchor, { defer: true }))
 
@@ -1771,15 +1788,12 @@ export function MessageTimeline(props: {
       bottomAnchorFrame = undefined
       const root = listRoot
       if (!root?.isConnected || !props.shouldAnchorBottom() || fallbackKey() !== undefined) return
-      const lastIndex = timelineRowKeys().length - 1
-      if (lastIndex < 0 || isMeasuredBottom(root)) return
-      if (virtualizer && !virtualFallback()) {
-        virtualizer.scrollToIndex(lastIndex, { align: "end" })
-        return
-      }
-      if (root.clientHeight === 0) return
-      const bottom = root.scrollHeight - root.clientHeight
-      if (bottom - root.scrollTop > 1) root.scrollTop = bottom
+      // Initial positioning uses scrollToIndex. For measured growth, use a
+      // single write so a pending index correction cannot override a later wheel.
+      const height = root.clientHeight
+      if (!height || !timelineRowKeys().length) return
+      const bottom = root.scrollHeight - height
+      if (bottom - root.scrollTop > 7) root.scrollTop = bottom
     })
   }
 
@@ -1821,9 +1835,20 @@ export function MessageTimeline(props: {
     if (position) root.scrollTop = handle.getItemOffset(position.index) + position.offset
   }
 
+  // Fast scrolling can temporarily outrun mounted rows. Wait for input to
+  // settle before scanning their bounds or rebuilding the virtualizer.
+  const deferRecovery = () => {
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = undefined
+      nudgeViewport()
+    }, 260)
+  }
+
   const nudgeViewport = () => {
     const root = listRoot
-    if (disposed || !root?.isConnected || root.clientHeight === 0 || recoveryTimer !== undefined) return
+    if (disposed || !root?.isConnected || recoveryTimer !== undefined) return
+    if (props.hasScrollGesture()) return deferRecovery()
+    if (root.clientHeight === 0) return
     // 最后一行是底部留白，只有它时没有需要恢复的消息。
     if (virtualFallback() || timelineRowKeys().length <= 1) return
     if (hasVisibleRow()) {
@@ -1852,7 +1877,9 @@ export function MessageTimeline(props: {
       restoreViewportPadding = undefined
       recoveryTimer = setTimeout(() => {
         recoveryTimer = undefined
-        if (sessionKey() !== key || listRoot !== root || !root.isConnected || root.clientHeight === 0) return
+        if (sessionKey() !== key || listRoot !== root || !root.isConnected) return
+        if (props.hasScrollGesture()) return deferRecovery()
+        if (root.clientHeight === 0) return
         if (hasVisibleRow()) {
           recoverAttempts = 0
           scheduleMeasuredBottomAnchor()
@@ -1875,8 +1902,14 @@ export function MessageTimeline(props: {
     }
   }
 
+  let recoveryQueued = false
   const recoverViewport = () => {
-    queueMicrotask(nudgeViewport)
+    if (disposed || recoveryQueued || recoveryTimer !== undefined) return
+    recoveryQueued = true
+    queueMicrotask(() => {
+      recoveryQueued = false
+      nudgeViewport()
+    })
   }
 
   createEffect(() => {
@@ -1930,7 +1963,7 @@ export function MessageTimeline(props: {
         const paneChanged = !previous || opened !== previous[0] || host !== previous[1]
         // 文件读取可能很慢：单独保存预览前的阅读位置，不为此逐帧扫描时间线。
         if (!path) previewAnchor = undefined
-        if (handle && !props.shouldAnchorBottom() && hasVisibleRow()) {
+        if (handle && !props.hasScrollGesture() && !props.shouldAnchorBottom() && hasVisibleRow()) {
           const anchor = captureViewportAnchor(handle)
           if (path) previewAnchor = anchor
           if (paneChanged && anchor) {
@@ -2023,6 +2056,24 @@ export function MessageTimeline(props: {
     props.onMarkScrollGesture(event.currentTarget)
   }
 
+  // Keep receiving SSE updates in the store, but defer expensive Markdown
+  // projection for the live tail during a manual scroll through history.
+  const [readingHistory, setReadingHistory] = createSignal(false)
+  const deferStreaming = createMemo(() => readingHistory() && !props.shouldAnchorBottom())
+  let readingTimer: ReturnType<typeof setTimeout> | undefined
+  const finishReading = () => {
+    const remaining = 120 - (performance.now() - lastReadingScroll)
+    if (remaining > 0) {
+      readingTimer = setTimeout(finishReading, remaining)
+      return
+    }
+    readingTimer = undefined
+    setScrollTrail([])
+    setReadingHistory(false)
+  }
+  let lastReadingScroll = 0
+  onCleanup(() => clearTimeout(readingTimer))
+
   const handleListScroll = (event: Event & { currentTarget: HTMLDivElement }) => {
     // Programmatic virtualizer scrolls already follow the active bottom anchor.
     // Avoid scroll-state/scrollHeight work unless a recent user gesture can change it.
@@ -2032,9 +2083,22 @@ export function MessageTimeline(props: {
     widthAnchor = undefined
     previewAnchor = undefined
     if (virtualizer) readingAnchor = captureViewportAnchor(virtualizer)
-    measuredBottomAnchored = isMeasuredBottom(event.currentTarget)
     props.onUserScroll()
     props.onAutoScrollHandleScroll()
+    measuredBottomAnchored = props.shouldAnchorBottom()
+    if (!measuredBottomAnchored && working()) {
+      if (virtualizer && !virtualFallback()) {
+        const top = virtualizer.scrollOffset
+        const first = virtualizer.findItemIndex(top + 1)
+        const last = virtualizer.findItemIndex(top + virtualizer.viewportSize)
+        setScrollTrail(timelineScrollTrail(timelineRowKeys(), mountedRows, first, last))
+      }
+      lastReadingScroll = performance.now()
+      if (!readingTimer) {
+        setReadingHistory(true)
+        readingTimer = setTimeout(finishReading, 120)
+      }
+    }
     props.onMarkScrollGesture(event.currentTarget)
     props.onHistoryScroll()
     props.onScheduleScrollState(event.currentTarget)
@@ -2066,6 +2130,11 @@ export function MessageTimeline(props: {
     const handle = virtualizer
     const anchor = widthAnchor
     if (!handle || !anchor) return
+    if (props.hasScrollGesture()) {
+      widthAnchor = undefined
+      recoverViewport()
+      return
+    }
     const keys = timelineRowKeys()
     const position = resolveTimelineViewportAnchor(anchor, keys)
     if (props.shouldAnchorBottom() || !position) {
@@ -2098,6 +2167,11 @@ export function MessageTimeline(props: {
     (rect) => {
       const handle = virtualizer
       if (!handle || rect.width <= 0 || rect.height <= 0) return
+      if (props.hasScrollGesture()) {
+        lastListWidth = rect.width
+        recoverViewport()
+        return
+      }
       const blank = timelineRowKeys().length > 1 && listIsBlank()
       if (blank) recoverViewport()
       if (lastListWidth === 0) {
@@ -2361,6 +2435,7 @@ export function MessageTimeline(props: {
                 <MessagePart
                   part={part()}
                   message={message()}
+                  deferStreaming={deferStreaming()}
                   showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
                   turnDurationMs={turnDurationMs(row().userMessageID)}
                   deferToolContent={false}
@@ -2390,37 +2465,48 @@ export function MessageTimeline(props: {
       <Show when={message()}>
         {(message) => (
           <Show when={part()}>
-            {(part) => (
-              <>
-                <MessagePart
-                  part={visiblePart(part(), message())}
-                  message={message()}
-                  showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
-                  turnDurationMs={turnDurationMs(row().userMessageID)}
-                  defaultOpen={partDefaultOpen(
-                    part(),
-                    settings.general.shellToolPartsExpanded(),
-                    settings.general.editToolPartsExpanded(),
-                  )}
-                  deferToolContent={false}
-                  onFileOpen={openOutputFile}
-                  onLinkOpen={openContentLink}
-                  pluginRenderer={pluginPartRenderer(part(), sync.data.plugin_contributions)}
-                />
-                <Show when={officeArtifact(part(), message(), latestAssistantIDForMessage(message()))}>
-                  {(artifact) => (
-                    <Suspense fallback={null}>
-                      <OfficeArtifactActions
-                        artifact={artifact()}
-                        agent={message().agent}
-                        generatedAt={officeArtifactCompletedAt(message())}
-                        sessionID={sessionID}
-                      />
-                    </Suspense>
-                  )}
-                </Show>
-              </>
-            )}
+            {(part) => {
+              const display = createMemo<PartType>((previous) => {
+                const current = part()
+                const parent = message()
+                if (current.type !== "text" || parent.role !== "assistant" || parent.time.completed !== undefined)
+                  return visiblePart(current, parent)
+                if (deferStreaming() && previous?.id === current.id) return previous
+                return visiblePart({ ...current }, parent)
+              })
+              return (
+                <>
+                  <MessagePart
+                    part={display()}
+                    message={message()}
+                    deferStreaming={deferStreaming()}
+                    showAssistantCopyPartID={assistantCopyPartID(row().userMessageID)}
+                    turnDurationMs={turnDurationMs(row().userMessageID)}
+                    defaultOpen={partDefaultOpen(
+                      part(),
+                      settings.general.shellToolPartsExpanded(),
+                      settings.general.editToolPartsExpanded(),
+                    )}
+                    deferToolContent={false}
+                    onFileOpen={openOutputFile}
+                    onLinkOpen={openContentLink}
+                    pluginRenderer={pluginPartRenderer(part(), sync.data.plugin_contributions)}
+                  />
+                  <Show when={officeArtifact(part(), message(), latestAssistantIDForMessage(message()))}>
+                    {(artifact) => (
+                      <Suspense fallback={null}>
+                        <OfficeArtifactActions
+                          artifact={artifact()}
+                          agent={message().agent}
+                          generatedAt={officeArtifactCompletedAt(message())}
+                          sessionID={sessionID}
+                        />
+                      </Suspense>
+                    )}
+                  </Show>
+                </>
+              )
+            }}
           </Show>
         )}
       </Show>
@@ -2467,7 +2553,7 @@ export function MessageTimeline(props: {
         <div
           data-component="session-turn"
           class="min-w-0 w-full relative"
-          style={{ height: "auto", overflow: "visible" }}
+          style={{ height: "auto", overflow: "visible", contain: "layout style" }}
         >
           {input.children}
         </div>
@@ -2667,7 +2753,8 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={result}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <p class="text-text-strong">{result().text}</p>
+              <Show when={result().answer}>{(answer) => <Markdown text={answer()} />}</Show>
+              <p class="mt-2 text-text-weak">{result().text}</p>
             </div>
           </TimelineRowFrame>
         )
@@ -2741,6 +2828,9 @@ export function MessageTimeline(props: {
   }
 
   function TimelineRowView(props: { rowKey: string }) {
+    const key = props.rowKey
+    mountedRows.add(key)
+    onCleanup(() => mountedRows.delete(key))
     return <Show when={timelineRowByKey(props.rowKey)}>{(item) => <TimelineRowDispatch row={item} />}</Show>
   }
 
@@ -3114,8 +3204,8 @@ export function MessageTimeline(props: {
     const toolSummary = createMemo(() => summarizeTurnTools(completed() ? [] : props.row().rows))
     const open = createMemo(() => {
       if (turnFoldTouched[foldKey()]) return turnFoldOpen[foldKey()] ?? false
-      const mode = settings.appearance.toolDetails()
-      return mode === "expanded" || (mode === "auto" && toolSummary().failed > 0)
+      // Failed calls update the badge without expanding the group or moving the reading position.
+      return settings.appearance.toolDetails() === "expanded"
     })
     const toggle = () => {
       const next = !open()
@@ -3538,8 +3628,10 @@ export function MessageTimeline(props: {
             onPointerDown={handleListPointerDown}
             onScroll={handleListScroll}
             onKeyDown={(event) => {
-              if (event.target === event.currentTarget && scrollKey(event))
-                props.onMarkScrollGesture(event.currentTarget)
+              const key = scrollKey(event)
+              if (event.target !== event.currentTarget || !key) return
+              if (key === "page-up" || key === "up" || key === "home") props.onPauseFollow()
+              props.onMarkScrollGesture(event.currentTarget)
             }}
             onClick={props.onAutoScrollInteraction}
             class="session-timeline-scroll relative min-w-0 w-full h-full"
@@ -3743,7 +3835,7 @@ export function MessageTimeline(props: {
                     const root = () => scrollRoot()!
                     return (
                       <Virtualizer
-                        bufferSize={480}
+                        bufferSize={240}
                         data={timelineRowKeys()}
                         cache={virtualCache()}
                         itemSize={virtualCache() ? undefined : timelineFallbackItemSize}

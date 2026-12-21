@@ -181,12 +181,14 @@ export interface Interface {
     id: string,
     status: SuperAgentRun["status"],
     event: Omit<SuperAgentEventInput, "runID">,
+    expected?: { status: SuperAgentRun["status"]; version: number; owner?: string },
   ) => Effect.Effect<{ run: StoredSuperAgentRun; event: SuperAgentEvent } | undefined>
   readonly updateGraph: (
     id: string,
     graph: SuperAgentRun["graph"],
     expectedVersion: number,
     owner?: string,
+    expectedStatus?: SuperAgentRun["status"],
   ) => Effect.Effect<StoredSuperAgentRun | undefined>
   /** Rebuild the task-board projection from the durable graph. */
   readonly rebuildTaskProjection: (runID: string) => Effect.Effect<boolean>
@@ -473,17 +475,29 @@ export const defaultLayer = Layer.effect(
     })
 
     // A status change owns neither the worker's usage nor a concurrent checkpoint.
-    const persistTransition = (db: TxOrDb, current: StoredSuperAgentRun, next: StoredSuperAgentRun, plannerFailed = false) => {
+    const persistTransition = (
+      db: TxOrDb, current: StoredSuperAgentRun, next: StoredSuperAgentRun, plannerFailed = false,
+      expected?: Parameters<Interface["transitionWithEvent"]>[3],
+    ) => {
       const written = db.update(SuperAgentRunTable)
-        .set({ status: next.status, time_updated: next.updatedAt })
+        .set({
+          status: next.status, time_updated: next.updatedAt,
+          ...(next.graph.version !== current.graph.version && { graph_json: next.graph, graph_version: next.graph.version }),
+        })
         .where(and(
           eq(SuperAgentRunTable.id, current.id),
           eq(SuperAgentRunTable.status, current.status),
           eq(SuperAgentRunTable.graph_version, current.graph.version),
+          ...(expected?.owner ? [
+            eq(SuperAgentRunTable.run_owner, expected.owner),
+            gt(SuperAgentRunTable.run_lease_until, now()), currentAssignment(),
+          ] : []),
         ))
         .returning({ id: SuperAgentRunTable.id }).get()
+      if (!written && expected) return false
       if (!written) throw new Error(`run status or graph version conflict for run ${current.id}`)
       synchronizeLinkedGoal(db, next, next.updatedAt, plannerFailed)
+      return true
     }
 
     const completionVerifications = (runID: string) =>
@@ -567,6 +581,7 @@ export const defaultLayer = Layer.effect(
             verificationID: verification.id,
             acceptanceID: verification.acceptanceID,
             outcome: validity.outcome,
+            reason: validity.outcome !== verification.outcome ? validity.reason : undefined,
             environmentID: environmentByVerification.get(verification.id),
             evidenceIDs,
             createdAt: verification.createdAt,
@@ -1774,24 +1789,30 @@ export const defaultLayer = Layer.effect(
           outcome: effective.get(row.id)?.outcome ?? (row.outcome as Verification["outcome"]),
           ...(row.measured ? { measured: row.measured } : {}),
           evidenceIDs: row.evidence_json as string[],
-          reason: row.reason,
+          reason: effective.get(row.id)?.reason ?? row.reason,
           createdAt: row.time_created,
         }))
       }),
       transition,
-      transitionWithEvent: Effect.fn("SuperAgentStore.transitionWithEvent")(function* (runID, status, event) {
+      transitionWithEvent: Effect.fn("SuperAgentStore.transitionWithEvent")(function* (runID, status, event, expected) {
         const current = yield* get(runID)
         if (!current) return undefined
+        if (expected && (current.status !== expected.status || current.graph.version !== expected.version)) return undefined
         const transitioned = transitionRun(current, status, now())
         if (status === "completed") {
           const verifications = yield* completionVerifications(runID)
           const guard = canCompleteRun({ ...transitioned, status: "verifying" }, verifications)
           if (!guard.ok) throw new Error(`cannot complete Super-Agent run: ${guard.reason}`)
         }
-        const next = { ...transitioned, directory: current.directory }
+        // Consume a rejected replacement exactly once. Pausing or transferring
+        // the run must leave the recovery checkpoint intact for its new owner.
+        const graph = expected?.owner && current.graph.pendingReplan?.fallback === status
+          ? { ...current.graph, pendingReplan: undefined, version: current.graph.version + 1 }
+          : current.graph
+        const next = { ...transitioned, graph, directory: current.directory }
         const persistedEvent = yield* Effect.sync(() =>
           Database.transaction((db) => {
-            persistTransition(db, current, next, event.payload.code === "planner_failed")
+            if (!persistTransition(db, current, next, event.payload.code === "planner_failed", expected)) return undefined
             const sequence =
               (db
                 .select({ value: max(SuperAgentEventTable.sequence) })
@@ -1828,11 +1849,11 @@ export const defaultLayer = Layer.effect(
             return { ...event, runID, eventID, protocolVersion: SUPER_AGENT_EVENT_VERSION, idempotencyKey, sequence }
           }),
         )
-        return { run: next, event: persistedEvent }
+        return persistedEvent ? { run: next, event: persistedEvent } : undefined
       }),
-      updateGraph: Effect.fn("SuperAgentStore.updateGraph")(function* (runID, graph, expectedVersion, owner) {
+      updateGraph: Effect.fn("SuperAgentStore.updateGraph")(function* (runID, graph, expectedVersion, owner, expectedStatus) {
         const current = yield* get(runID)
-        if (!current) return undefined
+        if (!current || (expectedStatus && current.status !== expectedStatus)) return undefined
         const nextGraph = nextTaskGraph(current.graph, validateTaskGraph(graph), expectedVersion)
         const updatedAt = now()
         const mutations = nextGraph.nodes.flatMap((task) => {

@@ -5,6 +5,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  untrack,
   For,
   Match,
   onMount,
@@ -247,6 +248,7 @@ export interface MessagePartProps {
   hideDetails?: boolean
   defaultOpen?: boolean
   deferToolContent?: boolean
+  deferStreaming?: boolean
   showAssistantCopyPartID?: string | null
   turnDurationMs?: number
   onFileOpen?: (path: string) => void
@@ -1648,6 +1650,7 @@ export function Part(props: MessagePartProps) {
         hideDetails={props.hideDetails}
         defaultOpen={props.defaultOpen}
         deferToolContent={props.deferToolContent}
+        deferStreaming={props.deferStreaming}
         showAssistantCopyPartID={props.showAssistantCopyPartID}
         turnDurationMs={props.turnDurationMs}
         onFileOpen={props.onFileOpen}
@@ -1971,6 +1974,32 @@ function ResponseReader(props: { code?: HTMLElement; text: string; close: () => 
   )
 }
 
+function createStreamDisplay(
+  part: () => TextPart | ReasoningPart,
+  paused: () => boolean,
+) {
+  const data = useData()
+  const current = createMemo((previous: { id: string; text: string; chunks?: TextChunks } | undefined) => {
+    const id = part().id
+    const hold = paused()
+    // Chunks are appended in place. Detach the visible prefix only when
+    // scrolling starts, without subscribing to subsequent array mutations.
+    if (hold && previous?.id === id) return previous
+    const read = () => {
+      const text = (data.store.part_text_accum_delta?.[id] ?? part().text ?? "").trim()
+      const chunks = data.store.part_text_accum_chunks?.[id]
+      return { id, text, chunks }
+    }
+    return hold ? untrack(read) : read()
+  })
+  const chunks = createMemo(() => {
+    const value = current().chunks
+    if (!value || !paused()) return value
+    return untrack(() => ({ ...value, chunks: value.chunks.slice() }))
+  })
+  return { text: () => current().text, chunks }
+}
+
 PART_MAPPING["text"] = function TextPartDisplay(props) {
   const data = useData()
   const i18n = useI18n()
@@ -2018,8 +2047,7 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
   const streaming = createMemo(
     () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
   )
-  const text = () => (data.store.part_text_accum_delta?.[part().id] ?? part().text ?? "").trim()
-  const chunks = () => data.store.part_text_accum_chunks?.[part().id]
+  const { text, chunks } = createStreamDisplay(part, () => streaming() && !!props.deferStreaming)
   const isLastTextPart = createMemo(() => {
     const last = (data.store.part?.[props.message.id] ?? [])
       .filter((item): item is TextPart => item?.type === "text" && !!item.text?.trim())
@@ -2112,7 +2140,6 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
 }
 
 PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
-  const data = useData()
   const i18n = useI18n()
   const numfmt = createMemo(() => new Intl.NumberFormat(i18n.locale()))
   const part = () => props.part as ReasoningPart
@@ -2122,8 +2149,7 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
       typeof props.message.time.completed !== "number" &&
       typeof part().time?.end !== "number",
   )
-  const text = () => (data.store.part_text_accum_delta?.[part().id] ?? part().text).trim()
-  const chunks = () => data.store.part_text_accum_chunks?.[part().id]
+  const { text, chunks } = createStreamDisplay(part, () => streaming() && !!props.deferStreaming)
 
   // 思考过程**默认折叠**，标题行显示「思考 · 持续了 X 秒」，
   // 运行中同一行末尾跟一段浅色的实时内容，想看细节再点开。

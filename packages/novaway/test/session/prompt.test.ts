@@ -559,6 +559,83 @@ const compactConversation = Effect.fn("test.compactConversation")(function* (ori
 })
 
 workflow.instance(
+  "resubmitting unfinished requirements cannot hide a prior edit and failing suite",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const todo = yield* Todo.Service
+      const session = yield* sessions.create({ title: "Repeated repair", permissionMode: "bypassPermissions" })
+      const text = "1. 修复订单导出\n2. 运行 bun test"
+      const original = yield* user(session.id, text)
+      const instance = yield* TestInstance
+      const at = Date.now()
+      const assistant = yield* sessions.updateMessage({
+        id: MessageID.ascending(), role: "assistant", sessionID: session.id, parentID: original.id,
+        ...ref, agent: "build", mode: "build", cost: 0, finish: "tool-calls",
+        path: { cwd: instance.directory, root: instance.directory },
+        time: { created: at, completed: at },
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+      for (const call of [
+        { tool: "write", input: { filePath: "export.ts" }, output: "written" },
+        { tool: "bash", input: { command: "bun test" }, output: "(fail) export\n0 pass\n1 fail" },
+      ]) {
+        yield* sessions.updatePart({
+          id: PartID.ascending(), messageID: assistant.id, sessionID: session.id, type: "tool",
+          tool: call.tool, callID: PartID.ascending(),
+          state: { status: "completed", input: call.input, title: call.tool, output: call.output,
+            metadata: { exit: call.tool === "bash" ? 1 : 0 }, time: { start: at, end: at } },
+        })
+      }
+      yield* todo.add({ sessionID: session.id, turnID: original.id, content: "Verify export" })
+      yield* user(session.id, text)
+      yield* server.llm.tool("todoedit", { action: "complete", position: 0 })
+      for (let i = 0; i < 3; i++) yield* server.llm.text("Done.")
+      const reply = yield* prompt.loop({ sessionID: session.id })
+      const hits = yield* server.llm.hits
+      expect(JSON.stringify(hits[2].body)).toContain("<test-review>")
+      expect(reply.info).toMatchObject({ finish: "error" })
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "repeating a full checklist carries unfinished work into a new verification revision",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const todo = yield* Todo.Service
+      const session = yield* sessions.create({ title: "Repeated checklist", permissionMode: "bypassPermissions" })
+      const text = "1. 检查文档\n2. 检查示例\n按照这2点继续进行改进"
+      const previous = yield* user(session.id, text)
+      const first = requestCriteria(previous.id, text)
+      yield* todo.update({ sessionID: session.id, turnID: previous.id, todos: [
+        { content: first[0].id + " inspect docs", status: "completed", priority: "medium" },
+        { content: first[1].id + " inspect examples", status: "in_progress", priority: "high" },
+      ] })
+      const current = yield* user(session.id, text)
+      yield* server.llm.tool("todoedit", { action: "complete", position: 1 })
+      yield* server.llm.text("Checked both documents.")
+      yield* prompt.loop({ sessionID: session.id })
+      const next = requestCriteria(current.id, text)
+      const resumed = JSON.stringify((yield* server.llm.hits)[0].body)
+      expect(resumed).toContain(next[0].id + " inspect docs")
+      expect(resumed).toContain(next[1].id + " inspect examples")
+      expect(resumed).not.toContain(first[1].id)
+      expect(yield* server.llm.calls).toBe(2)
+      expect(yield* todo.get(session.id, current.id)).toEqual([])
+      expect((yield* todo.get(session.id, previous.id))[1].status).toBe("in_progress")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
   "checklist review continues a premature finish and ignores cancelled items and unrelated goals",
   () =>
     Effect.gen(function* () {
@@ -1159,6 +1236,60 @@ workflow.instance(
       const hits = yield* server.llm.hits
       expect(hits).toHaveLength(6)
       expect(JSON.stringify(hits[5].body)).toContain("now-available")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "verification with unconfirmed evidence does not launch another full run for unchanged edits",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Review", permissionMode: "bypassPermissions" })
+      yield* user(session.id, "Update the welcome message")
+      const child = yield* sessions.create({ parentID: session.id, agent: "verification", title: "Check greeting" })
+      const review = yield* seed(child.id, { finish: "stop" })
+      yield* sessions.updateMessage({
+        ...review.assistant, agent: "verification",
+        time: { ...review.assistant.time, completed: Date.now() + 60_000 },
+      })
+      yield* sessions.updatePart({
+        id: PartID.ascending(), sessionID: child.id, messageID: review.assistant.id,
+        type: "text", text: "VERDICT: PASS",
+      })
+      yield* server.llm.tool("write", { filePath: path.join(instance.directory, "welcome.txt"), content: "Hello" })
+      yield* server.llm.text("Updated welcome.txt")
+      const reply = yield* prompt.loop({ sessionID: session.id })
+      expect(reply.info).toMatchObject({ finish: "error", error: { name: "UnknownError" } })
+      expect((yield* server.llm.hits)).toHaveLength(2)
+      expect(reply.parts.find((part) => part.type === "text")?.text).toContain("Updated welcome.txt")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "an independent verifier past its time budget reports without more tools",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const parent = yield* sessions.create({ title: "Worker" })
+      const child = yield* sessions.create({ parentID: parent.id, agent: "verification", title: "Review" })
+      const request = yield* user(child.id, "Review the page")
+      if (request.role !== "user") throw new Error("expected user request")
+      yield* sessions.updateMessage({ ...request, agent: "verification", time: { created: Date.now() - 181_000 } })
+      yield* server.llm.text("VERDICT: PARTIAL")
+      yield* prompt.loop({ sessionID: child.id })
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(1)
+      expect(JSON.stringify(hits[0].body)).toContain("Verification budget reached")
+      expect(JSON.stringify(hits[0].body.tools ?? [])).not.toContain("browser_snapshot")
     }),
   { git: true },
   60_000,

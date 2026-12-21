@@ -448,6 +448,8 @@ describe("Super-Agent child delegation", () => {
     }
     let current = { ...run }
     const verifications: unknown[] = []
+    // Re-reading the same evidence must preserve the original observation time.
+    let capturedAt = 0
     const store = {
       get: () => Effect.succeed(current),
       updateGraph: (_id: string, graph: typeof run.graph) => {
@@ -465,7 +467,7 @@ describe("Super-Agent child delegation", () => {
             source: "fixture",
             measured: "pass",
             acceptanceIDs: ["checks"],
-            capturedAt: Date.now(),
+            capturedAt,
           },
         ]),
       verifications: () => Effect.succeed(verifications as never[]),
@@ -485,13 +487,15 @@ describe("Super-Agent child delegation", () => {
       coordinator.executeAndVerify({
         runID: run.id,
         taskID: repair.id,
-        executor: () =>
-          Effect.succeed({
+        executor: () => {
+          capturedAt = Date.now()
+          return Effect.succeed({
             type: "tool_completed" as const,
             tool: "fixture.echo",
             output: "repaired",
             evidenceIDs: ["repair:evidence"],
-          }),
+          })
+        },
         verifiers,
         verifierID: "builtin.test",
         summary: "repair passed",

@@ -27,6 +27,7 @@
     select,
     option,
     label,
+    [data-slot="chat-group-strip"],
     [role="button"],
     [role="menuitem"],
     [role="tab"],
@@ -867,6 +868,9 @@
  * 普通 scrollbar 规则，必须同时把原生滚动条尺寸压为 0；滚动能力仍保留。
  */
 [data-component="message-timeline"] > .scroll-view > .scroll-view__viewport {
+  /* Keep streaming repaints within this scrolling pane. */
+  contain: layout paint;
+  will-change: scroll-position;
   scrollbar-width: none !important;
   scrollbar-color: transparent transparent !important;
 

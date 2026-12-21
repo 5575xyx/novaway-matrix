@@ -3,6 +3,24 @@ import { continuesTaskScope, criterionChanges, refinesTaskScope } from "../workf
 
 export type Criterion = { id: string; text: string }
 
+// Only planning references follow unchanged requirements across revisions.
+// Verification still requires current IDs and new observations.
+export function checklistLinks(before: readonly Criterion[], after: readonly Criterion[]) {
+  const unique = (items: readonly Criterion[]) => {
+    const ids = new Map<string, string | undefined>()
+    for (const item of items) ids.set(item.text, ids.has(item.text) ? undefined : item.id)
+    return ids
+  }
+  const old = unique(before)
+  const current = unique(after)
+  const links = new Map<string, string>()
+  for (const [text, id] of old) {
+    const next = current.get(text)
+    if (id && next) links.set(id, next)
+  }
+  return links
+}
+
 // Recognition of an evidence obligation never grants permission to execute.
 export function requestedTests(text: string) {
   const requests = new Map<string, { runner: string; args: string | undefined; directory?: string }>()
@@ -143,6 +161,27 @@ function directRequirements(text: string, extending: boolean) {
   return [...new Set(parts)]
 }
 
+// A numbered request can put the instruction after the list. Preserve the
+// user's numbering or decline the whole match, so later edits stay unambiguous.
+function numberedRequest(text: string) {
+  if (text.length > 12_000 || !/^1[.)、]/.test(text.trim())) return
+  const suffix = /(?:^|[。！!\n])\s*(?:请)?按(?:照)?(?:以上|上述|这)(\d{1,2}|[一二三四五六七八九十])?(?:点|项|条)(?:要求|建议)?(?:来)?(?:继续)?(?:进行)?(?:改进|优化|实现|完成|执行|完善)(?:改进|优化)?(?:吧)?[。！!]*$/u.exec(text.trim())
+  const body = suffix ? text.trim().slice(0, suffix.index) : text.trim()
+  const rows = body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  if (rows.length < 2 || rows.length > 32) return
+  if (suffix?.[1] && (Number(suffix[1]) || "一二三四五六七八九十".indexOf(suffix[1]) + 1) !== rows.length) return
+  const result: string[] = []
+  for (const [index, row] of rows.entries()) {
+    const match = /^(\d{1,2})[.)、]\s*(?:\[[ xX]\]\s*)?(.+)$/u.exec(row)
+    if (!match || Number(match[1]) !== index + 1) return
+    const item = match[2].trim()
+    if (!item || /[?？]|^(?:>|示例|例如|假设|如果|是否|能否|比如|参考|\x60{3}|~~~|example\b|if\b)/iu.test(item)) return
+    if (!suffix && !/^(?:请)?(?:新增|添加|实现|创建|修复|修改|优化|更新|完善|重构|移除|删除|保留|保持|验证|运行|执行|提供|支持|不要|禁止|不得|必须|(?:please )?(?:add|implement|create|fix|update|remove|keep|preserve|run|verify|support|do not)\b)/iu.test(item)) return
+    result.push(item)
+  }
+  return result
+}
+
 export function requestContract(revision: string, turns: readonly string[]) {
   const positions: number[] = []
   const lines: string[] = []
@@ -179,7 +218,7 @@ export function requestContract(revision: string, turns: readonly string[]) {
       }
       continue
     }
-    const direct = directRequirements(text, positions.length > 0)
+    const direct = numberedRequest(text) ?? directRequirements(text, positions.length > 0)
     if (direct.length) {
       for (const item of direct) {
         positions.push(lines.length)

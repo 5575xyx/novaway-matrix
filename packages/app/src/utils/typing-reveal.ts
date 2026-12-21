@@ -7,10 +7,11 @@
 
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import { revealChunk } from "./typewriter"
-import { addedCharCount, newLineIndexes, revealAdded } from "./typing-additions"
+import { newLineIndexes, prepareReveal } from "./typing-additions"
 
 /** 一拍多久；对照视图每拍都要重建一遍 diff，比聊天流式粗一些。 */
 const PACE_MS = 60
+const MAX_ANIMATED_CONTENT_LENGTH = 128 * 1024
 
 export function createTypingReveal(input: {
   /** 最新全文（磁盘内容）。 */
@@ -26,25 +27,35 @@ export function createTypingReveal(input: {
   /** 最近一次完整磁盘内容，用于识别文件级增量。 */
   let rendered: string | undefined = untrack(input.source)
   let scope: string | undefined = input.scope?.()
-  let animation: { target: string; added: Set<number>; revealed: number } | undefined
+  let animation: { target: string; added: Set<number>; plan: ReturnType<typeof prepareReveal>; revealed: number } | undefined
   let timer: ReturnType<typeof setInterval> | undefined
+  const doc = globalThis.document
+  const onVisibility = () => {
+    if (doc.hidden && animation) finish(animation.target)
+  }
 
   const stop = () => {
-    if (timer !== undefined) clearInterval(timer)
+    if (timer === undefined) return
+    clearInterval(timer)
+    doc?.removeEventListener("visibilitychange", onVisibility)
     timer = undefined
   }
   onCleanup(stop)
 
+  const finish = (text: string) => {
+    stop()
+    animation = undefined
+    rendered = text
+    setShown(text)
+  }
+
   const tick = () => {
     const current = animation
     if (!current) return
-    const total = addedCharCount(current.target, [...current.added])
+    const total = current.plan.total
     current.revealed = Math.min(total, current.revealed + revealChunk(total - current.revealed))
-    setShown(revealAdded(current.target, [...current.added], current.revealed))
-    if (current.revealed < total) return
-    stop()
-    rendered = current.target
-    animation = undefined
+    if (current.revealed >= total) return finish(current.target)
+    setShown(current.plan.frame(current.revealed))
   }
 
   createEffect(() => {
@@ -58,18 +69,21 @@ export function createTypingReveal(input: {
       scope = nextScope
       rendered = undefined
     }
-    if (!live || rendered === undefined || rendered === text) {
-      stop()
-      animation = undefined
-      rendered = text
-      setShown(text)
-      return
+    if (!live || doc?.hidden || rendered === undefined || rendered === text) {
+      return finish(text)
     }
 
     const previous = animation?.target ?? rendered
+    // 全文比较和每拍重建都会随文件增长，过大时直接展示最新内容。
+    if (previous.length > MAX_ANIMATED_CONTENT_LENGTH || text.length > MAX_ANIMATED_CONTENT_LENGTH) {
+      return finish(text)
+    }
     const oldLines = previous.split("\n")
     const nextLines = text.split("\n")
-    const added = newLineIndexes(previous, text)
+    const added = newLineIndexes(oldLines, nextLines)
+    if (!added) {
+      return finish(text)
+    }
     const stablePrefixLines = Math.min(oldLines.length, nextLines.length)
     const merged = new Set(animation?.added ?? [])
     for (const index of added) merged.add(index)
@@ -79,24 +93,27 @@ export function createTypingReveal(input: {
       setShown(text)
       return
     }
-    if (!animation) animation = { target: text, added: new Set(), revealed: 0 }
-    animation.target = text
-    animation.added = merged
-
     // 累计已显示字符数只沿用旧行中尚未变化的前缀；变更中的行保留其可见前缀，
     // 后续字节版本只延长目标，不会让已显示字符倒退。
-    const visibleLines = shown().split("\n")
+    const visibleLines = untrack(shown).split("\n")
     let revealed = 0
-    for (const index of animation.added) {
+    for (const index of merged) {
       if (index >= stablePrefixLines) continue
       const oldText = oldLines[index] ?? ""
       const nextText = nextLines[index] ?? ""
       const visibleText = visibleLines[index] ?? ""
       if (oldText === nextText || nextText.startsWith(visibleText)) revealed += visibleText.length
     }
-    animation.revealed = revealed
-    setShown(revealAdded(animation.target, [...animation.added], animation.revealed))
-    if (timer === undefined) timer = setInterval(tick, pace)
+    const plan = prepareReveal(text, nextLines, merged)
+    if (revealed >= plan.total) {
+      return finish(text)
+    }
+    animation = { target: text, added: merged, plan, revealed }
+    setShown(plan.frame(revealed))
+    if (timer === undefined) {
+      doc?.addEventListener("visibilitychange", onVisibility)
+      timer = setInterval(tick, pace)
+    }
   })
 
   return shown

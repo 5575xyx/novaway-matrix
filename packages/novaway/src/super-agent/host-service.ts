@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import { Effect, Schema } from "effect"
 import * as Log from "@novaway/core/util/log"
 import { Bus } from "@/bus"
@@ -125,7 +126,9 @@ export function mergeGraphAfterConcurrentMutation(base: TaskGraph, desired: Task
     edges.push(edge)
   }
   if ([...nodes.values()].some((node) => node.dependencies.some((id) => !nodes.has(id)))) return
-  return { ...current, nodes: [...nodes.values()], edges }
+  return { ...current, nodes: [...nodes.values()], edges,
+    ...(desired.pendingReplan && { pendingReplan: desired.pendingReplan }),
+  }
 }
 
 async function persistGraphWithRetry(
@@ -154,18 +157,31 @@ async function persistGraphWithRetry(
   return undefined
 }
 
-function mergeReplannedGraph(current: TaskGraph, planned: TaskGraph): TaskGraph | undefined {
+export function mergeReplannedGraph(current: TaskGraph, planned: TaskGraph): TaskGraph | undefined {
   const terminal = current.nodes.filter((task) => ["succeeded", "completed"].includes(task.status))
   const terminalIDs = new Set(terminal.map((task) => task.id))
   const replanned = planned.nodes.filter((task) => !terminalIDs.has(task.id))
   if (replanned.length === 0) return undefined
+  if (planned.planHash === current.planHash || (current.recovery?.replans ?? 0) >= 2) return undefined
+  // A renamed first step must not replay the same failed or completed operation.
+  if (replanned.some((task) => !task.dependencies.length && task.input !== undefined &&
+    current.nodes.some((prior) => (prior.status === "failed" || terminalIDs.has(prior.id)) &&
+      prior.kind === task.kind && isDeepStrictEqual(prior.input, task.input)))) return undefined
+  const recovery = {
+    replans: (current.recovery?.replans ?? 0) + 1,
+    retiredAttempts: (current.recovery?.retiredAttempts ?? 0) +
+      current.nodes.reduce((sum, task) => sum + (terminalIDs.has(task.id) ? 0 : task.attempts), 0),
+  }
   const nodes = [...terminal, ...replanned]
   const nodeIDs = new Set(nodes.map((task) => task.id))
-  const edges = planned.edges.filter((edge) => nodeIDs.has(edge.from) && nodeIDs.has(edge.to))
+  const edges = [
+    ...current.edges.filter((edge) => terminalIDs.has(edge.from) && terminalIDs.has(edge.to)),
+    ...planned.edges.filter((edge) => !terminalIDs.has(edge.from) && nodeIDs.has(edge.to)),
+  ]
   const rootTaskID = nodeIDs.has(current.rootTaskID) ? current.rootTaskID : planned.rootTaskID
   return nextTaskGraph(
     current,
-    { ...current, nodes, edges, rootTaskID, planHash: planned.planHash, version: current.version },
+    { ...current, pendingReplan: undefined, recovery, nodes, edges, rootTaskID, planHash: planned.planHash, version: current.version },
     current.version,
   )
 }
@@ -298,6 +314,37 @@ class SuperAgentExecutionHost {
     }
   }
 
+  // Keep the linked Goal active until the replacement is durable. A restart
+  // can retry planning from the failure code without replaying the failed tool.
+  private async replan(run: SuperAgentRun, leaseLost: () => boolean, reason?: string) {
+    const pending = run.graph.pendingReplan
+    if (!pending) return
+    const runID = run.id
+    const merged = await Promise.resolve()
+      .then(() => this.options.replan?.({ run, reason: reason || pending.code }))
+      .then((plan) => plan && mergeReplannedGraph(run.graph, plan))
+      .catch((error) => {
+        log.warn("durable dynamic re-plan failed", { runID, error: String(error) })
+        return undefined
+      })
+    const current = await Effect.runPromise(this.store.get(runID))
+    if (leaseLost() || current?.status !== "running" || current.graph.version !== run.graph.version) return
+    if (!merged) {
+      await Effect.runPromise(this.store.transitionWithEvent(runID, pending.fallback, {
+        type: "run_status_changed", at: Date.now(),
+        payload: { from: "running", to: pending.fallback, source: "dynamic-replan", code: pending.code },
+      }, { status: "running", version: run.graph.version, owner: this.owner }))
+      return
+    }
+    const saved = await Effect.runPromise(
+      this.store.updateGraph(runID, merged, run.graph.version, this.owner, "running"),
+    )
+    if (saved) await Effect.runPromise(this.store.appendEvent({
+      runID, type: "dynamic_replan_created", at: Date.now(),
+      payload: { code: pending.code, graphVersion: saved.graph.version, taskID: pending.taskID },
+    }))
+  }
+
   private async executeClaimed(runID: string, leaseLost: () => boolean) {
     const run = await Effect.runPromise(this.store.get(runID))
     if (
@@ -308,7 +355,7 @@ class SuperAgentExecutionHost {
       return
 
     const executionConfig = run.goal.executionConfig
-    const attempts = run.graph.nodes.reduce((sum, task) => sum + task.attempts, 0)
+    const attempts = run.graph.nodes.reduce((sum, task) => sum + task.attempts, run.graph.recovery?.retiredAttempts ?? 0)
     const stopForBudget = async (reason: string) => {
       const current = await Effect.runPromise(this.store.get(run.id))
       if (!current || current.status !== "running") return
@@ -354,6 +401,7 @@ class SuperAgentExecutionHost {
       return
     }
 
+    if (run.status === "running" && run.graph.pendingReplan) return this.replan(run, leaseLost)
     const decision = new DeterministicSupervisor().decide(run)
     const instruction = decision.instructions.find(
       (item): item is Extract<AgentInstruction, { type: "run_tool" | "call_agent" | "parallel_call_agents" }> =>
@@ -502,6 +550,14 @@ class SuperAgentExecutionHost {
     if (leaseLost()) return
 
     const next = runtime.snapshot()
+    if (
+      run.status === "running" && run.goal.planningMode === "model" && this.options.replan &&
+      (next.status === "failed" || next.status === "needs_review") &&
+      dispatched.type === "agent_failed" && ["tool_failed", "child_agent_failed", "agent_failed"].includes(dispatched.code) &&
+      (run.graph.recovery?.replans ?? 0) < 2 && task
+    ) {
+      next.graph.pendingReplan = { taskID: task.id, code: dispatched.code, fallback: next.status }
+    }
     const updated = await persistGraphWithRetry(this.store, run, next.graph, this.owner)
     if (!updated) return
 
@@ -517,6 +573,12 @@ class SuperAgentExecutionHost {
     )
       return
 
+    // A restored permission request legitimately resumes during dispatch.
+    if (observed.graph.version !== updated.graph.version) return
+    if (observed.status !== run.status && !(run.status === "waiting_approval" && observed.status === "running")) return
+    if (observed.graph.pendingReplan && observed.status === "running")
+      return this.replan(observed, leaseLost, dispatched.type === "agent_failed" ? dispatched.message : undefined)
+
     let latest = updated
     if (next.status !== run.status && observed.status === run.status) {
       const transitioned = await Effect.runPromise(
@@ -524,58 +586,12 @@ class SuperAgentExecutionHost {
           type: "run_status_changed",
           at: next.updatedAt,
           payload: { from: run.status, to: next.status, source: "durable-worker" },
-        }),
+        }, { status: observed.status, version: observed.graph.version, owner: this.owner }),
       )
-      if (transitioned) latest = transitioned.run
+      if (!transitioned) return
+      latest = transitioned.run
     } else {
       latest = observed
-    }
-
-    if (
-      next.status === "failed" &&
-      latest.status === "failed" &&
-      latest.goal.planningMode === "model" &&
-      this.options.replan
-    ) {
-      const reason = dispatched.type === "agent_failed" ? dispatched.message : "durable task execution failed"
-      try {
-        const planned = await this.options.replan({ run: latest, reason })
-        const merged = planned ? mergeReplannedGraph(latest.graph, planned) : undefined
-        if (merged) {
-          const replanned = await Effect.runPromise(
-            this.store.updateGraph(latest.id, merged, latest.graph.version, this.owner),
-          )
-          if (replanned) {
-            await Effect.runPromise(
-              this.store.appendEvent({
-                runID: latest.id,
-                type: "dynamic_replan_created",
-                at: Date.now(),
-                payload: { reason, graphVersion: replanned.graph.version },
-              }),
-            )
-            const review = await Effect.runPromise(
-              this.store.transitionWithEvent(latest.id, "needs_review", {
-                type: "run_status_changed",
-                at: Date.now(),
-                payload: { from: "failed", to: "needs_review", source: "dynamic-replan" },
-              }),
-            )
-            if (review) {
-              await Effect.runPromise(
-                this.store.transitionWithEvent(latest.id, "running", {
-                  type: "run_status_changed",
-                  at: Date.now(),
-                  payload: { from: "needs_review", to: "running", source: "dynamic-replan" },
-                }),
-              )
-            }
-          }
-        }
-      } catch (error) {
-        log.warn("durable dynamic re-plan failed", { runID: latest.id, error: String(error) })
-      }
-      return
     }
 
     const successful = dispatched.type === "tool_completed" || dispatched.type === "agent_completed"

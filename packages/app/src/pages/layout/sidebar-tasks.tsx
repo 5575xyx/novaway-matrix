@@ -10,7 +10,6 @@ import { ContextMenu } from "@novaway/ui/context-menu"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { useGlobalSync } from "@/context/global-sync"
 import { useGlobalSDK } from "@/context/global-sdk"
-import { usePlatform } from "@/context/platform"
 import { useLanguage } from "@/context/language"
 import { useLayout, type LocalProject, type TaskRecency, type TaskSortBy } from "@/context/layout"
 import { usePermission } from "@/context/permission"
@@ -22,7 +21,6 @@ import { decode64 } from "@/utils/base64"
 import { roots, sessionStatusOf, sortedRootSessionsFrom, withinRecency, requestCloseFramePages } from "./helpers"
 import { TaskRow } from "@/components/session/task-row"
 import { DialogDeleteSession } from "@/pages/layout/dialog-delete-session"
-import { createSidebarChildIndex } from "./sidebar-child-index"
 
 export type TaskFilter = "all" | "running" | "waiting" | "failed" | "pinned" | "archived"
 
@@ -75,7 +73,6 @@ type ProjectTaskListOptions = {
 
 export function useProjectTaskList(props: ProjectTaskListOptions) {
   const globalSync = useGlobalSync()
-  const desktop = usePlatform().platform === "desktop"
   const permission = usePermission()
   const notification = useNotification()
   const directories = useProjectDirectories(() => props.project)
@@ -95,7 +92,9 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
     () => {
       const filter = props.filter()
       if (filter === "archived")
-        return (props.archived() ?? []).filter((s) => s.time?.archived != null && props.labelMatches(s.id))
+        return (props.archived() ?? []).filter(
+          (s) => !s.parentID && s.time?.archived != null && props.labelMatches(s.id),
+        )
       const recency = props.recency?.() ?? "all"
       const now = recency === "all" ? 0 : props.sortNow()
       return sorted().filter((session) => {
@@ -108,50 +107,13 @@ export function useProjectTaskList(props: ProjectTaskListOptions) {
     [],
     { equals: sameItems },
   )
-  const childrenByParent = createSidebarChildIndex(
-    sessions,
-    (dir) => globalSync.child(dir, { bootstrap: false })[0].session,
-    desktop ? directories : undefined,
-  )
-  // Share a single observer across all buckets in the project list. Hidden/off-screen
-  // roots do not spend the idle request budget looking up their children.
-  const observed = new Map<Element, { session: Session; visible: boolean; queued: boolean }>()
-  let observer: IntersectionObserver | undefined
-  const observeChildren = (element: Element, session: Session) => {
-    if (!desktop || session.time.archived != null || typeof IntersectionObserver === "undefined") return
-    observer ??= new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        const row = observed.get(entry.target)
-        if (!row) continue
-        row.visible = entry.isIntersecting
-        if (!row.visible || row.queued) continue
-        row.queued = true
-        void globalSync.background
-          .run(async () => {
-            if (!row.visible || observed.get(entry.target) !== row) return
-            await globalSync.session.loadChildren(row.session)
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            row.queued = false
-          })
-      }
-    })
-    observed.set(element, { session, visible: false, queued: false })
-    observer.observe(element)
-    onCleanup(() => {
-      observer?.unobserve(element)
-      observed.delete(element)
-    })
-  }
-  onCleanup(() => observer?.disconnect())
   const listStates = createMemo(() => stores().map((store) => store.sessionList))
   const retry = () => {
     directories().forEach((dir, index) => {
       if (listStates()[index] === "error") void globalSync.project.loadSessions(dir)
     })
   }
-  return { sessions, childrenByParent, observeChildren, listStates, retry }
+  return { sessions, listStates, retry }
 }
 
 export type TaskCounts = Record<TaskFilter, number>
@@ -203,7 +165,7 @@ export function useTaskCounts(props: {
       // 表现为顶部分段有数字、项目下面却显示「没有匹配的任务」。
       for (const dir of dirs) {
         counts.archived += (props.archived()[dir] ?? []).filter(
-          (session) => session.time?.archived != null && props.labelMatches(session.id),
+          (session) => !session.parentID && session.time?.archived != null && props.labelMatches(session.id),
         ).length
       }
     }
@@ -326,8 +288,6 @@ export function ProjectTaskList(props: {
   refreshTasks: () => void
   resetFilter: () => void
   filter: () => TaskFilter
-  childCollapsed: (sessionID: string) => boolean
-  toggleChildren: (sessionID: string) => void
   bucketSessions?: Accessor<Session[]>
   /**
    * 「按日期 / 自定义」分组时由调用方给的一段头。
@@ -361,38 +321,12 @@ export function ProjectTaskList(props: {
     return focused ? { id: focused, directory: route.directory } : route
   })
 
-  const { sessions: allSessions, childrenByParent, listStates, retry } = props.model
+  const { sessions: allSessions, listStates, retry } = props.model
   const sessions = () => props.bucketSessions?.() ?? allSessions()
-  const taskRows = createMemo(
-    () => {
-      const children = childrenByParent()
-      if (!children.size) return sessions()
-      const rows: Session[] = []
-      for (const session of sessions()) {
-        rows.push(session)
-        const kids = children.get(session.id)
-        if (kids?.length && !props.childCollapsed(session.id)) {
-          for (const kid of kids) rows.push(kid)
-        }
-      }
-      return rows
-    },
-    [],
-    { equals: sameItems },
-  )
   const allSelected = () => sessions().every((session) => props.batch.selected(session.id))
   const loading = () =>
     props.filter() !== "archived" && listStates().some((state) => state === "idle" || state === "loading")
   const failed = () => props.filter() !== "archived" && listStates().includes("error")
-  const hasChildren = createMemo(() => childrenByParent().size > 0)
-  const setAllChildrenCollapsed = (collapsed: boolean) => {
-    const children = childrenByParent()
-    for (const session of sessions()) {
-      if ((children.get(session.id)?.length ?? 0) > 0 && props.childCollapsed(session.id) !== collapsed) {
-        props.toggleChildren(session.id)
-      }
-    }
-  }
 
   // 任务行的三项操作（重命名 / 归档 / 删除）都写回 globalSync 的会话列表。
   // 直接用会话自己的 directory：任务行可能来自 worktree 的 sandbox，不是项目根。
@@ -412,13 +346,12 @@ export function ProjectTaskList(props: {
     )
   }
 
-  const rowFor = (session: Session, level: number) => {
+  const rowFor = (session: Session) => {
     const status = createMemo(() => sessionStatusOf(globalSync, permission, notification, session))
     const sessionDirectory = pathKey(session.directory)
     const [child] = globalSync.child(session.directory, { bootstrap: false })
     const canSplit = () =>
       selectedRoute()?.directory === sessionDirectory && selectedRoute()?.id !== session.id && !session.time.archived
-    const kids = () => childrenByParent().get(session.id) ?? []
     return (
       <ContextMenu>
         <ContextMenu.Trigger as="div" class="contents">
@@ -452,7 +385,7 @@ export function ProjectTaskList(props: {
             additions={() => session.summary?.additions ?? 0}
             deletions={() => session.summary?.deletions ?? 0}
             waitingBadge={() => status() === "waiting"}
-            level={level}
+            level={1}
             selected={() => {
               const selected = selectedTask()
               return selected?.id === session.id && selected.directory === sessionDirectory
@@ -464,13 +397,6 @@ export function ProjectTaskList(props: {
               notification.session.markViewed(session.id)
               // 数据库 / 设置等整帧页面开着时，点任务应当先退出去。
               requestCloseFramePages()
-              // 辅助对话 / 子代理会话：点侧栏的树节点应在右侧面板里打开，
-              // 而不是整页跳到那条会话（那样会把主线从眼前挪走）。
-              const tab = Object.values(layout.sidePane.dynamicTabs()).find((item) => item.sessionID === session.id)
-              if (tab) {
-                layout.sidePane.openSession(tab)
-                return
-              }
               navigate(`/${base64Encode(session.directory)}/session/${session.id}`)
             }}
             sessionID={session.id}
@@ -478,20 +404,10 @@ export function ProjectTaskList(props: {
             label={layout.taskList.label(session.id)}
             pinned={layout.pinned.session(session.id)}
             onTogglePin={() => layout.pinned.toggleSession(session.id)}
-            expander={
-              kids().length > 0
-                ? {
-                    expanded: !props.childCollapsed(session.id),
-                    toggle: () => props.toggleChildren(session.id),
-                  }
-                : undefined
-            }
             onRename={(title) => renameSession(session, title)}
             onArchive={props.filter() !== "archived" ? () => props.confirmArchive(session) : undefined}
-            // 「移动到组」只在自定义分组模式下给，且只给根任务：子会话跟着父行走，
-            // 单独给它归类既不会改变渲染结果，只会让人以为归类丢了。
             group={
-              level === 1 && layout.taskList.groupBy() === "custom"
+              layout.taskList.groupBy() === "custom"
                 ? {
                     items: layout.taskList.groups(),
                     current: layout.taskList.groupOf(session.id),
@@ -536,12 +452,10 @@ export function ProjectTaskList(props: {
                 layout.pinned.session(session.id) ? "session.contextMenu.unpinTask" : "session.contextMenu.pinTask",
               )}
             </ContextMenu.Item>
-            <Show when={level === 1}>
-              <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => props.editLabel([session])}>
-                <Icon name="sliders" size="small" />
-                {language.t("session.label.edit")}
-              </ContextMenu.Item>
-            </Show>
+            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => props.editLabel([session])}>
+              <Icon name="sliders" size="small" />
+              {language.t("session.label.edit")}
+            </ContextMenu.Item>
             <Show when={props.filter() === "archived"}>
               <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => props.restore(session)}>
                 <Icon name="lu-undo" size="small" />
@@ -612,14 +526,6 @@ export function ProjectTaskList(props: {
                 />
               )}
             </Show>
-            {/*
-          树形层级：项目行是这一组的根，任务缩进一级挂在它下面；任务自己的子会话
-          （子智能体会话）再缩进一级。三者之间用一条竖向导引线绑住 —— 只靠缩进
-          在浅色/深色下都不够清楚，而且任务行与项目行同宽时会读成一排平铺条目。
-
-          `level` 的语义因此是「相对项目根的深度」：`1` = 直接挂在项目下的任务，
-          `2` = 任务的子会话（见 TaskRow 的 padding-left 计算）。
-        */}
             <Show when={!props.bucket || props.bucket.expanded()}>
               <Show when={props.batch.active()}>
                 <Button
@@ -636,25 +542,21 @@ export function ProjectTaskList(props: {
                   aria-hidden="true"
                   class="pointer-events-none absolute top-0 bottom-1 left-[15px] w-px bg-border"
                 />
-                <TaskWindow rows={taskRows()} active={selectedTask()?.id}>
-                  {(session) =>
-                    session.parentID ? (
-                      rowFor(session, 2)
-                    ) : (
-                      <div class="flex items-center" ref={(element) => props.model.observeChildren(element, session)}>
-                        <Show when={props.batch.active()}>
-                          <input
-                            type="checkbox"
-                            class="relative ml-2 shrink-0"
-                            aria-label={language.t("session.batch.selectOne", { name: session.title })}
-                            checked={props.batch.selected(session.id)}
-                            onChange={(event) => props.batch.setSelected([session], event.currentTarget.checked)}
-                          />
-                        </Show>
-                        <div class="min-w-0 flex-1">{rowFor(session, 1)}</div>
-                      </div>
-                    )
-                  }
+                <TaskWindow rows={sessions()} active={selectedTask()?.id}>
+                  {(session) => (
+                    <div class="flex items-center">
+                      <Show when={props.batch.active()}>
+                        <input
+                          type="checkbox"
+                          class="relative ml-2 shrink-0"
+                          aria-label={language.t("session.batch.selectOne", { name: session.title })}
+                          checked={props.batch.selected(session.id)}
+                          onChange={(event) => props.batch.setSelected([session], event.currentTarget.checked)}
+                        />
+                      </Show>
+                      <div class="min-w-0 flex-1">{rowFor(session)}</div>
+                    </div>
+                  )}
                 </TaskWindow>
               </div>
             </Show>
@@ -672,17 +574,6 @@ export function ProjectTaskList(props: {
             <ContextMenu.Item class="novaway-remote-menu__key" onSelect={retry}>
               <Icon name="lu-rotate-cw" size="small" />
               {language.t("sidebar.sessions.retry")}
-            </ContextMenu.Item>
-          </Show>
-          <Show when={hasChildren()}>
-            <ContextMenu.Separator class="novaway-remote-menu__separator" />
-            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => setAllChildrenCollapsed(true)}>
-              <Icon name="arrow-up" size="small" />
-              {language.t("session.contextMenu.collapseTaskTree")}
-            </ContextMenu.Item>
-            <ContextMenu.Item class="novaway-remote-menu__key" onSelect={() => setAllChildrenCollapsed(false)}>
-              <Icon name="chevron-down" size="small" />
-              {language.t("session.contextMenu.expandTaskTree")}
             </ContextMenu.Item>
           </Show>
         </ContextMenu.Content>
@@ -880,7 +771,10 @@ export function useArchivedSessions(projects: () => LocalProject[]) {
       if (priority === "more" && !cursor && !failures()[directory]) return
       setPending((count) => count + 1)
       const request = globalSDK.client.experimental.session
-        .list({ directory, archived: true, roots: true, limit: 500, cursor }, { throwOnError: true, signal: lifetime.signal })
+        .list(
+          { directory, archived: true, roots: true, limit: 500, cursor },
+          { throwOnError: true, signal: lifetime.signal },
+        )
         .then((result) => {
           if (disposed) return
           const next = Number(result.response.headers.get("x-next-cursor"))

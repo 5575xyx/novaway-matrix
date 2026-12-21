@@ -323,7 +323,7 @@ describe("TurnFold.fold", () => {
 
     const live = out.at(3)! as TimelineRowByTag<"TurnFold">
     expect(live.active).toBe(true)
-    expect(live.startedAt).toBe(1000)
+    expect(live.startedAt).toBe(2500)
     expect(live.rows.length).toBe(1)
     // 顶部那条工作指示的标题/计时被提升到常驻容器里,不再单独成行(否则同一屏两个计时)。
     expect(out.some((row) => row._tag === "Thinking")).toBe(false)
@@ -715,6 +715,22 @@ describe("Timeline.constructMessageRows turn actions", () => {
       options.status ?? "idle",
       options.isActive ?? false,
     )
+
+  test("a rejected verification keeps the original delivery and removes conflicting claims", () => {
+    const parts = new Map<string, Part[]>([
+      [assistant.id, [{ type: "text", text: "更新了题库，独立验收通过。双击 index.html 开始。" } as Part]],
+      ["gate", [{ type: "text", text: "<verification-gate>", synthetic: true } as Part]],
+      ["retry", [{ type: "text", text: "验收通过（VERDICT: PASS）。代理报告如下" } as Part]],
+    ])
+    const rows = Timeline.constructMessageRows(user, (id) => parts.get(id) ?? [], [
+      { ...assistant, finish: "stop" },
+      { ...assistant, id: "retry", parentID: "gate", finish: "error",
+        error: { name: "UnknownError", data: { message: "独立验收未确认。" } } },
+    ], 0, true, "idle", false, true)
+    expect(rows.find(row => row._tag === "VerificationResult")).toMatchObject({
+      text: "独立验收未完成。", answer: "更新了题库。双击 index.html 开始。",
+    })
+  })
 
   test("verification outcomes replace interruptions and disappear after a successful retry", () => {
     for (const [message, text] of [

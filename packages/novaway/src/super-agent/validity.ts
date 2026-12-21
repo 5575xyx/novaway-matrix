@@ -49,6 +49,10 @@ export const currentVerificationEnvironment = () => {
   ].join(";")
 }
 
+export function isWorkspaceEdit(tool: string) {
+  return /^(?:write|edit|multiedit|apply_patch)$/.test(tool)
+}
+
 export function verificationOutcomeAt(
   verification: Verification,
   evidence: readonly Evidence[],
@@ -60,9 +64,17 @@ export function verificationOutcomeAt(
   if (!environmentID || verification.environmentID !== environmentID)
     return { outcome: "stale", reason: "verification environment changed or was not recorded" }
   const byID = new Map(evidence.map((item) => [item.id, item]))
+  // A newer report timestamp cannot refresh an old test. Native writes can
+  // affect several criteria, regardless of the IDs assigned by the planner.
+  const lastWrite = evidence.reduce((latest, item) =>
+    item.runID === verification.runID && item.source.startsWith("tool:") && isWorkspaceEdit(item.source.slice(5))
+      ? Math.max(latest, item.capturedAt)
+      : latest, -Infinity)
   for (const evidenceID of verification.evidenceIDs) {
     const item = byID.get(evidenceID)
     if (!item) return { outcome: "stale", reason: `evidence missing: ${evidenceID}` }
+    if (item.kind === "test" && item.capturedAt <= lastWrite)
+      return { outcome: "stale", reason: "rerun tests after the latest workspace edit" }
     if (item.runID !== verification.runID || (verification.taskID && item.taskID !== verification.taskID))
       return { outcome: "stale", reason: "evidence belongs to another run or task" }
     if (item.acceptanceIDs && !item.acceptanceIDs.includes(verification.acceptanceID))

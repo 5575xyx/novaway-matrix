@@ -61,7 +61,6 @@ function interpretObject(parsed: Record<string, unknown> | undefined, version: s
 
 export const AGENT_VERSION = "agent-v2"
 export const INSPECTION_TOOLS: ReadonlySet<string> = new Set(["read", "glob", "grep"])
-export const MAX_STEPS = 4
 export const SYSTEM = [
   "你是 NovaWay 的独立只读验证器，不是交付方，也不是编排助手。",
   "只能用本次实际提供的工具查证当前工作区，不要改文件、运行命令或派发任务。",

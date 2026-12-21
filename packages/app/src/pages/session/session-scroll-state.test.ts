@@ -12,6 +12,8 @@ test("skips layout reads for stale, detached, or auto-following targets", () => 
   }
   expect(measureSessionScroll(target, undefined, false)).toBeUndefined()
   expect(measureSessionScroll(target, target, true)).toBeUndefined()
+  expect(measureSessionScroll(target, target, false, { clientHeight: 500, scrollHeight: 2000, scrollTop: 250 }))
+    .toEqual({ overflow: true, bottom: false, jump: true })
   target.isConnected = false
   expect(measureSessionScroll(target, target, false)).toBeUndefined()
 })

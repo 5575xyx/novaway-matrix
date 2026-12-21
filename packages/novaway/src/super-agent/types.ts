@@ -145,6 +145,8 @@ export type TaskGraph = {
   }[]
   rootTaskID: ID
   planHash: string
+  pendingReplan?: { taskID: ID; code: string; fallback: "failed" | "needs_review" }
+  recovery?: { replans: number; retiredAttempts: number }
 }
 
 export type SuperAgentRun = {

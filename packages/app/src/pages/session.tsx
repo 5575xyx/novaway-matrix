@@ -2177,14 +2177,15 @@ export default function Page(props: { embedded?: boolean } = {}) {
 
   const autoScroll = createAutoScroll({
     working: () => true,
-    overflowAnchor: "dynamic",
+    // Virtua adjusts offsets when it measures rows above the viewport.
+    overflowAnchor: "none",
     resizeHandledExternally: true,
   })
 
   let fillFrame: number | undefined
 
   const scrollStateMeasurement = createFrameCoalescer<HTMLDivElement>((target) => {
-    const next = measureSessionScroll(target, scroller, !autoScroll.userScrolled())
+    const next = measureSessionScroll(target, scroller, !autoScroll.userScrolled(), autoScroll.geometry())
     if (!next) return
     if (ui.scroll.overflow === next.overflow && ui.scroll.bottom === next.bottom && ui.scroll.jump === next.jump) return
     setUi("scroll", next)
@@ -2730,9 +2731,10 @@ export default function Page(props: { embedded?: boolean } = {}) {
 
       const el = scroller
       const delta = next - dockHeight
-      const stick = el
-        ? !autoScroll.userScrolled() || el.scrollHeight - el.clientHeight - el.scrollTop < 10 + Math.max(0, delta)
-        : false
+      const stick =
+        el &&
+        (!autoScroll.userScrolled() ||
+          (!hasScrollGesture() && el.scrollHeight - el.clientHeight - el.scrollTop < 10 + Math.max(0, delta)))
 
       dockHeight = next
 
@@ -3108,6 +3110,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
                                     setScrollRef={setScrollRef}
                                     onScheduleScrollState={scheduleScrollState}
                                     onAutoScrollHandleScroll={autoScroll.handleScroll}
+                                    onPauseFollow={autoScroll.pause}
                                     onMarkScrollGesture={markScrollGesture}
                                     hasScrollGesture={hasScrollGesture}
                                     onUserScroll={markUserScroll}

@@ -343,6 +343,10 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       queryClient.removeQueries({ queryKey: [...childListKey, key] })
       activityLoaded.delete(key)
       sdkCache.delete(key)
+      const resourceKey = `directory:${key}`
+      const completed = resourceCompleted.delete(resourceKey)
+      const failed = resourceFailed.delete(resourceKey)
+      if (completed || failed) bumpResourceRevision((revision) => revision + 1)
       clearSessionPrefetchDirectory(key)
     },
     translate: language.t,

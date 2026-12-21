@@ -3,24 +3,6 @@ import type { TeamMemberView, TeamTaskView } from "@novaway/sdk/v2"
 export type AgentMember = TeamMemberView
 export type AgentTask = TeamTaskView
 
-/** Archived members are finished; the panel only shows the live roster. */
-export function visibleMembers(members: readonly AgentMember[]): AgentMember[] {
-  return members
-    .filter((member) => member.status !== "archived")
-    .toSorted((a, b) => {
-      if (a.role !== b.role) return a.role === "lead" ? -1 : 1
-      if (a.status !== b.status) return a.status === "active" ? -1 : 1
-      return a.name.localeCompare(b.name)
-    })
-}
-
-/** Panel summary: `active/total` when someone is working, otherwise just the total. */
-export function memberStat(members: readonly AgentMember[]): string {
-  const visible = visibleMembers(members)
-  const active = visible.filter((member) => member.status === "active").length
-  return active > 0 ? `${active}/${visible.length}` : String(visible.length)
-}
-
 export function taskProgress(tasks: readonly AgentTask[]): { done: number; total: number } {
   const total = tasks.length
   const done = tasks.filter((task) => task.status === "completed").length

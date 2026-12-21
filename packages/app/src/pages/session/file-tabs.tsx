@@ -723,35 +723,6 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   })
   const liveWrite = createMemo(() => (liveWritePath() === path() ? true : undefined))
   /**
-   * 对照视图里「旧文件」的那一半内容。
-   *
-   * 改动数据只给补丁，没有原文；把补丁反向应用到当前内容就能还原改动前的全文。
-   * 有了它，右栏就可以只让"新"的那半边按打字机节奏长出来，左边红色的旧内容保持不动。
-   * 还原失败（补丁对不上、二进制、补丁被裁掉）时返回 undefined，退回原来的整块对照。
-   */
-  // 同一份补丁只还原一次：写盘后 contents() 会比 vcs/snapshot 的补丁先到，
-  // 这时反向应用对不上；等补丁刷新后重新算一次即可，不必每次内容变动都重试。
-  let baselineCache: { patch: string; before: string } | undefined
-  const liveBaseline = createMemo(() => {
-    // 已经算出来的旧文件不再依赖跟写标记：标记 6 秒后过期，但打字机可能还在打，
-    // 这时把旧内容丢掉会让对照视图整块换成"最终版"，等于把动画掐断。
-    if (!liveWrite() && !baselineCache) return undefined
-    const view = diff()
-    const current = contents()
-    if (!view || !current || !view.patch) return undefined
-    if (baselineCache?.patch === view.patch) return baselineCache.before
-    try {
-      const parsed = parsePatchPreservingCarriageReturns(view.patch)
-      if (parsed.length === 0) return undefined
-      const before = applyPatch(current, reversePatch(parsed[0]!))
-      if (typeof before !== "string") return undefined
-      baselineCache = { patch: view.patch, before }
-      return before
-    } catch {
-      return undefined
-    }
-  })
-  /**
    * 打字机版内容：未改动的行原样，新增行按预算逐字揭示。
    *
    * "新增行"是**这一笔写盘前后**的内容差（见 utils/typing-additions），不是相对
@@ -763,31 +734,6 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     source: contents,
     live: () => !!liveWrite(),
     scope: path,
-  })
-  /**
-   * 跟写期间的对照：旧内容固定，新内容按打字机节奏增长。
-   *
-   * 没有旧内容（还原失败）时退回原始补丁 —— 仍然是对照视图，只是不播动画。
-   */
-  const liveDiff = createMemo(() => {
-    const view = diff()
-    const before = liveBaseline()
-    if (!view || before === undefined) return view
-    const after = typedContents()
-    // 打完了就回到原始对照：重建出来的视图只用于"还在长"的那一段。
-    if (after === contents()) return view
-    try {
-      return diffFromContents({
-        file: view.file,
-        before,
-        after,
-        additions: view.additions,
-        deletions: view.deletions,
-        status: view.status,
-      })
-    } catch {
-      return view
-    }
   })
   // 从文件树/普通入口打开时默认看「文件」；变更列表会显式请求「改动」，跟随标签也单独强制看改动。
   const [viewMode, setViewMode] = createSignal<"diff" | "file">("file")
@@ -888,18 +834,8 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     setViewMode(requested === "diff" ? "diff" : "file")
   })
 
-  /**
-   * 排布方式：跟随窗口里自动打开的这个标签**默认用「上下」**，其余标签跟着全局设置。
-   *
-   * 跟着 AI 写盘时，用户最想看的是"正在改什么"：上下排布里红色是旧内容、
-   * 绿色随着打字机一行行长出来，纵向一条线读下去最直观；左右排布在窄面板里
-   * 每侧只剩几十列，新内容一长就被折行成一片，反而看不出"在打字"。
-   *
-   * 用标签级状态而不是改全局：全局设置是用户自己选的（其它标签、其它文件都按它来），
-   * 跟写结束后也不该被我们改掉。更关键的是**不能来回切** —— 之前是"跟写时切成
-   * 上下、标记过期再切回左右"，一次会话里切十几次，界面就一直在闪。
-   */
-  const [followDiffStyle, setFollowDiffStyle] = createSignal<SessionDiffStyle>("unified")
+  // 跟写标签默认左右对照，手动切换只影响本标签，后续写入沿用当前选择。
+  const [followDiffStyle, setFollowDiffStyle] = createSignal<SessionDiffStyle>("split")
   const diffStyle = () => (followTab() ? followDiffStyle() : sessionDiff.style())
   const setDiffStyle = (style: SessionDiffStyle) => {
     if (followTab()) {
@@ -914,6 +850,66 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   // 还原不出来时 liveDiff 会退回原始对照，最多是不播动画，但画面是稳定的。
   const showDiff = () =>
     !!diff() && viewMode() === "diff" && !isOfficePreviewPath(path()) && !isImagePreviewPath(path())
+  /**
+   * 对照视图里「旧文件」的那一半内容。
+   *
+   * 改动数据只给补丁，没有原文；把补丁反向应用到当前内容就能还原改动前的全文。
+   * 有了它，右栏就可以只让"新"的那半边按打字机节奏长出来，左边红色的旧内容保持不动。
+   * 还原失败（补丁对不上、二进制、补丁被裁掉）时返回 undefined，退回原来的整块对照。
+   */
+  // 同一份补丁只还原一次：写盘后 contents() 会比 vcs/snapshot 的补丁先到，
+  // 这时反向应用对不上；等补丁刷新后重新算一次即可，不必每次内容变动都重试。
+  let baselineCache: { patch: string; before: string } | undefined
+  const liveBaseline = createMemo(() => {
+    // Solid 的 memo 会主动求值。退出跟写对照后释放旧全文，也停止订阅补丁和文件内容。
+    if (!followTab() || !showDiff()) {
+      baselineCache = undefined
+      return undefined
+    }
+    // 已经算出来的旧文件不再依赖跟写标记：标记 6 秒后过期，但打字机可能还在打，
+    // 这时把旧内容丢掉会让对照视图整块换成"最终版"，等于把动画掐断。
+    if (!liveWrite() && !baselineCache) return undefined
+    const view = diff()
+    const current = contents()
+    if (!view || !current || !view.patch) return undefined
+    if (baselineCache?.patch === view.patch) return baselineCache.before
+    try {
+      const parsed = parsePatchPreservingCarriageReturns(view.patch)
+      if (parsed.length === 0) return undefined
+      const before = applyPatch(current, reversePatch(parsed[0]!))
+      if (typeof before !== "string") return undefined
+      baselineCache = { patch: view.patch, before }
+      return before
+    } catch {
+      return undefined
+    }
+  })
+  /**
+   * 跟写期间的对照：旧内容固定，新内容按打字机节奏增长。
+   *
+   * 没有旧内容（还原失败）时退回原始补丁 —— 仍然是对照视图，只是不播动画。
+   */
+  const liveDiff = createMemo(() => {
+    const before = liveBaseline()
+    if (before === undefined) return undefined
+    const view = diff()
+    if (!view) return undefined
+    const after = typedContents()
+    // 打完了就回到原始对照：重建出来的视图只用于"还在长"的那一段。
+    if (after === contents()) return view
+    try {
+      return diffFromContents({
+        file: view.file,
+        before,
+        after,
+        additions: view.additions,
+        deletions: view.deletions,
+        status: view.status,
+      })
+    } catch {
+      return view
+    }
+  })
   // 跟写期间行号跟随打字机揭示的行数增长（draft 在跟写时同步 typedContents，见下方 effect）。
   const [draft, setDraft] = createSignal("")
   const starts = createMemo(() => {
@@ -4616,6 +4612,14 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
                   canEdit={canEdit()}
                   editLabel={editLabel()}
                   onToggleEditing={toggleEditing}
+                  diffToggle={
+                    showDiff() && followTab()
+                      ? {
+                          target: followDiffStyle() === "split" ? "unified" : "split",
+                          select: setDiffStyle,
+                        }
+                      : undefined
+                  }
                   onFind={editing() && textDocument() ? openPanelFind : undefined}
                   onUndo={editing() && !imageBase64() ? undoStep : undefined}
                   onRedo={editing() && !imageBase64() ? redoStep : undefined}

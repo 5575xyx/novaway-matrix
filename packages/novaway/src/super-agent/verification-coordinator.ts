@@ -74,11 +74,12 @@ export class SuperAgentVerificationCoordinator {
               type: "verification_started",
               at: Date.now(),
               payload: { verifierID: input.verifierID, acceptanceID: input.acceptanceID },
-            })
-      if (!verifying) return yield* Effect.fail(new Error(`run not found: ${run.id}`))
+            }, { status: run.status, version: run.graph.version })
+      if (!verifying) return yield* Effect.fail(new Error("Run changed before verification started"))
       const evidence = yield* store.evidences(run.id)
       const existing = yield* store.verifications(run.id)
       const verifications: Verification[] = []
+      const pending = new Set<Verification>()
       for (const criterion of required) {
         const previous = existing
           .filter((item) => item.acceptanceID === criterion.id)
@@ -142,11 +143,26 @@ export class SuperAgentVerificationCoordinator {
           ...(result.measured ? { measured: result.measured } : {}),
           createdAt: Math.max(Date.now(), (previous?.createdAt ?? 0) + 1),
         }
+        // A targeted verifier may cite only its own input. Check freshness
+        // against all writes, including those made while the verifier ran.
         const validity = verificationOutcomeAt(verification, scoped)
         if (validity.outcome !== verification.outcome) {
           verification.outcome = validity.outcome
           verification.reason = validity.reason
         }
+        pending.add(verification)
+        verifications.push(verification)
+      }
+      // Recheck the entire batch together. A late edit can invalidate an
+      // earlier criterion while a slower verifier is still running.
+      const current = yield* store.get(run.id)
+      if (current?.status !== "verifying" || current.graph.version !== verifying.run.graph.version)
+        return yield* Effect.fail(new Error("Run changed during verification"))
+      const latest = yield* store.evidences(run.id)
+      for (const verification of verifications) {
+        const validity = verificationOutcomeAt(verification, latest)
+        if (validity.outcome !== verification.outcome) Object.assign(verification, validity)
+        if (!pending.has(verification)) continue
         yield* store.verification(verification)
         yield* store.appendEvent({
           runID: run.id,
@@ -154,12 +170,11 @@ export class SuperAgentVerificationCoordinator {
           at: verification.createdAt,
           payload: {
             verificationID: verification.id,
-            acceptanceID: criterion.id,
+            acceptanceID: verification.acceptanceID,
             outcome: verification.outcome,
             environmentID: verification.environmentID,
           },
         })
-        verifications.push(verification)
       }
       const passed =
         required.length > 0 &&
@@ -184,16 +199,17 @@ export class SuperAgentVerificationCoordinator {
             verificationRun.id,
             { ...verificationRun.graph, nodes: promoted },
             verificationRun.graph.version,
+            undefined,
+            "verifying",
           )
-          if (updated) {
-            verificationRun = updated
-            yield* store.appendEvent({
-              runID: verificationRun.id,
-              type: "tasks_settled_by_verification",
-              at: now,
-              payload: { taskIDs: [...settledTaskIDs] },
-            })
-          }
+          if (!updated) return yield* Effect.fail(new Error("Run changed during verification"))
+          verificationRun = updated
+          yield* store.appendEvent({
+            runID: verificationRun.id,
+            type: "tasks_settled_by_verification",
+            at: now,
+            payload: { taskIDs: [...settledTaskIDs] },
+          })
         }
       }
       const completionGuard = canCompleteRun({ ...verificationRun, status: "verifying" }, verifications)
@@ -205,8 +221,8 @@ export class SuperAgentVerificationCoordinator {
         payload: completed
           ? { summary: input.summary }
           : { reason: completionGuard.reason ?? "required verification did not pass" },
-      })
-      if (!final) return yield* Effect.fail(new Error(`run not found: ${run.id}`))
+      }, { status: "verifying", version: verificationRun.graph.version })
+      if (!final) return yield* Effect.fail(new Error("Run changed before verification finished"))
       return { run: final.run, verifications, completed }
     })
   }

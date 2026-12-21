@@ -29,12 +29,15 @@ describe("explicit task scope", () => {
       "可以，那现在就按照这样来继续优化吧",
       "按照你觉得最好的方案和建议来继续进行优化改进,直到完成为止",
       "好的，按之前的方案继续执行",
+      "按照前面的改进建议继续改进吧",
+      "按照你觉得最好的方案来继续进行改进优化，直到全部完成为止",
     ]) expect(continuesTaskScope(text)).toBe(true)
     for (const text of [
       "那就继续优化支付流程",
       "按照这个方案继续优化，但不要更改接口",
       "可以，那现在就按照这样来继续优化吗？",
       "按你的建议开始实现",
+      "按照前面的改进建议继续改进，但不要发布",
     ]) expect(continuesTaskScope(text)).toBe(false)
     expect(continuesTaskScope("继续完善呀")).toBe(true)
     expect(continuesTaskScope("继续优化吧")).toBe(true)

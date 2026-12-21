@@ -35,7 +35,12 @@ const goalScope = (goalID: string) => "goal:" + goalID
 export interface Interface {
   readonly update: (input: { sessionID: SessionID; turnID?: string; todos: Info[] }) => Effect.Effect<void>
   readonly get: (sessionID: SessionID, turnID?: string) => Effect.Effect<Info[]>
-  readonly activate: (input: { sessionID: SessionID; turnID: string; resumeFrom?: string }) => Effect.Effect<void>
+  readonly activate: (input: {
+    sessionID: SessionID
+    turnID: string
+    resumeFrom?: string
+    links?: ReadonlyMap<string, string>
+  }) => Effect.Effect<void>
   readonly add: (input: {
     sessionID: SessionID
     turnID?: string
@@ -121,7 +126,9 @@ export const layer = Layer.effect(
             session_id: input.sessionID,
             scope_id: turnScope(input.turnID),
             position: row.position,
-            content: row.content,
+            content: input.links?.size && row.status !== "cancelled"
+              ? row.content.replace(/\bC[1-9]\d*-[a-f0-9]{12}\b/g, (id) => input.links?.get(id) ?? id)
+              : row.content,
             priority: row.priority,
             status: row.status,
           }))).run()

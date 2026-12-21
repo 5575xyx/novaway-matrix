@@ -2,8 +2,18 @@ import { expect, test } from "bun:test"
 import {
   resolveTimelineViewportAnchor,
   timelineRecoveryWindow,
+  timelineScrollTrail,
   TIMELINE_RECOVERY_WINDOW,
 } from "./message-timeline.viewport"
+
+test("scroll trail retains only mounted edge rows and stays bounded for long histories", () => {
+  const keys = Array.from({ length: 10_000 }, (_, index) => String(index))
+  const mounted = new Set(["10", "95", "100", "110", "120", "121", "9999"])
+  expect(timelineScrollTrail(keys, mounted, 100, 120)).toEqual(["95", "100", "120", "121"])
+  expect(timelineScrollTrail(keys, new Set(keys), 100, 120)).toHaveLength(14)
+  expect(timelineScrollTrail(keys, mounted, 9999, 9999)).toEqual(["9999"])
+  expect(timelineScrollTrail([], mounted, 0, 0)).toEqual([])
+})
 
 test("restores the same row and within-row offset after history insertion", () => {
   const anchor = { key: "reading", offset: 28 }

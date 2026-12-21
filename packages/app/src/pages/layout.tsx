@@ -3346,7 +3346,6 @@ export default function Layout(props: ParentProps) {
   const [taskFilter, setTaskFilter] = createSignal<TaskFilter>("all")
   const { archived, load: loadArchived, loadingArchives, moreArchives, archiveError } = useArchivedSessions(projectList)
   const [bucketCollapsed, setBucketCollapsed] = createStore<Record<string, boolean | undefined>>({})
-  const [childCollapsed, setChildCollapsed] = createStore<Record<string, boolean | undefined>>({})
   const bucketExpanded = (key: string) => bucketCollapsed[key] !== true
   const toggleBucket = (key: string) => setBucketCollapsed(key, (value) => !value)
   const removeTask = useDeleteSession()
@@ -3519,8 +3518,6 @@ export default function Layout(props: ParentProps) {
       }
     },
     filter: taskFilter,
-    childCollapsed: (id: string) => childCollapsed[id] === true,
-    toggleChildren: (id: string) => setChildCollapsed(id, (value) => !value),
   }
   let archivedLoaded = false
   createEffect(() => {

@@ -221,13 +221,27 @@ function stalledRepair(history: readonly { info: { role: string }; parts: readon
   }
 }
 
+function executionRounds(rounds: readonly { info: { role: string }; parts: readonly Part[] }[]) {
+  // Checklist updates neither repair a failure nor invalidate its diagnostics.
+  // Keep user boundaries, patches and incomplete or remote operations visible.
+  return rounds.slice(-12).filter((round) => {
+    if (round.info.role !== "assistant" || round.parts.some((part) => part.type === "patch")) return true
+    const calls = round.parts.filter((part) => part.type === "tool")
+    return !calls.length || !calls.every((call) =>
+      ["todowrite", "todoedit", "todoread"].includes(call.tool ?? "") &&
+      call.state?.status === "completed" && !call.metadata?.providerExecuted && !call.state.time?.compacted &&
+      !call.state.metadata?.background && !call.state.metadata?.cancelled && !call.state.metadata?.timedOut)
+  })
+}
+
 // Advice only. A successful command is not a delivery verdict, and an edit
 // must never prevent a legitimate rerun of a previously failing test.
 export function testFollowup(
-  history: readonly { info: { role: string }; parts: readonly Part[] }[],
+  rounds: readonly { info: { role: string }; parts: readonly Part[] }[],
   cwd = ".",
   criteria: readonly Criterion[] = [],
 ) {
+  const history = executionRounds(rounds)
   let edited = false
   let inspected = false
   const counts = new Map<string, number>()
@@ -300,7 +314,8 @@ export function testFollowup(
 
 // Only consecutive, single-operation rounds qualify. A parallel batch, patch,
 // user message or intervening diagnostic may have changed the underlying state.
-export function toolRecovery(history: readonly { info: { role: string }; parts: readonly Part[] }[]) {
+export function toolRecovery(messages: readonly { info: { role: string }; parts: readonly Part[] }[]) {
+  const history = executionRounds(messages)
   const rounds = []
   for (let index = history.length - 1; index >= 0 && rounds.length < 4; index--) {
     const message = history[index]

@@ -231,7 +231,8 @@ export async function checkTransfer(key: keyof typeof pilots, directory: string)
     const ok = exercised && probe.exit === 1 && !!probe.failed
     return { ok, baseline, probe, exercised }
   } finally {
-    await rm(scratch, { recursive: true, force: true })
+    // Windows can briefly retain a child process's working-directory handle.
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 }
 
@@ -271,7 +272,7 @@ export async function checkTypes(key: keyof typeof pilots, directory: string) {
     })
     return (await child.exited) === 0
   } finally {
-    await rm(scratch, { recursive: true, force: true })
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 }
 

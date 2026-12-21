@@ -7,6 +7,52 @@ import { testEffect } from "../lib/effect"
 const it = testEffect(BackgroundJob.defaultLayer)
 
 describe("session learning evidence", () => {
+  test("duplicate requests and nudges alone cannot establish a permanent workflow", () => {
+    const initial = "检查导出结果"
+    for (const next of [initial, "继续优化吧", "按照前面的改进建议继续改进吧", "检查导入结果"]) {
+      const messages = [initial, next].map((text, i) => ({
+        info: { id: "u" + i, role: "user" }, parts: [{ type: "text", text }],
+      }))
+      const context = Learning.window(messages as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "u1")
+      const draft = {
+        content: "Check results", expectedOutcomes: ["Validate output with evidence"],
+        evidence: [{ messageID: "u0", quote: initial }, { messageID: "u1", quote: next }],
+      }
+      expect(Learning.evolutionEvidence(draft, context)).toBe(next === "检查导入结果")
+    }
+  })
+
+  test("a compressed preference cannot lose its exception and become a permanent rule", () => {
+    for (const [size, budget] of [[3100, 18000], [400, 320]]) {
+      const text = "Always use " + "tabs ".repeat(size / 5) + "only for this reply."
+      const context = Learning.window([
+        { info: { id: "u", role: "user" }, parts: [{ type: "text", text }] },
+      ] as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "u", budget)
+      const quote = context.entries[0].text
+      expect(quote).not.toContain("only for this reply")
+      const draft = {
+        content: quote, operation: "add" as const, confidence: 1, basis: "explicit" as const,
+        factKey: "indentation", evidence: [{ messageID: "u", quote }],
+      }
+      expect(Learning.cited(draft, context)).toEqual([])
+      expect(Learning.autoApply(draft, context, [])).toBe(false)
+    }
+  })
+
+  test("reviews explicit preferences immediately without promoting questions or temporary requests", () => {
+    for (const text of ["我偏好使用中文回答", "I prefer concise replies", "请记住，默认使用中文", "默认使用中文？", "我偏好这次只看摘要"]) {
+      const context = Learning.window([
+        { info: { id: "u", role: "user" }, parts: [{ type: "text", text }] },
+      ] as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "u")
+      const durable = !/？|这次/.test(text)
+      expect(Learning.trigger({ enabled: true, review: true, interval: 2, window: context }).due).toBe(durable)
+      expect(Learning.autoApply({
+        content: text.replace(/^请记住，/, ""), operation: "add", confidence: 0.95,
+        basis: "explicit", factKey: "response", evidence: [{ messageID: "u", quote: text }],
+      }, context, [])).toBe(durable)
+    }
+  })
+
   test("only compares matching foreground tests around one skill with a current baseline", () => {
     const check = (exit: number, cwd = "app", cancelled = false, output = exit ? "0 pass\n1 fail" : "1 pass\n0 fail") => ({
       type: "tool", tool: "bash", state: {

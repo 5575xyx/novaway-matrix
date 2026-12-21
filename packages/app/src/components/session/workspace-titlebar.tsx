@@ -66,10 +66,13 @@ export function WorkspaceTitlebar(
         ref={props.ref}
         data-slot="titlebar-chat-tabs"
         class="relative z-[1] flex h-full min-w-0 flex-1 items-center overflow-hidden"
-        data-window-interactive
       >
         {props.children}
       </div>
+      {/* Keep a native grab area even when tabs fill the available width. */}
+      <Show when={platform.platform === "desktop"}>
+        <div data-slot="titlebar-grip" class="h-full w-16 shrink-0" aria-hidden="true" />
+      </Show>
       <div
         data-component="workspace-titlebar-right"
         class="relative z-[3] flex shrink-0 items-center gap-1 self-stretch pr-2"

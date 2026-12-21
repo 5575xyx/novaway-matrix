@@ -20,9 +20,13 @@ export function createAutoScroll(options: AutoScrollOptions) {
 
   const threshold = () => options.bottomThreshold ?? 10
   let measuredMaxScrollTop = 0
+  const geometry = { clientHeight: 0, scrollHeight: 0, scrollTop: 0 }
 
   const measureMaxScrollTop = (el: HTMLElement) => {
-    measuredMaxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight)
+    geometry.scrollHeight = el.scrollHeight
+    geometry.clientHeight = el.clientHeight
+    geometry.scrollTop = el.scrollTop
+    measuredMaxScrollTop = Math.max(0, geometry.scrollHeight - geometry.clientHeight)
     return measuredMaxScrollTop
   }
 
@@ -150,7 +154,8 @@ export function createAutoScroll(options: AutoScrollOptions) {
       return
     }
 
-    if (distanceFromBottom(el) < threshold()) {
+    geometry.scrollTop = el.scrollTop
+    if (measuredMaxScrollTop - geometry.scrollTop < threshold()) {
       if (store.userScrolled) setStore("userScrolled", false)
       return
     }
@@ -242,6 +247,9 @@ export function createAutoScroll(options: AutoScrollOptions) {
     },
     contentRef: (el: HTMLElement | undefined) => setStore("contentRef", el),
     handleScroll,
+    // Borrowed snapshot refreshed on resize and manual scroll. Keep frame
+    // callbacks from forcing layout after the virtualizer has changed rows.
+    geometry: () => geometry as Readonly<typeof geometry>,
     handleInteraction,
     pause: stop,
     resume: () => {

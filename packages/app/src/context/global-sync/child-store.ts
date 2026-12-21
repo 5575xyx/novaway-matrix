@@ -57,6 +57,7 @@ export function createChildStoreManager(input: {
   const pins = new Map<string, number>()
   const ownerPins = new WeakMap<object, Set<string>>()
   const disposers = new Map<string, () => void>()
+  let lastEvictionScan = -Infinity
 
   const markKey = (key: DirectoryKey) => {
     if (!key) return
@@ -144,13 +145,17 @@ export function createChildStoreManager(input: {
   function runEviction(skip?: string) {
     const stores = Object.keys(children)
     if (stores.length === 0) return
+    const now = Date.now()
+    // 高频访问只需更新时间；超过容量时仍立即回收。
+    if (stores.length <= MAX_DIR_STORES && now - lastEvictionScan < 1000) return
+    lastEvictionScan = now
     const list = pickDirectoriesToEvict({
       stores,
       state: lifecycle,
       pins: new Set(stores.filter(pinned)),
       max: MAX_DIR_STORES,
       ttl: DIR_IDLE_TTL_MS,
-      now: Date.now(),
+      now,
     }).filter((directory) => directory !== skip)
     if (list.length === 0) return
     for (const directory of list) {

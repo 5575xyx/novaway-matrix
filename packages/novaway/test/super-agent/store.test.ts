@@ -30,6 +30,70 @@ const run = <A>(effect: Effect.Effect<A, unknown, SuperAgentStore>) =>
   Effect.runPromise(effect.pipe(Effect.provide(SuperAgentStoreLayer)))
 
 describe("SuperAgentStore", () => {
+  test("only the current worker can consume a pending replan and record its fallback once", async () => {
+    await run(SuperAgentStore.use((store) => Effect.gen(function* () {
+      const runID = "replan-" + Date.now()
+      const initial = yield* store.create({ id: runID, directory: "/tmp/super-agent", goal })
+      for (const status of ["planning", "ready", "running"] as const) yield* store.transition(runID, status)
+      const saved = yield* store.updateGraph(runID, {
+        ...initial.graph,
+        pendingReplan: { taskID: initial.graph.rootTaskID, code: "tool_failed", fallback: "needs_review" },
+      }, initial.graph.version)
+      const version = saved!.graph.version
+      const fallback = (owner: string, expected = version) => store.transitionWithEvent(runID, "needs_review", {
+        type: "run_status_changed", at: Date.now(), payload: { source: "dynamic-replan" },
+      }, { status: "running", version: expected, owner })
+      yield* store.claimRunLease({ runID, owner: "old", leaseMs: 1000, now: Date.now() - 5000 })
+      expect(yield* fallback("old")).toBeUndefined()
+      yield* store.claimRunLease({ runID, owner: "new", leaseMs: 60000 })
+      expect(yield* fallback("old")).toBeUndefined()
+      expect(yield* fallback("new", version - 1)).toBeUndefined()
+      yield* store.checkpoint(runID, "user pause")
+      yield* store.transition(runID, "paused")
+      expect(yield* fallback("new")).toBeUndefined()
+      expect((yield* store.get(runID))?.graph.pendingReplan).toBeDefined()
+      yield* store.transition(runID, "running")
+      const resolved = yield* fallback("new")
+      expect(resolved?.run.graph.version).toBe(version + 1)
+      expect(resolved?.run.graph.pendingReplan).toBeUndefined()
+      expect(yield* fallback("new")).toBeUndefined()
+      yield* store.transition(runID, "running")
+      expect((yield* store.get(runID))?.graph.pendingReplan).toBeUndefined()
+      expect((yield* store.events(runID)).filter((event) => event.payload.source === "dynamic-replan")).toHaveLength(1)
+    })))
+  })
+
+  test("an edit during targeted verification requires a fresh test before completion", async () => {
+    await run(SuperAgentStore.use((store) => Effect.gen(function* () {
+      const runID = "late-write-" + Date.now()
+      const initial = yield* store.create({ id: runID, directory: "/tmp/super-agent", goal })
+      for (const status of ["planning", "ready", "running", "needs_review"] as const) yield* store.transition(runID, status)
+      const base = { runID, taskID: initial.graph.rootTaskID, acceptanceIDs: ["persisted"] }
+      const at = Date.now() - 100
+      const sample = { ...base, id: runID + "-test", kind: "test" as const, source: "tool:bash", measured: "pass", capturedAt: at }
+      yield* store.evidence(sample)
+      const registry = new VerifierRegistry()
+      registry.register({
+        id: "late-write", version: "1",
+        async verify(input) {
+          if (input.evidence.length === 1) await Effect.runPromise(store.evidence({
+            ...base, id: runID + "-edit", source: "tool:write", kind: "file", acceptanceIDs: ["other"], capturedAt: at + 1,
+          }))
+          return { outcome: "pass", evidenceIDs: [input.evidence.at(-1)!.id], reason: "reported success" }
+        },
+      })
+      const coordinator = new SuperAgentVerificationCoordinator(store, registry)
+      const verify = () => coordinator.verifyAndFinish({ runID, verifierID: "late-write", acceptanceID: "persisted", summary: "checked" })
+      const rejected = yield* verify()
+      expect(rejected.completed).toBe(false)
+      expect(rejected.run.status).toBe("needs_review")
+      expect(rejected.verifications[0].outcome).toBe("stale")
+      expect(rejected.run.graph.nodes[0].status).not.toBe("succeeded")
+      yield* store.evidence({ ...sample, id: runID + "-retest", capturedAt: at + 2 })
+      expect((yield* verify()).completed).toBe(true)
+    })))
+  })
+
   test("a failed criterion verifier leaves a reviewable run without storing provider error content", async () => {
     const registry = new VerifierRegistry()
     registry.register({

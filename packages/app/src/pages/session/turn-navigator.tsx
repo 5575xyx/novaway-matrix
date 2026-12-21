@@ -160,33 +160,30 @@ export function TurnNavigator(props: {
         }
       }
     }
-    // Preserve the last active turn when the probe lands on a gap or overlay. Avoid
-    // scanning and measuring every mounted row on each scroll event; the next hit-test
-    // will update the indicator as soon as a message crosses the probe line.
+    // Preserve the last active turn when the probe lands on a gap or overlay.
   }
 
   createEffect(() => {
     const root = props.scrollRoot()
-    if (!root) return
-    let frame: number | undefined
+    if (!root || !navigatorWideEnough() || !items().length) return
+    // Hit testing after Virtua mounts rows forces synchronous layout. The
+    // navigator only needs the final reading position, not every wheel tick.
+    let timer: ReturnType<typeof setTimeout> | undefined
     const schedule = () => {
-      if (!props.hasScrollGesture() || frame !== undefined) return
-      frame = requestAnimationFrame(() => {
-        frame = undefined
+      if (!props.hasScrollGesture()) return
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = undefined
         computeActive()
-      })
+      }, 140)
     }
-    schedule()
+    if (props.hasScrollGesture()) schedule()
+    else computeActive()
     root.addEventListener("scroll", schedule, { passive: true })
     onCleanup(() => {
       root.removeEventListener("scroll", schedule)
-      if (frame !== undefined) cancelAnimationFrame(frame)
+      clearTimeout(timer)
     })
-  })
-
-  createEffect(() => {
-    void items()
-    computeActive()
   })
 
   let strip: HTMLDivElement | undefined

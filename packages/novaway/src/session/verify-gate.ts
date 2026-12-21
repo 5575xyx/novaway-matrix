@@ -820,17 +820,21 @@ export function observeVerification(
   const header = final.findIndex((line) => line.trim() === "EVIDENCE")
   const offset = header >= 0 ? header : final.findIndex((line) => /^C\d+-\w+ REF-/.test(line))
   const compact = offset >= 0 && final.at(-1) === "VERDICT: PASS"
-  if (compact) {
-    const prior = [...texts.slice(0, -1), ...final.slice(0, offset)].join("\n")
+  // Reformatting a rejected report must not duplicate its Result fields.
+  // Keep all recorded executions and reject a previous FAIL/PARTIAL below.
+  const corrected = !compact && rounds.slice(0, -1).some((message, index) =>
+    message.info.finish === "stop" && VERDICT_LINE.test(texts[index]?.trim().split("\n").at(-1) ?? ""))
+  if (compact || corrected) {
+    const prior = [...texts.slice(0, -1), ...final.slice(0, compact ? offset : 0)].join("\n")
     const outcomes = prior.split(/\r?\n/).map((line) =>
       asVerdict(VERDICT_LINE.exec(line)?.[1] ?? RESULT_VALUE.exec(trimValue(RESULT_FIELD.exec(line)?.[1] ?? ""))?.[1]),
     )
     if (outcomes.includes("FAIL") || outcomes.includes("PARTIAL")) {
       return { verdict: outcomes.includes("FAIL") ? "FAIL" : "UNVERIFIED", completedAt,
-        summary: "compact submission contradicts a previous failed or partial result" }
+        summary: "submission contradicts a previous failed or partial result" }
     }
   }
-  const text = compact ? final.slice(offset).join("\n") : texts.join("\n")
+  const text = compact ? final.slice(offset).join("\n") : corrected ? final.join("\n") : texts.join("\n")
   const bytes = new TextEncoder().encode(text).length
   if (bytes < minimumBytes) {
     return { verdict: "UNVERIFIED", completedAt, summary: `verification report is ${bytes} bytes, below the required ${minimumBytes}` }

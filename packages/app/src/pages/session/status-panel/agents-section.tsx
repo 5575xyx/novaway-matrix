@@ -13,14 +13,12 @@ import {
   canMessage,
   canStop,
   currentTask,
-  leadOnlyInProgress,
-  memberStat,
+  activeWorkers,
   openTasks,
   taskOwnerName,
   taskProgress,
   usageBreakdown,
   usageLabel,
-  visibleMembers,
   type AgentMember,
   type AgentTask,
 } from "./agents-section-model"
@@ -41,7 +39,7 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
 // 只有确实存在团队成员时才把区块塞进面板，避免普通单代理会话多出一张空卡。
 export type AgentsSection = {
   section: () => StatusPanelSection | null
-  /** 已在团队卡片里展示的成员会话，供后台任务卡片去重。 */
+  /** 所有团队成员会话（含空闲成员），供后台任务卡片去重。 */
   memberSessionIDs: () => ReadonlySet<string>
 }
 
@@ -89,12 +87,14 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
   )
 
   // 团队状态没有推送，只能轮询；但绝大多数会话根本没有团队，空闲期不该每 2 秒问一次。
-  // 活跃档 = 会话在跑 / 已经有成员或任务；其余时间退到 15s，窗口不可见时完全不跑。
-  const hasTeam = () => store.overview.members.length > 0 || store.overview.tasks.length > 0
+  // 活跃档 = 会话在跑 / 有运行中的子代理；其余时间退到 15s，窗口不可见时完全不跑。
+  const members = createMemo(() =>
+    activeWorkers(store.overview.members).toSorted((a, b) => a.name.localeCompare(b.name)),
+  )
   const poll = createAdaptivePoll(load, {
     fast: 2000,
     idle: 15_000,
-    active: () => sync.data.session_working(sessionID()) || hasTeam(),
+    active: () => sync.data.session_working(sessionID()) || members().length > 0,
     immediate: false,
   })
   onCleanup(() => {
@@ -102,11 +102,10 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
     poll.stop()
   })
 
-  const members = createMemo(() => visibleMembers(store.overview.members))
   // 概览每 2 秒刷新（用量也在变），但成员集合没变时保持同一个 Set，
   // 避免后台任务卡片跟着无意义重算。
   const memberSessionIDs = createMemo<ReadonlySet<string>>((previous) => {
-    const next = new Set(members().map((member) => member.sessionID))
+    const next = new Set(store.overview.members.map((member) => member.sessionID))
     if (previous && previous.size === next.size && [...next].every((id) => previous.has(id))) return previous
     return next
   })
@@ -114,7 +113,6 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
   // 看板上还没结束的任务。以前面板只显示"成员"，于是“建了 3 个任务、但一个
   // 子代理都没派”时右侧看起来啥也没发生；列出任务本身，用户才能对上到底在跑什么。
   const tasks = createMemo(() => openTasks(store.overview.tasks))
-  const leadOnly = createMemo(() => leadOnlyInProgress(store.overview.tasks, members()))
   const totalUsage = createMemo(() => usageLabel(store.overview.usage, language.intl()))
   const totalUsageTitle = createMemo(() => usageBreakdown(store.overview.usage, language.intl()))
 
@@ -185,7 +183,7 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
       title: team ? `${language.t("statusPanel.agents.title")} · ${team.name}` : language.t("statusPanel.agents.title"),
       summary: (
         <span class="tabular-nums">
-          {memberStat(store.overview.members)}
+          {members().length}
           <Show when={progress().total > 0}>
             {" "}
             · {progress().done}/{progress().total}
@@ -327,11 +325,6 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
             <div class="mt-1 border-t border-border pt-1">
               <div class="flex min-w-0 items-center gap-2 px-2 py-0.5 text-ui-xs text-foreground-subtlest">
                 <span class="flex-1">{language.t("statusPanel.agents.tasks")}</span>
-                <Show when={leadOnly()}>
-                  <span class="shrink-0 text-warning-base" title={language.t("statusPanel.agents.tasksIdleHint")}>
-                    {language.t("statusPanel.agents.tasksIdle")}
-                  </span>
-                </Show>
               </div>
               <For each={tasks()}>
                 {(task) => (
@@ -344,7 +337,7 @@ export function useAgentsSection(sessionID: () => string): AgentsSection {
                       <div class="truncate text-ui-xs text-foreground-subtlest">
                         {taskStatusLabel(task)}
                         {" · "}
-                        {taskOwnerName(task, members()) ?? language.t("statusPanel.agents.taskUnassigned")}
+                        {taskOwnerName(task, store.overview.members) ?? language.t("statusPanel.agents.taskUnassigned")}
                       </div>
                     </div>
                   </div>

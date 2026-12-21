@@ -26,10 +26,11 @@ describe("task filter drives the project badge", () => {
     expect(tasksSource).toContain("props.bucketSessions?.() ?? allSessions()")
   })
 
-  test("task list context menu can collapse or expand child conversations", () => {
-    expect(tasksSource).toContain("const setAllChildrenCollapsed = (collapsed: boolean) =>")
-    expect(tasksSource).toContain('language.t("session.contextMenu.collapseTaskTree")')
-    expect(tasksSource).toContain('language.t("session.contextMenu.expandTaskTree")')
+  test("root-only task lists do not load children or offer tree actions", () => {
+    expect(tasksSource).not.toContain("globalSync.session.loadChildren(")
+    expect(tasksSource).not.toContain("session.contextMenu.collapseTaskTree")
+    expect(tasksSource).not.toContain("session.contextMenu.expandTaskTree")
+    expect(tasksSource).toContain("!s.parentID && s.time?.archived != null")
   })
 
   test("task context menu deletes through the existing cascade-confirmation dialog", () => {

@@ -84,7 +84,7 @@ export type TimelineRowMap = {
    * - `detail`：原始报错文本，折叠展示。上游返回的经常是一整段 JSON，
    *   直接铺在聊天区既是噪音又看不懂。
    */
-  VerificationResult: { userMessageID: string; text: string }
+  VerificationResult: { userMessageID: string; text: string; answer?: string }
   Error: { userMessageID: string; kind: ErrorKind; detail: string; resumable?: boolean }
   BottomSpacer: {}
   /**
@@ -171,6 +171,7 @@ export namespace TimelineRow {
     images: EvidenceImage[]
   }> {}
   export class VerificationResult extends Data.TaggedClass("VerificationResult")<{
+    answer?: string
     userMessageID: string
     text: string
   }> {}
@@ -434,7 +435,26 @@ export namespace Timeline {
 
     const result = verificationResult(error)
     if (result && (!isActive || status === "idle")) {
-      rows.push(new TimelineRow.VerificationResult({ userMessageID: userMessage.id, text: result }))
+      // A gate retry often ends in a report about the verifier. Retain the
+      // delivery response before that retry unless the work changed afterwards.
+      let answer = ""
+      for (const message of assistantMessages) {
+        if (message.summary) continue
+        const parts = getMessageParts(message.id)
+        if (parts.some((part) => part.type === "patch" || (part.type === "tool" &&
+          part.state.status === "completed" && ["write", "edit", "apply_patch", "multiedit"].includes(part.tool)))) answer = ""
+        if (message.finish !== "stop" && message !== latestAssistant) continue
+        if (answer && getMessageParts(message.parentID).some((part) =>
+          part.type === "text" && part.synthetic && part.text.startsWith("<verification-gate>"))) continue
+        const body = parts.flatMap((part) => part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : [])
+          .join("\n\n")
+          .replace(/^独立验收未通过或尚未完成。以下为验收前的草稿，完成状态以系统验收结果为准。\s*/, "")
+          .replace(/(?:[，,]\s*)?(?:独立)?验收(?:已)?通过(?:[（(]\x60?VERDICT\s*[:：]\s*PASS\x60?[）)])?|(?:[，,]\s*)?(?:独立验收\s*)?\x60?VERDICT\s*[:：]\s*PASS\x60?/gi, "")
+          .replace(/^[。！\s]+/, "")
+          .trim()
+        if (body) answer = body
+      }
+      rows.push(new TimelineRow.VerificationResult({ userMessageID: userMessage.id, text: result, answer }))
     }
 
     const diffs = uniqueSummaryDiffs(userMessage.summary?.diffs)
@@ -686,7 +706,6 @@ export namespace TurnFold {
     const last = pieces[pieces.length - 1]!
     const live = active && last._tag === "Process"
 
-    const time = options.turnTime(userMessageID)
     const out: TimelineRow.TimelineRow[] = []
     for (const piece of pieces) {
       if (piece._tag === "Outside") {
@@ -694,13 +713,17 @@ export namespace TurnFold {
         continue
       }
       const isLive = piece === last && live
+      const first = piece.rows[0]
+      const startedAt = isLive && first?._tag === "AssistantPart"
+        ? partsOf(first.group, options).map(partTime).find((time) => time.start !== undefined)?.start
+        : undefined
       out.push(
         new TimelineRow.TurnFold({
           userMessageID,
           rows: piece.rows,
           anchorKey: TimelineRow.key(piece.rows[0]!),
           durationMs: segmentDuration(piece.rows, options),
-          startedAt: isLive ? (time.start ?? thinking?.startedAt) : undefined,
+          startedAt: isLive ? startedAt : undefined,
           active: isLive || undefined,
           reasoningHeading: isLive ? thinking?.reasoningHeading : undefined,
           activity: isLive ? thinking?.activity : undefined,

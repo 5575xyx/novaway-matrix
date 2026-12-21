@@ -27,6 +27,16 @@ const evidence: Evidence = {
 }
 
 describe("Super-Agent verification validity", () => {
+  test("a new report cannot refresh test evidence captured before a workspace edit", () => {
+    const edit = { ...evidence, id: "edit", kind: "file" as const, source: "tool:edit", capturedAt: 95, acceptanceIDs: ["other"] }
+    for (const source of ["tool:write", "tool:edit", "tool:apply_patch", "tool:multiedit"]) {
+      expect(verificationOutcomeAt(verification, [evidence, { ...edit, source }], 150).outcome).toBe("stale")
+    }
+    expect(verificationOutcomeAt(verification, [evidence, { ...edit, capturedAt: 90 }], 150).outcome).toBe("stale")
+    for (const change of [{ capturedAt: 89 }, { source: "tool:read" }, { runID: "other" }])
+      expect(verificationOutcomeAt(verification, [evidence, { ...edit, ...change }], 150).outcome).toBe("pass")
+  })
+
   test("rejects unrelated or replaced evidence without invalidating independent criteria", () => {
     for (const change of [{ runID: "other" }, { acceptanceIDs: ["other"] }]) {
       expect(verificationOutcomeAt(verification, [{ ...evidence, ...change }], 150).outcome).toBe("stale")

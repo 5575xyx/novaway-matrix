@@ -1,5 +1,18 @@
 export type TimelineViewportAnchor = { key: string; offset: number }
 
+// Virtua buffers ahead of motion only. Keep a small trail on either edge
+// for direction changes, without mounting any new rows to populate it.
+export function timelineScrollTrail(keys: readonly string[], mounted: ReadonlySet<string>, first: number, last: number) {
+  const trail: string[] = []
+  for (let i = Math.max(0, first - 6); i <= first && i < keys.length; i++) {
+    if (mounted.has(keys[i]!)) trail.push(keys[i]!)
+  }
+  for (let i = Math.max(first + 1, last); i <= last + 6 && i < keys.length; i++) {
+    if (mounted.has(keys[i]!)) trail.push(keys[i]!)
+  }
+  return trail
+}
+
 export function resolveTimelineViewportAnchor(anchor: TimelineViewportAnchor, keys: readonly string[]) {
   const index = keys.indexOf(anchor.key)
   if (index < 0) return
