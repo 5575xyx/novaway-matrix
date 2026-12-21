@@ -167,7 +167,7 @@ const inlineNumber = /(?<=[。！!；;])[ \t]*(?=\d{1,2}(?:[)、]|\.(?!\d)))/u
 // user's numbering or decline the whole match, so later edits stay unambiguous.
 function numberedRequest(text: string) {
   if (text.length > 12_000 || !/^1[.)、]/.test(text.trim())) return
-  const suffix = /(?:^|[。！!\n])\s*(?:请)?按(?:照)?(?:以上|上述|这)(\d{1,2}|[一二三四五六七八九十])?(?:点|项|条)(?:要求|建议)?(?:来)?(?:继续)?(?:进行)?(?:改进|优化|实现|完成|执行|完善)(?:改进|优化)?(?:吧)?[。！!]*$/u.exec(text.trim())
+  const suffix = /(?:^|[。！!\n])\s*(?:请)?按(?:照)?(?:以上|上述|这)(\d{1,2}|[一二三四五六七八九十])?(?:点|项|条)(?:要求|建议)?(?:来)?(?:继续)?(?:对\s*([a-zA-Z][\w.-]{0,63}(?: [a-zA-Z][\w.-]{0,31})?|本项目|当前项目|该项目)\s*)?(?:进行)?(?:改进|优化|实现|完成|执行|完善)(?:改进|优化)?(?:吧)?[。！!]*$/u.exec(text.trim())
   const body = suffix ? text.trim().slice(0, suffix.index) : text.trim()
   // Chat clients can collapse a pasted list into one line. Only split at
   // sentence boundaries, never inside a version, a decimal or a quoted example.
@@ -184,7 +184,40 @@ function numberedRequest(text: string) {
     if (!suffix && !/^(?:请)?(?:新增|添加|实现|创建|修复|修改|优化|更新|完善|重构|移除|删除|保留|保持|验证|运行|执行|提供|支持|不要|禁止|不得|必须|(?:please )?(?:add|implement|create|fix|update|remove|keep|preserve|run|verify|support|do not)\b)/iu.test(item)) return
     result.push(item)
   }
-  return result
+  return { items: result, target: suffix?.[2] }
+}
+
+// A count alone is not enough to identify a project. Resolve references
+// against adjacent user requests only, never against assistant summaries.
+export function checklistReference(text: string) {
+  if (text.length > 240) return
+  const restriction = /[，,。；;]\s*(?:但(?:是)?|不过)?\s*(?:请|本轮|这轮|先|暂时)*(?:只读|只分析|只检查|只查看|仅分析|仅检查|不要改|(?:不要|别|禁止|暂不)(?:改动|修改|改|写入|动)(?:任何)?(?:文件|代码|工作区))[。！!]*$/u.exec(text.trim())
+  const head = restriction ? text.trim().slice(0, restriction.index) : text.trim()
+  const priority = /[，,。；;\s]+(?:请)?优先(?:处理|完成|做|解决|推进)?第\s*([1-9]\d?|[一二三四五六七八九十])\s*[项点条][。！!]*$/u.exec(head)
+  const request = priority ? head.slice(0, priority.index) : head
+  const match = /^(?:请)?按(?:照)?(?:以上|上述|这)([1-9]\d?|[一二三四五六七八九十])(?:点|项|条)(?:要求|建议)?继续(?:对\s*([a-zA-Z][\w.-]{0,63}(?: [a-zA-Z][\w.-]{0,31})?|本项目|当前项目|该项目)\s*)?(?:进行)?(?:改进|优化|实现|完成|执行|完善)?(?:吧)?[。！!]*$/u.exec(request)
+  if (!match) return
+  const ordinal = (value: string) => Number(value) || "一二三四五六七八九十".indexOf(value) + 1
+  return { count: ordinal(match[1]), target: match[2]?.toLowerCase(), readOnly: !!restriction, focus: priority ? ordinal(priority[1]) : undefined }
+}
+
+export function checklistBoundary(turns: readonly string[]) {
+  const active: string[] = []
+  let boundary = -1
+  for (const [index, text] of turns.entries()) {
+    const reference = checklistReference(text)
+    if (!reference) {
+      active.push(text)
+      continue
+    }
+    const target = active.length ? numberedRequest(active[0])?.target?.toLowerCase() : undefined
+    const contract = requestContract("reference", active)
+    if (reference.count === contract.criteria.length && !contract.unresolved.length &&
+      (!reference.target || reference.target === target)) continue
+    boundary = index
+    active.length = 0
+  }
+  return boundary
 }
 
 // Compare only fully parsed lists. Free-form requests may contain constraints
@@ -230,7 +263,9 @@ export function requestContract(revision: string, turns: readonly string[]) {
       }
       continue
     }
-    const direct = numberedRequest(text) ?? directRequirements(text, positions.length > 0)
+    const numbered = numberedRequest(text)
+    if (numbered?.target) lines.push("目标项目：" + numbered.target)
+    const direct = numbered?.items ?? directRequirements(text, positions.length > 0)
     if (direct.length) {
       for (const item of direct) {
         positions.push(lines.length)

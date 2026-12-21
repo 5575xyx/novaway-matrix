@@ -3,10 +3,12 @@ import type { OfficeOp } from "@novaway/core/office/engine/contract"
 import {
   extractPdfPages,
   mergePdfPages,
+  openPdfBytes,
   pdfEngine,
   splitPdfPages,
   type PdfPageImage,
 } from "@novaway/core/office/pdf/engine"
+import { replacePageText } from "@novaway/core/office/pdf/text-edit"
 import { usePlatform } from "@/context/platform"
 import { officeFormatOf } from "@novaway/core/office/engine/formats"
 import { showToast } from "@novaway/ui/toast"
@@ -525,6 +527,48 @@ export const PdfPageTools: Component<{
   const [overlay, setOverlay] = createSignal("")
   const [findText, setFindText] = createSignal("")
   const [replaceText, setReplaceText] = createSignal("")
+  const [preview, setPreview] = createSignal<{
+    url: string
+    count: number
+    op: Extract<OfficeOp, { op: "replacePageText" }>
+  }>()
+  let revision = 0
+  createEffect(() => {
+    // A preview belongs to one document revision, page and pair of input values.
+    void [props.path, props.base64, page(), findText(), replaceText()]
+    revision++
+    setPreview(undefined)
+  })
+  createEffect(() => {
+    const current = preview()
+    if (current) onCleanup(() => URL.revokeObjectURL(current.url))
+  })
+  onCleanup(() => revision++)
+  const canReplace = () =>
+    !busy() && !preview() && !!findText().trim() && !!replaceText() && findText() !== replaceText()
+  const previewAll = async () => {
+    if (!canReplace()) return
+    const token = revision
+    const op = { op: "replacePageText", page: page(), find: findText(), replace: replaceText(), all: true } as const
+    setBusy(true)
+    try {
+      const opened = await openPdfBytes(base64ToBytes(props.base64))
+      if (!opened.ok) throw new Error(opened.error.message)
+      if (token !== revision) return
+      const doc = opened.data.doc
+      const count = replacePageText(doc, op.page - 1, op.find, op.replace, true)
+      if (!count) throw new Error("本页没有可直接替换的匹配项。扫描件、特殊字体或跨行文字可能无法匹配。")
+      const bytes = await doc.save()
+      if (token !== revision) return
+      const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }))
+      setPreview({ url, count, op })
+    } catch (error) {
+      if (token === revision)
+        showToast({ title: "无法预览替换", description: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setBusy(false)
+    }
+  }
   const [noteText, setNoteText] = createSignal("")
   const [crop, setCrop] = createSignal("0")
   const [pdfZoom, setPdfZoom] = createSignal(0)
@@ -979,19 +1023,28 @@ export const PdfPageTools: Component<{
       <button
         type="button"
         data-action="pdf-replace-text-run"
-        disabled={busy() || findText().trim() === "" || replaceText() === ""}
+        disabled={!canReplace()}
         class="rounded px-1.5 py-0.5 text-11-regular text-foreground-subtle transition-colors hover:bg-hover hover:text-foreground disabled:opacity-40"
         title="在当前页原地替换文字（保留字体和位置）"
         onClick={() =>
           run((current) => ({
             op: "replacePageText",
             page: current,
-            find: findText().trim(),
+            find: findText(),
             replace: replaceText(),
           }))
         }
       >
-        替换
+        替换首处
+      </button>
+      <button
+        type="button"
+        data-action="pdf-preview-all"
+        class={RIBBON_BUTTON}
+        disabled={!canReplace()}
+        onClick={previewAll}
+      >
+        预览本页替换
       </button>
       {/* 批注、图片、位置尺寸都带数值或要选文件 —— 收进检查器抽屉，这一行只留文字命令。 */}
       <InspectorToggle
@@ -1455,6 +1508,49 @@ export const PdfPageTools: Component<{
       </div>
       {/* 阅读态没有功能区标签，也就没有入口 —— 抽屉只在能改页面时画。 */}
       <Show when={props.onPageOp && inspector()}>{inspectorPanel()}</Show>
+      <Show when={preview()}>
+        {(current) => (
+          <dialog
+            ref={(dialog) =>
+              queueMicrotask(() => {
+                if (dialog.isConnected) dialog.showModal()
+              })
+            }
+            class="m-auto h-[85vh] w-[min(92vw,900px)] flex-col overflow-hidden rounded-xl border border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/40 open:flex"
+            aria-label="本页替换预览"
+            onCancel={() => setPreview(undefined)}
+          >
+            <div class="flex flex-wrap items-center gap-2 border-b border-border bg-panel px-3 py-2 text-12-regular">
+              <div class="max-h-32 min-w-48 flex-1 overflow-auto">
+                <div class="text-foreground">
+                  第 {current().op.page} 页 · 将替换 {current().count} 处
+                </div>
+                <div class="break-all text-foreground-subtle">
+                  「{current().op.find}」 → 「{current().op.replace}」
+                </div>
+                <div class="text-foreground-subtle">尚未保存。文字不会自动重排，请检查有无重叠。</div>
+              </div>
+              <button type="button" class={RIBBON_BUTTON} onClick={() => setPreview(undefined)}>
+                取消
+              </button>
+              <button
+                type="button"
+                class="rounded bg-interactive-base px-3 py-1 text-white hover:bg-interactive-hover"
+                data-action="pdf-confirm-all"
+                disabled={busy()}
+                onClick={() => {
+                  const op = current().op
+                  setPreview(undefined)
+                  run(() => op)
+                }}
+              >
+                确认替换本页
+              </button>
+            </div>
+            <iframe title="替换效果" src={frameUrl(current().url)} class="min-h-0 w-full flex-1 border-0" />
+          </dialog>
+        )}
+      </Show>
       <PaneStatusBar
         info={<PanePages page={page()} total={pages().length} select={setPage} disabled={busy()} />}
         zoom={{

@@ -99,7 +99,7 @@ import { useSessionCommands } from "@/pages/session/use-session-commands"
 import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { Identifier } from "@/utils/id"
 import { diffs as list } from "@/utils/diffs"
-import { resolveWorkspacePath, shouldAutoOpenHtml, isExcludedPath } from "@/utils/preview-sources"
+import { resolveWorkspacePath, shouldAutoOpenHtml } from "@/utils/preview-sources"
 import { isLocalPreviewUrl, normalizePreviewUrl } from "@/utils/preview-url"
 import { Persist, persisted } from "@/utils/persist"
 import { extractPromptFromParts } from "@/utils/prompt"
@@ -113,6 +113,7 @@ import {
   endFollow,
   followTab,
   hasFollowableContent,
+  isLiveWritePath,
   liveFollowState,
   setLiveFollowState,
   takeSidebar,
@@ -1528,18 +1529,14 @@ export default function Page(props: { embedded?: boolean } = {}) {
     // 上一个自动标签在这一刻才关：先切走再关，避免中途把用户眼前的内容清空。
     for (const stale of step.close) tabs().close(stale)
   }
-  const followWrite = (raw: string) => {
+  const followWrite = (normalized: string) => {
     if (layout.chatFocus() || !settings.general.liveFileFollow()) return
-    if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
-    const normalized = untrack(() => file.normalize(raw))
-    if (!normalized || isExcludedPath(normalized)) return
     const token = ++followToken
     followPending = { tab: file.tab(normalized), path: normalized, token }
     if (followTimer) clearTimeout(followTimer)
     followTimer = setTimeout(() => {
       followTimer = undefined
       const target = followPending
-      followPending = undefined
       if (!target || target.token !== followToken) return
       if (layout.chatFocus()) return
       if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
@@ -1547,6 +1544,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
       // 打开也只是空白/占位标签，不该打断用户当前看的内容。
       void untrack(() => file.load(target.path, { force: true, background: true })).then(() => {
         if (target.token !== followToken) return
+        followPending = undefined
         if (layout.chatFocus()) return
         if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
         const state = untrack(() => file.get(target.path))
@@ -1598,9 +1596,14 @@ export default function Page(props: { embedded?: boolean } = {}) {
     if (!normalized || normalized.startsWith(".git/")) return
     // 会话运行中的写盘：给文件预览一个短暂的「正在跟写」标记（打字机揭示用）。
     // 会话结束后的 watcher 事件（用户自己在编辑器里保存）不触发。
-    if (untrack(() => sync.data.session_working(params.id ?? ""))) markLiveWrite(normalized)
-    followWrite(normalized)
     refreshVcs()
+    if (props?.event === "unlink") {
+      if (followPending?.path === normalized) cancelFollow()
+      return
+    }
+    if (!isLiveWritePath(normalized) || !untrack(() => sync.data.session_working(params.id ?? ""))) return
+    markLiveWrite(normalized)
+    followWrite(normalized)
   })
   onCleanup(stopVcs)
 

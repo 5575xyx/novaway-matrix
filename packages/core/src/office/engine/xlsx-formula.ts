@@ -213,14 +213,19 @@ function numbers(args: Scalar[]): number[] {
 function callFunction(name: string, args: Scalar[]): Scalar {
   const upper = name.toUpperCase()
   if (upper === "SUM") return numbers(args).reduce((sum, item) => sum + item, 0)
-  if (upper === "PRODUCT") return numbers(args).reduce((product, item) => product * item, 1)
+  if (upper === "PRODUCT") {
+    const list = numbers(args)
+    return list.length ? list.reduce((product, item) => product * item, 1) : 0
+  }
   if (upper === "AVERAGE") {
     const list = numbers(args)
     if (list.length === 0) throw new FormulaFailure("AVERAGE 没有数值")
     return list.reduce((sum, item) => sum + item, 0) / list.length
   }
-  if (upper === "MIN") return numbers(args).reduce((min, item) => Math.min(min, item), Number.POSITIVE_INFINITY)
-  if (upper === "MAX") return numbers(args).reduce((max, item) => Math.max(max, item), Number.NEGATIVE_INFINITY)
+  if (upper === "MIN" || upper === "MAX") {
+    const list = numbers(args)
+    return list.length ? list.reduce((a, b) => (upper === "MIN" ? Math.min(a, b) : Math.max(a, b))) : 0
+  }
   if (upper === "COUNT") return numbers(args).length
   if (upper === "COUNTA") return args.filter((value) => scalarText(value) !== "").length
   if (upper === "ABS") return Math.abs(numbers(args)[0] ?? 0)
@@ -467,13 +472,14 @@ class Parser {
   private call(name: string): Scalar {
     this.eat("paren")
     const args: Scalar[] = []
+    const aggregate = /^(SUM|AVERAGE|COUNT|MIN|MAX|PRODUCT)$/i.test(name)
     const push = (value: Scalar | Scalar[]) => {
       if (Array.isArray(value)) args.push(...value)
       else args.push(value)
     }
     if (this.peek() && !(this.peek()!.kind === "paren" && !(this.peek() as { open: boolean }).open)) {
       while (true) {
-        push(this.argument())
+        push(this.argument(aggregate))
         if (this.peek()?.kind === "comma") {
           this.index += 1
           continue
@@ -486,14 +492,31 @@ class Parser {
     return callFunction(name, args)
   }
 
-  private argument(): Scalar | Scalar[] {
+  private argument(aggregate: boolean): Scalar | Scalar[] {
     const token = this.peek()
+    // Aggregate functions ignore text, booleans and blanks in cell references.
+    // Literal arguments and arithmetic expressions follow their own coercion rules.
+    const next = this.tokens[this.index + 1]
+    if (aggregate && (next?.kind === "comma" || (next?.kind === "paren" && !next.open))) {
+      const ref =
+        token?.kind === "word"
+          ? cellParts(token.value)
+          : token?.kind === "ref" && !token.end
+            ? cellParts(token.start)
+            : undefined
+      if (ref) {
+        this.index++
+        const value = this.resolver.cell(token?.kind === "ref" ? token.sheet : undefined, ref.row, ref.col)
+        return typeof value === "number" ? value : []
+      }
+    }
     if (token && token.kind === "ref" && token.end) {
       this.index += 1
       const startCell = cellParts(token.start)
       const endCell = cellParts(token.end)
       if (!startCell || !endCell) throw new FormulaFailure("无法识别的区域")
-      return this.rangeValues(token.sheet, startCell, endCell)
+      const values = this.rangeValues(token.sheet, startCell, endCell)
+      return aggregate ? values.filter((value) => typeof value === "number") : values
     }
     return this.comparison()
   }

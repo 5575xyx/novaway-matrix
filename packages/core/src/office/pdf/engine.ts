@@ -28,7 +28,7 @@ import {
   degrees,
   rgb,
 } from "pdf-lib"
-import { drawCjkLines, drawCjkTitle, needsCjk } from "./cjk-font"
+import { drawCjkLines, needsCjk } from "./cjk-font"
 import { decryptPdf, isEncryptedPdf, type PdfProtection } from "./decrypt"
 import { replacePageText } from "./text-edit"
 import { setPageImageBox, findImagePlacement, pageImages } from "./image-box"
@@ -641,63 +641,14 @@ export async function readPdfPageText(bytes: Uint8Array, page: number, password?
   return found[0]?.text
 }
 
+export { createPdf } from "./print"
+
 /**
  * 提取页面：把指定页（1 起）复制成一个新的 PDF。
  *
  * 只复制页面对象（内容流和它引用的资源会跟着拷贝），不重新绘制，
  * 所以原文件的排版、字体、图片都保持不变。页序按传入顺序。
  */
-/**
- * 新建一份 PDF：默认一页 A4，标题居中、正文按行排在下面。
- *
- * 中文标题 / 正文走 PDF 的预定义 CJK 字体（见 ./cjk-font），不再退回空白页；
- * 只有字体对象都无法构造时才留一张空白 A4 —— 至少是一份合法文件。
- */
-export async function createPdf(options: { title?: string; body?: string } = {}): Promise<Uint8Array> {
-  const doc = await PDFDocument.create()
-  const page = doc.addPage([A4.width, A4.height])
-  const title = options.title?.trim() ?? ""
-  const body = options.body?.trim() ?? ""
-  const cjk = needsCjk(title) || needsCjk(body)
-  let y = A4.height - 96
-  try {
-    if (cjk) {
-      // 中文走预定义 CID 字体：不嵌字体，但 Acrobat / WPS / 系统阅读器都能显示。
-      if (title) {
-        drawCjkTitle(page, doc, { text: title, size: 22, color: "1A1C26" })
-        y -= 40
-      }
-      if (body) drawCjkLines(page, doc, { text: body, x: 64, top: 136, size: 12, color: "333640" })
-      return doc.save()
-    }
-    const font = await doc.embedFont(StandardFonts.Helvetica)
-    const bold = await doc.embedFont(StandardFonts.HelveticaBold)
-    if (title) {
-      const size = 22
-      const width = bold.widthOfTextAtSize(title, size)
-      page.drawText(title, {
-        x: Math.max(48, (A4.width - width) / 2),
-        y,
-        size,
-        font: bold,
-        color: rgb(0.1, 0.11, 0.15),
-      })
-      y -= 40
-    }
-    if (body) {
-      const size = 12
-      for (const line of body.split(String.fromCharCode(10))) {
-        if (y < 64) break
-        if (line.trim() !== "") page.drawText(line, { x: 64, y, size, font, color: rgb(0.2, 0.21, 0.25) })
-        y -= size * 1.6
-      }
-    }
-  } catch {
-    // 字体对象构造失败也不写坏文件：留一张空白 A4，至少是合法 PDF。
-  }
-  return doc.save()
-}
-
 export async function extractPdfPages(
   bytes: Uint8Array,
   pages: readonly number[],

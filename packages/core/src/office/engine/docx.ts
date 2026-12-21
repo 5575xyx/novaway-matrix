@@ -17,6 +17,9 @@ export type DocxAlign = "left" | "center" | "right" | "both"
 export type DocxParagraph = {
   index: number
   text: string
+  /** 手动分页在段落纯文本中的位置，保留原段落索引供编辑使用。 */
+  pageBreaks?: number[]
+  pageBreakBefore?: boolean
   /** 段落样式名（w:pStyle w:val），如 Heading1、Title。 */
   style?: string
   align?: DocxAlign
@@ -228,9 +231,20 @@ export function readDocxParagraphs(xml: string, numbering?: DocxNumbering): Docx
     const pPr = props ? body.slice(props.start, props.end) : undefined
     const list = pPr ? readList(pPr, numbering) : undefined
     const cell = coordinates.get(span.start)
+    const before = pPr?.match(/<w:pageBreakBefore\b[^>]*>/)?.[0]
+    const breaks = findAll(body, "w:br").filter(
+      (tag) => attribute(body.slice(tag.start, tag.openEnd + 1), "w:type") === "page",
+    )
+    let offset = 0
+    const pageBreaks = breaks.map((tag, i) => {
+      offset += paragraphText(body.slice(breaks[i - 1]?.end ?? 0, tag.start)).length
+      return offset
+    })
     return {
       index: span.index,
       text: paragraphText(body),
+      ...(pageBreaks.length ? { pageBreaks } : {}),
+      ...(before && !["0", "false", "off"].includes(attribute(before, "w:val") ?? "") ? { pageBreakBefore: true } : {}),
       ...(span.inTable ? { inTable: true } : {}),
       ...(cell ? { cell } : {}),
       ...(list ? { list } : {}),

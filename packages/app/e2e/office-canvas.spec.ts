@@ -4,6 +4,7 @@ import { resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import JSZip from "jszip"
 import { pdfEngine, readPdfText } from "../../core/src/office/pdf/engine"
+import { readXlsxDocument } from "../../core/src/office/engine/xlsx"
 
 test.use({ channel: "chrome", video: "off", trace: "off" })
 const root = resolve(process.cwd(), "e2e", "fixtures")
@@ -41,29 +42,76 @@ for (const [label, ext, selector] of [
     await form.getByPlaceholder("输入文件名").fill(ext === "pdf" ? name + ".pdf" : name)
     await expect(form.locator('[data-action="new-file-format-' + ext + '"]')).toHaveAttribute("aria-pressed", "true")
     const initial = form.getByLabel("初始内容", { exact: true })
-    if (ext === "pdf") {
-      await initial.fill("内容\n".repeat(33))
-      await expect(form.getByLabel("文件扩展名")).toHaveValue("pdf")
+    if (ext === "pdf") await expect(form.getByLabel("文件扩展名")).toHaveValue("pdf")
+    await initial.fill(ext === "pdf" ? "初始内容\n" + "项目进展\n".repeat(48) + "末页核对" : "初始内容")
+    if (ext === "xlsx") {
+      await initial.fill('客户,"金额')
+      await expect(form.getByRole("alert")).toContainText("B2")
       await expect(page.getByRole("button", { name: "创建并打开" })).toBeDisabled()
-      await initial.fill("内容".repeat(640))
-      await expect(form.getByRole("alert")).toContainText("超出单页")
+      await initial.fill("编号\t金额\t客户\t工号\n0012\t120.50\t星河,上海\t8910\n0013\t-10.25\t新月\t8911")
+      const preview = form.locator('[data-component="new-sheet-preview"]')
+      await expect(preview).toContainText("3 行 × 4 列")
+      await expect(preview.locator("tfoot")).toContainText("110.25")
+      await preview.getByLabel("D 列保留文本").check()
+      await expect(preview.locator("tfoot")).not.toContainText("17,821")
     }
-    await initial.fill("初始内容")
+    if (ext === "docx") {
+      await form.getByRole("button", { name: "标题 1", exact: true }).click()
+      await expect(initial).toHaveValue("# 初始内容")
+      await initial.press("ControlOrMeta+End")
+      await initial.press("ControlOrMeta+Enter")
+      const second = form.getByLabel("分页后内容 1")
+      await expect(second).toBeFocused()
+      await second.fill("签署信息")
+      await form.getByRole("button", { name: "移除第 1 个分页符" }).click()
+      await expect(initial).toHaveValue("# 初始内容\n签署信息")
+      await initial.press("ArrowRight")
+      await form.getByRole("button", { name: "插入分页" }).click()
+      await expect(second).toHaveValue("签署信息")
+    }
     try {
       await page.getByRole("button", { name: "创建并打开" }).click()
       const editor = panel.locator("[data-office-editor-host]").locator(selector).first()
       await expect(editor).toBeVisible({ timeout: 40000 })
       if (ext === "pdf") {
         const bytes = new Uint8Array(await readFile(path))
-        expect((await readPdfText(bytes))[0]?.text).toContain("初始内容")
+        const pages = await readPdfText(bytes)
+        expect(pages).toHaveLength(2)
+        expect(pages[0]?.text).toContain("初始内容")
+        expect(pages[1]?.text).toContain("末页核对")
         await panel.getByRole("button", { name: "更多 PDF 页面工具" }).click()
+        const target = panel.locator('[data-action="pdf-page-input"]')
+        await expect(target).toHaveAttribute("max", "2")
+        await target.fill("2")
+        await target.blur()
+        await page.locator('[data-action="office-ribbon-tab-edit"]').click()
+        await panel.locator('[data-action="pdf-find-text"]').fill("项目进展")
+        await panel.locator('[data-action="pdf-replace-text"]').fill("项目完成")
+        const preview = panel.locator('[data-action="pdf-preview-all"]')
+        const dialog = page.getByRole("dialog", { name: "本页替换预览" })
+        const count = pages[1].text.split("项目进展").length - 1
+        expect(count).toBeGreaterThan(1)
+        await preview.click()
+        await expect(dialog).toContainText("将替换 " + count + " 处")
+        await dialog.getByRole("button", { name: "取消" }).click()
+        expect(new Uint8Array(await readFile(path))).toEqual(bytes)
+        await preview.click()
+        await dialog.getByRole("button", { name: "确认替换本页" }).click()
+        const expected = [pages[0].text, pages[1].text.replaceAll("项目进展", "项目完成")]
+        await expect
+          .poll(async () => (await readPdfText(new Uint8Array(await readFile(path)))).map((item) => item.text))
+          .toEqual(expected)
+        await page.locator('[data-action="office-ribbon-tab-page"]').click()
+        await expect(target).toHaveValue("2")
         await panel.locator('[data-action="pdf-page-rotate"]').click()
         await expect
           .poll(async () => {
             const pdf = await pdfEngine.open(new Uint8Array(await readFile(path)))
-            return pdf.ok ? pdf.data.pages[0]?.rotation : undefined
+            return pdf.ok ? pdf.data.pages.map((item) => item.rotation ?? 0) : undefined
           })
-          .toBe(90)
+          .toEqual([0, 90])
+        const saved = await readPdfText(new Uint8Array(await readFile(path)))
+        expect(saved.map((item) => item.text)).toEqual(expected)
         return
       }
       expect((await readFile(path)).subarray(0, 2).toString()).toBe("PK")
@@ -174,6 +222,32 @@ for (const [label, ext, selector] of [
           .map((entry) => entry.async("string")),
       )
       expect(content.join("")).toContain("edited")
+      if (ext === "xlsx") {
+        const workbook = await readXlsxDocument(new Uint8Array(await readFile(path)))
+        const values = Object.fromEntries(workbook.sheets[0].cells.map((cell) => [cell.ref, cell.value]))
+        expect(values).toMatchObject({ A3: "0012", B3: 120.5, C3: "星河,上海", D3: "8910", B4: -10.25 })
+        const grid = await panel
+          .locator("canvas")
+          .evaluateAll(
+            (nodes) =>
+              nodes
+                .map((node) => node.getBoundingClientRect())
+                .sort((a, b) => b.width * b.height - a.width * a.height)[0],
+          )
+        await page.mouse.click(grid.x + 70, grid.y + 45)
+        await page.keyboard.press("ControlOrMeta+Home")
+        for (let row = 0; row < 4; row++) await page.keyboard.press("ArrowDown")
+        await page.keyboard.press("ArrowRight")
+        await page.keyboard.type("=SUM(B3:B4)")
+        await page.keyboard.press("Enter")
+        await panel.getByRole("button", { name: "保存改动", exact: true }).click({ timeout: 10000 })
+        await expect(panel.getByRole("button", { name: "已保存", exact: true })).toBeVisible()
+        const saved = await readXlsxDocument(new Uint8Array(await readFile(path)))
+        expect(saved.sheets[0].cells.find((cell) => cell.ref === "B5")).toMatchObject({
+          formula: "SUM(B3:B4)",
+          value: 110.25,
+        })
+      }
       await panel.getByRole("button", { name: "交给 AI", exact: true }).click()
       await expect(page.locator('[data-component="prompt-input"]').first()).toBeFocused()
       for (const [target, magic] of [
@@ -183,7 +257,20 @@ for (const [label, ext, selector] of [
         const wait = page.waitForEvent("download", { timeout: 20000 })
         await panel.getByRole("button", { name: "导出 " + target, exact: true }).click()
         const download = await wait
-        expect((await readFile(await download.path())).subarray(0, 4).toString("hex")).toBe(magic)
+        const exported = await readFile(await download.path())
+        expect(exported.subarray(0, 4).toString("hex")).toBe(magic)
+        if (ext === "xlsx" && target === "PDF") {
+          const pages = await readPdfText(new Uint8Array(exported))
+          expect(pages[0].text).toContain("110.25")
+        }
+        if (ext === "docx" && target === "PDF") {
+          const pages = await readPdfText(new Uint8Array(exported))
+          expect(pages).toHaveLength(2)
+          expect(pages[0].text).toContain("初始内容")
+          expect(pages[0].text).not.toContain("签署信息")
+          expect(pages[1].text).toContain("签署信息")
+          expect(pages[1].text).toContain("edited")
+        }
       }
     } finally {
       await unlink(path).catch(() => undefined)

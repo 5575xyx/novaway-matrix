@@ -36,7 +36,7 @@ async function run(bytes: Uint8Array, ops: Parameters<typeof pdfEngine.apply>[1]
   if (!opened.ok) throw new Error(opened.error.message)
   const applied = await pdfEngine.apply(opened.data, ops, bytes)
   if (!applied.ok) throw new Error(applied.error.message)
-  return { state: applied.data.state, bytes: applied.data.bytes }
+  return applied.data
 }
 
 describe("PDF 引擎", () => {
@@ -410,6 +410,40 @@ describe("PDF 原地改字", () => {
     const text = await contentText(result.bytes)
     expect(text).toContain("603B7ED3")
     expect(text).not.toContain("6C4762A5")
+  })
+
+  test("本页全部替换按原文计数，保留美元符号且不重复匹配新增文字", async () => {
+    const bytes = await createPdf({ body: "abc abc\nabc" })
+    const result = await run(bytes, [{ op: "replacePageText", page: 1, find: "abc", replace: "abc$&", all: true }])
+    expect(await readPdfPageText(result.bytes, 1)).toBe("abc$& abc$&\nabc$&")
+    expect(result.applied).toEqual([{ op: "第 1 页替换文字 3 处" }])
+    const first = await run(bytes, [{ op: "replacePageText", page: 1, find: "abc", replace: "x" }])
+    expect(await readPdfPageText(first.bytes, 1)).toBe("x abc\nabc")
+  })
+
+  test("共享内容流只修改目标页，中文字体中的英文按双字节写回", async () => {
+    const doc = await PDFDocument.load(await createPdf({ body: "项目A、项目A" }))
+    doc.addPage().node.set(PDFName.of("Contents"), doc.getPage(0).node.get(PDFName.of("Contents"))!)
+    doc.getPage(1).node.set(PDFName.of("Resources"), doc.getPage(0).node.Resources()!)
+    const result = await run(await doc.save(), [
+      { op: "replacePageText", page: 2, find: "A", replace: "BC", all: true },
+    ])
+    expect((await readPdfText(result.bytes)).map((page) => page.text)).toEqual(["项目A、项目A", "项目BC、项目BC"])
+  })
+
+  test("字面量和 TJ 数组按原文匹配，不改标记数据，字体不兼容时拒绝写入", async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage()
+    const font = await doc.embedFont(StandardFonts.Helvetica)
+    page.node.setFontDictionary(PDFName.of("F1"), font.ref)
+    const stream = doc.context.stream("BT /F1 12 Tf /Tag (abc) DP [(abc) 0 (abc)] TJ ET")
+    page.node.set(PDFName.of("Contents"), doc.context.register(stream))
+    const bytes = await doc.save()
+    const op = { op: "replacePageText", page: 1, find: "abc", replace: "xyz", all: true } as const
+    const result = await run(bytes, [op])
+    expect(await readPdfPageText(result.bytes, 1)).toBe("xyzxyz")
+    expect(await contentText(result.bytes)).toContain("/Tag (abc) DP")
+    await expect(run(bytes, [{ ...op, replace: "中文" }])).rejects.toThrow("原文字体")
   })
 
   test("找不到时明确报错，不改文件", async () => {

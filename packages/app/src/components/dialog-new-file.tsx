@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, Index, Show } from "solid-js"
 import { Button } from "@novaway/ui/button"
 import { Dialog } from "@novaway/ui/dialog"
 import { showToast } from "@novaway/ui/toast"
@@ -9,6 +9,8 @@ import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useFile } from "@/context/file"
 import { formatGroups, resolveNewFile } from "./new-file-model"
+import { sheetImport, sheetImportBody } from "@novaway/core/office/sheet-import"
+import { NewSheetPreview } from "./new-sheet-preview"
 
 /**
  * 新建文件（「+ 新建」浮层）。
@@ -48,11 +50,45 @@ export function DialogNewFile(props: {
   const [directory, setDirectory] = createSignal(props.directory ?? sdk.directory)
   const [name, setName] = createSignal("")
   const [body, setBody] = createSignal("")
+  const sections = createMemo(() => body().split("\f"))
+  const inputs: HTMLTextAreaElement[] = []
+  let active = 0
+  const changeSection = (index: number, remove: number, ...parts: string[]) => {
+    const next = sections().slice()
+    next.splice(index, remove, ...parts)
+    setBody(next.join("\f"))
+  }
+  const focusSection = (index: number, caret: number) => {
+    const input = inputs[index]
+    if (!input) return
+    input.focus()
+    input.setSelectionRange(caret, caret)
+  }
+  const formatLine = (level: number) => {
+    const index = Math.min(active, sections().length - 1)
+    const input = inputs[index]
+    if (!input) return
+    const caret = input.selectionStart
+    const start = input.value.slice(0, caret).lastIndexOf("\n") + 1
+    const rest = input.value.slice(start)
+    const old = rest.match(/^#{1,3}[ \t]+/)?.[0] ?? ""
+    const prefix = level ? "#".repeat(level) + " " : ""
+    changeSection(index, 1, input.value.slice(0, start) + prefix + rest.slice(old.length))
+    focusSection(index, Math.max(start, caret - old.length) + prefix.length)
+  }
+  const splitSection = () => {
+    const index = Math.min(active, sections().length - 1)
+    const input = inputs[index]
+    if (!input) return
+    const caret = input.selectionStart
+    changeSection(index, 1, input.value.slice(0, caret), input.value.slice(caret))
+    focusSection(index + 1, 0)
+  }
   const hints: Record<string, string> = {
     docx: "输入正文，使用 # 标记小标题",
     xlsx: "粘贴表格，以制表符或逗号分列",
     pptx: "输入首页要点，每行一条",
-    pdf: "输入单页 A4 内容，长行自动折行",
+    pdf: "输入或粘贴正文，按 A4 自动换行、分页",
   }
   const [extension, setExtension] = createSignal("md")
   const [browsing, setBrowsing] = createSignal(false)
@@ -68,20 +104,19 @@ export function DialogNewFile(props: {
   })
   const resolved = createMemo(() => resolveNewFile(name().trim(), extension().trim().replace(/^\./, "")))
   const selectedFormat = () => resolved().format
-  // The PDF writer creates one A4 page and does not paginate overflowing lines.
-  const initialContent = createMemo(() => {
-    if (selectedFormat()?.id !== "pdf") return body()
-    return body()
-      .trim()
-      .split(/\r?\n/)
-      .flatMap((line) => line.match(/.{1,38}/gu) ?? [""])
-      .join("\n")
-  })
-  const pdfOverflow = () => selectedFormat()?.id === "pdf" && initialContent().split("\n").length > 32
+  const [textColumns, setTextColumns] = createSignal<number[]>([])
+  const sheet = createMemo(() =>
+    selectedFormat()?.id === "xlsx" && body() ? sheetImport(sections().join("\n")) : undefined,
+  )
+  const displayedExtension = () =>
+    resolved().base === name().trim() ? extension() : (selectedFormat()?.extension ?? extension())
+  const invalidExtension = () => {
+    const suffix = displayedExtension().trim().replace(/^\./, "")
+    return !suffix || /[\\/.]/.test(suffix)
+  }
   const finalPath = createMemo(() => {
     const value = name().trim()
-    const suffix = extension().trim().replace(/^\./, "")
-    if (value.length === 0 || /[\\/]/.test(value) || !suffix || /[\\/.]/.test(suffix)) return ""
+    if (value.length === 0 || /[\\/]/.test(value) || invalidExtension()) return ""
     const selected = directory().trim().replace(/\\/g, "/").replace(/\/$/, "")
     const filename = resolved().filename
     if (/^[A-Za-z]:\//.test(selected) || selected.startsWith("/")) {
@@ -109,7 +144,7 @@ export function DialogNewFile(props: {
   }
 
   const submit = async () => {
-    if (creating() || pdfOverflow()) return
+    if (creating() || sheet()?.problem) return
     const target = finalPath()
     if (!target) {
       setError(
@@ -129,12 +164,17 @@ export function DialogNewFile(props: {
       const isNativeBinary = selectedFormat()?.binary
       if (external && isNativeBinary) throw new Error("Office 和 PDF 文件目前只能创建在工作区内")
       if (isNativeBinary) {
+        const data = sheet()
         const title = (target.split(/[\\/]/).pop() ?? target).replace(/\.[^.]+$/, "")
         const result = await sdk.client.office.document.create({
           directory: sdk.directory,
           path: target,
           title,
-          body: initialContent(),
+          body: data
+            ? sheetImportBody(data.rows, textColumns())
+            : selectedFormat()?.id === "docx"
+              ? body()
+              : sections().join("\n"),
         })
         if (!result.data?.path) throw new Error("未收到文件创建结果")
       } else if (external) {
@@ -188,11 +228,9 @@ export function DialogNewFile(props: {
             variant="primary"
             disabled={
               creating() ||
-              pdfOverflow() ||
+              !!sheet()?.problem ||
               finalPath().length === 0 ||
-              (externalDirectory() && selectedFormat()?.binary) ||
-              !extension().trim() ||
-              /[\\/.]/.test(extension().trim().replace(/^\./, ""))
+              (externalDirectory() && selectedFormat()?.binary)
             }
             onClick={() => void submit()}
           >
@@ -232,7 +270,7 @@ export function DialogNewFile(props: {
               <input
                 class="w-16 bg-transparent text-12-regular text-foreground-subtlest outline-none"
                 aria-label="文件扩展名"
-                value={extension()}
+                value={displayedExtension()}
                 onInput={(event) => setExtension(event.currentTarget.value.replace(/[\\/\\\\]/g, ""))}
               />
             </div>
@@ -262,16 +300,11 @@ export function DialogNewFile(props: {
           <Show when={externalDirectory() && selectedFormat()?.binary}>
             <span class="text-11-regular text-critical-base">Office 和 PDF 文件目前只能创建在工作区内</span>
           </Show>
-          <Show when={!extension().trim() || /[\\/.]/.test(extension().trim().replace(/^\./, ""))}>
+          <Show when={invalidExtension()}>
             <span class="text-11-regular text-critical-base">请输入不带点号的文件扩展名</span>
           </Show>
           <Show when={error()}>
             <span class="text-12-regular text-critical-base">{error()}</span>
-          </Show>
-          <Show when={pdfOverflow()}>
-            <span role="alert" class="text-12-regular text-critical-base">
-              内容超出单页 A4，请精简到 32 行以内，或新建文字文档后导出 PDF。
-            </span>
           </Show>
         </div>
         <label class="wb-search">
@@ -318,17 +351,106 @@ export function DialogNewFile(props: {
                 </For>
               </div>
               <Show when={group.id === "office" && selectedFormat()?.binary}>
-                <label class="mt-2 flex flex-col gap-1 text-13-medium text-foreground">
-                  初始内容（可选）
-                  <textarea
-                    aria-label="初始内容"
-                    rows={2}
-                    class="w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-13-regular outline-none focus:border-interactive-focus"
-                    placeholder={hints[selectedFormat()!.id]}
-                    value={body()}
-                    onInput={(event) => setBody(event.currentTarget.value)}
-                  />
-                </label>
+                <Show
+                  when={selectedFormat()?.id === "docx"}
+                  fallback={
+                    <label class="mt-2 flex flex-col gap-1 text-13-medium text-foreground">
+                      初始内容（可选）
+                      <textarea
+                        aria-label="初始内容"
+                        rows={selectedFormat()?.id === "pdf" || selectedFormat()?.id === "xlsx" ? 4 : 2}
+                        class="w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-13-regular outline-none focus:border-interactive-focus"
+                        placeholder={hints[selectedFormat()!.id]}
+                        value={sections().join("\n")}
+                        onInput={(event) => {
+                          setBody(event.currentTarget.value)
+                          if (!event.currentTarget.value) setTextColumns([])
+                        }}
+                      />
+                    </label>
+                  }
+                >
+                  <div class="mt-3 flex flex-wrap items-center gap-1 text-12-regular text-foreground">
+                    <span class="mr-auto text-13-medium">初始内容（可选）</span>
+                    <For each={["正文", "标题 1", "标题 2", "标题 3"]}>
+                      {(label, level) => (
+                        <button
+                          type="button"
+                          class="rounded px-2 py-1 hover:bg-hover"
+                          title={"将当前行设为" + label}
+                          onClick={() => formatLine(level())}
+                        >
+                          {label}
+                        </button>
+                      )}
+                    </For>
+                    <button
+                      type="button"
+                      class="rounded border border-border px-2 py-1 hover:bg-hover"
+                      title="在光标处插入分页符（Ctrl / ⌘ + Enter）"
+                      onClick={splitSection}
+                    >
+                      插入分页
+                    </button>
+                  </div>
+                  <div class="mt-1 max-h-64 overflow-auto">
+                    <Index each={sections()}>
+                      {(part, index) => (
+                        <>
+                          <Show when={index > 0}>
+                            <div class="flex items-center gap-2 py-1 text-11-regular text-foreground-subtle">
+                              <span class="flex-1 border-t border-dashed border-border" />
+                              分页符
+                              <button
+                                type="button"
+                                class="rounded px-2 py-1 hover:bg-hover"
+                                aria-label={"移除第 " + index + " 个分页符"}
+                                onClick={() => {
+                                  const previous = sections()[index - 1] ?? ""
+                                  const separator =
+                                    previous && part() && !previous.endsWith("\n") && !part().startsWith("\n")
+                                      ? "\n"
+                                      : ""
+                                  changeSection(index - 1, 2, previous + separator + part())
+                                  focusSection(index - 1, previous.length)
+                                }}
+                              >
+                                移除
+                              </button>
+                              <span class="flex-1 border-t border-dashed border-border" />
+                            </div>
+                          </Show>
+                          <textarea
+                            ref={(element) => {
+                              inputs[index] = element
+                            }}
+                            aria-label={index ? "分页后内容 " + index : "初始内容"}
+                            rows={4}
+                            class="block w-full resize-y rounded-lg border border-border bg-surface px-3 py-2 text-13-regular outline-none focus:border-interactive-focus"
+                            placeholder={index ? "从新的一页开始输入" : hints.docx}
+                            value={part()}
+                            onFocus={() => {
+                              active = index
+                            }}
+                            onInput={(event) => changeSection(index, 1, event.currentTarget.value)}
+                            onKeyDown={(event) => {
+                              if (event.isComposing || event.key !== "Enter" || !(event.ctrlKey || event.metaKey))
+                                return
+                              event.preventDefault()
+                              event.stopPropagation()
+                              splitSection()
+                            }}
+                          />
+                        </>
+                      )}
+                    </Index>
+                  </div>
+                </Show>
+                <Show when={sheet()}>
+                  {(data) => (
+                    <NewSheetPreview data={data()} textColumns={textColumns()} setTextColumns={setTextColumns} />
+                  )}
+                </Show>
               </Show>
             </fieldset>
           )}

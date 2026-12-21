@@ -81,10 +81,11 @@ type Block =
       after?: number
       /** 行距倍数（相对字号），默认 1.45。 */
       lineHeight?: number
+      keepNext?: boolean
     }
   | { kind: "rule"; before?: number; after?: number }
   | { kind: "space"; height: number }
-  | { kind: "pageBreak" }
+  | { kind: "pageBreak"; beforeParagraph?: boolean }
   | {
       kind: "table"
       rows: string[][]
@@ -159,6 +160,7 @@ function wrapText(text: string, size: number, maxWidth: number, font: PDFFont): 
   for (const token of tokens) {
     const tokenWidth = measure(token, size, font)
     if (token === " " && line === "") continue
+    if (tokenWidth > maxWidth && line !== "") flush()
     if (lineWidth + tokenWidth <= maxWidth || line === "") {
       // 单个 token 本身就超宽：按字符硬断。
       if (token !== " " && tokenWidth > maxWidth) {
@@ -252,7 +254,8 @@ class Writer {
     this.headerNote = note && note.trim() !== "" ? note.trim() : undefined
   }
 
-  breakPage() {
+  breakPage(beforeParagraph = false) {
+    if (beforeParagraph && this.cursor === this.metrics.top) return
     this.current = this.doc.addPage([this.metrics.width, this.metrics.height])
     this.pages.push(this.current)
     this.labels.push(this.label(this.pages.length))
@@ -268,12 +271,22 @@ class Writer {
     paintLine(this.current, this.doc, text, x, top, size, bold, color, this.fonts)
   }
 
-  text(block: Extract<Block, { kind: "text" }>) {
+  text(block: Extract<Block, { kind: "text" }>, next?: Block) {
     const size = block.size ?? 11
     const lineHeight = size * (block.lineHeight ?? 1.45)
     const indent = block.indent ?? 0
     const width = Math.max(20, this.contentWidth - indent)
     const lines = wrapText(block.text, size, width, block.bold ? this.fonts.bold : this.fonts.regular)
+    // 标题连同下一段首行排得下时，避免标题孤悬在页尾。
+    if (block.keepNext && next?.kind === "text") {
+      const required =
+        (block.before ?? 0) +
+        lines.length * lineHeight +
+        (block.after ?? 0) +
+        (next.before ?? 0) +
+        (next.size ?? 11) * (next.lineHeight ?? 1.45)
+      if (required <= this.metrics.height - this.metrics.top - this.metrics.bottom) this.ensure(required)
+    }
     this.cursor += block.before ?? 0
     for (const line of lines) {
       this.ensure(lineHeight)
@@ -470,13 +483,13 @@ function fitCell(text: string, size: number, font: PDFFont, maxWidth: number): s
 }
 
 async function writeBlocks(writer: Writer, blocks: Block[]) {
-  for (const block of blocks) {
-    if (block.kind === "text") writer.text(block)
+  for (const [index, block] of blocks.entries()) {
+    if (block.kind === "text") writer.text(block, blocks[index + 1])
     else if (block.kind === "rule") writer.rule(block)
     else if (block.kind === "space") writer.space(block.height)
     else if (block.kind === "table") writer.table(block)
     else if (block.kind === "image") await writer.image(block)
-    else writer.breakPage()
+    else writer.breakPage(block.beforeParagraph)
   }
 }
 
@@ -519,6 +532,8 @@ function docxBlocks(
     paragraphs: Array<{
       index: number
       text: string
+      pageBreaks?: number[]
+      pageBreakBefore?: boolean
       style?: string
       align?: string
       bold?: boolean
@@ -545,6 +560,7 @@ function docxBlocks(
   let listCounter = 0
   let lastList = false
   for (const paragraph of state.paragraphs) {
+    if (paragraph.pageBreakBefore) blocks.push({ kind: "pageBreak", beforeParagraph: true })
     for (const image of byParagraph.get(paragraph.index) ?? []) blocks.push(imageBlock(image))
     if (paragraph.inTable) {
       if (!inTableRun) {
@@ -563,7 +579,7 @@ function docxBlocks(
       continue
     }
     inTableRun = false
-    if (paragraph.text.trim() === "") {
+    if (!paragraph.pageBreaks?.length && paragraph.text.trim() === "") {
       blocks.push({ kind: "space", height: 6 })
       lastList = false
       continue
@@ -571,26 +587,35 @@ function docxBlocks(
     const named = namedStyle(paragraph.style)
     const headingSize = named && !named.title ? HEADING_SIZES[Math.min(named.level, 6)] : undefined
     const size = paragraph.size ?? (named?.title ? 22 : (headingSize ?? 11))
-    let text = paragraph.text
+    let prefix = ""
     if (paragraph.list) {
       listCounter = lastList && paragraph.list.kind === "number" ? listCounter + 1 : 1
-      text = (paragraph.list.kind === "bullet" ? "• " : `${listCounter}. `) + text
+      prefix = paragraph.list.kind === "bullet" ? "• " : `${listCounter}. `
       lastList = true
     } else {
       lastList = false
     }
-    blocks.push({
-      kind: "text",
-      text,
-      size,
-      bold: paragraph.bold ?? (named !== undefined && named.level > 0),
-      ...(paragraph.color ? { color: paragraph.color } : {}),
-      ...(named?.title ? { align: "center" as Align } : { align: alignOf(paragraph.align) }),
-      indent: paragraph.list ? 12 * ((paragraph.list.level ?? 0) + 1) : 0,
-      before: named ? (named.title ? 10 : 12) : 0,
-      after: named ? 6 : 4,
-      lineHeight: paragraph.lineSpacing ?? 1.45,
-    })
+    let start = 0
+    for (const [index, end] of [...(paragraph.pageBreaks ?? []), paragraph.text.length].entries()) {
+      if (index) blocks.push({ kind: "pageBreak" })
+      const text = paragraph.text.slice(start, end)
+      if (text)
+        blocks.push({
+          kind: "text",
+          text: prefix + text,
+          keepNext: !!named,
+          size,
+          bold: paragraph.bold ?? (named !== undefined && named.level > 0),
+          ...(paragraph.color ? { color: paragraph.color } : {}),
+          ...(named?.title ? { align: "center" as Align } : { align: alignOf(paragraph.align) }),
+          indent: paragraph.list ? 12 * ((paragraph.list.level ?? 0) + 1) : 0,
+          before: named ? (named.title ? 10 : 12) : 0,
+          after: named ? 6 : 4,
+          lineHeight: paragraph.lineSpacing ?? 1.45,
+        })
+      if (text) prefix = ""
+      start = end
+    }
   }
   return blocks
 }
@@ -1025,12 +1050,7 @@ function drawParagraphs(
 // 对外入口
 // ---------------------------------------------------------------------------
 
-/** 把引擎状态排成一份新的 PDF。`format` 只能是能出纸的格式（PDF 本身请直接复制字节）。 */
-export async function printToPdf(
-  format: OfficeFormat,
-  state: unknown,
-  options: PrintOptions = {},
-): Promise<Uint8Array> {
+async function printDocument() {
   const doc = await PDFDocument.create()
   doc.setCreator("NovaWay")
   doc.setProducer("NovaWay Office")
@@ -1038,7 +1058,43 @@ export async function printToPdf(
     regular: await doc.embedFont(StandardFonts.Helvetica),
     bold: await doc.embedFont(StandardFonts.HelveticaBold),
   }
+  return { doc, fonts }
+}
 
+/** 新建与导出共用 A4 排版，正文按纯文本处理。 */
+export async function createPdf(options: { title?: string; body?: string } = {}): Promise<Uint8Array> {
+  const { doc, fonts } = await printDocument()
+  const writer = new Writer(doc, metricsOf(), fonts)
+  const title = options.title?.trim().replace(/\s+/g, " ")
+  if (title) {
+    doc.setTitle(title)
+    writer.text({
+      kind: "text",
+      text: title,
+      size: 22,
+      bold: true,
+      align: "center",
+      color: "1A1C26",
+      after: 16,
+    })
+  }
+  const body = options.body?.trimEnd().replace(/\t/g, "    ")
+  if (body) {
+    for (const line of body.split(/\r\n?|\n|\u2028|\u2029/)) {
+      writer.text({ kind: "text", text: line, size: 12, lineHeight: 1.6, color: "333640" })
+    }
+  }
+  if (writer.pages.length > 1) writer.stamp()
+  return doc.save()
+}
+
+/** 把引擎状态排成一份新的 PDF。`format` 只能是能出纸的格式（PDF 本身请直接复制字节）。 */
+export async function printToPdf(
+  format: OfficeFormat,
+  state: unknown,
+  options: PrintOptions = {},
+): Promise<Uint8Array> {
+  const { doc, fonts } = await printDocument()
   if (format === "pptx") {
     await writePptx(doc, state as Parameters<typeof writePptx>[1], fonts, options.slideImages, options.slideCharts)
     return doc.save()

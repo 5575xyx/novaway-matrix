@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { PDFArray, PDFDocument, PDFRawStream, PDFRef, decodePDFRawStream } from "pdf-lib"
 import { createDocument } from "../../src/office/create"
-import { docxEngine } from "../../src/office/engine/docx"
+import { docxEngine, readDocxParagraphs } from "../../src/office/engine/docx"
 import { xlsxEngine } from "../../src/office/engine/xlsx"
 import { pptxEngine } from "../../src/office/engine/pptx"
-import { pdfEngine } from "../../src/office/pdf/engine"
+import { pdfEngine, readPdfText } from "../../src/office/pdf/engine"
+import { printToPdf } from "../../src/office/pdf/print"
 import { markdownEngine } from "../../src/office/text/engine"
 import { richEngine } from "../../src/office/rich/engine"
 
@@ -51,6 +52,60 @@ async function openWith<T>(engine: { open: (bytes: Uint8Array) => Promise<any> }
 }
 
 describe("导出 PDF（引擎级排版）", () => {
+  test("页尾放不下下一段首行时，标题随正文移到下一页", async () => {
+    const paragraphs = [
+      ...Array.from({ length: 33 }, (_, i) => ({ index: i + 1, text: "项目进展" })),
+      { index: 34, style: "Heading1", text: "待办事项" },
+      { index: 35, text: "核对库存" },
+    ]
+    const pages = await readPdfText(await printToPdf("docx", { paragraphs }))
+    expect(pages).toHaveLength(2)
+    expect(pages[0]?.text).not.toContain("待办事项")
+    expect(pages[1]?.text).toContain("待办事项")
+    expect(pages[1]?.text).toContain("核对库存")
+  })
+
+  test("Word 手动分页经过编辑、重开和导出后仍然保留", async () => {
+    const { bytes } = createDocument("协议.docx", { body: "# 付款条款\r\n分期付款\f## 签署信息\r\n甲方" })
+    const opened = await docxEngine.open(bytes)
+    if (!opened.ok) throw new Error(opened.error.message)
+    expect(opened.data.paragraphs[1]?.style).toBe("Heading1")
+    expect(opened.data.paragraphs[4]?.style).toBe("Heading2")
+    const edited = await docxEngine.apply(
+      opened.data,
+      [{ op: "setParagraphText", paragraph: 6, text: "甲方代表" }],
+      bytes,
+    )
+    if (!edited.ok) throw new Error(edited.error.message)
+    const reopened = await docxEngine.open(edited.data.bytes)
+    if (!reopened.ok) throw new Error(reopened.error.message)
+    const exported = await docxEngine.export!(reopened.data, "pdf", edited.data.bytes)
+    if (!exported.ok) throw new Error(exported.error.message)
+    const pages = await readPdfText(exported.data)
+    expect(pages).toHaveLength(2)
+    expect(pages[0]?.text).toContain("分期付款")
+    expect(pages[0]?.text).not.toContain("签署信息")
+    expect(pages[1]?.text).toContain("签署信息")
+    expect(pages[1]?.text).toContain("甲方代表")
+  })
+
+  test("段中分页按解码后的文字位置切分，段前分页不会插入空白首页", async () => {
+    const paragraphs = readDocxParagraphs(
+      '<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>A&amp;B</w:t><w:br w:type="page"/><w:t>乙方</w:t></w:r></w:p>' +
+        '<w:p><w:pPr><w:pageBreakBefore w:val="0"/></w:pPr><w:r><w:t>签字</w:t></w:r></w:p>' +
+        "<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>附件</w:t></w:r></w:p>",
+    )
+    expect(paragraphs[0]?.text).toBe("A&B乙方")
+    expect(paragraphs[0]?.pageBreaks).toEqual([3])
+    const pages = await readPdfText(await printToPdf("docx", { paragraphs }))
+    expect(pages).toHaveLength(3)
+    expect(pages[0]?.text).toContain("A&B")
+    expect(pages[0]?.text).not.toContain("乙方")
+    expect(pages[1]?.text).toContain("乙方")
+    expect(pages[1]?.text).toContain("签字")
+    expect(pages[2]?.text).toContain("附件")
+  })
+
   test("docx：标题、正文、页眉页脚都排进纸面", async () => {
     const { bytes } = createDocument("a.docx", { title: "季度汇报", body: "第一段\n第二段" })
     const state = await openWith<any>(docxEngine, bytes)

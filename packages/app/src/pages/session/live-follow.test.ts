@@ -6,11 +6,29 @@ import {
   followChipState,
   followTab,
   hasFollowableContent,
+  isLiveWritePath,
   hijackFollow,
   takeSidebar,
 } from "./live-follow"
 
 describe("live follow", () => {
+  test("内部写入和临时文件不会替换待跟随的产物", () => {
+    const writes = [
+      "src/app.ts",
+      ".novaway/office/documents/report.docx",
+      ".novaway/da2781438eac90e82a5f2171b4d5925689e.lock",
+      "E:\\work\\.novaway\\da2781438eac90e82a5f2171b4d5925689e",
+      "docs/~$report.docx",
+      "docs/.~lock.report.docx#",
+      "src/app.ts.TMP",
+      "src/.app.ts.swp",
+      "src/app.ts~",
+    ]
+    expect(writes.filter(isLiveWritePath)).toEqual(writes.slice(0, 2))
+    expect(isLiveWritePath("README")).toBe(true)
+    expect(isLiveWritePath("bun.lock")).toBe(true)
+  })
+
   test("面板关着时开始跟随，结束会连面板一起收起", () => {
     let s = beginFollow(IDLE, false)
     const step = followTab(s, "file://a.md")

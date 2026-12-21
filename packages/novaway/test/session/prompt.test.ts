@@ -558,8 +558,8 @@ const compactConversation = Effect.fn("test.compactConversation")(function* (ori
   return continuation
 })
 
-workflow.instance(
-  "resubmitting unfinished requirements cannot hide a prior edit and failing suite",
+for (const reference of [false, true]) workflow.instance(
+  reference ? "numbered continuation retains the earlier failed suite" : "resubmitting unfinished requirements cannot hide a prior edit and failing suite",
   () =>
     Effect.gen(function* () {
       const server = yield* useServerConfig(providerCfg)
@@ -590,20 +590,31 @@ workflow.instance(
         })
       }
       yield* todo.add({ sessionID: session.id, turnID: original.id, content: "Verify export" })
-      yield* user(session.id, text)
+      if (reference) {
+        yield* user(session.id, "现在进度如何？")
+        yield* server.llm.text("Tests still failing.")
+        yield* prompt.loop({ sessionID: session.id })
+        const snapshot = JSON.stringify((yield* server.llm.hits)[0].body)
+        expect(snapshot).toContain("unresolvedTests")
+        expect(snapshot).toContain("Verify export")
+        expect(yield* sessions.children(session.id)).toHaveLength(0)
+      }
+      yield* user(session.id, reference ? "按照这2点继续改进" : text)
       yield* server.llm.tool("todoedit", { action: "complete", position: 0 })
       for (let i = 0; i < 3; i++) yield* server.llm.text("Done.")
       const reply = yield* prompt.loop({ sessionID: session.id })
       const hits = yield* server.llm.hits
-      expect(JSON.stringify(hits[2].body)).toContain("<test-review>")
+      expect(JSON.stringify(hits[reference ? 3 : 2].body)).toContain("<test-review>")
       expect(reply.info).toMatchObject({ finish: "error" })
+      expect(reply.parts.find((part) => part.type === "text")?.metadata?.blockedDraft).toBe(true)
+      expect(JSON.stringify(reply.info)).toContain("1 项失败")
     }),
   { git: true },
   60_000,
 )
 
-workflow.instance(
-  "repeating a full checklist carries unfinished work into a new verification revision",
+for (const reference of [false, true]) workflow.instance(
+  reference ? "numbered continuation keeps pending work and its original revision" : "repeating a full checklist carries unfinished work into a new verification revision",
   () =>
     Effect.gen(function* () {
       const server = yield* useServerConfig(providerCfg)
@@ -611,25 +622,130 @@ workflow.instance(
       const sessions = yield* Session.Service
       const todo = yield* Todo.Service
       const session = yield* sessions.create({ title: "Repeated checklist", permissionMode: "bypassPermissions" })
-      const text = "1. 检查文档。\n2. 检查示例。按照这2点继续进行改进"
+      const text = "1. 检查文档。\n2. 检查示例。按照这2点继续对novaway进行改进"
       const previous = yield* user(session.id, text)
       const first = requestCriteria(previous.id, text)
       yield* todo.update({ sessionID: session.id, turnID: previous.id, todos: [
         { content: first[0].id + " inspect docs", status: "completed", priority: "medium" },
         { content: first[1].id + " inspect examples", status: "in_progress", priority: "high" },
       ] })
-      const current = yield* user(session.id, text.replace("\n", ""))
+      const current = yield* user(session.id, reference ? "按照这2点继续对NovaWay进行改进，优先处理第二项" : text.replace("\n", ""))
       yield* server.llm.tool("todoedit", { action: "complete", position: 1 })
       yield* server.llm.text("Checked both documents.")
       yield* prompt.loop({ sessionID: session.id })
-      const next = requestCriteria(current.id, text)
+      const next = reference ? first : requestCriteria(current.id, text)
       const resumed = JSON.stringify((yield* server.llm.hits)[0].body)
       expect(resumed).toContain(next[0].id + " inspect docs")
       expect(resumed).toContain(next[1].id + " inspect examples")
-      expect(resumed).not.toContain(first[1].id)
+      if (reference) expect(resumed).toContain("用户指定优先验收项 " + first[1].id)
+      if (!reference) expect(resumed).not.toContain(first[1].id)
       expect(yield* server.llm.calls).toBe(2)
       expect(yield* todo.get(session.id, current.id)).toEqual([])
       expect((yield* todo.get(session.id, previous.id))[1].status).toBe("in_progress")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "cleared checklist survives compaction as reported progress only within its revision",
+  () => Effect.gen(function* () {
+    const server = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const todo = yield* Todo.Service
+    const session = yield* sessions.create({ title: "Cleared checklist", permissionMode: "bypassPermissions" })
+    const original = yield* user(session.id, "1. 检查文档。2. 检查示例。按这2点继续对NovaWay进行改进")
+    yield* server.llm.tool("todowrite", { todos: ["docs", "examples"].map((content) => ({
+      content, status: "completed", priority: "medium",
+    })) })
+    yield* server.llm.text("Reviewed.")
+    yield* prompt.loop({ sessionID: session.id })
+    expect(yield* todo.get(session.id, original.id)).toEqual([])
+    yield* compactConversation(original)
+    const ask = Effect.fnUntraced(function* (text: string) {
+      yield* user(session.id, text)
+      yield* server.llm.text("Reported.")
+      yield* prompt.loop({ sessionID: session.id })
+      return JSON.stringify((yield* server.llm.hits).at(-1)?.body)
+    })
+    const snapshot = yield* ask("进度如何？")
+    expect(snapshot).toContain("checklistCleared")
+    expect(snapshot.replaceAll("\\", "")).toContain('"completed":2')
+    const resumed = yield* ask("按照这2点继续对NovaWay进行改进")
+    expect(resumed).toContain("本版清单已有 2 项标记完成")
+    expect(resumed).not.toContain("多步骤任务先确认依赖关系")
+    yield* ask("第二项改为检查教程")
+    expect(yield* ask("进度如何？")).not.toContain("checklistCleared")
+  }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "progress inquiry reports the saved list without changing it and continuation resumes work",
+  () => Effect.gen(function* () {
+    const server = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const todo = yield* Todo.Service
+    const instance = yield* TestInstance
+    const filePath = path.join(instance.directory, "unauthorized.txt")
+    const session = yield* sessions.create({ title: "Progress", permissionMode: "bypassPermissions" })
+    const text = "1. 检查文档。2. 检查示例。按这2点继续对NovaWay进行改进"
+    const original = yield* user(session.id, text)
+    const criteria = requestCriteria(original.id, text)
+    const tasks = [
+      { content: criteria[0].id + " docs", priority: "medium", status: "completed" },
+      { content: criteria[1].id + " examples", priority: "high", status: "in_progress" },
+    ]
+    yield* todo.update({ sessionID: session.id, turnID: original.id, todos: tasks })
+    const status = yield* user(session.id, "现在进度怎么样？")
+    yield* server.llm.tool("todoedit", { action: "complete", position: 1 })
+    yield* server.llm.tool("write", { filePath, content: "no" })
+    yield* server.llm.text("One open item.")
+    yield* prompt.loop({ sessionID: session.id })
+    const body = JSON.stringify((yield* server.llm.hits)[0].body)
+    expect(body).toContain("当前任务进度快照")
+    expect(body).toContain(tasks[1].content)
+    expect(yield* todo.get(session.id, status.id)).toEqual(tasks)
+    expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+    const next = yield* user(session.id, "继续")
+    yield* server.llm.tool("todoedit", { action: "complete", position: 1 })
+    yield* server.llm.text("Checked.")
+    yield* prompt.loop({ sessionID: session.id })
+    expect(JSON.stringify((yield* server.llm.hits)[3].body)).toContain(tasks[1].content)
+    expect(yield* todo.get(session.id, next.id)).toEqual([])
+    expect(yield* todo.get(session.id, original.id)).toEqual(tasks)
+    yield* user(session.id, "按这2点继续对NovaWay进行改进，但先不要修改代码")
+    yield* server.llm.tool("write", { filePath, content: "blocked" })
+    yield* server.llm.text("Inspection done.")
+    yield* prompt.loop({ sessionID: session.id })
+    expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+  }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "a numbered reference to a different project cannot resume the old todo list",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const todo = yield* Todo.Service
+      const session = yield* sessions.create({ title: "Different project", permissionMode: "bypassPermissions" })
+      const original = yield* user(session.id, "1. 检查文档。2. 检查示例。按照这2点继续对NovaWay进行改进")
+      yield* todo.add({ sessionID: session.id, turnID: original.id, content: "old project pending step" })
+      const current = yield* user(session.id, "按照这2点继续对OtherApp进行改进")
+      yield* server.llm.text("请确认 OtherApp 的清单。")
+      yield* prompt.loop({ sessionID: session.id })
+      const body = JSON.stringify((yield* server.llm.hits)[0].body)
+      expect(body).toContain("先确认清单指向")
+      expect(body).not.toContain("old project pending step")
+      expect(yield* todo.get(session.id, current.id)).toEqual([])
+      expect(yield* todo.get(session.id, original.id)).toHaveLength(1)
     }),
   { git: true },
   60_000,
@@ -782,6 +898,7 @@ workflow.instance(
       for (let i = 0; i < 3; i++) yield* server.llm.text("Done.")
       const result = yield* prompt.loop({ sessionID: session.id })
       expect(result.info).toMatchObject({ finish: "error" })
+      expect(result.parts.find((part) => part.type === "text")?.text).toContain("任务尚未完成")
       expect(yield* server.llm.calls).toBe(4)
       const state = Database.use((db) => db.select().from(SessionWorkflowPolicyTable)
         .where(eq(SessionWorkflowPolicyTable.session_id, session.id)).get())
@@ -1130,8 +1247,9 @@ for (const mode of ["local", "nested", "resumed"]) workflow.instance(
   60_000,
 )
 
-workflow.instance(
-  "a partial repair earns only one extra review across continuation",
+for (const separate of [false, true]) workflow.instance(
+  separate ? "a repaired suite earns only one extra review while another suite still fails"
+    : "a partial repair earns only one extra review across continuation",
   () =>
     Effect.gen(function* () {
       const instance = yield* TestInstance
@@ -1140,7 +1258,7 @@ workflow.instance(
       const sessions = yield* Session.Service
       const session = yield* sessions.create({ title: "Partial repair", permissionMode: "bypassPermissions" })
       const original = yield* user(session.id, "Fix the welcome note and test it")
-      const record = Effect.fnUntraced(function* (output: string) {
+      const record = Effect.fnUntraced(function* (output: string, exit = 1) {
         const at = Date.now()
         const assistant = yield* sessions.updateMessage({
           id: MessageID.ascending(), role: "assistant", sessionID: session.id, parentID: original.id,
@@ -1151,7 +1269,9 @@ workflow.instance(
         })
         for (const call of [
           { tool: "edit", input: { filePath: "welcome.txt" }, output: "edited", time: at + 1, exit: 0 },
-          { tool: "bash", input: { command: "bun test" }, output, time: at + 2, exit: 1 },
+          { tool: "bash", input: { command: "bun test" }, output, time: at + 2, exit },
+          ...(separate ? [{ tool: "bash", input: { command: "bun test api" },
+            output: "(fail) api\n0 pass\n1 fail", time: at + 2, exit: 1 }] : []),
         ]) {
           yield* sessions.updatePart({
             id: PartID.ascending(), messageID: assistant.id, sessionID: session.id, type: "tool",
@@ -1166,8 +1286,9 @@ workflow.instance(
       for (const text of ["Done.", "Retry.", "Finished."]) yield* server.llm.text(text)
       expect((yield* prompt.loop({ sessionID: session.id })).info).toMatchObject({ finish: "error" })
       yield* compactConversation(original)
-      yield* user(session.id, "继续")
-      yield* record("(pass) alpha\n(fail) beta\n(fail) gamma\n1 pass\n2 fail")
+      yield* user(session.id, "继续，优先修复上次失败的测试")
+      if (separate) yield* record("(pass) alpha\n(pass) beta\n(pass) gamma\n3 pass\n0 fail", 0)
+      else yield* record("(pass) alpha\n(fail) beta\n(fail) gamma\n1 pass\n2 fail")
       for (const text of ["Fixed one.", "Still failing."]) yield* server.llm.text(text)
       expect((yield* prompt.loop({ sessionID: session.id })).info).toMatchObject({ finish: "error" })
       const hits = yield* server.llm.hits
@@ -2202,6 +2323,31 @@ for (const mode of [
   }),
   { git: true },
   60_000,
+)
+
+it.instance(
+  "progress inquiry cannot finish or advance an automatic goal",
+  () => Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url), goal: { enabled: true, max_iterations: 1 },
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const goal = yield* Goal.Service
+    const todo = yield* Todo.Service
+    const chat = yield* sessions.create({ title: "Goal status" })
+    const active = yield* goal.create({
+      sessionId: chat.id, title: "Verify exports", status: "in_progress", successCriteria: ["Export works"],
+    })
+    yield* todo.add({ sessionID: chat.id, goalId: active.id, content: "Inspect export result" })
+    yield* llm.text("Export is pending.")
+    yield* prompt.prompt({ sessionID: chat.id, agent: "build", parts: [{ type: "text", text: "进度如何？" }] })
+    expect(yield* llm.calls).toBe(1)
+    expect(JSON.stringify((yield* llm.hits)[0].body)).toContain("Inspect export result")
+    expect((yield* goal.get({ goalId: active.id, sessionId: chat.id }))?.status).toBe("in_progress")
+  }),
+  { git: true },
+  30_000,
 )
 
 it.instance(

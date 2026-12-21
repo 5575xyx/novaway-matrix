@@ -17,7 +17,7 @@ const supported = new Set([
 const shell = new Set(["bash", "powershell", "run_verification"])
 const rejected = "[repeated-tool-failure]"
 // Reading a log containing failed tests is itself a successful diagnostic.
-const testCommand =
+export const testCommand =
   /(?:^|[;&|\n])\s*(?:&\s+)?(?:[\w.-]+\s*=[^\s]+\s+)*((?:bun|npm|pnpm|yarn|go|cargo|dotnet|node)(?:\.exe)?\s+(?:run\s+)?(?:--)?test\b|(?:npx\s+|bunx\s+|python\d*\s+-m\s+)?(?:jest|vitest|pytest)\b)/i
 
 type Part = {
@@ -51,11 +51,12 @@ export function testEvidence(part: Part, cwd: string) {
   if (!match) return
   const meta = state.metadata
   const summary = recordedSummary(state.output ?? "", verification ? meta : undefined)
+  const exit = meta?.exit === undefined ? meta?.exitCode : meta.exit
   const failed = summary.failed || summary.failures.length || summary.passed === 0 ||
     meta?.ok === false || meta?.passed === 0 || meta?.failed ||
     (Array.isArray(meta?.failures) && meta.failures.length) ||
-    (typeof meta?.exit === "number" && meta.exit !== 0)
-  const passed = meta?.exit === 0 && !meta.timedOut && (summary.passed ?? 0) > 0
+    (typeof exit === "number" && exit !== 0)
+  const passed = exit === 0 && !meta?.timedOut && (summary.passed ?? 0) > 0
   if (!failed && !passed) return
   const workdir = verification ? meta?.cwd ?? "." : state.input.workdir ?? state.input.cwd ?? "."
   if (typeof workdir !== "string") return
@@ -87,25 +88,41 @@ export function repairProgress(runs: TestRun[], edits: ReadonlyMap<string, numbe
   const latest = new Map<string, TestRun>()
   const baseline = new Map<string, TestRun>()
   for (const run of runs) {
-    const previous = latest.get(run.key)
-    if (!previous || previous.end < run.end) latest.set(run.key, run)
-    if (run.end <= reminder && run.end > (baseline.get(run.key)?.end ?? 0)) baseline.set(run.key, run)
+    const group = run.end <= reminder ? baseline : latest
+    const previous = group.get(run.key)
+    if (!previous || previous.end < run.end ||
+      (previous.end === run.end && run.failed && !previous.failed)) group.set(run.key, run)
   }
+  // Credit a fully repaired suite even when a different suite is still open.
+  // A new regression or reduced coverage must not buy another retry.
+  let advanced = false
   for (const current of latest.values()) {
-    const edit = edits.get(current.workspace)
-    if (!current.failed || !current.failedCount || current.passedCount === undefined ||
-      !edit || edit <= reminder || current.start <= edit || current.end < current.start) continue
     const before = baseline.get(current.key)
-    if (!before?.failed || before.workspace !== current.workspace ||
-      before.failedCount <= current.failedCount || before.passedCount === undefined ||
-      current.passedCount < before.passedCount + before.failedCount - current.failedCount ||
+    if (!before) {
+      if (current.failed) return false
+      continue
+    }
+    if (!before.failed) {
+      if (current.failed || current.skippedCount > before.skippedCount ||
+        current.cases.filtered > before.cases.filtered ||
+        (current.passedCount ?? 0) < (before.passedCount ?? 0)) return false
+      continue
+    }
+    if (current.workspace !== before.workspace || current.start <= reminder || current.end < current.start ||
+      current.passedCount === undefined || before.passedCount === undefined ||
+      !before.failedCount || (current.failed && !current.failedCount) ||
+      current.failedCount > before.failedCount ||
+      current.passedCount + current.failedCount < before.passedCount + before.failedCount ||
       current.skippedCount > before.skippedCount || current.cases.filtered > before.cases.filtered ||
+      current.cases.truncated || before.cases.truncated ||
       [...before.cases.failed].some((id) => current.cases.skipped.has(id) ||
         (!current.cases.failed.has(id) && !current.cases.passed.has(id))) ||
-      [...current.cases.failed].some((id) => !before.cases.failed.has(id))) continue
-    return true
+      [...current.cases.failed].some((id) => !before.cases.failed.has(id))) return false
+    const edit = edits.get(current.workspace)
+    if (edit && edit > reminder && current.start > edit && current.failedCount < before.failedCount)
+      advanced = true
   }
-  return false
+  return advanced
 }
 
 export function unresolvedTests(runs: TestRun[], edits: ReadonlyMap<string, number> = new Map()) {
@@ -184,11 +201,10 @@ function comparable(tool: string, input: unknown) {
 // Different expected values and line numbers defeat byte-for-byte loop
 // detection. Compare case identities across a repair, without quoting any
 // command, test name or output in the next system message.
-function stalledRepair(history: readonly { info: { role: string }; parts: readonly Part[] }[], index: number, cwd: string) {
-  const last = history[index].parts.find((part) => part.type === "tool")
-  const current = last && testEvidence(last, cwd)
+function stalledRepair(history: readonly { info: { role: string }; parts: readonly Part[] }[], index: number, cwd: string, current: TestRun | undefined) {
   if (!current?.failed || !current.cases.failed.size || !current.start || current.end < current.start) return
   const changes: unknown[] = []
+  let firstEdit = Infinity
   for (let i = index - 1; i >= Math.max(0, history.length - 6); i--) {
     const item = history[i]
     if (item.info.role !== "assistant") return
@@ -201,12 +217,16 @@ function stalledRepair(history: readonly { info: { role: string }; parts: readon
       if (["read", "glob", "grep", "list"].includes(call.tool ?? "")) continue
       if (["edit", "multiedit", "write", "apply_patch"].includes(call.tool ?? "")) {
         if (!state.time?.end || state.time.end > current.start) return
+        firstEdit = Math.min(firstEdit, state.time.start ?? state.time.end)
         changes.push(state.input.filePath)
         continue
       }
-      if (calls.length !== 1 || !changes.length) return
-      const prior = testEvidence(call, cwd)
-      if (!prior?.failed || !prior.end || prior.end >= current.start || prior.key !== current.key ||
+      if (!changes.length || calls.length > 32) return
+      const batch = calls.map((part) => testEvidence(part, cwd))
+      if (batch.some((run) => !run || !run.end || run.end > firstEdit)) return
+      const matches = batch.filter((run) => run?.key === current.key)
+      const prior = matches[0]
+      if (matches.length !== 1 || !prior?.failed || prior.end >= current.start ||
         prior.cases.failed.size !== current.cases.failed.size ||
         [...prior.cases.failed].some((id) => !current.cases.failed.has(id))) return
       const testsOnly = changes.every((file) =>
@@ -237,12 +257,34 @@ function executionRounds(rounds: readonly { info: { role: string }; parts: reado
 
 // Advice only. A successful command is not a delivery verdict, and an edit
 // must never prevent a legitimate rerun of a previously failing test.
-export function testFollowup(
+function feedback(
   rounds: readonly { info: { role: string }; parts: readonly Part[] }[],
   cwd = ".",
   criteria: readonly Criterion[] = [],
 ) {
   const history = executionRounds(rounds)
+  const unresolvedWarning = () => {
+    // Catch incomplete repairs before the assistant spends a turn claiming
+    // success. The final gate still checks the full persisted history.
+    const recent = history.slice(-6)
+    let lastEdit = 0
+    const runs = recent.slice(recent.findLastIndex((item) => item.info.role !== "assistant") + 1)
+      .flatMap((item) => item.parts.flatMap((part) => {
+        if (part.state?.time?.compacted || !part.state?.time?.end) return []
+        if (part.type === "tool" && part.state.status === "completed" && !part.metadata?.providerExecuted &&
+          ["edit", "write", "multiedit", "apply_patch"].includes(part.tool ?? ""))
+          lastEdit = Math.max(lastEdit, part.state.time.end)
+        return testEvidence(part, cwd) ?? []
+      }))
+    const pending = unresolvedTests(runs, new Map([[path.resolve(cwd), lastEdit]]))
+    if (pending.some((item) => item.reason === "edited after retest started"))
+      return "A repair finished after its retest started. Rerun affected suites against the latest edits before reporting success. Keep unrelated valid results."
+    if (pending.length) {
+      return "Recent checks passed but earlier test failures remain unresolved: " +
+        JSON.stringify(pending.slice(0, 4)) +
+        ". Check the original test names, assertions, command and directory. Restore missing coverage before reporting completion. Reuse unrelated passing results."
+    }
+  }
   let edited = false
   let inspected = false
   const counts = new Map<string, number>()
@@ -257,6 +299,26 @@ export function testFollowup(
       !call.state.metadata?.cancelled && !call.state.metadata?.timedOut)) {
       inspected = true
       continue
+    }
+    if (calls.length > 1 && calls.every((part) => shell.has(part.tool ?? ""))) {
+      const batch = calls.map((part) => testEvidence(part, cwd))
+      if (!batch.some((run) => run?.failed)) {
+        if (!edited && !inspected && batch.every(Boolean)) return unresolvedWarning()
+        return
+      }
+      if (!edited && batch.length <= 32 && batch.every(Boolean) &&
+        new Set(batch.map((run) => run?.key)).size === batch.length) {
+        for (const run of batch) {
+          const strategy = stalledRepair(history, index, cwd, run)
+          if (strategy) return { stalled: true, message: strategy + " Keep other unresolved parallel checks open." }
+        }
+      }
+      return {
+        stalled: false,
+        message: edited
+          ? "Parallel checks failed before the edits. Rerun the affected checks and verify the integrated result."
+          : "Parallel checks include failures. Keep the failing items open, inspect each failure or empty selection, and continue independent work. Reuse unaffected passing checks and rerun affected suites after repair.",
+      }
     }
     for (const call of calls) {
       const state = call.state
@@ -278,8 +340,8 @@ export function testFollowup(
       if (call.tool !== "run_verification" && (typeof command !== "string" || !testCommand.test(command))) return
       const tests = recordedSummary(state.output ?? "", call.tool === "run_verification" ? state.metadata : undefined)
       if (tests.failed || tests.failures.length) {
-        const strategy = !edited && stalledRepair(history, index, cwd)
-        if (strategy) return strategy
+        const strategy = !edited && stalledRepair(history, index, cwd, testEvidence(call, cwd))
+        if (strategy) return { message: strategy, stalled: true }
         if (inspected && !edited)
           return "Only inspection followed the test failure. Reuse the diagnostic. Check the expected value and fixture against the requirement, then fix the cause before repeating an unchanged test unless investigating flakiness or external changes."
         return edited
@@ -287,20 +349,8 @@ export function testFollowup(
           : "Tests failed. Compare expected and actual values, including how the fixture constructs the expected value. Check the implementation against the requirement, fix the cause without weakening coverage, and rerun."
       }
       if (!edited && !inspected && tests.passed && passedExecution(state.metadata, state.output ?? "")) {
-        // Catch incomplete repairs before the assistant spends a turn claiming
-        // success. The final gate still checks the full persisted history.
-        const recent = history.slice(-6)
-        const runs = recent.slice(recent.findLastIndex((item) => item.info.role !== "assistant") + 1)
-          .flatMap((item) => item.parts.flatMap((part) => {
-            if (part.state?.time?.compacted || !part.state?.time?.end) return []
-            return testEvidence(part, cwd) ?? []
-          }))
-        const pending = unresolvedTests(runs)
-        if (pending.length) {
-          return "This command passed but earlier test failures remain unresolved: " +
-            JSON.stringify(pending.slice(0, 4)) +
-            ". Check the original test names, assertions, command and directory. Restore missing coverage before reporting completion. Reuse unrelated passing results."
-        }
+        const warning = unresolvedWarning()
+        if (warning) return warning
         if (tests.skipped || bunCases(state.output ?? "").filtered)
           return "The selected tests passed. Check that previously failing cases ran and were not skipped, deferred or filtered out. Reuse valid results and report any coverage limits."
         return "This test command passed. If the requested work and required verification are complete, report the evidence now. Avoid redundant edits or identical reruns."
@@ -311,6 +361,15 @@ export function testFollowup(
   if ([...counts.values()].some((count) => count >= 3) && criteria.some((item) => requestedTests(item.text).length)) {
     return "Repeated edits to the same test without fresh results. If the fixture is ready and execution is authorized, run the requested check before rewriting it again. Use the first failing assertion to decide the next change."
   }
+}
+
+export function testFeedback(...args: Parameters<typeof feedback>) {
+  const result = feedback(...args)
+  return typeof result === "string" ? { message: result, stalled: false } : result
+}
+
+export function testFollowup(...args: Parameters<typeof feedback>) {
+  return testFeedback(...args)?.message
 }
 
 // Only consecutive, single-operation rounds qualify. A parallel batch, patch,

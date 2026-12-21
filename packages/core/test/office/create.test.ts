@@ -90,6 +90,38 @@ describe("PDF 新建", () => {
     expect(Math.round(doc.getPage(0).getWidth())).toBe(595)
   })
 
+  test("多页 PDF 保留记录顺序和末行，兼容 Windows 换行与制表符", async () => {
+    const { createDocumentAsync } = await import("../../src/office/create")
+    const { readPdfText } = await import("../../src/office/pdf/engine")
+    const rows = Array.from({ length: 95 }, (_, i) => "Record-" + i)
+    const body = rows.join("\r\n") + "\r\n合计\t95"
+    const { bytes } = await createDocumentAsync("report.pdf", { body })
+    const pages = await readPdfText(bytes)
+    expect(pages).toHaveLength(3)
+    expect(pages.flatMap((page) => page.text.match(/Record-\d+/g) ?? [])).toEqual(rows)
+    expect(pages[2]?.text).toMatch(/合计\s+95/)
+    pages.forEach((page, i) => expect(page.text).toContain("第 " + (i + 1) + " / 3 页"))
+  })
+
+  test("超长标题、中文段落和带前缀的连续英文编号均在页宽内换行", async () => {
+    const { createPdf, readPdfText } = await import("../../src/office/pdf/engine")
+    const title = "月".repeat(65)
+    const body = "测".repeat(1800) + "\nID " + "W".repeat(220)
+    const pages = await readPdfText(await createPdf({ title, body }))
+    expect(pages.length).toBeGreaterThan(1)
+    const lines = pages.flatMap((page) => page.text.split("\n"))
+    const cases = [
+      ["月", 21, 65],
+      ["测", 38, 1800],
+      ["W", 41, 220],
+    ] as const
+    for (const [char, limit, total] of cases) {
+      const counts = lines.map((line) => line.split(char).length - 1)
+      expect(Math.max(...counts)).toBeLessThanOrEqual(limit)
+      expect(counts.reduce((sum, count) => sum + count, 0)).toBe(total)
+    }
+  })
+
   test("中文标题走预定义 CID 字体，仍是合法 PDF", async () => {
     const { createDocumentAsync } = await import("../../src/office/create")
     const { PDFDict, PDFDocument, PDFName } = await import("pdf-lib")

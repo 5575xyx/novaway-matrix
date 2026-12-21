@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { checklistLinks, criterionIssues, requestContract, requestCriteria, requestIdentity, requestedTests } from "../../src/session/goal-criteria"
+import { checklistBoundary, checklistReference, checklistLinks, criterionIssues, requestContract, requestCriteria, requestIdentity, requestedTests } from "../../src/session/goal-criteria"
 import { refinesTaskScope } from "../../src/workflow/guard"
 
 test("Chinese ordinal edits preserve sibling tasks and reject ambiguous changes", () => {
@@ -19,6 +19,13 @@ test("Chinese ordinal edits preserve sibling tasks and reject ambiguous changes"
 
 test("inline lists retain all six outcomes and allow targeted corrections", () => {
   const text = "1. 理解需求。2. 拆解任务。3. 持续推进。4. 切换方案。5. 运行 bun test。6. 学习偏好。按照这6点继续进行改进"
+  const targeted = text.replace("继续进行", "继续对 NovaWay Desktop 进行")
+  const updated = requestContract("v3", [targeted, "第二项改为规划依赖", "继续"])
+  expect(updated.criteria).toHaveLength(6)
+  expect(updated.criteria[1].text).toBe("规划依赖")
+  expect(updated.activeText).toContain("NovaWay Desktop")
+  expect(requestCriteria("r", targeted.replace("6点", "5点"))).toEqual([])
+  expect(requestCriteria("r", targeted.replace("NovaWay Desktop ", "novaway"))).toHaveLength(6)
   const lines = text.replaceAll(/。(?!按照)/g, "。\n")
   expect(requestCriteria("r", text)).toHaveLength(6)
   expect(requestIdentity(text)).toBe(requestIdentity(lines))
@@ -59,4 +66,25 @@ test("recognizes direct numbered tasks without promoting questions, examples or 
     "1. 修改登录\n3. 运行 bun test", "1. 修改登录\n2. 删除账号吗？", "1. 导出\n2. 登录",
     "示例：\n1. 修改登录\n2. 运行 bun test", "> 1. 修改登录\n> 2. 删除账户", "1. 修改登录\n2. 如果失败就删除",
   ]) expect(requestCriteria("r", text)).toEqual([])
+})
+
+test("numbered continuations bind only to the active project and revised count", () => {
+  const initial = "1. 理解需求。2. 规划。3. 推进。4. 纠错。5. 验证。6. 学习。按照这6点继续对novaway进行改进"
+  const resume = "按照这6点继续对novaway进行改进"
+  expect(checklistBoundary([initial, resume, "第二点改为维护依赖", resume])).toBe(-1)
+  expect(checklistBoundary([initial, "取消第二点", resume])).toBe(2)
+  expect(checklistBoundary([initial, "取消第二点", "按上述五项继续优化"])).toBe(-1)
+  expect(checklistBoundary([initial, "第七点改为交付", resume])).toBe(2)
+  expect(checklistBoundary([initial, resume.replace("novaway", "another"), resume])).toBe(2)
+  expect(checklistBoundary([resume])).toBe(0)
+  const restricted = resume + "，优先处理第四点，但先不要改代码"
+  expect(checklistReference(restricted)).toMatchObject({ readOnly: true, focus: 4, target: "novaway" })
+  expect(checklistBoundary([initial, restricted])).toBe(-1)
+  expect(checklistReference(resume + "，优先处理第四点")?.focus).toBe(4)
+  expect(checklistReference("按这6点继续，优先完成第5项")?.focus).toBe(5)
+  expect(checklistReference(resume + "，优先处理第四点，取消第三点")).toBeUndefined()
+  expect(checklistReference(resume + "，不要改代码")?.readOnly).toBe(true)
+  for (const text of [resume + "吗？", resume + "，不要改配置", "示例：" + resume, "按照这0项继续"]) {
+    expect(checklistReference(text)).toBeUndefined()
+  }
 })

@@ -86,6 +86,7 @@ describe("todoReminder", () => {
 
 it("replanning distinguishes outdated tasks from missing current requirements", () => {
   const criteria = ["export", "search"].map((text, i) => ({ id: "C" + (i + 1) + "-0123456789ab", text }))
+  expect(planCheckpoint([todo("review", "completed")], true, criteria)).toContain("共 2 项")
   const old = todo("C2-aaaaaaaaaaaa obsolete", "in_progress")
   const body = planCheckpoint([old, todo(criteria[0].id, "completed"), todo(criteria[1].id, "cancelled")], true, criteria)!
   expect(body).toContain("旧版或未知验收项")
@@ -207,4 +208,21 @@ describe("staleTodoReminder", () => {
     expect(body).toContain("实现接口")
     expect(body).toContain("不要向用户提起这条提醒")
   })
+})
+
+it("surfaces explicit focus and high priority work without renumbering stale or blocked rows", () => {
+  const criteria = Array.from({ length: 70 }, (_, i) => ({ id: "C" + (i + 1) + "-0123456789ab", text: "step " + i }))
+  const tasks = criteria.map((item, i) => ({
+    ...todo(item.id, i === 0 ? "in_progress" : "pending"), priority: i === 60 ? "high" : "low",
+  }))
+  for (const stalled of [false, true]) {
+    const body = planCheckpoint(tasks, true, criteria, stalled, undefined, criteria[51].id)!
+    const data = JSON.parse(body.split("\n").at(-1)!)
+    expect(body).toContain("step 51")
+    expect(data.items.slice(0, 3).map((item: { position: number }) => item.position)).toEqual([51, 0, 60])
+    expect(data.remaining).toBe(70)
+  }
+  const stale = { ...tasks[0], needsReview: true }
+  expect(checklistWindow([stale, ...tasks.slice(1)], 1)).toEqual([tasks[60]])
+  expect(tasks[0].content).toBe(criteria[0].id)
 })

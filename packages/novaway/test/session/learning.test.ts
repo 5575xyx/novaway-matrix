@@ -22,9 +22,19 @@ describe("session learning evidence", () => {
     }
   })
 
+  test("progress checks do not displace work or turn status reports into project experience", () => {
+    const messages = ["修复导出", "现在进度怎么样？", "还剩哪些工作？", "继续"].map((text, i) => ({
+      info: { id: "u" + i, role: "user" }, parts: [{ type: "text", text }],
+    })) as unknown as import("../../src/session/message-v2").MessageV2.WithParts[]
+    const context = Learning.window(messages, "u3")
+    expect(context.sourceMessageIDs).toEqual(["u0", "u3"])
+    expect(context.turnCount).toBe(2)
+    expect(Learning.reviewSources(messages).map((entry) => String(entry.id))).toEqual(["u3", "u0"])
+  })
+
   test("duplicate requests and nudges alone cannot establish a permanent workflow", () => {
     const initial = "1. 验证导出结果。\n2. 保留排序"
-    for (const next of [initial, initial.replace("\n", ""), "继续优化吧", "按照前面的改进建议继续改进吧", "检查导入结果"]) {
+    for (const next of [initial, initial.replace("\n", ""), "继续优化吧", "按照这2点继续对novaway进行改进", "按这2点继续，优先处理第二项", "按照前面的改进建议继续改进吧", "检查导入结果"]) {
       const messages = [initial, next].map((text, i) => ({
         info: { id: "u" + i, role: "user" }, parts: [{ type: "text", text }],
       }))
@@ -85,6 +95,14 @@ describe("session learning evidence", () => {
       { info: { id: "a", role: "assistant" }, parts },
     ] as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "u").skillObservation
     expect(compare([check(1), skill, edit, check(0)])).toEqual({ name: "fix", revision: "v1", change: "recovery" })
+    const timed = (part: typeof edit, start: number, end: number) => ({
+      ...part, state: { ...part.state, time: { start, end } },
+    })
+    const repair = [timed(check(1), 1, 3), timed(skill, 4, 6), timed(edit, 7, 9)]
+    expect(compare([...repair, timed(check(0), 8, 11)])).toBeUndefined()
+    expect(compare([...repair, timed(check(0), 10, 11)])?.change).toBe("recovery")
+    expect(compare([timed(check(1), 1, 5), skill, timed(check(0), 4, 8)])).toBeUndefined()
+    expect(compare([check(1), timed(skill, 1, 5), timed(check(0), 4, 8)])).toBeUndefined()
     const baseline = check(1, "app", false, "(fail) original\n0 pass\n1 skip\n1 fail")
     const substituted = check(0, "app", false, "(skip) original\n1 pass\n1 skip\n0 fail")
     expect(compare([baseline, skill, substituted])).toBeUndefined()
@@ -262,6 +280,22 @@ describe("session learning evidence", () => {
     expect(Learning.window(messages, "u1").toolCallCount).toBe(2)
   })
 
+  test("habits prompt review without granting permission to save them", () => {
+    const review = (text: string) => Learning.window([
+      { info: { id: "u", role: "user" }, parts: [{ type: "text", text }] },
+    ] as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "u")
+    for (const text of ["我更喜欢先看结果再看细节", "这个仓库里默认用 Bun"]) {
+      const context = review(text)
+      expect(context.signal).toBe("decision")
+      expect(Learning.autoApply({
+        content: text, factKey: "habit", confidence: 1, basis: "explicit", operation: "add",
+        evidence: [{ messageID: "u", quote: text }],
+      }, context, [])).toBe(false)
+    }
+    for (const text of ["我更喜欢这次只看结果", "这个项目默认用 Bun 吗？", "比如我更喜欢简短回复"])
+      expect(review(text).signal).toBeUndefined()
+  })
+
   test("automatic learning needs the original named failure to pass again", () => {
     const run = (id: string, output: string, exit: number) => ({
       info: { id, role: "assistant" },
@@ -295,6 +329,36 @@ describe("session learning evidence", () => {
       { info: { id: "continue", role: "user" }, parts: [{ type: "text", synthetic: true, text: "remember this" }] },
       last, { info: { id: "final", role: "assistant" }, parts: [{ type: "text", text: "done" }] },
     ] as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "current")
+    const history = (command: string) => [
+      user("current"), run("a", command, 1), run("b", command, 0), run("c", command, 0),
+    ]
+    const learn = (messages: ReturnType<typeof history>) => Learning.window(
+      messages as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "current",
+    )
+    for (const command of ["python -m pytest", "npx vitest", "bun.exe test"]) {
+      const messages = history(command)
+      expect(learn(messages).signal).toBe("tool-recovery")
+      const reduced = run("d", command, 0)
+      reduced.parts[0].state.output = "1 pass\n0 fail"
+      expect(learn([...messages, reduced]).signal).toBeUndefined()
+    }
+    expect(learn(history("bun test | tee log")).signal).toBeUndefined()
+    for (const blocked of [
+      { info: { id: "end", role: "assistant", error: { name: "UnknownError" } }, parts: [] },
+      { info: { id: "end", role: "assistant" }, parts: [{ type: "text", text: "premature", metadata: { blockedDraft: true } }] },
+    ]) {
+      const stopped = Learning.window([...history("bun test"), blocked] as unknown as
+        import("../../src/session/message-v2").MessageV2.WithParts[], "current")
+      expect(stopped.entries.some((entry) => entry.recovered || entry.passedTests)).toBe(false)
+      expect(stopped.signal).toBeUndefined()
+      expect(stopped.transcript).not.toContain("premature")
+    }
+    const partial = [...history("bun test"), run("d", "bun test", 1, "backend")]
+    expect(learn(partial).signal).toBeUndefined()
+    expect(learn(partial).entries.some((entry) => entry.recovered || entry.passedTests)).toBe(false)
+    const complete = learn([...partial, run("e", "bun test", 0, "backend")])
+    expect(complete.signal).toBe("tool-recovery")
+    expect(complete.transcript).not.toContain("backend")
     const context = review(run("b", "bun test", 0))
     expect(context.toolCallCount).toBe(2)
     expect(context.signal).toBe("tool-recovery")

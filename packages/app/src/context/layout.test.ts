@@ -12,6 +12,7 @@ import {
   reduceSidePane,
   resolveWorkspaceSidePane,
   workbenchModeFromAgent,
+  resolveWorkbenchMode,
   APP_MODES,
   type SidePaneState,
 } from "./layout"
@@ -523,6 +524,18 @@ test("fresh sidePane default is expanded with empty tabs", () => {
 })
 
 describe("migrateLayoutStore mode", () => {
+  test("restores the saved workbench after startup and plugin refresh", () => {
+    const saved = { current: "office", hasSelected: true, projects: { "/a": "office" } }
+    const out = migrateLayoutStore({ mode: saved }) as { mode: typeof saved }
+    const loaded = [...APP_MODES, { ...APP_MODES[0]!, id: "office" }]
+    for (const modes of [APP_MODES, loaded, APP_MODES, loaded]) {
+      expect(resolveWorkbenchMode(out.mode.current, modes)).toBe(modes === loaded ? "office" : "forge")
+    }
+    expect(out.mode.current).toBe("office")
+    expect(resolveWorkbenchMode("forge", loaded)).toBe("forge")
+    expect(resolveWorkbenchMode(undefined, loaded)).toBeUndefined()
+  })
+
   test("drops the retired 运营 (pulse) mode so the switcher falls back to unselected", () => {
     const out = migrateLayoutStore({
       mode: {

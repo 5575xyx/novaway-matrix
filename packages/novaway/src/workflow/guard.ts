@@ -84,7 +84,7 @@ export function requestsReadOnly(text: string): boolean {
     .replace(/```[\s\S]*?(?:```|$)|`[^`]*`|“[^”]*”|「[^」]*」|"[^"\r\n]*"/gu, "")
     .split(/[，,。；;.!！\n]/u)
   return clauses.some((clause) => {
-    const command = clause.trim().replace(/^(?:请|本轮|这一轮|这轮|暂时|先)+\s*/u, "")
+    const command = clause.trim().replace(/^(?:但(?:是)?|不过)\s*/u, "").replace(/^(?:请|本轮|这一轮|这轮|暂时|先)+\s*/u, "")
     if (/[?？]|(?:吗|么)$/u.test(command)) return false
     // A requested checklist can itself be the deliverable. Pending entries
     // in that list are not authorization to execute the proposed work.
@@ -112,8 +112,17 @@ export function requestsReadOnly(text: string): boolean {
   })
 }
 
+// A status question is a read-only interlude, not a new task revision.
+export function progressInquiry(text: string) {
+  return /^(?:(?:请)?(?:现在|目前|当前)?(?:的)?(?:任务)?(?:进度(?:怎么样|如何|怎样|到哪了|到哪里了)?|做到哪(?:一?步|里)?了|还剩(?:下)?哪些(?:任务|工作|步骤|没做)|还有哪些(?:没做完|没完成|未完成))|(?:请)?(?:只)?(?:汇报|报告|说|同步)(?:一下|下)?(?:当前|目前|现在)?(?:的)?(?:任务)?进度|(?:what(?:'s| is) (?:the )?(?:current )?(?:status|progress)|status update|how is it going|what remains))[？?。！!.]*$/iu.test(text.trim())
+}
+
 /** Bare continuation text does not assign a new task or change its scope. */
 export function continuesTaskScope(text: string) {
+  if (progressInquiry(text)) return true
+  // Reprioritizing existing failures must not renew the repair budget.
+  if (/^(?:请)?继续[，, ]+(?:请)?(?:先|优先)(?:处理|排查|修复|解决)(?:上次|刚才|之前|剩余|当前)?(?:失败的测试|未通过的测试|测试失败项|测试失败问题)[。！!]*$/u.test(text.trim()))
+    return true
   // Strip only conversational lead-ins and a completion request. An object,
   // new constraint or question following the verb must remain visible.
   const request = text.trim()

@@ -29,4 +29,12 @@ describe("i18n parity", () => {
       }
     }
   })
+
+  test("zh translates settings navigation labels", () => {
+    const settingsKeys = ["settings.commands.title", "settings.hooks.tab"] as const
+    for (const key of settingsKeys) {
+      expect(zh[key]).toBeDefined()
+      expect(zh[key]).not.toBe(en[key])
+    }
+  })
 })

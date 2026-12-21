@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { continuesTaskScope, isInquiry, refinesTaskScope, requestsReadOnly, taskAccessDenial } from "../src/workflow/guard"
+import { continuesTaskScope, isInquiry, progressInquiry, refinesTaskScope, requestsReadOnly, taskAccessDenial } from "../src/workflow/guard"
 
 describe("explicit task scope", () => {
+  test("only standalone progress questions pause execution", () => {
+    for (const text of ["现在进度怎么样？", "请汇报一下当前进度", "还有哪些没完成", "What is the current status?"]) {
+      expect(progressInquiry(text)).toBe(true)
+      expect(continuesTaskScope(text)).toBe(true)
+    }
+    for (const text of ["当前进度如何？然后继续修复", "实现进度条", "如何查询进度？", "修复‘进度怎么样’按钮"])
+      expect(progressInquiry(text)).toBe(false)
+  })
   test("new constraints preserve prior scope but require fresh verification", () => {
     for (const text of ["再把右侧面板调整一下", "继续优化，但不要改配置", "另外还要支持 Windows", "Also add tests"]) {
       expect(refinesTaskScope(text)).toBe(true)
@@ -40,6 +48,10 @@ describe("explicit task scope", () => {
       "按照前面的改进建议继续改进，但不要发布",
     ]) expect(continuesTaskScope(text)).toBe(false)
     expect(continuesTaskScope("继续完善呀")).toBe(true)
+    expect(continuesTaskScope("继续，优先修复上次失败的测试")).toBe(true)
+    expect(continuesTaskScope("继续，先排查未通过的测试")).toBe(true)
+    expect(continuesTaskScope("继续，先处理失败的测试，但不要改代码")).toBe(false)
+    expect(continuesTaskScope("继续，先处理失败的测试吗？")).toBe(false)
     expect(continuesTaskScope("继续优化吧")).toBe(true)
     expect(continuesTaskScope("继续优化，但不要改配置")).toBe(false)
   })
@@ -51,6 +63,8 @@ describe("explicit task scope", () => {
     "List the steps. Do not execute them yet.",
     "Plan only",
     "先分析，不要修改文件",
+    "继续，但先不要修改文件",
+    "按这6点继续，不过只分析",
     "本轮只读",
     "只查看日志",
     "只分析这个问题",

@@ -10,6 +10,7 @@
 import { kindOfPath, officeFormatOf, type DocumentKind } from "./engine/registry"
 import { buildZip } from "./pptx-edit"
 import { createPdf } from "./pdf/engine"
+import { sheetImport } from "./sheet-import"
 
 export type CreateOptions = {
   /** 文件类型；不传就按扩展名推断。 */
@@ -90,12 +91,13 @@ function docxParagraph(text: string, style?: string): string {
   return `<w:p>${props}<w:r><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`
 }
 
-export type DocxBlock = { text: string; heading?: number; table?: readonly (readonly string[])[] }
+export type DocxBlock = { text: string; heading?: number; table?: readonly (readonly string[])[]; pageBreak?: boolean }
 
 /** 用一组段落（可带标题级别）生成 docx；旧格式转换也走这里。 */
 export function docxFromBlocks(title: string, blocks: readonly DocxBlock[]): Uint8Array {
   const paragraphs = [docxParagraph(title, "Title")]
   for (const block of blocks) {
+    if (block.pageBreak) paragraphs.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
     if (block.text.trim() || block.heading) {
       paragraphs.push(docxParagraph(block.text, block.heading ? "Heading" + block.heading : undefined))
     }
@@ -174,10 +176,13 @@ export function docxFromBlocks(title: string, blocks: readonly DocxBlock[]): Uin
 
 function docxBytes(title: string, body?: string): Uint8Array {
   const blocks: DocxBlock[] = []
-  for (const line of (body ?? "").split("\n")) {
-    const heading = /^(#{1,3})\s+(.*)$/.exec(line)
-    if (heading) blocks.push({ text: heading[2]!, heading: heading[1]!.length })
-    else if (line.trim() !== "") blocks.push({ text: line })
+  for (const [index, part] of (body ?? "").split("\f").entries()) {
+    if (index) blocks.push({ text: "", pageBreak: true })
+    for (const line of part.split(/\r\n?|\n/)) {
+      const heading = /^(#{1,3})\s+(.*)$/.exec(line)
+      if (heading) blocks.push({ text: heading[2]!, heading: heading[1]!.length })
+      else if (line.trim() !== "") blocks.push({ text: line })
+    }
   }
   return docxFromBlocks(title, blocks)
 }
@@ -306,11 +311,9 @@ function sheetName(input: string, index: number): string {
 
 function xlsxBytes(title: string, body?: string): Uint8Array {
   // 第一行放标题，后面是制表符 / 逗号分隔的行 —— 新建表格时最常见的起点。
-  const rows: string[][] = [[title]]
-  for (const line of (body ?? "").split(String.fromCharCode(10))) {
-    if (line.trim() === "") continue
-    rows.push(line.split(/\t|,/).map((cell) => cell.trim()))
-  }
+  const data = sheetImport(body ?? "")
+  if (data.problem) throw new Error(data.problem)
+  const rows = [[title], ...data.rows.map((row) => row.map((cell) => cell.value))]
   return xlsxFromSheets(title, [{ name: "Sheet1", rows }])
 }
 

@@ -735,7 +735,7 @@ export const dict = {
   "run.evidence.reused": "复用同快照结果",
   "run.evidence.reusedHint": "同一份快照、同一条命令已经有结论，这里没有重新跑一遍。",
   "run.error.executeFailed": "无法启动运行",
-  "settings.hooks.tab": "Hook",
+  "settings.hooks.tab": "钩子",
   "settings.hooks.tabHint":
     "Hook 在回合的固定节点执行（工具调用、会话开始/结束、压缩、文件与配置变更）。命令内容不展示（常带密钥），要改请编辑 hooks.json / settings.json。",
   "settings.hooks.supported": "支持的事件",
@@ -3651,6 +3651,7 @@ export const dict = {
   "settings.voice.runtime.title": "运行方式",
   "settings.voice.runtime.description":
     "语音会插入当前提示词且不会自动发送；内置模式使用 AudioWorklet、Whisper worker 和 WebGPU/WASM 回退，模型下载后会缓存；填写地址时只把录音发送到你配置的服务。",
+  "settings.commands.title": "命令",
   "settings.commands.description": "管理斜杠命令：在输入框里输入 / 即可调用。",
   "settings.commands.action.add": "添加命令",
   "settings.commands.empty": "还没有命令。添加一个，或在项目里创建 .novaway/command/*.md。",

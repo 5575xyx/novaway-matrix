@@ -72,6 +72,11 @@ export const APP_MODES: AppModeConfig[] = [
   },
 ]
 
+export function resolveWorkbenchMode(saved: AppMode | undefined, modes: readonly AppModeConfig[]) {
+  if (!saved || modes.some((mode) => mode.id === saved)) return saved
+  return "forge"
+}
+
 export const appModeConfig = (mode: AppMode | undefined | null) => APP_MODES.find((item) => item.id === mode)
 
 /** 通过插件声明的 group 判断产品化 UI，不依赖某个固定模式 id。 */
@@ -1206,25 +1211,6 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         return { ...project, icon }
       })
     })
-    const list = createMemo(() => {
-      const mode = store.mode.current
-      const visible = !mode
-        ? allProjects()
-        : allProjects().filter((project) => (store.mode.projects[pathKey(project.worktree)] ?? "forge") === mode)
-      // 置顶的项目排在最前（多个置顶按置顶时间倒序），其余保持原有顺序。
-      const pins = store.pinned?.projects ?? {}
-      return [...visible]
-        .sort((a, b) => {
-          const pa = pins[pathKey(a.worktree)] ?? 0
-          const pb = pins[pathKey(b.worktree)] ?? 0
-          if (pa && pb) return pb - pa
-          if (pa) return -1
-          if (pb) return 1
-          return 0
-        })
-        .map(stableProject)
-    })
-
     createEffect(() => {
       const projects = enriched()
       if (projects.length === 0) return
@@ -1392,15 +1378,26 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       return result
     })
 
-    createEffect(() => {
-      const current = store.mode.current
-      if (!current || current === "forge") return
-      if (availableModes().some((mode) => mode.id === current)) return
-      // 插件被停用/卸载后，当前工作台立即回到编码模式，避免输入框仍引用已消失的 Agent。
-      batch(() => {
-        setStore("mode", "current", "forge")
-        setStore("mode", "hasSelected", true)
-      })
+    // 插件列表可能晚于布局恢复。临时回退只影响当前视图，不覆盖用户保存的选择。
+    const currentMode = createMemo(() => resolveWorkbenchMode(store.mode.current, availableModes()))
+
+    const list = createMemo(() => {
+      const mode = currentMode()
+      const visible = !mode
+        ? allProjects()
+        : allProjects().filter((project) => (store.mode.projects[pathKey(project.worktree)] ?? "forge") === mode)
+      // 置顶的项目排在最前（多个置顶按置顶时间倒序），其余保持原有顺序。
+      const pins = store.pinned?.projects ?? {}
+      return [...visible]
+        .sort((a, b) => {
+          const pa = pins[pathKey(a.worktree)] ?? 0
+          const pb = pins[pathKey(b.worktree)] ?? 0
+          if (pa && pb) return pb - pa
+          if (pa) return -1
+          if (pb) return 1
+          return 0
+        })
+        .map(stableProject)
     })
 
     return {
@@ -1461,12 +1458,12 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         open(directory: string) {
           const root = rootFor(directory)
           if (server.projects.list().find((x) => x.worktree === root)) return
-          const mode = store.mode.current
+          const mode = currentMode()
           if (mode) setStore("mode", "projects", pathKey(root), mode)
           void globalSync.project.loadSessions(root)
           server.projects.open(root)
         },
-        assign(directory: string, mode = store.mode.current) {
+        assign(directory: string, mode = currentMode()) {
           if (!mode) return
           setStore("mode", "projects", pathKey(rootFor(directory)), mode)
         },
@@ -1485,7 +1482,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       },
       mode: {
         all: availableModes,
-        current: createMemo(() => store.mode.current),
+        current: currentMode,
         hasSelected: createMemo(() => store.mode.hasSelected),
         projectMode(directory: string) {
           return store.mode.projects[pathKey(directory)]

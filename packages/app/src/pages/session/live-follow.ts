@@ -12,6 +12,7 @@
 // 全部是纯函数 + 一个不可变状态对象，便于单测（见 live-follow.test.ts）。
 
 import { createSignal } from "solid-js"
+import { isExcludedPath } from "../../utils/preview-sources"
 import { getFileMediaPreviewFormat } from "./file-preview-media"
 import { isImagePreviewPath, isOfficeBinaryPreviewPath } from "./office-preview-utils"
 
@@ -108,6 +109,13 @@ export function endFollow(state: LiveFollowState): {
 // ---------------------------------------------------------------------------
 
 export type FollowChipState = "off" | "taken" | "live" | "armed"
+
+// 在打点和防抖之前过滤，避免临时文件覆盖上一笔有效写入。
+export function isLiveWritePath(path: string) {
+  if (!path || isExcludedPath(path)) return false
+  const name = path.split(/[\\/]/).pop()
+  return !!name && !/^(?:~\$|\.~lock\.)|\.(?:tmp|swp|swx|crdownload)$|~$/i.test(name)
+}
 
 /**
  * - off   ：设置里关掉了（灰色，静止）

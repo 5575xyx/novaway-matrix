@@ -42,7 +42,7 @@ const ctx = (sessionID: SessionID): Tool.Context => ({
 type ToolResult = {
   title: string
   output: string
-  metadata: { todos: Todo.Info[]; focusPosition?: number; storagePosition?: number; truncated: boolean }
+  metadata: { todos: Todo.Info[]; closedCount?: number; focusPosition?: number; storagePosition?: number; truncated: boolean }
 }
 
 const call = (args: unknown, sessionID: SessionID, context = ctx(sessionID)) =>
@@ -393,6 +393,7 @@ describe("todoedit", () => {
       expect(result.output).toContain("2/2 completed")
       expect(result.output).toContain("the checklist was cleared")
       expect(result.metadata.todos).toEqual([])
+      expect(result.metadata.closedCount).toBe(2)
       expect(yield* rows(sessionID)).toEqual([])
     }),
   )
@@ -412,6 +413,7 @@ describe("todowrite", () => {
 
       expect(result.title).toBe("0 todos")
       expect(result.metadata.todos).toEqual([])
+      expect(result.metadata.closedCount).toBe(2)
       expect(yield* rows(sessionID)).toEqual([])
     }),
   )

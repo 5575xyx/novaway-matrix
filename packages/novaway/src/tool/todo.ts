@@ -51,6 +51,7 @@ export const Parameters = Schema.Struct({
 })
 
 type Metadata = {
+  closedCount?: number
   todos: Todo.Info[]
   /** The process lane subsequent work belongs to (used for parallel todo lanes). */
   focusPosition?: number
@@ -130,7 +131,11 @@ export const TodoWriteTool = Tool.define<typeof Parameters, Metadata, Todo.Servi
           return {
             title: `${view.todos.filter((x) => x.status !== "completed").length} todos`,
             output: JSON.stringify(view.rows.map(({ item, position }) => ({ ...item, position })), null, 2),
-            metadata: { todos: view.todos, ...view.focus() },
+            metadata: {
+              todos: view.todos, ...view.focus(),
+              // An explicit empty replacement invalidates a previous completion.
+              ...(!ctx.extra?.goalId && { closedCount: allDone && !stored.length ? params.todos.length : 0 }),
+            },
           }
         }),
     } satisfies Tool.DefWithoutID<typeof Parameters, Metadata>
@@ -308,7 +313,10 @@ export const TodoEditTool = Tool.define<typeof TodoEditParameters, Metadata, Tod
                 : [`Focused item ${focusedPosition}: ${next[focusedPosition]?.content ?? ""}`]),
               ...(clear ? ["All items are complete; the checklist was cleared."] : []),
             ].join("\n"),
-            metadata: { ...view.focus(focusedPosition), todos: clear ? [] : view.todos },
+            metadata: {
+              ...view.focus(focusedPosition), todos: clear ? [] : view.todos,
+              ...(!ctx.extra?.goalId && { closedCount: clear ? done : 0 }),
+            },
           }
         }),
     } satisfies Tool.DefWithoutID<typeof TodoEditParameters, Metadata>

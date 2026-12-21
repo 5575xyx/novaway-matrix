@@ -5,9 +5,9 @@
  * 所以替换后排版基本不动。文字被拆成多个 run（"Hel" + "lo"）时这里不猜：
  * 找不到就明确报错，让用户改用叠加文字 / 批注。
  *
- * 支持字面量 `(Hello)` 与十六进制 `<00480065>`；十六进制先按单字节读，
- * 再按 UTF-16BE 读（CID 中文字体）。压缩流会先解压，写回明文。
+ * 按 Tf 的字体编码解析文本绘制指令，跳过无法安全反向编码的字体。
  */
+import { parse } from "./content-parser"
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream } from "pdf-lib"
 
 export type StreamEntry = { ref?: PDFRef; stream: PDFRawStream }
@@ -26,9 +26,9 @@ function textToBytes(text: string): Uint8Array {
 
 function hexToBytes(hex: string): Uint8Array {
   const clean = hex.replace(/[^0-9a-fA-F]/g, "")
-  const out = new Uint8Array(Math.floor(clean.length / 2))
+  const out = new Uint8Array(Math.ceil(clean.length / 2))
   for (let index = 0; index < out.length; index += 1) {
-    out[index] = Number.parseInt(clean.slice(index * 2, index * 2 + 2), 16)
+    out[index] = Number.parseInt(clean.slice(index * 2, index * 2 + 2).padEnd(2, "0"), 16)
   }
   return out
 }
@@ -101,88 +101,6 @@ function encodeLiteral(text: string): string {
   return out
 }
 
-type Replacement = { start: number; end: number; text: string }
-
-/** 找出内容流里所有字面量 / 十六进制字符串中的匹配片段。 */
-function findReplacements(content: string, find: string, replace: string, limit: number): Replacement[] {
-  const edits: Replacement[] = []
-  let index = 0
-  let count = 0
-  while (index < content.length && count < limit) {
-    const char = content[index]!
-    if (char === "%") {
-      while (index < content.length && content[index] !== "\n" && content[index] !== "\r") index += 1
-      continue
-    }
-    if (char === "(") {
-      let cursor = index + 1
-      let depth = 1
-      let raw = ""
-      while (cursor < content.length && depth > 0) {
-        const current = content[cursor]!
-        if (current === "\\") {
-          raw += current
-          if (cursor + 1 < content.length) {
-            raw += content[cursor + 1]
-            cursor += 2
-            continue
-          }
-          cursor += 1
-          continue
-        }
-        if (current === "(") depth += 1
-        else if (current === ")") {
-          depth -= 1
-          if (depth === 0) break
-        }
-        raw += current
-        cursor += 1
-      }
-      const decoded = decodeLiteral(raw)
-      if (decoded.includes(find)) {
-        const pieces = Math.min(limit - count, decoded.split(find).length - 1)
-        let next = decoded
-        for (let piece = 0; piece < pieces; piece += 1) next = next.replace(find, replace)
-        edits.push({ start: index + 1, end: cursor, text: encodeLiteral(next) })
-        count += pieces
-      }
-      index = cursor + 1
-      continue
-    }
-    if (char === "<" && content[index + 1] !== "<") {
-      const close = content.indexOf(">", index + 1)
-      if (close === -1) break
-      const bytes = hexToBytes(content.slice(index + 1, close))
-      const latin = bytesToText(bytes)
-      if (latin.includes(find) && [...replace].every((item) => (item.codePointAt(0) ?? 0) <= 0xff)) {
-        const pieces = Math.min(limit - count, latin.split(find).length - 1)
-        let next = latin
-        for (let piece = 0; piece < pieces; piece += 1) next = next.replace(find, replace)
-        edits.push({ start: index + 1, end: close, text: bytesToHex(textToBytes(next)) })
-        count += pieces
-      } else {
-        const wide = bytesToUtf16(bytes)
-        if (wide.includes(find)) {
-          const pieces = Math.min(limit - count, wide.split(find).length - 1)
-          let next = wide
-          for (let piece = 0; piece < pieces; piece += 1) next = next.replace(find, replace)
-          edits.push({ start: index + 1, end: close, text: bytesToHex(utf16ToBytes(next)) })
-          count += pieces
-        }
-      }
-      index = close + 1
-      continue
-    }
-    if (char === "<" && content[index + 1] === "<") {
-      const close = content.indexOf(">>", index + 2)
-      index = close === -1 ? content.length : close + 2
-      continue
-    }
-    index += 1
-  }
-  return edits
-}
-
 export function contentStreams(doc: PDFDocument, contents: unknown): StreamEntry[] {
   const list: StreamEntry[] = []
   const push = (value: unknown) => {
@@ -203,7 +121,7 @@ export function contentStreams(doc: PDFDocument, contents: unknown): StreamEntry
   return list
 }
 
-export function rewriteStream(doc: PDFDocument, entry: StreamEntry, bytes: Uint8Array): void {
+function rewrittenStream(doc: PDFDocument, entry: StreamEntry, bytes: Uint8Array) {
   const dict = PDFDict.withContext(doc.context)
   for (const [key, value] of entry.stream.dict.entries()) {
     const name = key.toString()
@@ -211,9 +129,11 @@ export function rewriteStream(doc: PDFDocument, entry: StreamEntry, bytes: Uint8
     dict.set(key, value)
   }
   dict.set(PDFName.of("Length"), PDFNumber.of(bytes.length))
-  const next = PDFRawStream.of(dict, bytes)
-  // 直接挂在页面上的流没有 ref，改不了；这种情况极少，跳过即可。
-  if (entry.ref) doc.context.assign(entry.ref, next)
+  return PDFRawStream.of(dict, bytes)
+}
+
+export function rewriteStream(doc: PDFDocument, entry: StreamEntry, bytes: Uint8Array): void {
+  if (entry.ref) doc.context.assign(entry.ref, rewrittenStream(doc, entry, bytes))
 }
 
 /**
@@ -228,28 +148,63 @@ export function replacePageText(
 ): number {
   if (find === "") return 0
   const page = doc.getPage(pageIndex)
-  const entries = contentStreams(doc, page.node.Contents())
-  let remaining = all ? Number.MAX_SAFE_INTEGER : 1
-  let replaced = 0
-  for (const entry of entries) {
-    if (remaining <= 0) break
-    let bytes: Uint8Array
-    try {
-      bytes = decodePDFRawStream(entry.stream).decode()
-    } catch {
-      continue
+  const contents = page.node.Contents()
+  const entries = contentStreams(doc, contents)
+  const fonts = page.node.Resources()?.lookupMaybe(PDFName.of("Font"), PDFDict)
+  if (!contents || !fonts) return 0
+  // 多页可能共享同一内容流或数组，仅替换当前页的引用。
+  const streams =
+    contents instanceof PDFArray ? contents.clone() : doc.context.obj([page.node.get(PDFName.of("Contents"))!])
+  if (streams.size() !== entries.length) throw new Error("页面包含无法读取的内容流，已取消替换")
+  type Encoding = "wide" | "simple" | undefined
+  const stack: Encoding[] = []
+  let encoding: Encoding
+  let count = 0
+  for (const [index, entry] of entries.entries()) {
+    if (!all && count) break
+    const content = bytesToText(decodePDFRawStream(entry.stream).decode())
+    let offset = 0
+    let output = ""
+    for (const step of parse(content)) {
+      if (!all && count) break
+      if (step.operator === "q") stack.push(encoding)
+      if (step.operator === "Q") encoding = stack.pop()
+      if (step.operator === "Tf") {
+        const key = step.operands[0]
+        const font = key?.kind === "name" ? fonts.lookupMaybe(PDFName.of(key.value), PDFDict) : undefined
+        const name = font?.get(PDFName.of("Encoding"))?.toString()
+        encoding = undefined
+        if (!font || font.has(PDFName.of("ToUnicode"))) continue
+        if (name === "/UniGB-UCS2-H") encoding = "wide"
+        if (name === "/WinAnsiEncoding" || (!name && font.get(PDFName.of("Subtype"))?.toString() === "/Type1"))
+          encoding = "simple"
+        continue
+      }
+      if (!encoding || !["Tj", "TJ", "'", '"'].includes(step.operator)) continue
+      const items = step.operands.flatMap((item) => (item.kind === "array" ? item.items : [item]))
+      for (const item of items) {
+        if (!all && count) break
+        if (item.kind !== "string") continue
+        const raw = item.raw.slice(1, -1)
+        const bytes = item.hex ? hexToBytes(raw) : textToBytes(decodeLiteral(raw))
+        const text = encoding === "wide" ? bytesToUtf16(bytes) : bytesToText(bytes)
+        const at = text.indexOf(find)
+        if (at < 0) continue
+        if (encoding === "simple" && /[^\x20-\x7e\xa0-\xff]/.test(replace))
+          throw new Error("原文字体无法写入这些字符，请使用叠加文字或修改源文档")
+        if (encoding === "wide" && /[\ud800-\udfff]/.test(replace)) throw new Error("当前 PDF 字体不支持这些字符")
+        const parts = all ? text.split(find) : [text.slice(0, at), text.slice(at + find.length)]
+        count += parts.length - 1
+        const next = parts.join(replace)
+        const encoded = encoding === "wide" ? utf16ToBytes(next) : textToBytes(next)
+        output += content.slice(offset, item.start + 1)
+        output += item.hex ? bytesToHex(encoded) : encodeLiteral(bytesToText(encoded))
+        offset = item.start + item.raw.length - 1
+      }
     }
-    const content = bytesToText(bytes)
-    const edits = findReplacements(content, find, replace, remaining)
-    if (edits.length === 0) continue
-    let next = content
-    // 从后往前替换，偏移不会失效。
-    for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
-      next = next.slice(0, edit.start) + edit.text + next.slice(edit.end)
-      replaced += 1
-      remaining -= 1
-    }
-    rewriteStream(doc, entry, textToBytes(next))
+    if (!offset) continue
+    streams.set(index, doc.context.register(rewrittenStream(doc, entry, textToBytes(output + content.slice(offset)))))
   }
-  return replaced
+  if (count) page.node.set(PDFName.of("Contents"), streams)
+  return count
 }
