@@ -988,6 +988,7 @@ export function MessageTimeline(props: {
   scroll: { overflow: boolean; bottom: boolean; jump: boolean }
   onResumeScroll: () => void
   setScrollRef: (el: HTMLDivElement | undefined) => void
+  onTimelineTitleChange?: (visible: boolean) => void
   onScheduleScrollState: (el: HTMLDivElement) => void
   onAutoScrollHandleScroll: () => void
   onPauseFollow: () => void
@@ -1711,6 +1712,11 @@ export function MessageTimeline(props: {
     draft: "",
     editing: false,
   })
+  // Avoid a frame-wide :has() selector that invalidates the entire conversation
+  // whenever streaming Markdown adds a node or the virtualizer moves a row.
+  const hasTimelineTitle = createMemo(() => showHeader() && !!(childTitle() || title.editing))
+  createEffect(() => props.onTimelineTitleChange?.(hasTimelineTitle()))
+  onCleanup(() => props.onTimelineTitleChange?.(false))
   let titleRef: HTMLInputElement | undefined
   const [bar, setBar] = createStore({
     ms: pace(640),

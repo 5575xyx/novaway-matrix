@@ -56,6 +56,7 @@ const agentLabels: Record<string, string> = {
   title: "标题生成",
   summary: "摘要生成",
   compaction: "上下文压缩",
+  "office-suite_coordinator": "Office Copilot",
   "office-document": "文档整理",
   "office-ppt": "PPT生成",
   "office-data": "表格分析",
@@ -69,6 +70,7 @@ const agentLabels: Record<string, string> = {
 
 const skillLabels: Record<string, string> = {
   "customize-novaway": "自定义 NovaWay",
+  "office-suite_office-copilot": "Office Copilot 办公技能",
   "office-document": "文档整理技能",
   "office-ppt": "PPT生成技能",
   "office-data": "表格分析技能",

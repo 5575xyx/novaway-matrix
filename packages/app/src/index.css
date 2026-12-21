@@ -6162,7 +6162,7 @@ html[data-wallpaper][data-color-scheme="dark"] body::after {
 }
 
 /* The web timeline owns the editable title. Desktop keeps its workspace title. */
-[data-component="conv-frame"]:has([data-session-title] [data-slot="session-title-child"])
+[data-component="conv-frame"][data-timeline-title]
   > [data-component="workspace-header"]:has([data-slot="workspace-branch"]):not(:has([data-slot="workspace-parent"])) {
   [data-slot="workspace-title"] {
     display: none;

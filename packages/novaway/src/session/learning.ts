@@ -6,7 +6,8 @@ import { BackgroundJobTable } from "@/background/job.sql"
 import { InstanceState } from "@/effect/instance-state"
 import { Database, eq } from "@/storage/db"
 import type { MessageV2 } from "./message-v2"
-import { continuesTaskScope } from "../workflow/guard"
+import { continuesTaskScope, criterionChanges } from "../workflow/guard"
+import { requestIdentity } from "./goal-criteria"
 import { passedExecution, recordedCases, recordedSummary } from "../verify/summary"
 
 const log = Log.create({ service: "session.learning" })
@@ -230,7 +231,7 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
     return [user, ...rest.slice(-24)]
   })
   const latestText = current && !optedOut(current.text) && !sensitive(current.text) ? current.text : ""
-  const correction =
+  const correction = !!criterionChanges(latestText) ||
     /(?:不对|纠正|更正|不是.{0,30}而是|说错|搞错|应该改|actually|correction|instead of|that's wrong)/i.test(latestText)
   const decision =
     explicitStatement(latestText, latestText) ||
@@ -238,8 +239,9 @@ export function window(messages: readonly MessageV2.WithParts[], sourceMessageID
       latestText,
     )
   const recovery = entries.some((entry) => entry.turnID === current?.id && entry.recovered)
-  const userTurns = selected.map((turn) => normalized(turn.text)).filter(Boolean)
-  const repeated = !continuesTaskScope(latestText) && userTurns.slice(0, -1).includes(normalized(latestText))
+  const userTurns = selected.map((turn) => normalized(requestIdentity(turn.text)))
+  const repeated = !!latestText && !continuesTaskScope(latestText) &&
+    userTurns.slice(0, -1).includes(normalized(requestIdentity(latestText)))
   // Drop older non-user records first; keep source IDs and roles even when text is truncated.
   while (JSON.stringify(entries).length > Math.max(2, maxChars) && entries.length) {
     const nonUser = entries.findIndex((entry) => entry.role !== "user")
@@ -403,16 +405,18 @@ export function evolutionEvidence(
   const explicit = evidence.some(
     (entry) =>
       entry.role === "user" && entry.turnID === context.sourceMessageID &&
-      /(?:纠正|更正|以后|今后|始终|每次|流程|习惯|不对|应该|always|from now on|correction|instead|workflow)/i.test(
+      !criterionChanges(entry.text) &&
+      /(?:以后|今后|始终|每次|我的习惯|我习惯|固定流程|默认流程|\balways\b|from now on|my usual workflow)/i.test(
         entry.text,
       ),
   )
   // A reminder to continue or the same pasted request twice is not independent
   // evidence of a durable workflow. Verified recoveries still count.
-  const requests = evidence.filter((entry) => entry.role === "user" && !continuesTaskScope(entry.text))
+  const requests = evidence.filter((entry) => entry.role === "user" &&
+    !continuesTaskScope(entry.text) && !criterionChanges(entry.text))
   return explicit || evidence.some((entry) => entry.turnID === context.sourceMessageID && entry.recovered) ||
     (requests.some((entry) => entry.turnID === context.sourceMessageID) &&
-      new Set(requests.map((entry) => normalized(entry.text))).size >= 2)
+      new Set(requests.map((entry) => normalized(requestIdentity(entry.text)))).size >= 2)
 }
 
 /** Bounded, relevant records, not an unbounded second conversation transcript. */

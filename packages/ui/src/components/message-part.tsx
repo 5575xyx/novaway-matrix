@@ -261,29 +261,9 @@ export type PartComponent = Component<MessagePartProps>
 
 export const PART_MAPPING: Record<string, PartComponent | undefined> = {}
 
-// Catch up immediately once text falls behind, without rendering every delta synchronously.
-const TEXT_RENDER_CATCHUP_BACKLOG = 0
-const TEXT_RENDER_SNAP = /[\s.,!?;:)\]]/
-
-function step(size: number) {
-  if (size <= 12) return 2
-  if (size <= 48) return 4
-  if (size <= 96) return 8
-  return Math.min(24, Math.ceil(size / 8))
-}
-
-function next(text: string, start: number) {
-  const end = Math.min(text.length, start + step(text.length - start))
-  const max = Math.min(text.length, end + 8)
-  for (let i = end; i < max; i++) {
-    if (TEXT_RENDER_SNAP.test(text[i] ?? "")) return i + 1
-  }
-  return end
-}
-
 function createPacedValue(getValue: () => string, live?: () => boolean) {
-  const [value, setValue] = createSignal(getValue())
-  let shown = getValue()
+  const latest = createMemo(getValue)
+  const [value, setValue] = createSignal(latest())
   let frame: number | undefined
 
   const clear = () => {
@@ -292,58 +272,57 @@ function createPacedValue(getValue: () => string, live?: () => boolean) {
     frame = undefined
   }
 
-  const sync = (text: string) => {
-    shown = text
-    setValue(text)
-  }
-
-  const run = () => {
-    frame = undefined
-    const text = getValue()
-    if (!live?.()) {
-      sync(text)
-      return
-    }
-    if (!text.startsWith(shown) || text.length <= shown.length) {
-      sync(text)
-      return
-    }
-    const backlog = text.length - shown.length
-    if (backlog > TEXT_RENDER_CATCHUP_BACKLOG) {
-      sync(text)
-      return
-    }
-    const end = next(text, shown.length)
-    sync(text.slice(0, end))
-    if (end < text.length) frame = requestAnimationFrame(run)
-  }
-
   createEffect(() => {
-    const text = getValue()
-    if (!live?.()) {
+    const text = latest()
+    const shown = untrack(value)
+    if (!live?.() || text.length <= shown.length || !text.startsWith(shown)) {
       clear()
-      sync(text)
+      setValue(text)
       return
     }
-    if (!text.startsWith(shown) || text.length < shown.length) {
-      clear()
-      sync(text)
-      return
-    }
-    if (text.length === shown.length || frame !== undefined) return
-    frame = requestAnimationFrame(run)
+    // Coalesce appends, including updates received while this frame was queued.
+    frame ??= requestAnimationFrame(() => {
+      frame = undefined
+      setValue(latest())
+    })
   })
 
-  onCleanup(() => {
-    clear()
-  })
+  onCleanup(clear)
 
   return value
 }
 
 const LARGE_PLAIN_STREAM_THRESHOLD = 16_384
 
-type TextChunks = { baseText: string; chunks: readonly string[]; length: number }
+type TextChunks = { baseText: string; chunks: readonly string[]; visibleCount?: number }
+
+// The reducer appends to the same array until an authoritative snapshot replaces it.
+function createChunkText(props: MarkdownProps & { chunks?: () => TextChunks | undefined }) {
+  let source: readonly string[] | undefined
+  let base = ""
+  let text = ""
+  let consumed = 0
+  return () => {
+    const state = props.chunks?.()
+    const chunks = state?.chunks
+    const count = state?.visibleCount ?? chunks?.length ?? 0
+    const nextBase = state?.baseText ?? ""
+    if (source !== chunks || base !== nextBase || count < consumed) {
+      source = chunks
+      base = nextBase
+      text = base
+      consumed = 0
+    }
+    if (!chunks) return props.text
+    // Subscribe to length, not every historical chunk in Solid's store.
+    if (consumed === count) return text
+    untrack(() => {
+      while (consumed < count) text += chunks[consumed++]
+    })
+    return text
+  }
+}
+
 type MarkdownProps = {
   text: string
   cacheKey: string
@@ -366,10 +345,7 @@ function PacedMarkdown(props: MarkdownProps & { chunks?: () => TextChunks | unde
     const text = base()
     return text !== undefined && isPlainStream(text)
   })
-  const richText = () => {
-    const state = props.chunks?.()
-    return state ? state.baseText + state.chunks.join("") : props.text
-  }
+  const richText = createChunkText(props)
   return (
     <Show
       when={plain()}
@@ -392,11 +368,9 @@ function PacedMarkdown(props: MarkdownProps & { chunks?: () => TextChunks | unde
 
 function ChunkedPlainMarkdown(props: MarkdownProps & { chunks: () => TextChunks | undefined }) {
   const baseText = () => props.text
-  const fullText = () => {
-    const state = props.chunks()
-    return state ? state.baseText + state.chunks.join("") : baseText()
-  }
-  const [fallback, setFallback] = createSignal(!isPlainStream(baseText()))
+  const fullText = createChunkText(props)
+  // PacedMarkdown already checked the base before mounting this branch.
+  const [fallback, setFallback] = createSignal(false)
   let root: HTMLDivElement | undefined
   let consumed = 0
 
@@ -404,11 +378,12 @@ function ChunkedPlainMarkdown(props: MarkdownProps & { chunks: () => TextChunks 
     const state = props.chunks()
     const element = root
     if (!state || !element || fallback()) return
-    if (state.baseText !== baseText() || !isPlainStream(state.baseText)) {
+    if (state.baseText !== baseText()) {
       setFallback(true)
       return
     }
-    while (consumed < state.chunks.length) {
+    const count = state.visibleCount ?? state.chunks.length
+    while (consumed < count) {
       const chunk = state.chunks[consumed]
       if (!canAppendPlainTail(chunk)) {
         setFallback(true)
@@ -1380,8 +1355,19 @@ function quoteAttachmentOf(
   }
 }
 
+// Virtualized rows remount frequently. Keep only the current locale's formatters.
+let messageFormats: { locale: string; time: Intl.DateTimeFormat; number: Intl.NumberFormat } | undefined
+function formatsFor(locale: string) {
+  if (messageFormats?.locale === locale) return messageFormats
+  messageFormats = {
+    locale,
+    time: new Intl.DateTimeFormat(locale, { timeStyle: "short" }),
+    number: new Intl.NumberFormat(locale),
+  }
+  return messageFormats
+}
+
 export function UserMessageDisplay(props: { message: UserMessage; parts: PartType[]; actions?: UserActions }) {
-  const data = useData()
   const dialog = useDialog()
   const i18n = useI18n()
   const [state, setState] = createStore({
@@ -1412,19 +1398,10 @@ export function UserMessageDisplay(props: { message: UserMessage; parts: PartTyp
 
   const agents = createMemo(() => (props.parts?.filter((p) => p.type === "agent") as AgentPart[]) ?? [])
 
-  const model = createMemo(() => {
-    const providerID = props.message.model?.providerID
-    const modelID = props.message.model?.modelID
-    if (!providerID || !modelID) return ""
-    const match = data.store.provider?.all?.find((p) => p.id === providerID)
-    return match?.models?.[modelID]?.name ?? modelID
-  })
-  const timefmt = createMemo(() => new Intl.DateTimeFormat(i18n.locale(), { timeStyle: "short" }))
-
   const stamp = createMemo(() => {
     const created = props.message.time?.created
     if (typeof created !== "number") return ""
-    return timefmt().format(created)
+    return formatsFor(i18n.locale()).time.format(created)
   })
 
   const metaHead = createMemo(() => {
@@ -1982,8 +1959,7 @@ function createStreamDisplay(
   const current = createMemo((previous: { id: string; text: string; chunks?: TextChunks } | undefined) => {
     const id = part().id
     const hold = paused()
-    // Chunks are appended in place. Detach the visible prefix only when
-    // scrolling starts, without subscribing to subsequent array mutations.
+    // Hold the existing stream while scrolling, even if its store entry is replaced.
     if (hold && previous?.id === id) return previous
     const read = () => {
       const text = (data.store.part_text_accum_delta?.[id] ?? part().text ?? "").trim()
@@ -1992,10 +1968,15 @@ function createStreamDisplay(
     }
     return hold ? untrack(read) : read()
   })
-  const chunks = createMemo(() => {
+  const chunks = createMemo<TextChunks | undefined>(() => {
     const value = current().chunks
     if (!value || !paused()) return value
-    return untrack(() => ({ ...value, chunks: value.chunks.slice() }))
+    // The array is append-only. Freeze the boundary without copying the history.
+    return untrack(() => ({
+      baseText: value.baseText,
+      chunks: value.chunks,
+      visibleCount: value.chunks.length,
+    }))
   })
   return { text: () => current().text, chunks }
 }
@@ -2003,68 +1984,52 @@ function createStreamDisplay(
 PART_MAPPING["text"] = function TextPartDisplay(props) {
   const data = useData()
   const i18n = useI18n()
-  const numfmt = createMemo(() => new Intl.NumberFormat(i18n.locale()))
   const part = () => props.part as TextPart
   const interrupted = createMemo(
     () =>
       props.message.role === "assistant" && (props.message as AssistantMessage).error?.name === "MessageAbortedError",
   )
 
-  const model = createMemo(() => {
+  const duration = () => {
     if (props.message.role !== "assistant") return ""
     const message = props.message as AssistantMessage
-    const match = data.store.provider?.all?.find((p) => p.id === message.providerID)
-    return match?.models?.[message.modelID]?.name ?? message.modelID
-  })
-
-  const duration = createMemo(() => {
-    if (props.message.role !== "assistant") return ""
-    const message = props.message as AssistantMessage
+    const turn = props.turnDurationMs
     const completed = message.time.completed
-    const ms =
-      typeof props.turnDurationMs === "number"
-        ? props.turnDurationMs
-        : typeof completed === "number"
-          ? completed - message.time.created
-          : -1
+    const ms = turn ?? (typeof completed === "number" ? completed - message.time.created : -1)
     if (!(ms >= 0)) return ""
+    const numfmt = formatsFor(i18n.locale()).number
     const total = Math.round(ms / 1000)
-    if (total < 60) return i18n.t("ui.message.duration.seconds", { count: numfmt().format(total) })
+    if (total < 60) return i18n.t("ui.message.duration.seconds", { count: numfmt.format(total) })
     const minutes = Math.floor(total / 60)
     const seconds = total % 60
     return i18n.t("ui.message.duration.minutesSeconds", {
-      minutes: numfmt().format(minutes),
-      seconds: numfmt().format(seconds),
+      minutes: numfmt.format(minutes),
+      seconds: numfmt.format(seconds),
     })
-  })
-
-  const meta = createMemo(() => {
-    if (props.message.role !== "assistant") return ""
-    const items = [duration(), interrupted() ? i18n.t("ui.message.interrupted") : ""]
-    return items.filter((x) => !!x).join(" \u00B7 ")
-  })
+  }
 
   const streaming = createMemo(
     () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
   )
   const { text, chunks } = createStreamDisplay(part, () => streaming() && !!props.deferStreaming)
-  const isLastTextPart = createMemo(() => {
-    const last = (data.store.part?.[props.message.id] ?? [])
-      .filter((item): item is TextPart => item?.type === "text" && !!item.text?.trim())
-      .at(-1)
+  const showCopy = createMemo(() => {
+    const target = props.message.role === "assistant" ? props.showAssistantCopyPartID : undefined
+    if (target !== undefined) return target !== null && target === part().id
+    const last = data.store.part?.[props.message.id]?.findLast((item) => item?.type === "text" && !!item.text?.trim())
     return last?.id === part().id
   })
-  const showCopy = createMemo(() => {
-    if (props.message.role !== "assistant") return isLastTextPart()
-    if (props.showAssistantCopyPartID === null) return false
-    if (typeof props.showAssistantCopyPartID === "string") return props.showAssistantCopyPartID === part().id
-    return isLastTextPart()
+  const meta = createMemo(() => {
+    if (props.message.role !== "assistant" || !showCopy()) return ""
+    const items = [duration(), interrupted() ? i18n.t("ui.message.interrupted") : ""]
+    return items.filter((x) => !!x).join(" \u00B7 ")
   })
   const [copied, setCopied] = createSignal(false)
 
   const handleCopy = async () => {
     const accumulated = chunks()
-    const content = accumulated ? accumulated.baseText + accumulated.chunks.join("") : text()
+    const count = accumulated?.visibleCount
+    const visible = count === undefined ? accumulated?.chunks : accumulated?.chunks.slice(0, count)
+    const content = accumulated && visible ? accumulated.baseText + visible.join("") : text()
     if (!content) return
     if (await writeClipboard(content)) {
       setCopied(true)
@@ -2141,7 +2106,6 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
 
 PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
   const i18n = useI18n()
-  const numfmt = createMemo(() => new Intl.NumberFormat(i18n.locale()))
   const part = () => props.part as ReasoningPart
   const streaming = createMemo(
     () =>
@@ -2170,10 +2134,11 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
   const duration = createMemo(() => {
     const total = elapsed()
     if (!total) return ""
-    if (total < 60) return i18n.t("ui.message.duration.seconds", { count: numfmt().format(total) })
+    const numfmt = formatsFor(i18n.locale()).number
+    if (total < 60) return i18n.t("ui.message.duration.seconds", { count: numfmt.format(total) })
     return i18n.t("ui.message.duration.minutesSeconds", {
-      minutes: numfmt().format(Math.floor(total / 60)),
-      seconds: numfmt().format(total % 60),
+      minutes: numfmt.format(Math.floor(total / 60)),
+      seconds: numfmt.format(total % 60),
     })
   })
 

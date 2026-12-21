@@ -103,6 +103,31 @@ it("replanning distinguishes outdated tasks from missing current requirements", 
   expect(complete).not.toContain("旧版或未知验收项")
 })
 
+it("goal reminders preserve original positions and exclude unrelated or retired progress", () => {
+  const tasks = [
+    { ...todo("other active", "in_progress"), goalId: "other" },
+    todo("shared"),
+    { ...todo("current task", "in_progress"), goalId: "current" },
+    { ...todo("other closed", "completed"), goalId: "other" },
+    todo("C1-aaaaaaaaaaaa retired", "completed"),
+    todo("finished", "completed"),
+  ]
+  const body = planCheckpoint(tasks, true, [], false, "current")!
+  const data = JSON.parse(body.split("\n").at(-1)!)
+  expect(data.items.map((item: { position: number }) => item.position)).toEqual([2, 1])
+  expect(data.closedItems).toEqual([{ position: 5, content: "finished" }])
+  expect(data.completed).toBe(1)
+  expect(body).not.toContain("other")
+  const reminder = todoReminder(tasks, "current")
+  expect(reminder).toContain("2. [in_progress] current task")
+  expect(reminder).not.toContain("other")
+  expect(reminder).not.toContain("retired")
+  expect(reminder).toContain("旧验收项")
+  expect(todoReminder(tasks, "current", [{ id: "C1-aaaaaaaaaaaa", text: "valid" }])).toContain("4. [completed]")
+  expect(todoReminder(tasks)).not.toContain("current task")
+  expect(planCheckpoint([tasks[0]], true)).toContain("todowrite")
+})
+
 it("long plans retain active criteria and later integration checks within a bounded preview", () => {
   const criteria = Array.from({ length: 80 }, (_, index) => ({
     id: "C" + (index + 1) + "-0123456789ab", text: "x".repeat(200) + " verify CLI " + index,

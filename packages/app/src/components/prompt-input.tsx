@@ -1530,8 +1530,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const placeholder = createMemo(() => {
     if (officeUnavailable()) return "办公插件正在后台准备，请稍候…"
-    if (officeWorkbenchMode() && store.mode === "normal" && commentCount() === 0)
+    if (officeWorkbenchMode() && store.mode === "normal" && commentCount() === 0) {
+      if (officeAgent()?.options?.officeCoordinator === true && language.locale().startsWith("zh")) return "描述要完成的工作，或添加文件并说明希望得到的结果…"
       return office.activeAction().placeholder
+    }
     return promptPlaceholder({
       mode: store.mode,
       commentCount: commentCount(),
@@ -2606,6 +2608,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       module.transformOfficePrompt({
         prompt: value,
         actionID: office.activeID(),
+        coordinator: officeAgent()?.options?.officeCoordinator === true,
         skillName: officeAgent()?.options?.defaultSkill as string | undefined,
         quickMode: office.quickMode(),
         pptTemplate: office.pptTemplate(),

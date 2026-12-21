@@ -133,10 +133,11 @@ export function unresolvedTests(runs: TestRun[], edits: ReadonlyMap<string, numb
         : [...run.cases.failed].some((id) => retest.cases.skipped.has(id))
           ? "previously failing test skipped"
           : missing ? "previously failing test absent from complete rerun"
-          : (retest.skippedCount > run.skippedCount || retest.cases.filtered > run.cases.filtered) &&
-            run.passedCount !== undefined && retest.passedCount !== undefined &&
+          : run.passedCount !== undefined && retest.passedCount !== undefined &&
             retest.passedCount < run.passedCount + run.failedCount
-            ? "coverage lost to skips or filters"
+            ? retest.skippedCount > run.skippedCount || retest.cases.filtered > run.cases.filtered
+              ? "coverage lost to skips or filters"
+              : "fewer tests executed"
             : undefined
     if (reason && !pending.has(run.key))
       pending.set(run.key, { runner: run.runner, filtered: run.filtered, reason, failed: run.failedCount })

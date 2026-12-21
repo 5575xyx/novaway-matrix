@@ -12,6 +12,11 @@ import * as Tool from "./tool"
  * 还差一步依赖。这个工具把「准备环境」暴露给 Agent：不拼 pip 命令、不碰系统
  * Python，和安装流程用的是同一套隔离 venv，失败原因能如实报给用户。
  */
+function skillRoot(location: string) {
+  if (location === "<built-in>" || location.startsWith("plugin://")) return
+  return path.basename(location).toLowerCase() === "skill.md" ? path.dirname(location) : location
+}
+
 type Metadata = { name: string; state: SkillPython.State; python?: string }
 
 const Parameters = Schema.Struct({
@@ -82,7 +87,8 @@ export const SkillPythonTool = Tool.define(
                 }),
               )
             }
-            const found = yield* Effect.promise(() => SkillPython.findRequirements(path.dirname(info.location)))
+            const root = skillRoot(info.location)
+            const found = root ? yield* Effect.promise(() => SkillPython.findRequirements(root)) : undefined
             if (!found) {
               throw new Error(
                 setupFailure({
@@ -146,7 +152,8 @@ export const SkillPythonTool = Tool.define(
 
           const rows: Array<{ name: string; file: string; status: SkillPython.Status }> = []
           for (const item of all) {
-            const dir = path.dirname(item.location)
+            const dir = skillRoot(item.location)
+            if (!dir) continue
             const found = yield* Effect.promise(() => SkillPython.findRequirements(dir))
             if (!found) continue
             // 环境按技能名记录；历史记录可能落在扩展目录名上，两种都认。

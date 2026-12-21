@@ -561,6 +561,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
 
   const [ui, setUi] = createStore({
     pendingMessage: undefined as string | undefined,
+    timelineTitle: false,
     reviewSnap: false,
     scroll: {
       overflow: false,
@@ -2991,6 +2992,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
                     class="@container relative flex-1 min-h-0 flex flex-col rounded-[var(--workspace-panel-radius)] border border-border bg-panel overflow-hidden"
                     classList={{ "rounded-tr-none": !props.embedded && sidePaneOpen() && !geometry() }}
                     data-component="conv-frame"
+                    data-timeline-title={ui.timelineTitle ? "" : undefined}
                     data-chat-session={params.id}
                   >
                     <div data-slot="chat-shores" aria-hidden="true" />
@@ -3108,6 +3110,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
                                     scroll={ui.scroll}
                                     onResumeScroll={resumeScroll}
                                     setScrollRef={setScrollRef}
+                                    onTimelineTitleChange={(visible) => setUi("timelineTitle", visible)}
                                     onScheduleScrollState={scheduleScrollState}
                                     onAutoScrollHandleScroll={autoScroll.handleScroll}
                                     onPauseFollow={autoScroll.pause}

@@ -178,6 +178,8 @@ export async function status(name: string): Promise<SkillPythonStatus> {
 /** 常见包名 → import 名；只用于装完后的冒烟验证，认不出来就跳过。 */
 const MODULE_NAMES: Record<string, string> = {
   "python-pptx": "pptx",
+  "python-docx": "docx",
+  openpyxl: "openpyxl",
   pyyaml: "yaml",
   "skia-pathops": "pathops",
   uharfbuzz: "uharfbuzz",

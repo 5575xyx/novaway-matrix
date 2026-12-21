@@ -191,6 +191,11 @@ const cases = [
   ["D184", "定向验收期间修改文件后必须重新测试", "super-agent/store", "an edit during targeted verification requires a fresh test before completion"],
   ["D185", "新报告不能使修改前的测试结果重新生效", "super-agent/validity", "a new report cannot refresh test evidence captured before a workspace edit"],
   ["D186", "最终验收等待文件写入，基线测试仍可先跑", "super-agent/planner", "acceptance tests wait for native writes but baseline diagnostics stay runnable"],
+  ["D187", "同一行的六项要求可逐项修订", "session/numbered-request", "inline lists retain all six outcomes and allow targeted corrections"],
+  ["D188", "复测无跳过记录但运行数减少时阻止误交付", "session/tool-recovery", "silent loss of test discovery blocks delivery until coverage returns"],
+  ["D189", "中文序号批量修订保留未改要求，冲突需解决", "session/numbered-request", "Chinese ordinal edits preserve sibling tasks and reject ambiguous changes"],
+  ["D190", "区分任务修订与长期工作习惯", "session/learning", "a task correction triggers review without turning product workflows into habits"],
+  ["D191", "跨目标待办隔离且保留原始位置，过期成果不计入当前进度", "session/todo-reminder", "goal reminders preserve original positions and exclude unrelated or retired progress"],
 ] as const
 
 const root = path.resolve(import.meta.dir, "..")

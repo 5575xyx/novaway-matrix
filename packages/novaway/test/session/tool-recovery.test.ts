@@ -210,6 +210,16 @@ test("overlapping retests use the last completion and respect intervening edits"
   expect(unresolvedTests([baseline, run(17, 18, "(pass) new\n2 pass\n0 fail")])).toEqual([])
 })
 
+test("silent loss of test discovery blocks delivery until coverage returns", () => {
+  const run = (output: string, start: number) => testEvidence({
+    ...failure, state: { ...failure.state, output, metadata: { exit: 0 }, time: { start, end: start + 1 } },
+  }, process.cwd())!
+  const failed = run("8 pass\n2 fail", 1)
+  const reduced = run("9 pass\n0 fail", 3)
+  expect(unresolvedTests([failed, reduced])[0]?.reason).toBe("fewer tests executed")
+  expect(unresolvedTests([failed, reduced, run("10 pass\n0 fail", 5)])).toEqual([])
+})
+
 test("new skips cannot conceal lost coverage on the latest retest", () => {
   const run = (output: string, start: number) => {
     const result = testEvidence({

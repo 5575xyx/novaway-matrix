@@ -1,4 +1,5 @@
 export type OfficeArtifact = {
+  kind?: OfficeArtifactKind
   body: string
   memory: string
   slides: OfficeSlide[]
@@ -177,8 +178,10 @@ export function extractOfficeArtifact(input: string): OfficeArtifact | undefined
   if (findHeading(lines.slice(0, bodyHeading + 1), "PPT 需求确认") !== -1) return
 
   const memoryHeading = findHeading(lines, "可沉淀记忆/可进化建议")
+  const marker = lines[bodyHeading + 1]?.trim().match(/^<!-- office-kind:([a-z]+) -->$/)?.[1]
+  const kind = marker && isOfficeArtifactKind(marker) ? marker : undefined
   const bodyContent = lines
-    .slice(bodyHeading + 1, memoryHeading > bodyHeading ? memoryHeading : lines.length)
+    .slice(bodyHeading + (kind ? 2 : 1), memoryHeading > bodyHeading ? memoryHeading : lines.length)
     .join("\n")
     .trim()
   if (!bodyContent) return
@@ -198,6 +201,7 @@ export function extractOfficeArtifact(input: string): OfficeArtifact | undefined
         : "",
     slides,
     title,
+    ...(kind ? { kind } : {}),
     filename: `${filenameSafe(title)}.md`,
   }
 }
@@ -486,6 +490,12 @@ export type OfficeArtifactKind =
 export function officeArtifactKind(artifact: OfficeArtifact, agent?: string): OfficeArtifactKind {
   agent = agent?.replace(/^office-suite_/, "")
   if (artifact.slides.length > 0 || agent === "office-ppt") return "ppt"
+  if (artifact.kind) return artifact.kind
+  if (agent && ["excel-dashboard", "excel-data", "excel-formula", "spreadsheet", "data-analysis"].includes(agent))
+    return "data"
+  if (agent === "communication" || agent === "meeting") return agent
+  if (agent === "knowledge-management" || agent === "research") return "knowledge"
+  if (agent === "project-management" || agent === "personal-productivity") return "task"
   if (agent?.startsWith("office-")) {
     const kind = agent.slice("office-".length)
     if (isOfficeArtifactKind(kind)) return kind

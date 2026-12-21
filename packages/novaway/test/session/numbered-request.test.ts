@@ -1,5 +1,35 @@
 import { expect, test } from "bun:test"
-import { checklistLinks, criterionIssues, requestContract, requestCriteria, requestedTests } from "../../src/session/goal-criteria"
+import { checklistLinks, criterionIssues, requestContract, requestCriteria, requestIdentity, requestedTests } from "../../src/session/goal-criteria"
+import { refinesTaskScope } from "../../src/workflow/guard"
+
+test("Chinese ordinal edits preserve sibling tasks and reject ambiguous changes", () => {
+  const initial = "1. 实现导出。2. 保留排序。3. 运行 bun test"
+  const change = "取消第一点；请把第二条改成保留第十条记录，第三项改为运行 npm test"
+  expect(refinesTaskScope(change)).toBe(true)
+  const revised = requestContract("r", [initial, change, "继续"])
+  expect(revised.criteria.map((item) => item.text)).toEqual(["保留第十条记录", "运行 npm test"])
+  expect(requestedTests(revised.activeText).map((entry) => entry.runner)).toEqual(["npm test"])
+  const conflict = [initial, "第二点改为保留排序；第2项改为取消排序", "第十二条改为搜索"]
+  expect(requestContract("r", conflict).unresolved).toEqual([2, 12])
+  expect(requestContract("r", [...conflict, "撤回第十二点待确认修改", "第二条改为保留排序"]).unresolved).toEqual([])
+  for (const text of ["第零点改为搜索", "第二点改为搜索吗？", "示例：第二点改为搜索", "删除第二条记录", "取消第一点；第二点改为登录吗"]) {
+    expect(refinesTaskScope(text)).toBe(false)
+  }
+})
+
+test("inline lists retain all six outcomes and allow targeted corrections", () => {
+  const text = "1. 理解需求。2. 拆解任务。3. 持续推进。4. 切换方案。5. 运行 bun test。6. 学习偏好。按照这6点继续进行改进"
+  const lines = text.replaceAll(/。(?!按照)/g, "。\n")
+  expect(requestCriteria("r", text)).toHaveLength(6)
+  expect(requestIdentity(text)).toBe(requestIdentity(lines))
+  expect(requestIdentity(text)).not.toBe(requestIdentity(lines.replace("学习", "忘记")))
+  const revised = requestContract("v2", [text, "第5项改为运行 npm test", "继续"])
+  expect(revised.criteria[4].text).toBe("运行 npm test")
+  expect(revised.activeText).not.toContain("bun test")
+  expect(requestCriteria("r", text.replace("3.", "4."))).toEqual([])
+  expect(requestCriteria("r", "1. 更新版本。2.3.1。2. 保留配置")).toHaveLength(2)
+  expect(requestCriteria("r", "1. 修改“示例。2. 删除配置”")).toEqual([])
+})
 
 test("only unique unchanged checklist links survive renumbering and old results never pass", () => {
   const initial = "验收标准：\n1. 导出\n2. 搜索\n3. 排序\n4. 排序\n5. 运行 bun test"

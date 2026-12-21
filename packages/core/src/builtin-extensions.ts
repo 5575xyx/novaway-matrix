@@ -1,3 +1,5 @@
+import semver from "semver"
+
 /**
  * 随应用内置的扩展/技能市场条目。
  *
@@ -79,13 +81,13 @@ export const BUILTIN_EXTENSIONS: readonly BuiltinExtension[] = [
   },
   {
     name: "com.novaway.office-suite",
-    version: "0.3.1",
-    description: "NovaWay 办公工作台。",
+    version: "4.4.0",
+    description: "Office Copilot 办公工作台，支持文档、表格、演示、PDF 与跨文件业务协作。",
     kind: "zip",
-    url: "https://gitee.com/NovaWay-AI/novaway-plugins/releases/download/com.novaway.office-suite-v0.3.1/com.novaway.office-suite-0.3.1.zip",
+    url: "https://gitee.com/NovaWay-AI/novaway-plugins/releases/download/com.novaway.office-suite-v4.4.0/com.novaway.office-suite-4.4.0.zip",
     sourceId: "com.novaway.office-suite",
-    sha256: "e645481e4bf825248e4e1d7f53b97b6b1f417ccaa95008469dd275914a50c44b",
-    keywords: ["office", "workbench", "ppt", "docx"],
+    sha256: "1d7616fde95beee7122e2c2c1dc98e7331fd2d59b431ffe6d8871d1d76285c54",
+    keywords: ["office", "workbench", "ppt", "docx", "pdf", "xlsx", "copilot"],
     autoInstall: true,
     autoUpdate: true,
   },
@@ -106,4 +108,44 @@ export const BUILTIN_EXTENSIONS: readonly BuiltinExtension[] = [
 /** 需要在启动时自动装的条目。 */
 export function autoInstallExtensions(): readonly BuiltinExtension[] {
   return BUILTIN_EXTENSIONS.filter((entry) => entry.autoInstall)
+}
+
+/** Only auto-install verified public releases from the official marketplace. */
+export function officeMarketTarget<
+  T extends { name: string; description?: string; version?: string; url: string; sha256?: string },
+>(
+  fallback: T,
+  entries: readonly {
+    packageId?: string
+    sourceId?: string
+    kind?: string
+    url: string
+    version?: string
+    sha256?: string
+    description?: string
+  }[] = [],
+): T {
+  if (fallback.name !== "com.novaway.office-suite") return fallback
+  const entry = entries
+    .filter(
+      (item) =>
+        item.packageId === fallback.name &&
+        item.sourceId === "novaway-official" &&
+        item.version &&
+        semver.valid(item.version) &&
+        !semver.prerelease(item.version),
+    )
+    .sort((a, b) => semver.rcompare(a.version!, b.version!))[0]
+  if (!entry?.version) return fallback
+  if (fallback.version && semver.lt(entry.version, fallback.version)) return fallback
+  if (entry.kind !== "zip" || !entry.sha256 || !/^[a-f0-9]{64}$/i.test(entry.sha256)) return fallback
+  if (!/^https:\/\/(?:gitee|github)\.com\/novaway-ai\/novaway-plugins\/releases\/download\//i.test(entry.url))
+    return fallback
+  return {
+    ...fallback,
+    url: entry.url,
+    version: entry.version,
+    sha256: entry.sha256,
+    description: entry.description ?? fallback.description,
+  }
 }

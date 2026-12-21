@@ -108,14 +108,19 @@ function attachFileIcon(element: HTMLElement, path: string, type: "file" | "dire
 }
 
 function markProseFileIcons(root: HTMLElement) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  // Reject whole highlighted blocks before visiting their individual tokens.
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node instanceof Element) {
+        return node.matches("pre, code, a, button, svg, [data-file-reference]")
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_SKIP
+      }
+      return (node as Text).data.includes(".") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+    },
+  })
   const nodes: Text[] = []
-  while (walker.nextNode()) {
-    const node = walker.currentNode as Text
-    if (!node.data.includes(".") || node.parentElement?.closest("pre, code, a, button, svg, [data-file-reference]"))
-      continue
-    nodes.push(node)
-  }
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text)
   for (const node of nodes) {
     const references = fileReferences(node.data)
     if (!references.length) continue
@@ -132,8 +137,7 @@ function markProseFileIcons(root: HTMLElement) {
   }
 }
 
-function markFileLinks(root: HTMLDivElement, clickable: boolean) {
-  const codeNodes = Array.from(root.querySelectorAll(":not(pre) > code"))
+function markFileLinks(codeNodes: NodeListOf<HTMLElement>, clickable: boolean) {
   for (const code of codeNodes) {
     const parentLink =
       code.parentElement instanceof HTMLAnchorElement && code.parentElement.classList.contains("external-link")
@@ -152,8 +156,8 @@ function markFileLinks(root: HTMLDivElement, clickable: boolean) {
 }
 
 /** 目录 chip：只加图标，不加 data-file-open —— 点开目录会开出空标签。 */
-function markDirIcons(root: HTMLDivElement) {
-  for (const element of Array.from(root.querySelectorAll<HTMLElement>(":not(pre) > code"))) {
+function markDirIcons(codeNodes: NodeListOf<HTMLElement>) {
+  for (const element of codeNodes) {
     if (element.hasAttribute("data-file-open")) continue
     const path = dirPath(element.textContent ?? "")
     if (!path) continue
@@ -361,8 +365,7 @@ function ensureCodeWrapper(block: HTMLPreElement, labels: CopyLabels) {
   }
 }
 
-function markCodeLinks(root: HTMLDivElement) {
-  const codeNodes = Array.from(root.querySelectorAll(":not(pre) > code"))
+function markCodeLinks(codeNodes: NodeListOf<HTMLElement>) {
   for (const code of codeNodes) {
     const href = codeUrl(code.textContent ?? "")
     const parentLink =
@@ -390,29 +393,22 @@ function markCodeLinks(root: HTMLDivElement) {
   }
 }
 
-function decorate(
-  root: HTMLDivElement,
-  labels: CopyLabels,
-  openImagePreview: (url: string, alt?: string) => void,
-  onFileOpen?: (path: string) => void,
-) {
-  const blocks = Array.from(root.querySelectorAll("pre"))
-  for (const block of blocks) {
+function decorate(root: HTMLDivElement, labels: CopyLabels, onFileOpen?: (path: string) => void) {
+  for (const block of root.querySelectorAll("pre")) {
     ensureCodeWrapper(block, labels)
   }
-  markCodeLinks(root)
-  markFileLinks(root, !!onFileOpen)
-  markDirIcons(root)
+  const codes = root.querySelectorAll<HTMLElement>(":not(pre) > code")
+  markCodeLinks(codes)
+  markFileLinks(codes, !!onFileOpen)
+  markDirIcons(codes)
   markProseFileIcons(root)
-  setupImagePreview(root, openImagePreview)
-  setupMediaActions(root, labels)
+  for (const media of root.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img, video")) {
+    if (media instanceof HTMLImageElement) media.style.cursor = "pointer"
+    wrapMediaElement(media, labels)
+  }
 }
 
 function setupImagePreview(root: HTMLDivElement, openImagePreview: (url: string, alt?: string) => void) {
-  const images = Array.from(root.querySelectorAll("img"))
-  for (const img of images) {
-    img.style.cursor = "pointer"
-  }
   const handler = (event: MouseEvent) => {
     const target = event.target
     if (!(target instanceof HTMLImageElement)) return
@@ -611,13 +607,6 @@ function wrapMediaElement(element: HTMLImageElement | HTMLVideoElement, labels: 
   })
 }
 
-function setupMediaActions(root: HTMLDivElement, labels: CopyLabels) {
-  const images = Array.from(root.querySelectorAll("img"))
-  const videos = Array.from(root.querySelectorAll("video"))
-  for (const img of images) wrapMediaElement(img, labels)
-  for (const video of videos) wrapMediaElement(video, labels)
-}
-
 export function Markdown(
   props: ComponentProps<"div"> & {
     text: string
@@ -704,41 +693,48 @@ export function Markdown(
         streaming: local.streaming ?? false,
       }
     },
-    (src) => {
+    (src): MarkdownPaint | Promise<MarkdownPaint> => {
       if (isServer) return { html: fallback(src.text) }
       if (!src.text) {
         cancelStreamParse()
         return emptyPaint
       }
 
-      const parse = (): Promise<MarkdownPaint> => {
+      const renderBlock = (key: string | undefined, hash: string | undefined, source: string) => {
+        const cached = key && hash ? cache.get(key, hash) : undefined
+        if (cached !== undefined) return cached
+        return parsePending(source).then((safe) => {
+          if (key && hash) cache.set(key, hash, safe)
+          return safe
+        })
+      }
+      if (!src.streaming) {
+        cancelStreamParse()
+        // A virtualized history row can paint cached HTML synchronously, without
+        // first laying out a plain-text placeholder at a different height.
+        const hash = checksum(src.text)
+        const base = src.key ?? hash
+        const html = renderBlock(base ? `${base}:0:full` : hash, hash, src.text)
+        if (typeof html === "string") return { html }
+        return html.then(
+          (html) => ({ html }),
+          () => ({ html: fallback(src.text) }),
+        )
+      }
+      return scheduleStreamParse(() => {
         const base = src.key ?? checksum(src.text)
         return Promise.all(
-          stream(src.text, src.streaming).map(async (block, index) => {
+          stream(src.text, true).map((block, index) => {
             const hash = checksum(block.raw)
-            const key = base ? `${base}:${index}:${block.mode}` : hash
-
-            if (key && hash) {
-              const cached = cache.get(key, hash)
-              if (cached !== undefined) return cached
-            }
-
-            const safe = await parsePending(block.src)
-            if (key && hash) cache.set(key, hash, safe)
-            return safe
+            return renderBlock(base ? `${base}:${index}:${block.mode}` : hash, hash, block.src)
           }),
         )
           .then((list) => ({
             html: list.join(""),
-            ...(src.streaming && list.length === 2 ? { head: list[0], tail: list[1] } : {}),
+            ...(list.length === 2 ? { head: list[0], tail: list[1] } : {}),
           }))
           .catch(() => ({ html: fallback(src.text) }))
-      }
-      if (!src.streaming) {
-        cancelStreamParse()
-        return parse()
-      }
-      return scheduleStreamParse(parse)
+      })
     },
     { initialValue: { html: fallback(local.text) } },
   )
@@ -863,35 +859,42 @@ export function Markdown(
     }
     const temp = document.createElement("div")
     let standaloneTail: HTMLPreElement | undefined
-    if (paint.head !== undefined && paint.tail !== undefined && !local.onTaskToggle) {
+    const singleCode = local.streaming && paint.tail === undefined && /^\s*<pre[\s>]/i.test(content)
+    const head = singleCode ? "" : paint.head
+    const tail = singleCode ? content : paint.tail
+    if (head !== undefined && tail !== undefined && !local.onTaskToggle) {
       // Only a single sanitized fenced block is safe to morph without touching its siblings.
-      temp.innerHTML = paint.tail
+      temp.innerHTML = tail
       const pre = temp.firstElementChild
       if (
         pre instanceof HTMLPreElement &&
+        pre.firstElementChild instanceof HTMLElement &&
+        pre.firstElementChild.tagName === "CODE" &&
+        !pre.querySelector("img, video, pre, :not(pre) > code") &&
         Array.from(temp.childNodes).every((node) => node === pre || (node instanceof Text && !node.data.trim()))
       )
         standaloneTail = pre
+      const current = previousCodeTail?.element.firstElementChild
       if (
         standaloneTail &&
-        previousCodeTail?.head === paint.head &&
+        current instanceof HTMLPreElement &&
+        previousCodeTail && previousCodeTail.head === head &&
         previousCodeTail.element === container.lastElementChild &&
         previousCodeTail.onFileOpen === onFileOpen &&
         Object.entries(labels).every(([key, value]) => previousCodeTail?.labels[key as keyof CopyLabels] === value)
       ) {
-        decorate(temp, labels, openImagePreview, onFileOpen)
-        const tail = temp.firstElementChild
-        if (tail?.getAttribute("data-component") === "markdown-code") {
-          morphdom(previousCodeTail.element, tail, morphOptions)
-          previousCodeTail.element = container.lastElementChild!
-          return
-        }
+        // Keep the toolbar and its copy, wrap and fold state across token updates.
+        const language = standaloneTail.dataset.language || "text"
+        if (previousCodeTail.element.getAttribute("data-language") !== language)
+          previousCodeTail.element.setAttribute("data-language", language)
+        morphdom(current, standaloneTail, morphOptions)
+        return
       }
     }
 
-    temp.innerHTML = content
+    if (!singleCode || local.onTaskToggle) temp.innerHTML = content
     const tailIsLast = !!standaloneTail && standaloneTail.isEqualNode(temp.lastElementChild)
-    decorate(temp, labels, openImagePreview, onFileOpen)
+    decorate(temp, labels, onFileOpen)
     if (!local.streaming && container.closest('[data-component="text-part"]')) {
       const headings = Array.from(temp.querySelectorAll("h1,h2,h3,h4"))
       if (headings.length >= 3) {
@@ -917,8 +920,8 @@ export function Markdown(
     morphdom(container, temp, { ...morphOptions, childrenOnly: true })
     const element = container.lastElementChild
     previousCodeTail =
-      tailIsLast && paint.head !== undefined && element?.getAttribute("data-component") === "markdown-code"
-        ? { head: paint.head, element, labels, onFileOpen }
+      tailIsLast && head !== undefined && element?.getAttribute("data-component") === "markdown-code"
+        ? { head, element, labels, onFileOpen }
         : undefined
     previousPlainParagraphCount = plain?.paragraphCount ?? 0
     previousPlainTail = plain?.tailText ?? ""

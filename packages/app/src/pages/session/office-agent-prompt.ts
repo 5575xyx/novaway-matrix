@@ -14,9 +14,28 @@ export function officeAgentSyntheticText(input: {
   quickMode: boolean
   pptTemplate: OfficePptTemplateChoice
   launchConfig?: OfficeLaunchConfig
+  coordinator?: boolean
   skillName?: string
 }) {
   const action = zenActions.find((item) => item.id === input.actionID) ?? zenActions[0]
+  if (input.coordinator && input.skillName) {
+    return [
+      `调用 skill 加载「${input.skillName}」。以本轮需求和附件决定任务与交付格式，支持跨场景组合。界面上次选择的「${action.title}」仅作提示，用户明确的目标优先。`,
+      "如需在会话直接展示可导出的正式正文，首行为 # 办公产物，第二行用 <!-- office-kind:data --> 标注类型，按实际成果把 data 替换为 document、data、web、design、meeting、task、communication、knowledge 或 ppt。仅交付附件时省略上述正文标记。只为已生成且复读确认的最终文件逐行输出 :nova-file-citation{path=工作区相对路径}，不引用中间文件。",
+      ...(input.quickMode ? ["优先直接完成，非关键缺失项标为待确认。关键歧义、覆盖文件和对外操作仍须确认。"] : []),
+      ...(action.id === "ppt"
+        ? [
+            "仅当本轮需要演示文稿时，参考以下模板偏好。若无法读取模板，说明限制。",
+            input.launchConfig && JSON.stringify(input.launchConfig),
+            officePptTemplateName(input.pptTemplate),
+            officePptTemplateDescription(input.pptTemplate),
+            officePptTemplateFile(input.pptTemplate),
+          ]
+        : []),
+    ]
+      .filter(Boolean)
+      .join("\n")
+  }
   const scenario = officeAgentScenario(action.id)
   const sections = [
     `场景目标：${scenario.intent}`,
@@ -81,6 +100,7 @@ export function transformOfficePrompt(input: {
   quickMode: boolean
   pptTemplate: OfficePptTemplateChoice
   launchConfig?: OfficeLaunchConfig
+  coordinator?: boolean
   skillName?: string
 }) {
   const text = input.prompt.map((part) => ("content" in part ? part.content : "")).join("")

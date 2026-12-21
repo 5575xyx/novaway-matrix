@@ -224,27 +224,36 @@ export function NewSessionView(props: NewSessionViewProps) {
   const veiling = createPromptVeil(() => prompt.ready()())
 
   const isOffice = createMemo(() => appModeIsGroup(layout.mode.current(), "office", layout.mode.all()))
+  const [officeMenu, setOfficeMenu] = createStore({ group: "" })
   const starters = createMemo(() => {
     if (!isOffice() || !language.locale().startsWith("zh")) return []
-    return zenActions.flatMap((action) => {
-      const agent = installedOfficeAgent(local.agent.list(), action.id, local.agent.current()?.name)
-      if (!agent) return []
-      const item = agent.options?.officeStarter
+    const agent = installedOfficeAgent(local.agent.list(), office.activeID(), local.agent.current()?.name)
+    const items = agent?.options?.officeStarters
+    if (!Array.isArray(items)) return []
+    return items.slice(0, 60).flatMap((item: unknown) => {
       if (
-        item &&
-        typeof item === "object" &&
-        "title" in item &&
-        "prompt" in item &&
-        typeof item.title === "string" &&
-        item.title.trim() &&
-        typeof item.prompt === "string" &&
-        item.prompt.trim()
-      ) {
-        return [{ action, title: item.title, text: item.prompt }]
-      }
-      return [{ action, title: action.outputs[0], text: action.templates[0] }]
+        !item ||
+        typeof item !== "object" ||
+        !("scene" in item) ||
+        !("title" in item) ||
+        typeof item.title !== "string" ||
+        !item.title.trim() ||
+        !("prompt" in item) ||
+        typeof item.prompt !== "string" ||
+        !item.prompt.trim() ||
+        !("group" in item) ||
+        typeof item.group !== "string" ||
+        !item.group.trim()
+      )
+        return []
+      const action = zenActions.find((entry) => entry.id === item.scene)
+      if (!action) return []
+      const detail = "detail" in item && typeof item.detail === "string" ? item.detail : action.title
+      return [{ action, group: item.group, title: item.title, text: item.prompt, detail }]
     })
   })
+  const groups = createMemo(() => [...new Set(starters().map((item) => item.group))])
+  const activeGroup = createMemo(() => (groups().includes(officeMenu.group) ? officeMenu.group : groups()[0]))
 
   const ExtraOfficePrompts = () => (
     <OfficeSuggestedPrompts
@@ -302,12 +311,26 @@ export function NewSessionView(props: NewSessionViewProps) {
             </div>
             <Show when={isOffice() && settings.office.showSuggestions() && !prompt.dirty() && prompt.ready()()}>
               <Show when={starters().length > 0}>
+                <div class="flex flex-wrap items-center gap-1" role="group" aria-label="办公场景">
+                  <For each={groups()}>
+                    {(group) => (
+                      <button
+                        type="button"
+                        aria-pressed={activeGroup() === group}
+                        class="rounded-full px-3 py-1.5 text-12-medium text-text-weak hover:bg-surface-base-hover aria-pressed:bg-surface-base aria-pressed:text-text-strong"
+                        onClick={() => setOfficeMenu("group", group)}
+                      >
+                        {group}
+                      </button>
+                    )}
+                  </For>
+                </div>
                 <div
                   data-component="office-starters"
                   class="grid gap-2 text-left"
-                  style={{ "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 182px), 1fr))" }}
+                  style={{ "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 208px), 1fr))" }}
                 >
-                  <For each={starters()}>
+                  <For each={starters().filter((item) => item.group === activeGroup())}>
                     {(item) => (
                       <button
                         type="button"
@@ -333,7 +356,7 @@ export function NewSessionView(props: NewSessionViewProps) {
                         </span>
                         <span class="flex min-w-0 flex-col gap-0.5">
                           <span class="truncate text-14-medium text-text-strong">{item.title}</span>
-                          <span class="truncate text-12-regular text-text-weak">{item.action.title}</span>
+                          <span class="truncate text-12-regular text-text-weak">{item.detail}</span>
                         </span>
                       </button>
                     )}

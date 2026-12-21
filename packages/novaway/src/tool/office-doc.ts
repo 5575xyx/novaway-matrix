@@ -6,7 +6,7 @@
  */
 import { Effect, Schema } from "effect"
 import * as path from "path"
-import { mkdir, readFile, rename, writeFile } from "fs/promises"
+import { mkdir, readFile, writeFile } from "fs/promises"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import type { OfficeEngine, OfficeFormat, OfficeOp } from "@novaway/core/office/engine/contract"
 import { indexToColumn } from "@novaway/core/office/engine/contract"
@@ -206,11 +206,18 @@ export const OfficeDocumentReadTool = Tool.define<typeof ReadParameters, Record<
       ].join(" "),
       parameters: ReadParameters,
       capabilities: { readOnly: true, concurrencySafe: true, idempotent: true },
-      execute: (params: ReadInput) =>
+      execute: (params: ReadInput, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
           const root = permissionRoot(instance)
           const filepath = resolve(root, params.filePath)
+          yield* assertExternalDirectoryEffect(ctx, filepath)
+          yield* ctx.ask({
+            permission: "read",
+            patterns: [path.relative(root, filepath)],
+            always: ["*"],
+            metadata: { filepath },
+          })
           const format = officeFormatOf(filepath)
           if (!format) {
             throw new Error("office_document_read 不支持这种文件：" + params.filePath)
@@ -407,7 +414,7 @@ const ExportParameters = Schema.Struct({
   outputPath: Schema.optional(
     Schema.String.annotate({
       description:
-        "Where to write the exported file. Defaults to the source path with the target extension (report.docx → report.md).",
+        "New file path. Existing files cannot be overwritten. Defaults to the source path with the target extension (report.docx → report.md).",
     }),
   ),
   password: Schema.optional(Schema.String).annotate({
@@ -451,6 +458,14 @@ export const OfficeDocumentExportTool = Tool.define<typeof ExportParameters, Rec
             dot > filepath.lastIndexOf("/") && dot > filepath.lastIndexOf("\\") ? filepath.slice(0, dot) : filepath
           const output = params.outputPath ? resolve(root, params.outputPath) : stem + "." + kind
 
+          yield* assertExternalDirectoryEffect(ctx, filepath)
+          yield* ctx.ask({
+            permission: "read",
+            patterns: [path.relative(root, filepath)],
+            always: ["*"],
+            metadata: { filepath },
+          })
+          if (path.relative(filepath, output) === "") throw new Error("导出路径不能与源文件相同，请指定新的 outputPath")
           yield* assertExternalDirectoryEffect(ctx, output)
           const relativeOutput = path.relative(root, output)
           yield* ctx.ask({
@@ -470,9 +485,7 @@ export const OfficeDocumentExportTool = Tool.define<typeof ExportParameters, Rec
               throw new Error(result.error.message + (result.error.suggestion ? "；" + result.error.suggestion : ""))
             }
             await mkdir(path.dirname(output), { recursive: true })
-            const temp = `${output}.novaway-export-${Date.now()}`
-            await writeFile(temp, result.data.bytes)
-            await rename(temp, output)
+            await writeFile(output, result.data.bytes, { flag: "wx" })
             return result.data
           })
 

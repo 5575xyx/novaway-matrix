@@ -350,6 +350,8 @@ describe("verification evidence", () => {
     const target = deliveryTarget(root, edits, "不要合并重复数据")
     expect(target?.files.has(path.join("src", "title.ts"))).toBe(true)
     expect(deliveryTarget(root, edits, "只在独立工作区交付，不要合并")).toBeUndefined()
+    const scope = requestContract("v2", ["验收标准：\n1. 只在独立工作区交付\n2. 更新标题", "第一点改为在目标项目验收"])
+    expect(deliveryTarget(root, edits, scope.activeText)?.files).toEqual(target?.files)
     const criteria = goalCriteria({ id: "target", title: "deliver", successCriteria: ["Update the title"] })
     const check = (filePath: string, workdir?: string, command = "bun test") => {
       const read = { type: "tool", tool: "read", state: {

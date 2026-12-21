@@ -1036,6 +1036,7 @@ export const layer: Layer.Layer<
           tool.office_pptx_edit,
           tool.office_document_read,
           tool.office_document_edit,
+          tool.office_document_export,
           tool.skill_install,
           tool.skill_python,
           tool.plugin_install,

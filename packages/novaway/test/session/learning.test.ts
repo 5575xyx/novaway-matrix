@@ -7,9 +7,24 @@ import { testEffect } from "../lib/effect"
 const it = testEffect(BackgroundJob.defaultLayer)
 
 describe("session learning evidence", () => {
+  test("a task correction triggers review without turning product workflows into habits", () => {
+    const initial = "1. 修改支付流程。2. 保留排序"
+    for (const next of ["第一点改成优化退款流程", "请把第二条改为每次导出都保留排序"]) {
+      const messages = [initial, next].map((text, index) => ({
+        info: { id: "u" + index, role: "user" }, parts: [{ type: "text", text }],
+      }))
+      const context = Learning.window(messages as unknown as import("../../src/session/message-v2").MessageV2.WithParts[], "u1")
+      expect(context.signal).toBe("correction")
+      expect(Learning.evolutionEvidence({
+        content: "Always revise payment flows", expectedOutcomes: ["The workflow is updated"],
+        evidence: [{ messageID: "u0", quote: initial }, { messageID: "u1", quote: next }],
+      }, context)).toBe(false)
+    }
+  })
+
   test("duplicate requests and nudges alone cannot establish a permanent workflow", () => {
-    const initial = "检查导出结果"
-    for (const next of [initial, "继续优化吧", "按照前面的改进建议继续改进吧", "检查导入结果"]) {
+    const initial = "1. 验证导出结果。\n2. 保留排序"
+    for (const next of [initial, initial.replace("\n", ""), "继续优化吧", "按照前面的改进建议继续改进吧", "检查导入结果"]) {
       const messages = [initial, next].map((text, i) => ({
         info: { id: "u" + i, role: "user" }, parts: [{ type: "text", text }],
       }))
@@ -19,6 +34,7 @@ describe("session learning evidence", () => {
         evidence: [{ messageID: "u0", quote: initial }, { messageID: "u1", quote: next }],
       }
       expect(Learning.evolutionEvidence(draft, context)).toBe(next === "检查导入结果")
+      if (next.startsWith("1.")) expect(context.repeated).toBe(true)
     }
   })
 

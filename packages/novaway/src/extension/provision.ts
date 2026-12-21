@@ -18,7 +18,7 @@ import semver from "semver"
 import { Global } from "@novaway/core/global"
 import * as Log from "@novaway/core/util/log"
 import { GlobalBus } from "@/bus/global"
-import { autoInstallExtensions, type BuiltinExtension } from "@novaway/core/builtin-extensions"
+import { autoInstallExtensions, officeMarketTarget, type BuiltinExtension } from "@novaway/core/builtin-extensions"
 import * as Marketplace from "./marketplace"
 import * as Catalog from "./catalog"
 import { NOVAWAY_MARKETPLACE_URLS } from "./catalog"
@@ -229,7 +229,14 @@ async function loadOfficialCatalog() {
 async function resolveOfficialTarget(entry: BuiltinExtension): Promise<BuiltinExtension> {
   if (!entry.autoUpdate) return entry
   try {
-    const target = (await loadOfficialCatalog()).find((item) => item.packageId === entry.name)
+    const entries = await loadOfficialCatalog()
+    if (entry.name === "com.novaway.office-suite") {
+      return officeMarketTarget(
+        entry,
+        entries.map((item) => ({ ...item, sourceId: "novaway-official" })),
+      )
+    }
+    const target = entries.find((item) => item.packageId === entry.name)
     if (!target) return entry
     const resolved: BuiltinExtension = {
       ...entry,

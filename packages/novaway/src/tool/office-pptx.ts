@@ -53,11 +53,18 @@ export const OfficePptxReadTool = Tool.define<typeof ReadParameters, Record<stri
       ].join(" "),
       parameters: ReadParameters,
       capabilities: { readOnly: true, concurrencySafe: true, idempotent: true },
-      execute: (params: ReadInput) =>
+      execute: (params: ReadInput, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
           const root = permissionRoot(instance)
           const filepath = resolve(root, params.filePath)
+          yield* assertExternalDirectoryEffect(ctx, filepath)
+          yield* ctx.ask({
+            permission: "read",
+            patterns: [path.relative(root, filepath)],
+            always: ["*"],
+            metadata: { filepath },
+          })
           const bytes = new Uint8Array(yield* Effect.promise(() => readFile(filepath)))
           const layout = yield* Effect.promise(() => readPptxLayout(bytes, params.slides))
           const layouts = yield* Effect.promise(() => listPptxLayouts(bytes))
@@ -279,6 +286,20 @@ export const OfficePptxEditTool = Tool.define<typeof EditParameters, Record<stri
           const relative = path.relative(root, filepath)
           yield* ctx.ask({ permission: "edit", patterns: [relative], always: ["*"], metadata: { filepath } })
 
+          const pictures = [
+            ...(params.images ?? []).map((image) => image.imagePath),
+            ...(params.structure ?? []).flatMap((item) => (item.op === "addPicture" ? [item.imagePath] : [])),
+          ]
+          for (const image of new Set(pictures)) {
+            const source = resolve(root, image)
+            yield* assertExternalDirectoryEffect(ctx, source)
+            yield* ctx.ask({
+              permission: "read",
+              patterns: [path.relative(root, source)],
+              always: ["*"],
+              metadata: { filepath: source },
+            })
+          }
           const result = yield* Effect.promise(async () => {
             const original = new Uint8Array(await readFile(filepath))
             // 页面操作先做：后面的文字/形状定位用的都是「新页序」。

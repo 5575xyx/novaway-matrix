@@ -3,6 +3,7 @@ import { createStore } from "solid-js/store"
 import { Icon } from "@novaway/ui/icon"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useLanguage } from "@/context/language"
+import { officeMarketTarget } from "@novaway/core/builtin-extensions"
 import { NOVAWAY_MARKETPLACE_ENTRIES } from "@/constants/novaway-marketplace"
 import { AppIcon } from "./app-icon"
 
@@ -13,6 +14,7 @@ type CatalogEntry = {
   descriptionKey?: string
   url: string
   sha256?: string
+  sourceId?: string
   ref?: string
   subdir?: string
   /** 远程目录里 zcode 是 zip 包、claude 和内置条目是 git 仓库。 */
@@ -64,7 +66,7 @@ export const OfficePluginMarket: Component<{ directory?: string }> = (props) => 
         // 同一条目只认第一个：内置条目和远程目录重名时以内置的安装方式为准。
         const seen = new Set<string>()
         const entries = [
-          ...NOVAWAY_MARKETPLACE_ENTRIES.map((entry) => ({ ...entry })),
+          ...NOVAWAY_MARKETPLACE_ENTRIES.map((entry) => officeMarketTarget(entry, data.novaway)),
           ...arrayValue<Omit<CatalogEntry, "kind">>(data.zcode).map((entry) => ({ ...entry, kind: "zip" as const })),
           ...arrayValue<Omit<CatalogEntry, "kind">>(data.claude).map((entry) => ({ ...entry, kind: "git" as const })),
         ].filter((entry) => {
@@ -93,6 +95,7 @@ export const OfficePluginMarket: Component<{ directory?: string }> = (props) => 
         url: entry.url,
         version: entry.version,
         sha256: entry.sha256,
+        sourceId: entry.sourceId,
         ref: entry.ref,
         subdir: entry.subdir,
       })

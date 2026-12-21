@@ -1,13 +1,14 @@
 export type TimelineViewportAnchor = { key: string; offset: number }
 
-// Virtua buffers ahead of motion only. Keep a small trail on either edge
-// for direction changes, without mounting any new rows to populate it.
+// A turn can span several rows. Retain recently crossed rows on reversals
+// without mounting unseen history. The timeline releases them on scroll idle.
+const trailRows = 32
 export function timelineScrollTrail(keys: readonly string[], mounted: ReadonlySet<string>, first: number, last: number) {
   const trail: string[] = []
-  for (let i = Math.max(0, first - 6); i <= first && i < keys.length; i++) {
+  for (let i = Math.max(0, first - trailRows); i <= first && i < keys.length; i++) {
     if (mounted.has(keys[i]!)) trail.push(keys[i]!)
   }
-  for (let i = Math.max(first + 1, last); i <= last + 6 && i < keys.length; i++) {
+  for (let i = Math.max(first + 1, last); i <= last + trailRows && i < keys.length; i++) {
     if (mounted.has(keys[i]!)) trail.push(keys[i]!)
   }
   return trail

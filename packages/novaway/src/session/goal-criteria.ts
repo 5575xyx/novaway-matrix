@@ -161,13 +161,18 @@ function directRequirements(text: string, extending: boolean) {
   return [...new Set(parts)]
 }
 
+const inlineNumber = /(?<=[。！!；;])[ \t]*(?=\d{1,2}(?:[)、]|\.(?!\d)))/u
+
 // A numbered request can put the instruction after the list. Preserve the
 // user's numbering or decline the whole match, so later edits stay unambiguous.
 function numberedRequest(text: string) {
   if (text.length > 12_000 || !/^1[.)、]/.test(text.trim())) return
   const suffix = /(?:^|[。！!\n])\s*(?:请)?按(?:照)?(?:以上|上述|这)(\d{1,2}|[一二三四五六七八九十])?(?:点|项|条)(?:要求|建议)?(?:来)?(?:继续)?(?:进行)?(?:改进|优化|实现|完成|执行|完善)(?:改进|优化)?(?:吧)?[。！!]*$/u.exec(text.trim())
   const body = suffix ? text.trim().slice(0, suffix.index) : text.trim()
-  const rows = body.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  // Chat clients can collapse a pasted list into one line. Only split at
+  // sentence boundaries, never inside a version, a decimal or a quoted example.
+  if (inlineNumber.test(body) && /[\x60“”「」『』"]/.test(body)) return
+  const rows = body.split(/\r?\n/).flatMap((line) => line.split(inlineNumber)).map((line) => line.trim()).filter(Boolean)
   if (rows.length < 2 || rows.length > 32) return
   if (suffix?.[1] && (Number(suffix[1]) || "一二三四五六七八九十".indexOf(suffix[1]) + 1) !== rows.length) return
   const result: string[] = []
@@ -180,6 +185,13 @@ function numberedRequest(text: string) {
     result.push(item)
   }
   return result
+}
+
+// Compare only fully parsed lists. Free-form requests may contain constraints
+// outside the extracted criteria, so their original text must match exactly.
+export function requestIdentity(text: string) {
+  if (!numberedRequest(text)) return text
+  return text.split(/\r?\n/).flatMap((line) => line.split(inlineNumber)).map((line) => line.trim()).filter(Boolean).join("\n")
 }
 
 export function requestContract(revision: string, turns: readonly string[]) {

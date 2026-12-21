@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSelector, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
 import { Button } from "@novaway/ui/button"
 import type { AssistantMessage, Part as PartType, UserMessage } from "@novaway/sdk/v2"
 import { useSync } from "@/context/sync"
@@ -49,30 +49,16 @@ export function TurnNavigator(props: {
   const sync = useSync()
   const getMsgParts = (messageID: string) => sync.data.part[messageID] ?? emptyParts
 
+  const [navigatorWideEnough, setNavigatorWideEnough] = createSignal(false)
   // 只展示真正会在时间线渲染出一行的提问(纯 synthetic 输入没有可跳转的行)。
-  const items = createMemo(() =>
-    props.userMessages.filter((message) =>
+  const items = createMemo(() => {
+    if (!navigatorWideEnough()) return []
+    return props.userMessages.filter((message) =>
       getMsgParts(message.id).some((part) => {
         if (part.type === "text") return !part.synthetic && !part.ignored && part.text.trim().length > 0
         return part.type === "file" || part.type === "agent" || part.type === "compaction"
       }),
-    ),
-  )
-
-  // Build the parent lookup once when the message list changes. Previously every
-  // navigator bar filtered the full session history on every part update, turning
-  // each streamed token into hundreds of redundant scans and allocations.
-  const assistantMessagesByParent = createMemo(() => {
-    const id = props.sessionID()
-    const result = new Map<string, AssistantMessage[]>()
-    if (!id) return result
-    for (const message of sync.data.message[id] ?? []) {
-      if (message.role !== "assistant" || !message.parentID) continue
-      const list = result.get(message.parentID) ?? []
-      list.push(message)
-      result.set(message.parentID, list)
-    }
-    return result
+    )
   })
 
   const busy = createMemo(() => {
@@ -81,7 +67,6 @@ export function TurnNavigator(props: {
     return (sync.data.session_status[id]?.type ?? "idle") !== "idle"
   })
 
-  const [navigatorWideEnough, setNavigatorWideEnough] = createSignal(false)
   createEffect(() => {
     const root = props.scrollRoot()
     if (!root) return
@@ -97,11 +82,26 @@ export function TurnNavigator(props: {
   const [stripHover, setStripHover] = createSignal(false)
   const [hoverTop, setHoverTop] = createSignal(0)
   let nav: HTMLElement | undefined
-  const focusIndex = createMemo(() => hovered() ?? activeIndex())
+  const isActive = createSelector(activeIndex)
+  const isFocused = createSelector(() => hovered() ?? activeIndex())
   // 鼠标指上条区才伸长,平时保持短条不占视觉。
   const extended = createMemo(() => stripHover() || hovered() !== undefined)
 
   const itemOrder = createMemo(() => new Map(items().map((message, index) => [message.id, index])))
+  // Reuse the index across bars, then release it when the strip collapses.
+  const assistantMessagesByParent = createMemo(() => {
+    if (!navigatorWideEnough() || !extended()) return
+    const id = props.sessionID()
+    if (!id) return
+    const result = new Map<string, AssistantMessage[]>()
+    for (const message of sync.data.message[id] ?? []) {
+      if (message.role !== "assistant" || !message.parentID) continue
+      const list = result.get(message.parentID) ?? []
+      list.push(message)
+      result.set(message.parentID, list)
+    }
+    return result
+  })
   const hoveredPreview = createMemo(() => {
     const index = hovered()
     if (index === undefined) return
@@ -116,7 +116,7 @@ export function TurnNavigator(props: {
         .map((part) => part.text),
       "用户输入",
     )
-    const texts = (assistantMessagesByParent().get(message.id) ?? emptyAssistantMessages)
+    const texts = (assistantMessagesByParent()?.get(message.id) ?? emptyAssistantMessages)
       .flatMap((assistant) => getMsgParts(assistant.id))
       .filter((part): part is Extract<PartType, { type: "text" }> => part.type === "text" && !part.synthetic)
       .map((part) => part.text)
@@ -226,9 +226,9 @@ export function TurnNavigator(props: {
                   message={message}
                   index={index()}
                   setSize={items().length}
-                  isActive={activeIndex() === index()}
+                  isActive={isActive(index())}
                   extended={extended()}
-                  focusIndex={focusIndex}
+                  isFocused={isFocused}
                   onHover={hoverBar}
                   onJump={() => {
                     setActiveIndex(index())
@@ -283,11 +283,16 @@ function TurnNavigatorBar(props: {
   setSize: number
   isActive: boolean
   extended: boolean
-  focusIndex: Accessor<number>
+  isFocused: (index: number) => boolean
   onHover: (index: number | undefined, element?: HTMLElement) => void
   onJump: () => void
 }) {
-  const distance = createMemo(() => Math.abs(props.index - props.focusIndex()))
+  const distance = createMemo(() => {
+    const index = props.index
+    if (props.isFocused(index)) return 0
+    if (props.extended && (props.isFocused(index - 1) || props.isFocused(index + 1))) return 1
+    return 2
+  })
   const visual = createMemo(() => barVisual(distance(), props.extended, props.isActive))
 
   return (

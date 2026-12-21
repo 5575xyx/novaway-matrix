@@ -85,6 +85,7 @@ import { applyPath, backPath, forwardPath, type TitlebarHistory } from "@/compon
 import { useServer } from "@/context/server"
 import { workspacePanelRadiusPx } from "@/utils/workspace-chrome"
 import { useLanguage, type Locale } from "@/context/language"
+import { officeMarketTarget } from "@novaway/core/builtin-extensions"
 import { NOVAWAY_MARKETPLACE_ENTRIES } from "@/constants/novaway-marketplace"
 import { pathKey } from "@/utils/path-key"
 import {
@@ -1052,18 +1053,19 @@ export default function Layout(props: ParentProps) {
    * 不阻塞模式切换，也不弹出安装页面；装好后主动刷新所有已知目录。
    */
   const ensureOfficePlugin = (directories: readonly string[]) => {
-    const entry = NOVAWAY_MARKETPLACE_ENTRIES.find((item) => item.name === "com.novaway.office-suite")
-    if (!entry || officeProvisioning) return
+    const fallback = NOVAWAY_MARKETPLACE_ENTRIES.find((item) => item.name === "com.novaway.office-suite")
+    if (!fallback || officeProvisioning) return
 
     const refreshDirectories = [...new Set(["global-chat", directories[0]].filter(Boolean))]
     const requestDirectory = "global-chat"
-    const installedNames = new Set([entry.name, entry.name.replace(/^com\.novaway\./, "")])
+    const installedNames = new Set([fallback.name, fallback.name.replace(/^com\.novaway\./, "")])
 
     officeProvisioning = globalSDK.client.extension
       .marketplaceCatalog({ directory: requestDirectory })
       .then((response) => {
         const installed = response.data?.installed ?? []
         if (installed.some((item) => installedNames.has(item.name))) return
+        const entry = officeMarketTarget(fallback, response.data?.novaway)
         return globalSDK.client.extension.marketplaceInstall({
           directory: requestDirectory,
           kind: entry.kind,

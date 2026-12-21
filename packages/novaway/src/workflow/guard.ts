@@ -1,13 +1,27 @@
 export type TaskAccess = "normal" | "read-only" | "verification"
 
+// Normalize the reference only. Numbers in replacement text are user data.
+function normalizeReference(text: string) {
+  return text.replace(
+    /^((?:请)?(?:把|将|取消|删除|去掉|撤回)?第)\s*([1-9]\d{0,2}|[一二三四五六七八九]|[二三四五六七八九]?十[一二三四五六七八九]?)\s*[项点条]/u,
+    (_, prefix: string, value: string) => {
+      const digit = (part: string) => part ? "一二三四五六七八九".indexOf(part) + 1 : 0
+      const parts = value.split("十")
+      const index = Number(value) || (parts.length === 1 ? digit(value) : (digit(parts[0]) || 1) * 10 + digit(parts[1]))
+      return prefix + index + "项"
+    },
+  )
+}
+
 /** Only an entire, explicit request may revise a numbered requirement. */
 export function criterionChange(text: string) {
-  const value = text.trim()
+  const value = normalizeReference(text.trim())
   if (/[？?\r\n]|(?:吗|么)[。！!]*$/u.test(value)) return
   const replacement = /^(?:请)?(?:把|将)?第\s*([1-9]\d{0,2})\s*项(?:验收标准|验收要求|需求|要求)?\s*(?:改为|改成|换成|更正为)[：:\s]*(.+)$/u.exec(value) ??
     /^(?:please )?(?:replace|change) (?:requirement|criterion) #?([1-9]\d{0,2}) (?:with|to) (.+)$/iu.exec(value)
   if (replacement?.[2].trim()) return { index: Number(replacement[1]) - 1, text: replacement[2].trim() }
   const removal = /^(?:请)?(?:取消|去掉|删除)第\s*([1-9]\d{0,2})\s*项(?:验收标准|验收要求|需求|要求)[。！!]*$/u.exec(value) ??
+    /^(?:请)?取消第([1-9]\d{0,2})项[。！!]*$/u.exec(value) ??
     /^(?:please )?(?:remove|drop) (?:requirement|criterion) #?([1-9]\d{0,2})[.!]*$/iu.exec(value)
   if (removal) return { index: Number(removal[1]) - 1, text: undefined }
 }
@@ -17,10 +31,10 @@ export function criterionChange(text: string) {
 export function criterionChanges(text: string) {
   const value = text.trim()
   if (!value || /[？?]/u.test(value) || /^(?:>|~~~|```)/mu.test(value)) return undefined
-  const withdraw = /^(?:请)?撤回第\s*([1-9]\d{0,2})\s*项的?待确认修改[。！!]*$/u.exec(value) ??
+  const withdraw = /^(?:请)?撤回第([1-9]\d{0,2})项的?待确认修改[。！!]*$/u.exec(normalizeReference(value)) ??
     /^(?:please )?withdraw pending change to (?:criterion|requirement) #?([1-9]\d{0,2})[.!]*$/iu.exec(value)
   if (withdraw) return [{ index: Number(withdraw[1]) - 1, withdraw: true as const }]
-  const clauses = value.split(/(?:\r?\n+|[；;，,。]\s*(?=(?:请)?(?:把|将|取消|删除|去掉)?第\s*\d+\s*项|(?:please )?(?:replace|change|remove|drop) (?:requirement|criterion)\b))/iu)
+  const clauses = value.split(/(?:\r?\n+|[；;，,。]\s*(?=(?:请)?(?:把|将|取消|删除|去掉)?第\s*[\d一二三四五六七八九十]+\s*[项点条]|(?:please )?(?:replace|change|remove|drop) (?:requirement|criterion)\b))/iu)
     .filter((line) => line.trim())
   if (clauses.length > 1 && clauses.some((line) => (line.match(/[`"“”「」]/g)?.length ?? 0) % 2)) return undefined
   const result = []

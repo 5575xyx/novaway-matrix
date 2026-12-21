@@ -112,7 +112,11 @@ export const SkillTool = Tool.define(
                 if (status.state !== "idle") return SkillPython.pythonEnvNote(status)
                 const found = await SkillPython.findRequirements(resourceRoot)
                 if (!found) return undefined
-                return SkillPython.missingEnvNote(found.name, found.file)
+                if (found.name !== info.name) {
+                  const provisioned = await SkillPython.status(found.name)
+                  if (provisioned.state === "ready") return SkillPython.pythonEnvNote(provisioned)
+                }
+                return SkillPython.missingEnvNote(info.name, found.file)
               })
             : undefined
           const limit = 10

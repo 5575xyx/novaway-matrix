@@ -611,14 +611,14 @@ workflow.instance(
       const sessions = yield* Session.Service
       const todo = yield* Todo.Service
       const session = yield* sessions.create({ title: "Repeated checklist", permissionMode: "bypassPermissions" })
-      const text = "1. 检查文档\n2. 检查示例\n按照这2点继续进行改进"
+      const text = "1. 检查文档。\n2. 检查示例。按照这2点继续进行改进"
       const previous = yield* user(session.id, text)
       const first = requestCriteria(previous.id, text)
       yield* todo.update({ sessionID: session.id, turnID: previous.id, todos: [
         { content: first[0].id + " inspect docs", status: "completed", priority: "medium" },
         { content: first[1].id + " inspect examples", status: "in_progress", priority: "high" },
       ] })
-      const current = yield* user(session.id, text)
+      const current = yield* user(session.id, text.replace("\n", ""))
       yield* server.llm.tool("todoedit", { action: "complete", position: 1 })
       yield* server.llm.text("Checked both documents.")
       yield* prompt.loop({ sessionID: session.id })
@@ -1388,7 +1388,7 @@ workflow.instance(
     const sessions = yield* Session.Service
     const session = yield* sessions.create({ title: "Batch revision", permissionMode: "bypassPermissions" })
     yield* user(session.id, "验收标准：\n1. 请截图验收 390x844\n2. 实现 CLI 去重\n3. 运行 bun test\n4. 保留排序")
-    const revised = yield* user(session.id, "取消第1项要求；第2项改为搜索；第3项改为运行 npm test")
+    const revised = yield* user(session.id, "取消第一点；第二条改为搜索；第3项改为运行 npm test")
     if (revised.role !== "user") throw new Error("expected user request")
     yield* compactConversation(revised)
     yield* user(session.id, "继续")
@@ -2179,6 +2179,11 @@ it.instance(
       const sessions = yield* Session.Service
       const goal = yield* Goal.Service
       const chat = yield* sessions.create({ title: "Automatic goal lease" })
+      const unrelated = yield* goal.create({
+        sessionId: chat.id, title: "Unrelated queued objective", successCriteria: ["Foreign acceptance rule"],
+      })
+      const todo = yield* Todo.Service
+      yield* todo.add({ sessionID: chat.id, goalId: unrelated.id, content: "Foreign checklist item" })
       const created = yield* goal.create({
         sessionId: chat.id,
         title: "Verify the automatic goal lease",
@@ -2215,6 +2220,12 @@ it.instance(
       })
 
       expect(yield* llm.calls).toBe(2)
+      const first = JSON.stringify((yield* llm.hits)[0].body)
+      expect(first).toContain(goalCriteria(created)[0].id)
+      expect(first).not.toContain("Unrelated queued objective")
+      expect(first).not.toContain("Foreign acceptance rule")
+      expect(first).not.toContain("Foreign checklist item")
+      expect((yield* goal.get({ goalId: unrelated.id, sessionId: chat.id }))?.status).toBe("pending")
       expect((yield* goal.get({ goalId: created.id, sessionId: chat.id }))?.status).toBe("completed")
       expect(Database.use((db) => db.select({ owner: GoalTable.run_owner }).from(GoalTable)
         .where(eq(GoalTable.id, created.id)).get())?.owner).toBeNull()

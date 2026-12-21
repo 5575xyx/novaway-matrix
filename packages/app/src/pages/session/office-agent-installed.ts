@@ -13,8 +13,12 @@ export function installedOfficeAgent<
       agent.mode === "primary" &&
       !agent.hidden &&
       agent.options?.modeGroup === "office" &&
-      agent.options.scene === scene &&
+      (agent.options.officeCoordinator === true || agent.options.scene === scene) &&
       typeof agent.options.defaultSkill === "string",
   )
-  return matches.find((agent) => agent.name === current) ?? matches[0]
+  return (
+    matches.find((agent) => agent.name === current) ??
+    matches.find((agent) => agent.options?.officeCoordinator === true) ??
+    matches[0]
+  )
 }

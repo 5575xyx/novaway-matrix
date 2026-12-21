@@ -50,11 +50,11 @@ const project = {
   time: { created: now },
   icon: { color: "blue" },
 }
-const messages = Array.from({ length: turnCount }, (_, index) => {
-  const key = `perf_${String(index).padStart(2, "0")}`
+function fixtureTurn(index: number, prefix = "perf", offset = 0) {
+  const key = `${prefix}_${String(index).padStart(2, "0")}`
   const user = `msg_${key}_a`
   const assistant = `msg_${key}_b`
-  const created = now - (turnCount - index) * 1000
+  const created = now - (turnCount - index + offset) * 1000
   const running = index === turnCount - 1
   return [
     {
@@ -118,7 +118,9 @@ const messages = Array.from({ length: turnCount }, (_, index) => {
       ],
     },
   ]
-}).flat()
+}
+
+const messages = Array.from({ length: turnCount }, (_, index) => fixtureTurn(index)).flat()
 
 declare global {
   interface Window {
@@ -411,26 +413,31 @@ async function measureStreamingScroll(page: Page) {
   await expect(page.getByText(/streaming-119/).first()).toBeAttached()
 }
 
-test("isolated Electron window renders all three columns and restores a file", async ({ baseURL }, info) => {
+async function launchRenderer(entry: string, windows = 1) {
   const executablePath = process.env.NOVAWAY_TEST_ELECTRON
   test.skip(!executablePath, "Set NOVAWAY_TEST_ELECTRON to the local Electron executable")
-  const entry = info.outputPath("renderer-smoke.cjs")
   await writeFile(
     entry,
     `
     const { app, BrowserWindow } = require("electron")
     app.setPath("userData", __dirname)
     app.whenReady().then(() => {
-      const win = new BrowserWindow({
-        show: false, frame: false, titleBarStyle: "hidden", width: 1600, height: 960,
-        webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true }
-      })
-      win.webContents.setFrameRate(60)
-    win.loadURL("about:blank")
+      for (let i = 0; i < ${windows}; i++) {
+        const win = new BrowserWindow({
+          show: false, frame: false, titleBarStyle: "hidden", width: 1600, height: 960,
+          webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true, partition: "fixture-" + i }
+        })
+        win.webContents.setFrameRate(60)
+        win.loadURL("about:blank")
+      }
     })
   `,
   )
-  const app = await _electron.launch({ executablePath, args: [entry], timeout: 20000 })
+  return _electron.launch({ executablePath, args: [entry], timeout: 20000 })
+}
+
+test("isolated Electron window renders all three columns and restores a file", async ({ baseURL }, info) => {
+  const app = await launchRenderer(info.outputPath("renderer-smoke.cjs"))
   try {
     const page = await app.firstWindow()
     page.setDefaultTimeout(15000)
@@ -465,6 +472,153 @@ test("isolated Electron window renders all three columns and restores a file", a
     await page.keyboard.press("Control+Shift+o")
     await expect(panel.locator(".cm-content")).toHaveText("desktop smoke")
     expect(errors).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
+
+test("Electron streaming scroll soak with a concurrent code task", async ({ baseURL }, info) => {
+  const seconds = Number(process.env.NOVAWAY_ELECTRON_SOAK_SECONDS ?? 0)
+  test.skip(!seconds, "Set NOVAWAY_ELECTRON_SOAK_SECONDS for a sustained run")
+  test.setTimeout(120_000 + seconds * 1000)
+  const app = await launchRenderer(info.outputPath("renderer-soak.cjs"), 2)
+  const errors: string[] = []
+  try {
+    await expect.poll(() => app.windows().length).toBe(2)
+    const history = Array.from({ length: 6 }, (_, i) =>
+      Array.from({ length: turnCount - 1 }, (_, j) => fixtureTurn(j, "old" + i, (6 - i) * turnCount)).flat(),
+    )
+      .flat()
+      .concat(messages)
+    const windows = await Promise.all(
+      app.windows().map(async (page, index) => {
+        page.on("pageerror", (error) => errors.push(error.message))
+        await openFixture(page, true, undefined, history, undefined, false, undefined, {
+          origin: baseURL,
+          extraTasks: 500,
+        })
+        await expect(page.getByText("An answer in progress", { exact: true })).toBeVisible({ timeout: 40_000 })
+        const cdp = await page.context().newCDPSession(page)
+        await cdp.send("Performance.enable")
+        const counters = async () =>
+          Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]))
+        const sample = async () => {
+          await cdp.send("HeapProfiler.collectGarbage")
+          const heap = await cdp.send("Runtime.getHeapUsage")
+          return {
+            heapMiB: Math.round(heap.usedSize / 1048576),
+            nodes: await page.locator("*").count(),
+            rows: await page.locator("[data-timeline-row]").count(),
+            recovery: await page.locator('[data-slot="timeline-recovery-window"]').count(),
+          }
+        }
+        const stream = await page.evaluateHandle(
+          ({ index, sessionID, lastAssistant, textPart }) => {
+            const source = window.interactionFixture!
+            const ids = { sessionID, messageID: lastAssistant }
+            let n = 0
+            const timer = setInterval(() => {
+              if (n % 100 === 0) {
+                const text = index ? "Code task\n\n```js\n" : "Reading task\n\n"
+                source.push({
+                  type: "message.part.updated",
+                  properties: { part: { ...ids, id: textPart, type: "text", text } },
+                })
+              }
+              const delta = index ? "const value" + n + " = " + n + ";\n" : " update-" + n
+              source.push({
+                type: "message.part.delta",
+                properties: { ...ids, partID: textPart, field: "text", delta },
+              })
+              n++
+            }, 100)
+            return () => {
+              clearInterval(timer)
+              return n
+            }
+          },
+          { index, sessionID, lastAssistant, textPart },
+        )
+        return { page, sample, stream, counters, cdp }
+      }),
+    )
+    const page = windows[0].page
+    const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
+    await expect(windows[1].page.locator("pre").filter({ hasText: "const value" }).first()).toBeAttached({
+      timeout: 30000,
+    })
+    await viewport.hover()
+    await page.mouse.wheel(0, -1000)
+    const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+    await expect.poll(gap).toBeGreaterThan(300)
+    const samples = () => Promise.all(windows.map((w) => w.sample()))
+    const baseline = await samples()
+    const before = await Promise.all(windows.map((w) => w.counters()))
+    const probes = await Promise.all(
+      windows.map((w) =>
+        w.page.evaluateHandle(() => {
+          const gaps: number[] = []
+          const tasks: number[] = []
+          const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => e.duration)))
+          observer.observe({ type: "longtask" })
+          let previous = 0
+          const tick = (now: number) => {
+            if (previous) gaps.push(now - previous)
+            previous = now
+            frame = requestAnimationFrame(tick)
+          }
+          let frame = requestAnimationFrame(tick)
+          return () => {
+            cancelAnimationFrame(frame)
+            observer.disconnect()
+            gaps.sort((a, b) => a - b)
+            return {
+              frames: gaps.length,
+              p95: gaps[Math.floor(gaps.length * 0.95)],
+              max: gaps.at(-1),
+              over50: gaps.filter((n) => n > 50).length,
+              longTasks: tasks.length,
+              longestTask: Math.max(0, ...tasks),
+            }
+          }
+        }),
+      ),
+    )
+    const start = Date.now()
+    let moves = 0
+    let peak = await gap()
+    while (Date.now() - start < seconds * 1000) {
+      await page.mouse.wheel(0, moves % 80 < 40 ? -72 : 72)
+      moves++
+      if (moves % 80 === 40) peak = Math.max(peak, await gap())
+    }
+    const metrics = await Promise.all(probes.map((probe) => probe.evaluate((stop) => stop())))
+    const after = await Promise.all(windows.map((w) => w.counters()))
+    const durations = ["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration"]
+    console.info(
+      "renderer-ms",
+      after.map((sample, i) =>
+        Object.fromEntries(durations.map((name) => [name, Math.round(1000 * (sample[name] - before[i][name]))])),
+      ),
+    )
+    const updates = await Promise.all(windows.map((w) => w.stream.evaluate((stop) => stop())))
+    await expect(page.getByText("update-" + (updates[0] - 1)).first()).toBeAttached()
+    await expect(
+      windows[1].page
+        .locator("pre")
+        .filter({ hasText: "const value" + (updates[1] - 1) + " =" })
+        .first(),
+    ).toBeAttached()
+    const end = await samples()
+    console.info("electron-soak", JSON.stringify({ seconds, moves, peak, updates, baseline, end, metrics, errors }))
+    expect(errors).toEqual([])
+    expect(peak).toBeGreaterThan(2000)
+    for (const metric of metrics) {
+      expect(metric.frames).toBeGreaterThan(seconds)
+      expect(metric.p95).toBeLessThan(50)
+    }
+    await Promise.all(windows.map((w) => w.cdp.detach()))
+    end.forEach((value, index) => expect(value.heapMiB - baseline[index].heapMiB).toBeLessThan(24))
   } finally {
     await app.close()
   }
