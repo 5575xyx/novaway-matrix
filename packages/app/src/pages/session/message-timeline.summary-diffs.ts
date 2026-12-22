@@ -1,5 +1,30 @@
-import type { SnapshotFileDiff } from "@novaway/sdk/v2"
+import type { Message, Part, SnapshotFileDiff } from "@novaway/sdk/v2"
+import { collectTurnWrittenPaths, snapshotPathKey, snapshotRoot } from "@novaway/core/written-files"
 import type { SummaryDiff } from "./message-timeline.data"
+
+// Snapshots span the whole worktree, including writes between turns by other sessions.
+export function scopeSummaryDiffs(
+  messages: readonly Message[],
+  parts: (id: string) => readonly Part[],
+  owners: ReadonlyMap<string, string>,
+  directory: string,
+) {
+  const written = new Map<string, Set<string>>()
+  for (const message of messages) {
+    if (message.role !== "assistant") continue
+    const owner = owners.get(message.parentID) ?? message.parentID
+    const paths = written.get(owner) ?? new Set<string>()
+    written.set(owner, paths)
+    const root = message.path ? snapshotRoot(message.path) : directory
+    for (const path of collectTurnWrittenPaths(parts(message.id), message.path?.cwd || directory, true)) {
+      paths.add(snapshotPathKey(path, root))
+    }
+  }
+  return (id: string, diffs: SnapshotFileDiff[] | undefined) => {
+    const paths = written.get(owners.get(id) ?? id)
+    return uniqueSummaryDiffs(diffs).filter((diff) => paths?.has(snapshotPathKey(diff.file, directory)))
+  }
+}
 
 /**
  * `.novaway/` 下是应用自己的产物（浏览器验证截图、计划文件、临时产物等）。

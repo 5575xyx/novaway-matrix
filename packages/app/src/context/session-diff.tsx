@@ -5,6 +5,7 @@ export type SessionFileDiff = SnapshotFileDiff | VcsFileDiff
 export type SessionDiffStyle = "unified" | "split"
 
 type SessionDiffValue = {
+  scoped: (id: string, diffs: SnapshotFileDiff[] | undefined) => SnapshotFileDiff[]
   /** 当前会话里这个文件的改动；没有改动（或不在会话里）返回 undefined。 */
   diffFor: (path: string) => SessionFileDiff | undefined
   style: () => SessionDiffStyle
@@ -25,6 +26,7 @@ type SessionDiffValue = {
  * 而不是抛 "context must be used within a provider"。
  */
 const DEFAULT: SessionDiffValue = {
+  scoped: (_, diffs) => diffs ?? [],
   diffFor: () => undefined,
   style: () => "split",
   setStyle: () => {},

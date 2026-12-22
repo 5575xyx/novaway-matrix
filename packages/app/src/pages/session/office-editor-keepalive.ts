@@ -43,6 +43,7 @@ export type KeepAliveEntry = {
 }
 
 const cache = new Map<string, KeepAliveEntry>()
+const confirmedClose = new WeakSet<KeepAliveEntry>()
 
 // Only charge parked, replaceable editors. Base64 size estimates input pressure, not DOM/worker heap.
 const PARKED_LIMIT = 3
@@ -142,7 +143,12 @@ export function disposeOfficeEditor(key: string) {
 export function reconcileOfficeEditors(directory: string, openTabPaths: ReadonlySet<string>) {
   for (const [key, entry] of cache) {
     if (!key.startsWith(`${directory}\u0000`)) continue
-    if (openTabPaths.has(entry.tabPath)) continue
+    if (openTabPaths.has(entry.tabPath)) {
+      confirmedClose.delete(entry)
+      continue
+    }
+    // A session switch removes tabs without asking the user to discard edits.
+    if (!confirmedClose.has(entry) && (entry.session.dirty() || entry.session.busy())) continue
     disposeEntry(key, entry)
   }
 }
@@ -158,6 +164,9 @@ export function disposeOfficeEditorsForDirectory(directory: string) {
 export function registerKeepAliveCloseGuard(entry: KeepAliveEntry, confirm: () => Promise<boolean>) {
   entry.unregisterGuard = registerOfficeEditorCloseGuard(officeTabKey(entry), () => {
     if (!entry.session.dirty()) return Promise.resolve(true)
-    return confirm()
+    return confirm().then((allow) => {
+      if (allow) confirmedClose.add(entry)
+      return allow
+    })
   })
 }

@@ -28,3 +28,13 @@ test("does not promote raw commands, credentials or script output into titles", 
   expect(processSummary([bash(command, command), bash(command, "token=private")], "zh")).toBe("")
   expect(processSummary([bash("bun test")], "zh")).toBe("运行测试")
 })
+
+test("Office summaries separate retries from delivery and omit paths and private fields", () => {
+  const create = {
+    tool: "office_document_create",
+    state: { input: { filePath: "C:\\private\\试卷.docx", sections: [{ text: "题目" }], password: "secret" } },
+  }
+  const read = { tool: "office_document_read", state: create.state }
+  expect(processSummary([create, create, read], "zh")).toBe("新建 试卷.docx · 读取 试卷.docx")
+  expect(processCount([create, create, read], "zh")).toBe("3 项操作")
+})

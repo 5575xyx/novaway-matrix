@@ -813,7 +813,7 @@ function reduceLegacySidePane(state: SidePaneState, action: SidePaneAction): Sid
     const tabs = state.tabs.filter((id) => id !== action.id)
     const dynamic = { ...state.dynamic }
     delete dynamic[action.id]
-    if (tabs.length === 0) return { ...state, tabs, activeTab: null, dynamic, secondary: undefined }
+    if (!tabs.length && state.tabs.length) return closeSidePaneState({ ...state, tabs, dynamic, secondary: undefined })
     const secondary = retainSecondary(state.secondary, state.tabs, tabs)
     return {
       ...state,
@@ -879,7 +879,7 @@ function reduceLegacySidePane(state: SidePaneState, action: SidePaneAction): Sid
   delete dynamic[action.tab]
   // 关掉的正是次要窗格里的标签：分屏一起收起，内容区回到单栏。
   const secondary = retainSecondary(state.secondary, state.tabs, tabs)
-  if (tabs.length === 0) return { ...state, tabs, activeTab: null, dynamic, secondary: undefined, ...treeState }
+  if (!tabs.length) return closeSidePaneState({ ...state, tabs, dynamic, secondary: undefined })
   if (state.activeTab !== action.tab) return { ...state, tabs, dynamic, secondary, ...treeState }
   const remaining = tabs.filter((tab) => !sidePaneGroupTabs(secondary, tabs).includes(tab))
   return {
@@ -1283,6 +1283,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
     const [chatFocus, setChatFocus] = createSignal(false)
     // Keep paths only, scoped to the session and never persisted into the layout snapshot.
     const [closedFiles, setClosedFiles] = createSignal<{ session: string; tab: string; index: number }[]>([])
+    const [panelGeneration, setPanelGeneration] = createSignal(0)
     const canFocusChat = createMemo(() => viewportWidth() >= 768)
     createEffect(() => {
       workspacePaneKey()
@@ -1642,6 +1643,23 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         },
       },
       sidePane: {
+        generation: panelGeneration,
+        resetSession(keys: string[]) {
+          batch(() => {
+            setPanelGeneration((value) => value + 1)
+            writeSidePane({
+              ...DEFAULT_SIDE_PANE_STATE,
+              opened: false,
+              secondary: undefined,
+              focusedGroup: "primary",
+              toolPanes: undefined,
+            })
+            for (const key of keys) {
+              if (store.sessionTabs[key]) setStore("sessionTabs", key, { all: [], active: undefined })
+            }
+            setClosedFiles((entries) => entries.filter((entry) => !keys.includes(entry.session)))
+          })
+        },
         opened: createMemo(() => readSidePane().opened ?? DEFAULT_SIDE_PANE_STATE.opened),
         tabs: createMemo<SidePaneTab[]>(() => readSidePane().tabs ?? DEFAULT_SIDE_PANE_STATE.tabs),
         /** 动态标签（会话）的元数据表，键 = 标签 id。 */

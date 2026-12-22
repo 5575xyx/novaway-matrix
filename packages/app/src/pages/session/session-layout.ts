@@ -9,6 +9,14 @@ export const useSessionKey = () => {
   return { params, sessionKey }
 }
 
+// Embedded chats have their own identity, but only the route page mounts SessionSidePanel.
+export const useSidePanelTabs = () => {
+  const layout = useLayout()
+  const route = useParams()
+  const key = createMemo(() => `${route.dir}${route.id ? "/" + route.id : ""}`)
+  return createMemo(() => layout.tabs(key))
+}
+
 export const useSessionLayout = () => {
   const layout = useLayout()
   const { params, sessionKey } = useSessionKey()

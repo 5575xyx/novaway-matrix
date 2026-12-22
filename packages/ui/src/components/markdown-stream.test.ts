@@ -3,6 +3,32 @@ import { marked } from "marked"
 import { plainParagraphText, plainStreamingRender, stream } from "./markdown-stream"
 
 describe("markdown stream", () => {
+  test("keeps a completed top-level fence stable as the following paragraph grows", () => {
+    const head = "Intro\n\n~~~ts\nlet x\n~~~"
+    for (const tail of ["\nSummary", "\r\n\r\nSummary **more"]) {
+      const blocks = stream(head + tail, true)
+      expect(blocks[0]).toEqual({ raw: head, src: head, mode: "full" })
+      expect(blocks[1]?.raw).toBe(tail)
+      expect(blocks[1]?.src).toBe(tail.includes("*") ? tail + "**" : tail)
+    }
+    expect(stream("- item\n\n  ~~~ts\n  let x\n  ~~~\n\n  summary", true)).toHaveLength(1)
+    expect(stream(head + "\n\n[ref]: https://example.org\n\n[ref]", true)).toHaveLength(1)
+    expect(stream(head + "\n\nSummary", false)).toHaveLength(1)
+  })
+
+  test("previews only long open fences and escapes code and untrusted language metadata", () => {
+    const body = "a\n".repeat(50) + "</code><img src=x>&"
+    const open = 'before\n\n~~~js" onclick="alert(1)\n' + body
+    const blocks = stream(open, true)
+    expect(blocks[0]?.preview).toBeUndefined()
+    expect(blocks[1]?.preview).toBe(
+      '<pre class="shiki" data-language="js"><code>' + "a\n".repeat(50) + "&lt;/code&gt;&lt;img src=x&gt;&amp;</code></pre>",
+    )
+    expect(stream(open + "\n~~~", true).at(-1)?.preview).toBeUndefined()
+    expect(stream(open, false)[0]?.preview).toBeUndefined()
+    expect(stream("~~~ts\n" + "x".repeat(2048), true)[0]?.preview).toContain("data-language=\"ts\"")
+  })
+
   test("splits stable plain paragraphs so later deltas only reparse the live tail", async () => {
     const text = "First completed paragraph.\n\nSecond paragraph still streaming"
     const blocks = stream(text, true)

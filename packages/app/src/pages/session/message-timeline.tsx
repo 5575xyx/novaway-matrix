@@ -72,7 +72,7 @@ import { useDialog } from "@novaway/ui/context/dialog"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
-import { useSessionLayout } from "@/pages/session/session-layout"
+import { useSessionKey, useSidePanelTabs } from "@/pages/session/session-layout"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
@@ -88,6 +88,7 @@ import { messageAgentColor } from "@/utils/agent"
 import { sessionTitle } from "@/utils/session-title"
 import { relativeToWorkspace } from "@/utils/preview-sources"
 import { uniqueSummaryDiffs } from "@/pages/session/message-timeline.summary-diffs"
+import { useSessionDiff } from "@/context/session-diff"
 import { DeliveryCard } from "@/components/session/delivery-card"
 import { approveTurn, isTurnApproved, undoTurnApproval } from "@/pages/session/message-timeline.turn-review"
 import { previewCandidatesForTurn } from "./message-timeline.artifacts"
@@ -699,13 +700,15 @@ function TimelinePreviewCardRow(props: { targets: PreviewTarget[] }) {
   const preview = usePreview()
   const file = useFile()
   const platform = usePlatform()
-  const { tabs } = useSessionLayout()
+  const tabs = useSidePanelTabs()
 
   const open = (target: PreviewTarget) => {
     if (target.kind === "file" && target.path) {
       const normalized = file.normalize(target.path)
       if (!normalized) return
+      const generation = layout.sidePane.generation()
       void file.load(normalized).then(() => {
+        if (generation !== layout.sidePane.generation()) return
         if (file.get(normalized)?.error) return
         const tab = file.tab(normalized)
         void tabs().open(tab)
@@ -1020,7 +1023,9 @@ export function MessageTimeline(props: {
   const [contextMessageID, setContextMessageID] = createSignal<string>()
   const dialog = useDialog()
   const language = useLanguage()
-  const { params, sessionKey, tabs } = useSessionLayout()
+  const { params, sessionKey } = useSessionKey()
+  const changes = useSessionDiff()
+  const tabs = useSidePanelTabs()
   const layout = useLayout()
   const file = useFile()
   const platform = usePlatform()
@@ -1260,7 +1265,9 @@ export function MessageTimeline(props: {
     if (target.kind === "file" && target.path) {
       const normalized = file.normalize(target.path)
       if (!normalized) return
+      const generation = layout.sidePane.generation()
       void file.load(normalized).then(() => {
+        if (generation !== layout.sidePane.generation()) return
         if (file.get(normalized)?.error) return
         const tab = file.tab(normalized)
         void tabs().open(tab)
@@ -1368,12 +1375,12 @@ export function MessageTimeline(props: {
       (userMessage, indexAccessor) => {
         const merged = createMemo(() => {
           const extra = continuations().get(userMessage.id)
-          if (!extra) return userMessage
-          const all = [userMessage, ...extra].flatMap((item) => item.summary?.diffs ?? [])
+          if (!extra && !userMessage.summary?.diffs?.length) return userMessage
+          const all = [userMessage, ...(extra ?? [])].flatMap((item) => item.summary?.diffs ?? [])
           const id = sessionID()
-          const net = id && roots().length === 1 && sessionMessages()[0]?.id === userMessage.id
+          const net = extra && id && roots().length === 1 && sessionMessages()[0]?.id === userMessage.id
             ? sync.data.session_diff[id] : undefined
-          const diffs = uniqueSummaryDiffs(net?.length ? net : all)
+          const diffs = changes.scoped(userMessage.id, net?.length ? net : all)
           return { ...userMessage, summary: { ...userMessage.summary, diffs } }
         })
         const active = createMemo(() => activeMessageID() === userMessage.id)
@@ -1537,7 +1544,7 @@ export function MessageTimeline(props: {
     if (sessionStatus().type !== "idle" && activeMessageID() === last.id) return []
     const turnRows = messageTurns().at(-1)?.rows() ?? []
     if (turnRows.some((row) => row._tag === "DiffSummary")) return []
-    return uniqueSummaryDiffs(sync.data.session_diff[id]).slice(0, 20)
+    return uniqueSummaryDiffs(changes.scoped(last.id, sync.data.session_diff[id])).slice(0, 20)
   })
 
   // 全局待办清单实时状态:分区头部的状态标签优先读它。服务端待办没有稳定 id,
@@ -2398,8 +2405,10 @@ export function MessageTimeline(props: {
     void (async () => {
       const normalized = file.normalize(path)
       if (!normalized) return
+      const generation = layout.sidePane.generation()
       const target = await resolveOutputFilePath(normalized)
       await file.load(target)
+      if (generation !== layout.sidePane.generation()) return
       // 链接识别只能靠"看起来像路径"，目录也会被标成可点（`/e/AImoney/PowersNexus`
       // 这种没有扩展名的绝对路径）。读失败就当它不是一个文件：不开标签、不报错，
       // 否则会打开一个内容为空的假标签（而且会把真正的预览挤掉）。

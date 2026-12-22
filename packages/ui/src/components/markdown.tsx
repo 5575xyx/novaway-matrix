@@ -725,6 +725,7 @@ export function Markdown(
         const base = src.key ?? checksum(src.text)
         return Promise.all(
           stream(src.text, true).map((block, index) => {
+            if (block.preview !== undefined) return block.preview
             const hash = checksum(block.raw)
             return renderBlock(base ? `${base}:${index}:${block.mode}` : hash, hash, block.src)
           }),
@@ -763,6 +764,7 @@ export function Markdown(
   let previousPlainParagraphCount = 0
   let previousPlainPrefix = ""
   let previousPlainTail = ""
+  let paragraphHead: string | undefined
   let previousCodeTail:
     | {
         head: string
@@ -781,6 +783,7 @@ export function Markdown(
     if (isServer) return
 
     if (!content) {
+      paragraphHead = undefined
       previousCodeTail = undefined
       container.innerHTML = ""
       previousPlainParagraphCount = 0
@@ -862,10 +865,23 @@ export function Markdown(
     const singleCode = local.streaming && paint.tail === undefined && /^\s*<pre[\s>]/i.test(content)
     const head = singleCode ? "" : paint.head
     const tail = singleCode ? content : paint.tail
+    const sameHead = head !== undefined && head === paragraphHead
+    paragraphHead = undefined
     if (head !== undefined && tail !== undefined && !local.onTaskToggle) {
-      // Only a single sanitized fenced block is safe to morph without touching its siblings.
+      // Only replace a single sanitized tail without touching the highlighted prefix.
       temp.innerHTML = tail
       const pre = temp.firstElementChild
+      if (
+        pre instanceof HTMLParagraphElement &&
+        Array.from(temp.childNodes).every((node) => node === pre || (node instanceof Text && !node.data.trim()))
+      ) {
+        paragraphHead = head
+        if (sameHead && container.lastElementChild instanceof HTMLParagraphElement) {
+          decorate(temp, labels, onFileOpen)
+          morphdom(container.lastElementChild, pre, morphOptions)
+          return
+        }
+      }
       if (
         pre instanceof HTMLPreElement &&
         pre.firstElementChild instanceof HTMLElement &&

@@ -171,11 +171,8 @@ export function SessionSidePanel(props: {
     drafts.clear()
     setOfficeActivity(undefined)
   }
-  createEffect(
-    on(sessionKey, () => {
-      resetOffice()
-    }),
-  )
+  const panelOwner = createMemo(() => params.id && (layout.chatCompanion.focused() ?? params.id))
+  createEffect(on(panelOwner, resetOffice))
   const [androidEmulatorReady, setAndroidEmulatorReady] = createSignal(false)
   const [androidEmulatorStatusLoaded, setAndroidEmulatorStatusLoaded] = createSignal(false)
   const updateAndroidEmulatorReadiness = (status: AndroidEmulatorStatusSnapshot) => {
@@ -307,7 +304,11 @@ export function SessionSidePanel(props: {
     layout.sidePane.add(hostForFileTab(tab), group)
   }
 
-  const followOffice = () => props.workspaceAvailable && !layout.chatFocus() && settings.general.liveFileFollow()
+  const followOffice = () =>
+    props.workspaceAvailable &&
+    !!panelOwner() &&
+    !layout.chatFocus() &&
+    settings.general.liveFileFollow()
   const revealOffice = () => {
     if (liveFollowState().hijacked) return false
     setLiveFollowState(beginFollow(liveFollowState(), layout.sidePane.opened()))
@@ -317,7 +318,7 @@ export function SessionSidePanel(props: {
   onCleanup(
     sdk.event.on("message.part.delta", (event) => {
       const data = event.properties
-      if (data.sessionID !== params.id || data.field !== "officeDraft" || !followOffice()) return
+      if (data.sessionID !== panelOwner() || data.field !== "officeDraft" || !followOffice()) return
       const raw = ((drafts.get(data.partID) ?? "") + data.delta).slice(0, 131072)
       drafts.set(data.partID, raw)
       if (officeActivity()?.id !== data.partID && !revealOffice()) return
@@ -329,7 +330,7 @@ export function SessionSidePanel(props: {
       const part = event.properties.part
       if (
         part.type !== "tool" ||
-        part.sessionID !== params.id ||
+        part.sessionID !== panelOwner() ||
         !["office_document_create", "office_document_edit", "office_pptx_edit"].includes(part.tool)
       )
         return
@@ -352,7 +353,7 @@ export function SessionSidePanel(props: {
       if (!path || !isOfficePreviewPath(path)) return
       const target = file.tab(path)
       if (!revealOffice()) {
-        const key = sessionKey()
+        const key = panelOwner()
         showToast({
           title: "Office 文件已更新",
           description: path,
@@ -360,7 +361,7 @@ export function SessionSidePanel(props: {
             {
               label: "打开",
               onClick: () => {
-                if (key === sessionKey()) {
+                if (key === panelOwner()) {
                   openFileTab(target)
                 }
               },
@@ -376,7 +377,7 @@ export function SessionSidePanel(props: {
   )
   onCleanup(
     sdk.event.on("session.status", (event) => {
-      if (event.properties.sessionID === params.id && event.properties.status.type === "idle") resetOffice()
+      if (event.properties.sessionID === panelOwner() && event.properties.status.type === "idle") resetOffice()
     }),
   )
   createEffect(() => {
@@ -384,14 +385,19 @@ export function SessionSidePanel(props: {
   })
 
   const openNewFile = (group?: SidePaneGroup) => {
+    const generation = layout.sidePane.generation()
     void import("@/components/dialog-new-file").then((x) => {
+      if (generation !== layout.sidePane.generation()) return
       void dialog.show(() => (
         <x.DialogNewFile
           onCreate={(created) => {
+            if (generation !== layout.sidePane.generation()) return
             const tab = file.tab(created)
             openFileTab(tab, group)
           }}
-          onOpenExternal={(paths) => openPaths(paths, group)}
+          onOpenExternal={(paths) => {
+            if (generation === layout.sidePane.generation()) openPaths(paths, group)
+          }}
         />
       ))
     })
@@ -474,7 +480,7 @@ export function SessionSidePanel(props: {
       () => openedTabs().length,
       (count, previous) => {
         const active = layout.sidePane.activeTab()
-        if (active === "office") return
+        if (active === "office" && officeActivity()) return
         const decision = resolveFileHostCleanup({
           count,
           previous,
@@ -487,12 +493,12 @@ export function SessionSidePanel(props: {
         })
         if (decision === "none") return
         if (decision === "switch-browser") {
+          if (active === "office") layout.sidePane.remove(active)
           layout.sidePane.setActive("browser")
           return
         }
         layout.sidePane.remove(active!)
       },
-      { defer: true },
     ),
   )
 
@@ -1069,7 +1075,7 @@ export function SessionSidePanel(props: {
       onClose={() => {
         void (async () => {
           const directory = sdk.directory
-          const session = params.id
+          const generation = layout.sidePane.generation()
           const closed = file.pathFromTab(fileTab)
           if (closed && isOfficePreviewPath(closed)) {
             if (
@@ -1079,7 +1085,7 @@ export function SessionSidePanel(props: {
             )
               return
           }
-          if (directory !== sdk.directory || session !== params.id) return
+          if (directory !== sdk.directory || generation !== layout.sidePane.generation()) return
           if (closed) forgetTextHistory(createDraftScope(directory).key(closed))
           tabs().close(fileTab)
         })()
@@ -1089,7 +1095,7 @@ export function SessionSidePanel(props: {
       onCloseOthers={() => {
         void (async () => {
           const directory = sdk.directory
-          const session = params.id
+          const generation = layout.sidePane.generation()
           const others = openedTabs().filter((other) => other !== fileTab)
           for (const other of others) {
             const otherPath = file.pathFromTab(other)
@@ -1102,7 +1108,7 @@ export function SessionSidePanel(props: {
                 return
             }
           }
-          if (directory !== sdk.directory || session !== params.id) return
+          if (directory !== sdk.directory || generation !== layout.sidePane.generation()) return
           const drafts = createDraftScope(directory)
           for (const other of others) {
             const closed = file.pathFromTab(other)

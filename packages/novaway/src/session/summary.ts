@@ -1,4 +1,5 @@
 import { Effect, Layer, Context, Schema } from "effect"
+import { collectTurnWrittenPaths, snapshotPathKey, snapshotRoot } from "@novaway/core/written-files"
 import { Bus } from "@/bus"
 import { Snapshot } from "@/snapshot"
 import { Storage } from "@/storage/storage"
@@ -95,8 +96,21 @@ export const layer = Layer.effect(
           if (part.type === "step-finish" && part.snapshot) to = part.snapshot
         }
       }
-      if (from && to) return yield* snapshot.diffFull(from, to)
-      return []
+      if (!from || !to) return []
+      // A worktree snapshot also contains changes made by other sessions between these steps.
+      const written = new Set<string>()
+      const assistant = input.messages.find((item) => item.info.role === "assistant")?.info
+      if (assistant?.role !== "assistant") return []
+      const root = snapshotRoot(assistant.path)
+      for (const item of input.messages) {
+        if (item.info.role !== "assistant") continue
+        for (const file of collectTurnWrittenPaths(item.parts, item.info.path.cwd, true)) {
+          written.add(snapshotPathKey(file, root))
+        }
+      }
+      if (!written.size) return []
+      const diffs = yield* snapshot.diffFull(from, to)
+      return diffs.filter((diff) => diff.file && written.has(snapshotPathKey(unquoteGitPath(diff.file), root)))
     })
 
     const summarize = Effect.fn("SessionSummary.summarize")(function* (input: {

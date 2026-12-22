@@ -24,6 +24,7 @@ import type { SessionComposerState } from "@/pages/session/composer/session-comp
 import type { FollowupDraft } from "@/components/prompt-input/submit"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { diffs } from "@/utils/diffs"
+import { useSessionDiff } from "@/context/session-diff"
 
 export function SessionComposerRegion(props: {
   state: SessionComposerState
@@ -80,13 +81,14 @@ export function SessionComposerRegion(props: {
     setQueueOverride(undefined)
   })
 
+  const changes = useSessionDiff()
   const changedFiles = createMemo(() => {
     const id = route.params.id
     if (!id) return []
     const seen = new Set<string>()
     return (sync.data.message[id] ?? [])
       .filter((message) => message.role === "user")
-      .flatMap((message) => diffs(message.summary?.diffs))
+      .flatMap((message) => diffs(changes.scoped(message.id, message.summary?.diffs)))
       .filter((diff) => {
         const path = diff.file ?? ""
         if (!path || seen.has(path)) return false

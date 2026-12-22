@@ -25,14 +25,23 @@ describe("prompt-input editor dom", () => {
   })
 
   test("createTextFragment avoids break-node explosion for large multiline content", () => {
-    const content = Array.from({ length: 220 }, () => "line").join("\n")
+    const content = Array.from({ length: 20000 }, (_, i) => (i % 3 ? "行" + i : "")).join("\n")
     const fragment = createTextFragment(content)
     const container = document.createElement("div")
     container.appendChild(fragment)
 
-    expect(container.childNodes.length).toBe(1)
-    expect(container.childNodes[0]?.nodeType).toBe(Node.TEXT_NODE)
-    expect(container.textContent).toBe(content)
+    expect(container.childNodes.length).toBeGreaterThan(1)
+    expect(container.childNodes.length).toBeLessThanOrEqual(401)
+    expect(Array.from(container.childNodes, (node) => (node.nodeName === "BR" ? "\n" : node.textContent)).join("")).toBe(
+      content,
+    )
+    document.body.appendChild(container)
+    const boundary = container.firstChild!.textContent!.length
+    for (const offset of [boundary - 1, boundary, boundary + 1, content.length]) {
+      setCursorPosition(container, offset)
+      expect(getCursorPosition(container)).toBe(offset)
+    }
+    container.remove()
   })
 
   test("createTextFragment keeps terminal break in large multiline fallback", () => {
@@ -41,9 +50,8 @@ describe("prompt-input editor dom", () => {
     const container = document.createElement("div")
     container.appendChild(fragment)
 
-    expect(container.childNodes.length).toBe(2)
-    expect(container.childNodes[0]?.textContent).toBe(content.slice(0, -1))
-    expect((container.childNodes[1] as HTMLElement).tagName).toBe("BR")
+    expect(container.lastChild?.nodeName).toBe("BR")
+    expect(getTextLength(container)).toBe(content.length)
   })
 
   test("length helpers treat breaks as one char and ignore zero-width chars", () => {

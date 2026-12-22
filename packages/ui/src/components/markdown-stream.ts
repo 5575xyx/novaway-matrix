@@ -5,6 +5,7 @@ export type Block = {
   raw: string
   src: string
   mode: "full" | "live"
+  preview?: string
 }
 
 function refs(text: string) {
@@ -65,7 +66,7 @@ function plainParagraphs(text: string): Block[] | undefined {
   return blocks
 }
 
-export function stream(text: string, live: boolean) {
+export function stream(text: string, live: boolean): Block[] {
   if (!live) return [{ raw: text, src: text, mode: "full" }] satisfies Block[]
   if (refs(text)) return [{ raw: text, src: heal(text), mode: "live" }] satisfies Block[]
   // Ordinary prose cannot contain fenced code without a backtick or tilde. Skip
@@ -79,15 +80,32 @@ export function stream(text: string, live: boolean) {
   // Check fenced code by line boundaries, matching Markdown's optional indentation
   // and closing marker before using the specialized code-block path.
   let closing: RegExp | undefined
+  let closed = 0
   for (const match of text.matchAll(/^[ \t]{0,3}(`{3,}|~{3,})[^\r\n]*/gm)) {
     if (closing) {
-      if (closing.test(match[0])) closing = undefined
+      if (closing.test(match[0])) {
+        closing = undefined
+        closed = match.index + match[0].length
+      }
       continue
     }
     const marker = match[1]!
     closing = new RegExp(`^[\\t ]{0,3}${marker[0]}{${marker.length},}[\\t ]*$`)
   }
   if (!closing) {
+    // Reuse the completed fence while the explanation below it grows. Verify
+    // a top-level boundary so nested fences don't break a list or HTML block.
+    if (closed && text.slice(closed).trim()) {
+      const head = text.slice(0, closed)
+      const last = marked.lexer(head).at(-1)
+      if (last?.type === "code" && !open(last.raw) && /^[ \t]{0,3}(`{3,}|~{3,})/.test(last.raw)) {
+        const rest = text.slice(closed)
+        return [
+          { raw: head, src: head, mode: "full" },
+          { raw: rest, src: heal(rest), mode: "live" },
+        ]
+      }
+    }
     const paragraphs = plainParagraphs(text)
     if (paragraphs) return paragraphs
     return [{ raw: text, src: heal(text), mode: "live" }] satisfies Block[]
@@ -103,11 +121,14 @@ export function stream(text: string, live: boolean) {
     .slice(0, tail)
     .map((token) => token.raw)
     .join("")
-  if (!head) return [{ raw: code.raw, src: code.raw, mode: "live" }] satisfies Block[]
-  return [
-    { raw: head, src: heal(head), mode: "live" },
-    { raw: code.raw, src: code.raw, mode: "live" },
-  ] satisfies Block[]
+  const block: Block = { raw: code.raw, src: code.raw, mode: "live" }
+  // Highlighting every token again on each delta stalls Chromium on long fences.
+  // Only preview an open fence. Closing it or finishing the turn restores normal rendering.
+  if (code.text.length >= 2048 || /(?:[^\n]*\n){48}/y.test(code.text)) {
+    const language = code.lang?.match(/^[\w.+-]+/)?.[0] ?? "text"
+    block.preview = `<pre class="shiki" data-language="${language}"><code>${escapeHTML(code.text)}</code></pre>`
+  }
+  return head ? [{ raw: head, src: heal(head), mode: "live" }, block] : [block]
 }
 
 function escapeHTML(text: string) {

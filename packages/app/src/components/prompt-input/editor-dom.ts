@@ -2,28 +2,21 @@ const MAX_BREAKS = 200
 
 export function createTextFragment(content: string): DocumentFragment {
   const fragment = document.createDocumentFragment()
+  // Chromium editing slows down on a single text node containing thousands of
+  // lines. Keep real breaks between chunks and bound the DOM for huge pastes.
   let breaks = 0
-  for (const char of content) {
-    if (char !== "\n") continue
-    breaks += 1
-    if (breaks > MAX_BREAKS) {
-      const tail = content.endsWith("\n")
-      const text = tail ? content.slice(0, -1) : content
-      if (text) fragment.appendChild(document.createTextNode(text))
-      if (tail) fragment.appendChild(document.createElement("br"))
-      return fragment
-    }
+  for (let i = content.indexOf("\n"); i >= 0; i = content.indexOf("\n", i + 1)) breaks++
+  const stride = breaks <= MAX_BREAKS ? 1 : Math.max(48, Math.ceil(breaks / MAX_BREAKS))
+  let start = 0
+  let lines = 0
+  for (let i = content.indexOf("\n"); i >= 0; i = content.indexOf("\n", i + 1)) {
+    if (++lines < stride && i !== content.length - 1) continue
+    if (i > start) fragment.appendChild(document.createTextNode(content.slice(start, i)))
+    fragment.appendChild(document.createElement("br"))
+    start = i + 1
+    lines = 0
   }
-
-  const segments = content.split("\n")
-  segments.forEach((segment, index) => {
-    if (segment) {
-      fragment.appendChild(document.createTextNode(segment))
-    }
-    if (index < segments.length - 1) {
-      fragment.appendChild(document.createElement("br"))
-    }
-  })
+  if (start < content.length) fragment.appendChild(document.createTextNode(content.slice(start)))
   return fragment
 }
 

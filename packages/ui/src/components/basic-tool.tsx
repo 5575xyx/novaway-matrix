@@ -1,3 +1,4 @@
+import { officeActivity, officePreview } from "../util/office-activity"
 import { useElapsedClock } from "./elapsed-clock"
 import { FileIcon } from "./file-icon"
 import {
@@ -626,7 +627,12 @@ export function GenericTool(props: {
 }) {
   const i18n = useI18n()
 
+  const office = createMemo(() => officeActivity(props.tool, props.input, i18n.locale()))
   const details = () => {
+    if (office()) {
+      const preview = officePreview(props.tool, props.input, i18n.locale())
+      return [preview, props.status === "error" ? props.statusTooltip : props.output].filter(Boolean).join("\n\n")
+    }
     const input = props.input && Object.keys(props.input).length > 0 ? JSON.stringify(props.input, null, 2) : ""
     return input || props.output || ""
   }
@@ -636,7 +642,9 @@ export function GenericTool(props: {
       icon="mcp"
       status={props.status}
       statusLabel={props.statusLabel}
-      trigger={{
+      trigger={office() ? {
+        title: [office()?.title, office()?.detail].filter(Boolean).join(" · "),
+      } : {
         title: i18n.t("ui.basicTool.called", { tool: props.tool }),
         subtitle: label(props.input),
         args: args(props.input),

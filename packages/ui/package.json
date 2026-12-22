@@ -7,6 +7,7 @@
     "./package.json": "./package.json",
     "./*": "./src/components/*.tsx",
     "./session-diff": "./src/components/session-diff.ts",
+    "./util/office-activity": "./src/util/office-activity.ts",
     "./util/clipboard": "./src/util/clipboard.ts",
     "./util/pointer-origin": "./src/util/pointer-origin.ts",
     "./util/frame-coalesce": "./src/util/frame-coalesce.ts",

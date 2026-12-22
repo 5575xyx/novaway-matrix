@@ -155,15 +155,23 @@ describe("reduceSidePane", () => {
     expect(reduceSidePane(s, { type: "toggle" })).toEqual({ ...s, opened: false })
   })
 
-  test("removing the last tab leaves the empty launcher open", () => {
-    const s: SidePaneState = { opened: true, tabs: ["preview"], activeTab: "preview", dynamic: {} }
+  test("removing the last workspace tab collapses the panel and clears the tree", () => {
+    const s: SidePaneState = { opened: true, tabs: ["preview"], activeTab: "preview", dynamic: {}, tree: true }
     expect(reduceSidePane(s, { type: "remove", tab: "preview" })).toEqual({
-      opened: true,
+      opened: false,
+      tree: false,
       tabs: [],
       activeTab: null,
       dynamic: {},
       secondary: undefined,
     })
+  })
+
+  test("only closing an existing last session tab collapses the panel", () => {
+    const empty: SidePaneState = { opened: true, tabs: [], activeTab: null, dynamic: {} }
+    const action = { type: "removeSession", id: "session-1" } as const
+    expect(reduceSidePane(empty, action).opened).toBe(true)
+    expect(reduceSidePane({ ...empty, tabs: [action.id], activeTab: action.id }, action).opened).toBe(false)
   })
 
   test("add activates an existing tab instead of duplicating", () => {

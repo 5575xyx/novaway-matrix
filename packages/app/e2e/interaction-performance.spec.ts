@@ -1,5 +1,6 @@
 import { _electron, expect, test, type Page, type Route } from "@playwright/test"
 import { writeFile } from "node:fs/promises"
+import { createDocument } from "../../core/src/office/create"
 
 test.describe.configure({ timeout: 120_000 })
 
@@ -318,6 +319,96 @@ async function openFixture(
   })
   return { archiveCalls: () => archiveCalls }
 }
+
+test("session changes exclude unrelated workspace files in the turn and composer", async ({ page }) => {
+  const history = [...fixtureTurn(0), ...fixtureTurn(turnCount - 1)]
+  const diffs = ["index.html", "other.docx"].map((file) => ({ file, patch: "", additions: 9, deletions: 9 }))
+  Object.assign(history[0].info, { summary: { diffs } })
+  Object.assign(history[1].parts[1], {
+    tool: "edit",
+    state: {
+      status: "completed",
+      input: { filePath: directory + "/index.html" },
+      output: "Edited",
+      title: "Edit",
+      metadata: {},
+      time: { start: now, end: now },
+    },
+  })
+  await openFixture(page, true, undefined, history)
+  const card = page.locator('[data-component="session-turn-diffs-group"]')
+  await expect(card).toContainText("index.html")
+  await expect(card).not.toContainText("other.docx")
+  await expect(page.getByText("1 个文件已修改", { exact: true })).toBeVisible()
+})
+
+test("closing the last workspace tab collapses the right panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openFixture(page, true)
+  const pane = page.locator('[data-component="side-pane-frame"]')
+  await pane.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await expect(pane.locator('[data-component="side-pane-file-tree"]')).toBeVisible()
+  await pane.locator('[data-tool-tab="preview"] [data-tool-tab-close]').click()
+  await expect(pane).toHaveAttribute("data-open", "false")
+})
+
+test("Word artifact cards switch files and reopen after the last document collapses the panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  const files = ["docs/第一套.docx", "docs/第二套.docx"]
+  const history = fixtureTurn(0)
+  history[1].parts[0].text = files.join(" ")
+  await openFixture(
+    page,
+    true,
+    async () => files.map((path) => ({ path, absolute: directory + "/" + path, type: "file", name: path.slice(5) })),
+    history,
+    Object.fromEntries(files.map((path) => [path, async () => "fixture"])),
+    true,
+    async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname === "/file/content" && url.searchParams.get("encoding") === "base64") {
+        const path = url.searchParams.get("path")!
+        const content = Buffer.from(createDocument(path, { body: path }).bytes).toString("base64")
+        await route.fulfill({
+          headers: { "access-control-allow-origin": "*" },
+          json: { type: "binary", encoding: "base64", content },
+        })
+        return true
+      }
+      if (url.pathname !== "/session/status") return false
+      await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: {} })
+      return true
+    },
+  )
+  const tabs = page.locator('[data-component="side-pane-file-tab"]')
+  const open = async (path: string) => {
+    await page.locator('[data-preview-kind="file"]:visible')
+      .filter({ hasText: path.slice(5) })
+      .last()
+      .locator('[data-slot="preview-card-open"] button')
+      .first()
+      .click({ timeout: 20000 })
+    await expect(tabs.filter({ hasText: path.slice(5) })).toHaveAttribute("data-active", "true")
+    await expect(page.locator("[data-office-editor-host]")).toContainText(path)
+  }
+  await open(files[0])
+  await page.getByRole("button", { name: /Open Chat Split|打开会话分屏/ }).click()
+  await page.getByRole("menuitem", { name: companionTask.title }).click()
+  await expect(page.locator(`[data-chat-companion="${companionTask.id}"]`)).toBeVisible()
+  const pane = page.locator('[data-component="side-pane-frame"]')
+  await expect(pane).toHaveAttribute("data-open", "false")
+  await expect(page.locator("[data-office-editor-host]")).toHaveCount(0)
+  await open(files[1])
+  await expect(tabs).toHaveCount(1)
+  await open(files[0])
+  await expect(tabs).toHaveCount(2)
+  await tabs.first().locator("button[aria-label]").click()
+  await expect(tabs).toHaveCount(1)
+  await tabs.first().locator("button[aria-label]").click()
+  await expect(tabs).toHaveCount(0)
+  await expect(pane).toHaveAttribute("data-open", "false")
+  await open(files[1])
+})
 
 test("tool failures update the badge without opening the active fold in auto mode", async ({ page }) => {
   await page.addInitScript(() => {
@@ -647,6 +738,22 @@ test("Electron typing and divider latency during streaming", async ({ baseURL },
       await page.mouse.up()
       if (process.env.PLAYWRIGHT_PRODUCTION === "1") expect.soft(drag.frames.p95, side).toBeLessThan(50)
     }
+    await editor.focus()
+    await page.keyboard.press("Control+End")
+    const lines = Array.from({ length: 2000 }, (_, i) => "检查第 " + i + " 行的执行情况和文件修改记录").join("\n")
+    await editor.evaluate((el, lines) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData("text/plain", "\n" + lines)
+      el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+    }, lines)
+    const suffix = "draftLatency".repeat(6)
+    const draft = await measure("multiline-draft", () => page.keyboard.type(suffix, { delay: 20 }))
+    const content = await editor.evaluate((el) =>
+      Array.from(el.childNodes, (node) => (node.nodeName === "BR" ? "\n" : node.textContent)).join(""),
+    )
+    expect(content.endsWith("\n" + lines + suffix)).toBe(true)
+    expect(draft.keyToFrame.n).toBe(suffix.length)
+    if (process.env.PLAYWRIGHT_PRODUCTION === "1") expect.soft(draft.keyToFrame.p95).toBeLessThan(50)
     const updates = await stream.evaluate((stop) => stop())
     expect(updates).toBeGreaterThan(30)
     await expect(page.getByText("perf-" + (updates - 1)).first()).toBeAttached()
@@ -701,19 +808,23 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
           }
         }
         const stream = await page.evaluateHandle(
-          ({ index, sessionID, lastAssistant, textPart }) => {
+          ({ index, sessionID, lastAssistant, textPart, seedLines, closeCode }) => {
             const source = window.interactionFixture!
             const ids = { sessionID, messageID: lastAssistant }
+            const seed = Array.from({ length: seedLines }, (_, i) => "const seed" + i + " = " + i + ";\n").join("")
             let n = 0
             const timer = setInterval(() => {
               if (n % 100 === 0) {
-                const text = index ? "Code task\n\n```js\n" : "Reading task\n\n"
+                const text = index ? "Code task\n\n```js\n" + seed : "Reading task\n\n"
                 source.push({
                   type: "message.part.updated",
                   properties: { part: { ...ids, id: textPart, type: "text", text } },
                 })
               }
-              const delta = index ? "const value" + n + " = " + n + ";\n" : " update-" + n
+              const delta =
+                index && (!closeCode || n % 100 < 5)
+                  ? "const value" + n + " = " + n + ";\n"
+                  : (index && n % 100 === 5 ? "```\n\nSummary" : "") + " update-" + n
               source.push({
                 type: "message.part.delta",
                 properties: { ...ids, partID: textPart, field: "text", delta },
@@ -725,7 +836,14 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
               return n
             }
           },
-          { index, sessionID, lastAssistant, textPart },
+          {
+            index,
+            sessionID,
+            lastAssistant,
+            textPart,
+            seedLines: Number(process.env.NOVAWAY_SOAK_CODE_LINES ?? 0),
+            closeCode: process.env.NOVAWAY_SOAK_CLOSE_CODE === "1",
+          },
         )
         return { page, sample, stream, counters, cdp }
       }),
@@ -746,12 +864,16 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
       windows.map((w) =>
         w.page.evaluateHandle(() => {
           const gaps: number[] = []
+          const stalls: { at: number; ms: number }[] = []
           const tasks: number[] = []
           const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => e.duration)))
           observer.observe({ type: "longtask" })
           let previous = 0
           const tick = (now: number) => {
             if (previous) gaps.push(now - previous)
+            if (previous && now - previous > 80 && stalls.length < 20) {
+              stalls.push({ at: Math.round(performance.timeOrigin + previous), ms: Math.round(now - previous) })
+            }
             previous = now
             frame = requestAnimationFrame(tick)
           }
@@ -762,6 +884,7 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
             gaps.sort((a, b) => a - b)
             return {
               frames: gaps.length,
+              stalls,
               p95: gaps[Math.floor(gaps.length * 0.95)],
               max: gaps.at(-1),
               over50: gaps.filter((n) => n > 50).length,
@@ -797,12 +920,10 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
     )
     const updates = await Promise.all(windows.map((w) => w.stream.evaluate((stop) => stop())))
     await expect(page.getByText("update-" + (updates[0] - 1)).first()).toBeAttached()
-    await expect(
-      windows[1].page
-        .locator("pre")
-        .filter({ hasText: "const value" + (updates[1] - 1) + " =" })
-        .first(),
-    ).toBeAttached()
+    const last = updates[1] - 1
+    const summary = process.env.NOVAWAY_SOAK_CLOSE_CODE === "1" && last % 100 >= 5
+    const marker = summary ? "update-" + last : "const value" + last + " ="
+    await expect(windows[1].page.locator(summary ? "p" : "pre").filter({ hasText: marker }).first()).toBeAttached()
     const end = await samples()
     console.info("electron-soak", JSON.stringify({ seconds, moves, peak, returned, updates, baseline, end, metrics, errors }))
     expect(errors).toEqual([])
@@ -1455,7 +1576,10 @@ test("rich streamed code keeps stable blocks while the tail updates", async ({ p
   const prefix = Array.from({ length: stableCount }, (_, index) =>
     ["```js", `const StableBlock${index} = ${index}`, "```", ""].join("\n"),
   ).join("\n")
-  const original = "A long completed Markdown paragraph. ".repeat(1850) + "\n\n```js\nconst LiveStart = 1\n"
+  const original =
+    "A long completed Markdown paragraph. ".repeat(1850) +
+    "\n\n```js\nconst LiveStart = 1\n" +
+    "// streaming line\n".repeat(60)
   const history = messages.map((message) =>
     message.info.id !== lastAssistant
       ? message
@@ -1470,6 +1594,8 @@ test("rich streamed code keeps stable blocks while the tail updates", async ({ p
   const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
   await expect(viewport.locator("pre").filter({ hasText: "StableBlock" })).toHaveCount(stableCount, { timeout: 40_000 })
   await expect(viewport.locator("pre").filter({ hasText: "LiveStart" })).toBeVisible()
+  const live = viewport.locator("pre").filter({ hasText: "LiveStart" })
+  await expect(live.locator("code span")).toHaveCount(0)
   const stableBlock = await viewport.locator("pre").filter({ hasText: "StableBlock0" }).elementHandle()
   await page.evaluate(() => {
     document.documentElement.dataset.richStableDecorations = "0"
@@ -1499,6 +1625,22 @@ test("rich streamed code keeps stable blocks while the tail updates", async ({ p
   expect(await stableBlock.evaluate((node) => node.isConnected)).toBe(true)
   await expect(viewport.locator("pre").filter({ hasText: "StableBlock" })).toHaveCount(stableCount)
 
+  const appendSummary = (delta: string) =>
+    page.evaluate(
+      (properties) => window.interactionFixture!.push({ type: "message.part.delta", properties }),
+      { sessionID, messageID: lastAssistant, partID: textPart, field: "text", delta },
+    )
+  await appendSummary("```\n\nSummary start")
+  await expect(viewport.getByText("Summary start")).toBeAttached()
+  await expect(live.locator("code span").first()).toBeAttached()
+  await page.evaluate(() => {
+    document.documentElement.dataset.richStableDecorations = "0"
+  })
+  await appendSummary(" with **details**")
+  await expect(viewport.locator("strong").filter({ hasText: "details" })).toBeAttached()
+  await appendSummary(" and more")
+  await expect(viewport.getByText("Summary start with details and more")).toBeAttached()
+  expect(await page.locator("html").getAttribute("data-rich-stable-decorations")).toBe("0")
   const assistant = history.find((message) => message.info.id === lastAssistant)!.info
   await page.evaluate(
     ({ sessionID, assistant, textPart }) => {
@@ -1509,7 +1651,7 @@ test("rich streamed code keeps stable blocks while the tail updates", async ({ p
           messageID: assistant.id,
           partID: textPart,
           field: "text",
-          delta: '```\n\n**Final rich reply**\n\n<span data-safety-probe onclick="void 0">Safe markup</span>',
+          delta: '\n\n**Final rich reply**\n\n<span data-safety-probe onclick="void 0">Safe markup</span>',
         },
       })
       window.interactionFixture!.push({
@@ -1524,6 +1666,7 @@ test("rich streamed code keeps stable blocks while the tail updates", async ({ p
   await expect(probe).toHaveText("Safe markup")
   expect(await probe.getAttribute("onclick")).toBeNull()
   await expect(viewport.locator("pre").filter({ hasText: "LiveSample5" })).toHaveCount(1)
+  await expect(live.locator("code span").first()).toBeAttached()
 })
 
 test("blank virtual viewport degrades to bounded, navigable history", async ({ page }) => {

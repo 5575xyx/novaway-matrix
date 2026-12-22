@@ -1,3 +1,5 @@
+import { officeActivity } from "@novaway/ui/util/office-activity"
+
 type Operation = { tool: string; state: { input: Record<string, unknown> } }
 
 // Summarize the intended actions, never infer success from the command or its output.
@@ -13,6 +15,11 @@ export function processSummary(tools: readonly Operation[], locale: string) {
   const documents = new Set<string>()
   for (const part of tools) {
     const input = part.state.input
+    const office = officeActivity(part.tool, input, locale)
+    if (office) {
+      labels.add(office.title)
+      continue
+    }
     const command = typeof input.command === "string" ? input.command.trim() : ""
     const description = typeof input.description === "string" ? input.description.trim() : ""
     const safe =

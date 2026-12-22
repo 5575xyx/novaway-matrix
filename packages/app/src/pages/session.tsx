@@ -119,6 +119,9 @@ import {
   takeSidebar,
 } from "@/pages/session/live-follow"
 import { SessionDiffProvider, type SessionDiffStyle } from "@/context/session-diff"
+import { scopeSummaryDiffs } from "./session/message-timeline.summary-diffs"
+import { collectTurnWrittenPaths } from "./session/written-files"
+import { turnOwners } from "./session/message-timeline.data"
 import { PluginViewHost } from "@/components/plugin-view-host"
 
 type PluginSlotItem = {
@@ -352,7 +355,7 @@ function createSessionHistoryLoader(input: SessionHistoryWindowInput) {
   }
 }
 
-export default function Page(props: { embedded?: boolean } = {}) {
+export default function Page(props: { embedded?: boolean; reviewTurn?: (messageID: string, files: string[]) => void } = {}) {
   const globalSync = useGlobalSync()
   const globalSDK = useGlobalSDK()
   const layout = useLayout()
@@ -618,6 +621,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
   const sidePaneOpen = () => isDesktop() && layout.sidePane.opened() && !layout.chatFocus()
+  const panelOwner = createMemo(() => params.id && (layout.chatCompanion.focused() ?? params.id))
   const size = createSizing()
 
   function normalizeTab(tab: string) {
@@ -877,15 +881,26 @@ export default function Page(props: { embedded?: boolean } = {}) {
     return open
   }, desktopReviewOpen())
 
-  const turnDiffs = createMemo(() => list(lastUserMessage()?.summary?.diffs))
+  const scoped = createMemo(() => {
+    const parts = (id: string) => sync.data.part[id] ?? []
+    return scopeSummaryDiffs(messages(), parts, turnOwners(userMessages(), parts), sdk.directory)
+  })
+  const changesFor = (message?: UserMessage) =>
+    message ? list(scoped()(message.id, message.summary?.diffs)) : []
+  const turnDiffs = createMemo(() => changesFor(lastUserMessage()))
 
   // 本会话新写的 HTML 文件自动载入预览。diff 只在一轮结束时刷新一次，不会边写边抢焦点；
   // 同一文件本会话只打开一次，用户手动改了地址也不会被拉回来
   const autoOpenedHtml = new Set<string>()
+  const enteredAt = createMemo(() => {
+    sessionKey()
+    return Date.now()
+  })
   createEffect(
     on(
       () => turnDiffs(),
       (next) => {
+        if (!ownsChatFocus() || (lastUserMessage()?.time.created ?? 0) < enteredAt()) return
         const current = normalizePreviewUrl(preview.url())
         for (const diff of next) {
           const file = diff.file
@@ -917,6 +932,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
       if (event.name !== sdk.directory) return
       const payload = event.details as { type?: string; properties?: { sessionID?: string; url?: string } }
       if (payload.type !== "browser.navigated") return
+      if (!ownsChatFocus()) return
       if (!browserEmbeddedEnabled(globalSync.data.config)) return
       if (payload.properties?.sessionID !== params.id) return
       const url = payload.properties?.url
@@ -988,15 +1004,32 @@ export default function Page(props: { embedded?: boolean } = {}) {
     }
   })
   const refreshVcs = () => void queryClient.invalidateQueries({ queryKey: vcsKey() })
+  // The right panel is mounted by the route, even when the selected conversation is embedded.
+  const panelChanges = createMemo(() => {
+    const id = panelOwner()
+    if (!id || id === params.id || props.embedded) return { users: visibleUserMessages(), changesFor }
+    const history = sync.data.message[id] ?? []
+    const users = history.filter((message): message is UserMessage => message.role === "user")
+    const parts = (key: string) => sync.data.part[key] ?? []
+    const filter = scopeSummaryDiffs(history, parts, turnOwners(users, parts), sdk.directory)
+    return { users, changesFor: (message: UserMessage) => list(filter(message.id, message.summary?.diffs)) }
+  })
+  const reviewTurn = (messageID: string, files: string[]) => {
+    setStore({ changes: "turn", reviewMessageID: messageID, reviewSessionID: panelOwner() })
+    view().review.setOpen(files)
+    if (isDesktop()) openReviewPanel()
+    else setStore("mobileTab", "changes")
+  }
   const reviewDiffs = () => {
     if (store.changes === "git" || store.changes === "branch")
       // avoids suspense
       return vcsQuery.isFetched ? (vcsQuery.data ?? []) : []
-    const selected =
-      store.reviewSessionID === params.id
-        ? userMessages().find((message) => message.id === store.reviewMessageID)
-        : undefined
-    return selected ? list(selected.summary?.diffs) : turnDiffs()
+    const panel = panelChanges()
+    const selected = store.reviewSessionID === panelOwner()
+      ? panel.users.find((message) => message.id === store.reviewMessageID)
+      : undefined
+    const message = selected ?? panel.users.at(-1)
+    return message ? panel.changesFor(message) : []
   }
   const reviewCount = () => reviewDiffs().length
   const hasReview = () => reviewCount() > 0
@@ -1014,9 +1047,10 @@ export default function Page(props: { embedded?: boolean } = {}) {
   const sessionTurnDiffs = createMemo(() => {
     const seen = new Set<string>()
     const out: ReturnType<typeof list> = []
-    const messages = visibleUserMessages()
+    const panel = panelChanges()
+    const messages = panel.users
     for (let i = messages.length - 1; i >= 0; i--) {
-      for (const diff of list(messages[i]?.summary?.diffs)) {
+      for (const diff of panel.changesFor(messages[i])) {
         const file = diff.file ?? ""
         if (!file || seen.has(file)) continue
         if (typeof diff.patch !== "string" || diff.patch.length === 0) continue
@@ -1534,6 +1568,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
   }
   const followWrite = (normalized: string) => {
     if (layout.chatFocus() || !settings.general.liveFileFollow()) return
+    const owner = panelOwner()
     const token = ++followToken
     followPending = { tab: file.tab(normalized), path: normalized, token }
     if (followTimer) clearTimeout(followTimer)
@@ -1542,14 +1577,14 @@ export default function Page(props: { embedded?: boolean } = {}) {
       const target = followPending
       if (!target || target.token !== followToken) return
       if (layout.chatFocus()) return
-      if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
+      if (owner !== panelOwner() || !owner || !sync.data.session_working(owner)) return
       // 先读一次盘内容再决定是否打开：空文件、缺失文件或没有可视化预览的二进制
       // 打开也只是空白/占位标签，不该打断用户当前看的内容。
       void untrack(() => file.load(target.path, { force: true, background: true })).then(() => {
-        if (target.token !== followToken) return
+        if (target.token !== followToken || owner !== panelOwner()) return
         followPending = undefined
         if (layout.chatFocus()) return
-        if (!untrack(() => sync.data.session_working(params.id ?? ""))) return
+        if (!sync.data.session_working(owner)) return
         const state = untrack(() => file.get(target.path))
         if (state?.error || !hasFollowableContent(target.path, state?.content)) return
         // 面板真正打开时**再打一次**跟写标记：从写盘事件到预览挂载之间还隔着
@@ -1568,21 +1603,44 @@ export default function Page(props: { embedded?: boolean } = {}) {
         setStore("messageId", undefined)
         setStore("changes", "git")
         setUi("pendingMessage", undefined)
-        // 切走任务时跟随窗口作废：否则下一条任务的第一笔写盘会沿用上一条的
-        // wasOpen/接管标记（可能永远不再自动展开，或在结束时关掉不该关的面板）。
-        // 顺手把跟随收左栏的动作还回去 —— 布局是工作区级的，离开这个任务后
-        // 还收着的话，用户回到列表页会莫名其妙少一栏。
-        cancelFollow()
-        finishFollow()
       },
       { defer: true },
     ),
   )
 
-  onCleanup(() => {
-    cancelFollow()
-    finishFollow({ layoutOnly: true })
-  })
+  // Only the route page owns the shared panel, including when a split chat has focus.
+  if (!props.embedded) {
+    createEffect(
+      on(panelOwner, (id, previous) => {
+        if (!previous || id === previous) return
+        setStore({ reviewSessionID: undefined, reviewMessageID: undefined })
+        cancelFollow()
+        finishFollow({ layoutOnly: true })
+        const keys = [sessionKey(), `${params.dir}/${previous}`]
+        if (id) keys.push(`${params.dir}/${id}`)
+        layout.sidePane.resetSession(keys)
+        preview.clear()
+      }),
+    )
+    onCleanup(() => {
+      cancelFollow()
+      finishFollow({ layoutOnly: true })
+    })
+    // Watcher events are workspace-wide. Only a session's own writes may reveal its files.
+    onCleanup(
+      sdk.event.on("message.part.updated", (event) => {
+        const part = event.properties.part
+        if (part.sessionID !== panelOwner() || part.type !== "tool" || part.state.status !== "completed") return
+        if (["office_document_create", "office_document_edit", "office_pptx_edit"].includes(part.tool)) return
+        for (const path of collectTurnWrittenPaths([part], sdk.directory)) {
+          const normalized = file.normalize(path)
+          if (!normalized || !isLiveWritePath(normalized)) continue
+          markLiveWrite(normalized)
+          followWrite(normalized)
+        }
+      }),
+    )
+  }
 
   const stopVcs = sdk.event.listen((evt) => {
     if (evt.details.type !== "file.watcher.updated") return
@@ -1592,21 +1650,10 @@ export default function Page(props: { embedded?: boolean } = {}) {
         : undefined
     const rawPath = typeof props?.file === "string" ? props.file : undefined
     if (!rawPath) return
-    // watcher 报的是绝对路径；打字机标记（live-write）与文件预览比较的都是
-    // 归一化后的**相对**路径。不先 normalize，`liveWritePath() === path()` 永远不成立，
-    // 打字机揭示就整个失效 —— 表现为"一大片改动一起出来"。
     const normalized = untrack(() => file.normalize(rawPath))
     if (!normalized || normalized.startsWith(".git/")) return
-    // 会话运行中的写盘：给文件预览一个短暂的「正在跟写」标记（打字机揭示用）。
-    // 会话结束后的 watcher 事件（用户自己在编辑器里保存）不触发。
     refreshVcs()
-    if (props?.event === "unlink") {
-      if (followPending?.path === normalized) cancelFollow()
-      return
-    }
-    if (!isLiveWritePath(normalized) || !untrack(() => sync.data.session_working(params.id ?? ""))) return
-    markLiveWrite(normalized)
-    followWrite(normalized)
+    if (props?.event === "unlink" && followPending?.path === normalized) cancelFollow()
   })
   onCleanup(stopVcs)
 
@@ -1747,19 +1794,18 @@ export default function Page(props: { embedded?: boolean } = {}) {
       (next, prev) => {
         // 运行中把开关关掉，意图是"现在就停"：不等这一轮结束，立刻收掉
         // 跟随自己打开的标签/面板。空闲时状态是 IDLE，这一步自然是空操作。
-        if (next || prev === undefined) return
+        if (props.embedded || next || prev === undefined) return
         cancelFollow()
         finishFollow()
       },
-      { defer: true },
     ),
   )
 
   createEffect(
     on(
-      () => sync.data.session_status[params.id ?? ""]?.type,
+      () => sync.data.session_status[panelOwner() ?? ""]?.type,
       (next, prev) => {
-        if (next !== "idle" || prev === undefined || prev === "idle") return
+        if (props.embedded || next !== "idle" || prev === undefined || prev === "idle") return
         refreshVcs()
         // 这一轮结束：收掉跟随期间自动打开的标签；面板是跟随替用户开的才收起
         // （用户自己开着的一律不动，见 live-follow 的三条边界）。
@@ -1767,7 +1813,6 @@ export default function Page(props: { embedded?: boolean } = {}) {
         cancelFollow()
         finishFollow()
       },
-      { defer: true },
     ),
   )
 
@@ -2909,6 +2954,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
       <SessionDiffProvider
         value={{
           diffFor: fileDiffFor,
+          scoped: (id, diffs) => scoped()(id, diffs),
           style: fileDiffStyle,
           setStyle: setFileDiffStyle,
         }}
@@ -3007,7 +3053,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
                       {(id) => (
                         <ChatCompanion id={id} dir={params.dir}>
                           <Suspense fallback={<MessageTimelineSkeleton />}>
-                            <Page embedded />
+                            <Page embedded reviewTurn={reviewTurn} />
                           </Suspense>
                         </ChatCompanion>
                       )}
@@ -3124,16 +3170,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
                                     onFindConversation={findConversation}
                                     onReturnToReading={reading() ? returnToReading : undefined}
                                     onPreviewRevert={revertToTurn}
-                                    onReviewTurn={(messageID, files) => {
-                                      setStore({
-                                        changes: "turn",
-                                        reviewMessageID: messageID,
-                                        reviewSessionID: params.id,
-                                      })
-                                      view().review.setOpen(files)
-                                      if (isDesktop()) openReviewPanel()
-                                      else setStore("mobileTab", "changes")
-                                    }}
+                                    onReviewTurn={props.reviewTurn ?? reviewTurn}
                                     scroll={ui.scroll}
                                     onResumeScroll={resumeScroll}
                                     setScrollRef={setScrollRef}
@@ -3290,7 +3327,7 @@ export default function Page(props: { embedded?: boolean } = {}) {
                       {(id) => (
                         <ChatCompanion id={id} dir={params.dir}>
                           <Suspense fallback={<MessageTimelineSkeleton />}>
-                            <Page embedded />
+                            <Page embedded reviewTurn={reviewTurn} />
                           </Suspense>
                         </ChatCompanion>
                       )}

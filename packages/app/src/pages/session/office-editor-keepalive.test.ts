@@ -87,6 +87,20 @@ describe("Office editor keep-alive cache", () => {
     expect(peekOfficeEditor(e.key)!.session.dirty()).toBe(true)
   })
 
+  test("a session reset preserves unsaved work until close is confirmed", async () => {
+    const item = entry("unsaved-switch.docx")
+    await item.e.ready
+    putOfficeEditor(item.e)
+    registerKeepAliveCloseGuard(item.e, async () => true)
+    item.context().onDirty(true)
+    detachOfficeEditor(item.e)
+    reconcileOfficeEditors(DIR, new Set())
+    expect(item.disposed()).toBe(0)
+    expect(await confirmOfficeEditorClose(item.e.path, DIR)).toBe(true)
+    reconcileOfficeEditors(DIR, new Set())
+    expect(item.disposed()).toBe(1)
+  })
+
   test("unsaved detached documents block reload and restart until saved or disposed", async () => {
     const { e, context } = entry("unsaved.docx")
     await e.ready
