@@ -808,7 +808,7 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
           }
         }
         const stream = await page.evaluateHandle(
-          ({ index, sessionID, lastAssistant, textPart, seedLines, closeCode }) => {
+          ({ index, sessionID, lastAssistant, textPart, seedLines, closeCode, codeEnabled }) => {
             const source = window.interactionFixture!
             const ids = { sessionID, messageID: lastAssistant }
             const seed = Array.from({ length: seedLines }, (_, i) => "const seed" + i + " = " + i + ";\n").join("")
@@ -822,13 +822,14 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
                 })
               }
               const delta =
-                index && (!closeCode || n % 100 < 5)
+                index && codeEnabled && (!closeCode || n % 100 < 5)
                   ? "const value" + n + " = " + n + ";\n"
                   : (index && n % 100 === 5 ? "```\n\nSummary" : "") + " update-" + n
               source.push({
                 type: "message.part.delta",
                 properties: { ...ids, partID: textPart, field: "text", delta },
               })
+              window.postMessage({ type: "perf-marker", kind: "delta" }, "*")
               n++
             }, 100)
             return () => {
@@ -843,16 +844,43 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
             textPart,
             seedLines: Number(process.env.NOVAWAY_SOAK_CODE_LINES ?? 0),
             closeCode: process.env.NOVAWAY_SOAK_CLOSE_CODE === "1",
+            codeEnabled: process.env.NOVAWAY_SOAK_CODE !== "0",
           },
         )
-        return { page, sample, stream, counters, cdp }
+        const trace = async (enabled: boolean) => {
+          if (enabled) {
+            await cdp.send("Tracing.start", {
+              transferMode: "ReturnAsStream",
+              categories: "devtools.timeline,v8,blink,disabled-by-default-v8.cpu_profiler",
+            })
+            return
+          }
+          const complete = new Promise<string>((resolve) => {
+            cdp.once("Tracing.tracingComplete", async ({ stream }) => {
+              let output = ""
+              while (true) {
+                const chunk = await cdp.send("IO.read", { handle: stream })
+                output += chunk.data
+                if (chunk.eof) break
+              }
+              await cdp.send("IO.close", { handle: stream })
+              resolve(output)
+            })
+          })
+          await cdp.send("Tracing.end")
+          return complete
+        }
+        return { page, sample, stream, counters, cdp, trace }
       }),
     )
     const page = windows[0].page
     const viewport = page.locator('[data-component="message-timeline"] .scroll-view__viewport')
-    await expect(windows[1].page.locator("pre").filter({ hasText: "const value" }).first()).toBeAttached({
-      timeout: 30000,
-    })
+    const codeEnabled = process.env.NOVAWAY_SOAK_CODE !== "0"
+    if (codeEnabled) {
+      await expect(windows[1].page.locator("pre").filter({ hasText: "const value" }).first()).toBeAttached({
+        timeout: 30000,
+      })
+    }
     await viewport.hover()
     await page.mouse.wheel(0, -1000)
     const gap = () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
@@ -860,19 +888,40 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
     const samples = () => Promise.all(windows.map((w) => w.sample()))
     const baseline = await samples()
     const before = await Promise.all(windows.map((w) => w.counters()))
+    if (process.env.NOVAWAY_SOAK_TRACE === "1") await windows[1]!.trace(true)
     const probes = await Promise.all(
       windows.map((w) =>
         w.page.evaluateHandle(() => {
           const gaps: number[] = []
-          const stalls: { at: number; ms: number }[] = []
+          const stalls: { at: number; ms: number; scrollTop: number; heapMiB?: number; kind: string }[] = []
+          let lastScroll = 0
+          let lastDelta = 0
+          let deltaCount = 0
+          window.addEventListener("message", (event) => {
+            if (event.data?.type !== "perf-marker") return
+            if (event.data.kind === "delta") {
+              lastDelta = performance.now()
+              deltaCount++
+            }
+          })
           const tasks: number[] = []
+          const viewport = document.querySelector('[data-component="message-timeline"] .scroll-view__viewport')
+          const memory = performance as Performance & { memory?: { usedJSHeapSize: number } }
+          let scrollTop = viewport?.scrollTop ?? 0
+          viewport?.addEventListener("scroll", () => { scrollTop = viewport.scrollTop; lastScroll = performance.now() }, { passive: true })
           const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => e.duration)))
           observer.observe({ type: "longtask" })
           let previous = 0
           const tick = (now: number) => {
             if (previous) gaps.push(now - previous)
-            if (previous && now - previous > 80 && stalls.length < 20) {
-              stalls.push({ at: Math.round(performance.timeOrigin + previous), ms: Math.round(now - previous) })
+            if (previous && now - previous > 40 && stalls.length < 50) {
+              stalls.push({
+                at: Math.round(performance.timeOrigin + previous),
+                ms: Math.round(now - previous),
+                scrollTop: Math.round(scrollTop),
+                heapMiB: memory.memory && Math.round(memory.memory.usedJSHeapSize / 1048576),
+                kind: performance.now() - lastDelta < 120 ? "delta" : performance.now() - lastScroll < 120 ? "scroll" : "idle",
+              })
             }
             previous = now
             frame = requestAnimationFrame(tick)
@@ -888,6 +937,8 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
               p95: gaps[Math.floor(gaps.length * 0.95)],
               max: gaps.at(-1),
               over50: gaps.filter((n) => n > 50).length,
+              over34: gaps.filter((n) => n > 34).length,
+              deltaCount,
               longTasks: tasks.length,
               longestTask: Math.max(0, ...tasks),
             }
@@ -896,20 +947,26 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
       ),
     )
     const start = Date.now()
+    const scrollEnabled = process.env.NOVAWAY_SOAK_SCROLL !== "0"
     let moves = 0
     let peak = await gap()
     let returned = 0
     let turnGap = peak
     while (Date.now() - start < seconds * 1000) {
-      await page.mouse.wheel(0, moves % 80 < 40 ? -72 : 72)
-      moves++
-      if (moves % 80 === 40) {
-        turnGap = await gap()
-        peak = Math.max(peak, turnGap)
+      if (scrollEnabled) {
+        await page.mouse.wheel(0, moves % 80 < 40 ? -72 : 72)
+        moves++
+        if (moves % 80 === 40) {
+          turnGap = await gap()
+          peak = Math.max(peak, turnGap)
+        }
+        if (moves % 80 === 0 && turnGap - (await gap()) > 1000) returned++
       }
-      if (moves % 80 === 0 && turnGap - (await gap()) > 1000) returned++
+      else await page.waitForTimeout(100)
     }
     const metrics = await Promise.all(probes.map((probe) => probe.evaluate((stop) => stop())))
+    const traces =
+      process.env.NOVAWAY_SOAK_TRACE === "1" ? [await windows[1]!.trace(false)] : []
     const after = await Promise.all(windows.map((w) => w.counters()))
     const durations = ["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration"]
     console.info(
@@ -918,18 +975,34 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
         Object.fromEntries(durations.map((name) => [name, Math.round(1000 * (sample[name] - before[i][name]))])),
       ),
     )
+    for (const [index, raw] of traces.entries()) {
+      if (!raw) continue
+      const events = (JSON.parse(raw) as { traceEvents?: { name: string; dur?: number; ph: string; args?: { data?: { url?: string; functionName?: string } } }[] }).traceEvents ?? []
+      const totals = new Map<string, number>()
+      for (const event of events) {
+        if (event.ph !== "X" || !event.dur) continue
+        const name = event.args?.data?.functionName ?? event.name
+        if (!/FunctionCall|EvaluateScript|V8.Execute|UpdateLayoutTree|Layout|RecalculateStyles|GC|v8/i.test(name)) continue
+        totals.set(name, (totals.get(name) ?? 0) + event.dur / 1000)
+      }
+      console.info("electron-trace", index, JSON.stringify([...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20)))
+    }
     const updates = await Promise.all(windows.map((w) => w.stream.evaluate((stop) => stop())))
     await expect(page.getByText("update-" + (updates[0] - 1)).first()).toBeAttached()
     const last = updates[1] - 1
     const summary = process.env.NOVAWAY_SOAK_CLOSE_CODE === "1" && last % 100 >= 5
-    const marker = summary ? "update-" + last : "const value" + last + " ="
-    await expect(windows[1].page.locator(summary ? "p" : "pre").filter({ hasText: marker }).first()).toBeAttached()
+    if (codeEnabled) {
+      const marker = summary ? "update-" + last : "const value" + last + " ="
+      await expect(windows[1].page.locator(summary ? "p" : "pre").filter({ hasText: marker }).first()).toBeAttached()
+    }
     const end = await samples()
     console.info("electron-soak", JSON.stringify({ seconds, moves, peak, returned, updates, baseline, end, metrics, errors }))
     expect(errors).toEqual([])
     for (const sample of [...baseline, ...end]) expect(sample.recovery).toBe(0)
-    expect(returned).toBeGreaterThan(0)
-    expect(peak).toBeGreaterThan(2000)
+    if (scrollEnabled) {
+      expect(returned).toBeGreaterThan(0)
+      expect(peak).toBeGreaterThan(2000)
+    }
     for (const metric of metrics) {
       expect(metric.frames).toBeGreaterThan(seconds)
       expect(metric.p95).toBeLessThan(50)
