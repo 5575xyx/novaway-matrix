@@ -765,6 +765,47 @@
   white-space: nowrap;
 }
 
+.creova-wordmark {
+  position: relative;
+  font: 800 var(--font-size-ui-lg) / 1.4 var(--font-family-sans);
+  font-feature-settings: "cv11";
+  letter-spacing: -0.045em;
+  transform: skewX(-9deg);
+  color: var(--text-strong);
+}
+
+@media screen and (forced-colors: none) {
+  .creova-wordmark {
+    --creova-blue: #2563eb;
+    --creova-violet: #7743df;
+    background: linear-gradient(
+      105deg,
+      color-mix(in oklab, var(--creova-blue) 40%, var(--text-strong)),
+      var(--creova-blue) 48%,
+      var(--creova-violet) 90%
+    );
+    background-clip: text;
+    color: transparent;
+  }
+
+  [data-color-scheme="dark"] .creova-wordmark {
+    --creova-blue: #86c5ff;
+    --creova-violet: #b59aff;
+  }
+
+  .creova-wordmark::after {
+    content: "";
+    position: absolute;
+    right: 8%;
+    bottom: 0;
+    width: 54%;
+    height: 0.15em;
+    border-radius: 100% 15% 100% 15%;
+    background: linear-gradient(90deg, var(--creova-blue), var(--creova-violet));
+    transform: rotate(-4deg);
+  }
+}
+
 /* 会话内容区（时间线 / 新建任务空态）入场。
  *
  * 切会话时元素不重建（只是 props 变），所以动画要在依赖变化时用 `replayAnimation`
@@ -846,31 +887,12 @@
   }
 }
 
-/* 会话正文使用外层统一滚动，正文旁不再显示第二条滚动条。
- * 仍保留 viewport 的滚动能力，只隐藏视觉上的原生滚动条和自绘 thumb。
- */
-.session-timeline-scroll {
-  .scroll-view__viewport {
-    scroll-padding-block-start: calc(var(--sticky-accordion-top, 0px) + 10px);
-    scrollbar-width: none;
-
-    &::-webkit-scrollbar {
-      display: none;
-    }
-  }
-
-  .scroll-view__thumb {
-    display: none;
-  }
-}
-
-/* 直接命中会话时间线的实际滚动节点。某些 Windows WebView 不接受上面的
- * 普通 scrollbar 规则，必须同时把原生滚动条尺寸压为 0；滚动能力仍保留。
- */
-[data-component="message-timeline"] > .scroll-view > .scroll-view__viewport {
-  /* Keep streaming repaints within this scrolling pane. */
+/* The context menu wraps the scroller. Target the viewport directly so that
+   streaming repaints stay inside it without affecting nested scroll views. */
+.session-timeline-scroll > .scroll-view__viewport {
   contain: layout paint;
   will-change: scroll-position;
+  scroll-padding-block-start: calc(var(--sticky-accordion-top, 0px) + 10px);
   scrollbar-width: none !important;
   scrollbar-color: transparent transparent !important;
 
@@ -882,7 +904,7 @@
   }
 }
 
-[data-component="message-timeline"] > .scroll-view > .scroll-view__thumb {
+.session-timeline-scroll > .scroll-view__thumb {
   display: none !important;
 }
 
@@ -2037,9 +2059,6 @@
     color: var(--icon-success-base);
     margin-inline-start: 5px;
   }
-  [data-component="tooltip-trigger"] {
-    display: inline-flex;
-  }
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-component="turn-actions"] [data-slot="turn-status"]:not(:empty) {
@@ -2950,6 +2969,25 @@
 /* 思考中的大脑图标加强呼吸(覆盖 Tailwind 的 animate-pulse) */
 [data-slot="reasoning-part-indicator"] [data-slot="icon-svg"][class*="animate-pulse"] {
   animation: breathing-pulse 1.8s ease-in-out infinite;
+}
+
+/* During gestures, pause only the looping activity indicators. Transitions
+   and progress updates must still finish. Hidden details stay quiet too. */
+:is(body[data-resizing], [data-reading-history], [data-component="turn-fold-detail"][aria-hidden="true"]) {
+  & :is(
+    [data-slot="icon-svg"].animate-spin,
+    [data-component="turn-fold-trigger"][data-working="true"] [data-slot="icon-svg"],
+    [data-slot="tool-badge-icon"] [data-slot="icon-svg"],
+    [data-slot="reasoning-part-indicator"] [data-slot="icon-svg"],
+    [data-slot="session-turn-thinking"] [data-slot="icon-svg"],
+    .novaway-breathe-dot,
+    [data-slot="working-ping"],
+    [data-slot="text-shimmer-char-shimmer"],
+    [data-slot="breathing-core"]
+  ),
+  & [data-slot="breathing-core"]::after {
+    animation-play-state: paused !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5793,7 +5831,6 @@ html[data-wallpaper][data-color-scheme="dark"] body::after {
   height: 46px;
   border-bottom: 1px solid var(--workspace-rule);
   background: color-mix(in srgb, var(--background) 80%, transparent);
-  backdrop-filter: blur(12px);
 }
 
 [data-component="sidebar-actions"] {
@@ -6136,7 +6173,6 @@ html[data-wallpaper][data-color-scheme="dark"] body::after {
   padding-inline: 12px;
   border-bottom-color: var(--workspace-rule) !important;
   background: color-mix(in srgb, var(--panel) 92%, transparent);
-  backdrop-filter: blur(14px) saturate(1.05);
   [data-slot="workspace-branch"] {
     border: 0;
     padding: 3px 7px;
@@ -6441,7 +6477,6 @@ form[data-dock-surface="shell"]:focus-within {
   padding-inline: 6px;
   border-bottom-color: var(--workspace-rule) !important;
   background: color-mix(in srgb, var(--panel) 84%, var(--background));
-  backdrop-filter: blur(14px) saturate(1.04);
 }
 
 [data-component="side-pane-titlebar"] > div > div {

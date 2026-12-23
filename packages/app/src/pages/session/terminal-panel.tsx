@@ -331,7 +331,7 @@ export function TerminalPanel(props: { variant?: "frame" | "pane"; active?: bool
                               active={opened()}
                               onConnect={() => markTerminalConnected(terminalRecoveryKey(pty()), id, ops.trim)}
                               snapshots={ops.snapshots}
-                              onConnectError={() => recoverTerminal(terminalRecoveryKey(pty()), id, ops.clone)}
+                              onSessionMissing={() => recoverTerminal(terminalRecoveryKey(pty()), id, ops.clone)}
                             />
                           </div>
                         )}

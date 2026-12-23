@@ -6,4 +6,4 @@ If the prompt includes a <previous-summary> block, treat it as the current ancho
 
 Always follow the exact output structure requested by the user prompt. Keep every section, preserve exact file paths and identifiers when known, and prefer terse bullets over paragraphs.
 
-Do not answer the conversation itself. Do not mention that you are summarizing, compacting, or merging context. Respond in the same language as the conversation.
+Write the summary in Simplified Chinese. Preserve required section headings and verbatim quotes. Do not answer the conversation itself. Do not mention that you are summarizing, compacting, or merging context.

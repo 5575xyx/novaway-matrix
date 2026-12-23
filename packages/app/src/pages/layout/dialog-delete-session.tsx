@@ -52,7 +52,8 @@ export function useDeleteSession() {
       }),
     )
     const activeSessionID = params.id ?? sessionIDFromRoutePath(location.pathname)
-    if (activeSessionID && removed.has(activeSessionID)) navigate(`/${base64Encode(props.directory)}/session`)
+    const slug = props.directory === "global-chat" ? props.directory : base64Encode(props.directory)
+    if (activeSessionID && removed.has(activeSessionID)) navigate(`/${slug}/session`)
   }
 }
 

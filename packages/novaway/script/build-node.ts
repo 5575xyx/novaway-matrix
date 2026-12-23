@@ -66,7 +66,10 @@ const createEmbeddedSkillAssetsBundle = async () => {
       idx: 0,
     },
   ]
-  let fileIdx = 1
+  for (const asset of await (await import("./office-template-assets")).officeTemplateAssets(dir)) {
+    entries.push({ ...asset, idx: entries.length })
+  }
+  let fileIdx = entries.length
   for (const { name, dir: skillDir } of SKILL_DIRS) {
     const exists = await fs.promises.stat(skillDir).then(
       () => true,

@@ -25,6 +25,11 @@
   }
 }
 
+/* The responsive pane can shrink when the opposite divider moves. */
+main[data-sidebar-resizing] #side-pane {
+  transition-duration: 0s !important;
+}
+
 #side-pane {
   [data-component="side-pane-file-tree"][data-overlay="true"] {
     position:absolute;

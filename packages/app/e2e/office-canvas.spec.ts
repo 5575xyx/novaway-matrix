@@ -406,7 +406,7 @@ for (const [label, ext, selector] of [
   })
 }
 
-test("Office draft follows only this session and opens the committed document", async ({ page, officeApi }) => {
+test("Office draft follows nested same-workspace tasks and opens the committed document", async ({ page, officeApi }) => {
   test.skip(!officeApi, "Requires the Office test backend")
   const post = async (path: string, data: object) => {
     const result = await officeApi!.request({
@@ -418,7 +418,8 @@ test("Office draft follows only this session and opens the committed document", 
     expect(result.status).toBe(200)
     return JSON.parse(Buffer.from(result.body, "base64").toString())
   }
-  const sessionID = (await post("session", {})).id
+  const currentSession = await post("session", {})
+  const sessionID = currentSession.id
   const filePath = "draft-" + randomUUID().slice(0, 8) + ".docx"
   await page.addInitScript((directory) => {
     const original = window.fetch.bind(window)
@@ -451,13 +452,29 @@ test("Office draft follows only this session and opens the committed document", 
   await page.setViewportSize({ width: 1600, height: 900 })
   await page.goto("/" + slug + "/session/" + sessionID)
   await expect(page.locator('[data-component="side-pane-frame"]')).toBeAttached({ timeout: 20000 })
-  const base = { sessionID, messageID: "msg_office", partID: "prt_office", field: "officeDraft" }
+  const base = { sessionID: "ses_worker", messageID: "msg_office", partID: "prt_office", field: "officeDraft" }
   const panel = page.locator('[data-pane-tab="office"]:visible')
   await send("session.status", { sessionID, status: { type: "busy" } })
+  const dispatch = (child: string, parent: string, worktree?: string) => send("agent.started", {
+    sessionID: child,
+    parentSessionID: parent,
+    agent: "office-suite_coordinator",
+    description: "Office task",
+    ...(worktree ? { worktree } : {}),
+  })
+  // A remounted panel can have the session record without the earlier agent.started event.
+  await send("session.created", { info: { ...currentSession, id: "ses_coordinator", parentID: sessionID } })
+  await send("session.created", { info: { ...currentSession, id: "ses_away", parentID: sessionID, directory: resolve(root, "other-project") } })
+  await dispatch("ses_worker", "ses_coordinator")
+  await dispatch("ses_isolated", sessionID, resolve(root, "isolated"))
   await send("message.part.delta", { ...base, sessionID: "ses_other", delta: '{"title":"另一任务"}' })
+  await send("message.part.delta", { ...base, sessionID: "ses_away", delta: '{"title":"其他目录"}' })
+  await send("message.part.delta", { ...base, sessionID: "ses_isolated", delta: '{"title":"隔离任务"}' })
   await send("message.part.delta", { ...base, delta: '{"title":"经营情况","sections":[{"text":"季度营收' })
   await expect(panel).toContainText("季度营收")
   await expect(panel).not.toContainText("另一任务")
+  await expect(panel).not.toContainText("其他目录")
+  await expect(panel).not.toContainText("隔离任务")
   await send("message.part.delta", { ...base, delta: '增长"}]}' })
   await expect(panel).toContainText("季度营收增长")
   try {
@@ -466,7 +483,7 @@ test("Office draft follows only this session and opens the committed document", 
       part: {
         type: "tool",
         tool: "office_document_create",
-        sessionID,
+        sessionID: base.sessionID,
         messageID: base.messageID,
         id: base.partID,
         callID: "create",

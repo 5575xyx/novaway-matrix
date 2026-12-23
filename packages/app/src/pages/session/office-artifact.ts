@@ -1,65 +1,5 @@
-export type OfficeArtifact = {
-  kind?: OfficeArtifactKind
-  body: string
-  memory: string
-  slides: OfficeSlide[]
-  title: string
-  filename: string
-}
-
-export type OfficeSlideAudio = {
-  mime: string
-  dataBase64: string
-  name?: string
-  startFloor?: number
-  padding?: number
-  subtitles?: Array<{ startMs: number; endMs: number; text: string }>
-}
-
-export type OfficeSlideMotion = {
-  transition?: {
-    effect?: "fade" | "wipe" | "push"
-    duration?: number
-  }
-  animation?: {
-    effect?: "fade" | "wipe" | "fly" | "zoom"
-    duration?: number
-    stagger?: number
-  }
-}
-
-export type OfficeSlideShapeOverride = {
-  id: number
-  x?: number
-  y?: number
-  cx?: number
-  cy?: number
-}
-
-export type OfficeSlideChartType =
-  | "bar"
-  | "line"
-  | "area"
-  | "radar"
-  | "scatter"
-  | "bubble"
-  | "donut"
-  | "waterfall"
-  | "combo"
-
-export type OfficeSlideChartOptions = {
-  title?: string
-  xAxisTitle?: string
-  yAxisTitle?: string
-  xlsxSheet?: string
-  showDataLabels?: boolean
-  showLegend?: boolean
-  legendPosition?: "bottom" | "right" | "top" | "left"
-  showPercent?: boolean
-  showGridlines?: boolean
-  sortData?: "none" | "asc" | "desc"
-  colors?: string[]
-}
+import type { OfficeArtifact, OfficeArtifactKind, OfficeSlide, OfficeSlideAudio, OfficeSlideChartOptions, OfficeSlideMotion } from "@novaway/core/office/artifact-types"
+export type * from "@novaway/core/office/artifact-types"
 
 export function findSavedOfficeArtifact(input: {
   artifacts?: readonly { kind: string; filename: string; path: string; modified: number | string }[]
@@ -114,61 +54,6 @@ export function rebuildOfficeArtifact(artifact: OfficeArtifact, slides: OfficeSl
     slides: normalized,
     body: `# 办公产物\n\n## ${artifact.title}\n\n${normalized.map(slideMarkdown).join("\n\n")}\n`,
   }
-}
-
-export type OfficeSlide = {
-  index: number
-  title: string
-  content: string
-  layout?:
-    | "cards"
-    | "comparison"
-    | "timeline"
-    | "highlight"
-    | "split"
-    | "chart"
-    | "architecture"
-    | "process"
-    | "matrix"
-    | "funnel"
-    | "pyramid"
-    | "cycle"
-    | "framework"
-    | "infographic"
-    | "map"
-    | "scene"
-    | "gantt"
-    | "donut"
-    | "waterfall"
-    | "heatmap"
-    | "radar"
-    | "venn"
-    | "fishbone"
-    | "journey"
-    | "kpi"
-    | "gauge"
-    | "roadmap"
-    | "mindmap"
-    | "pillars"
-    | "table"
-    | "schedule"
-    | "orgtree"
-    | "hbar"
-    | "line"
-    | "pareto"
-    | "bubble"
-    | "sankey"
-    | "treemap"
-    | "financial"
-    | "team"
-  visual?: string
-  notes?: string
-  audio?: OfficeSlideAudio
-  motion?: OfficeSlideMotion
-  shapeOverrides?: OfficeSlideShapeOverride[]
-  assets?: string[]
-  chartType?: OfficeSlideChartType
-  chartOptions?: OfficeSlideChartOptions
 }
 
 export function extractOfficeArtifact(input: string): OfficeArtifact | undefined {
@@ -476,17 +361,6 @@ function indentBullets(input: string) {
     })
     .join("\n")
 }
-export type OfficeArtifactKind =
-  | "document"
-  | "ppt"
-  | "data"
-  | "design"
-  | "web"
-  | "knowledge"
-  | "meeting"
-  | "task"
-  | "communication"
-
 export function officeArtifactKind(artifact: OfficeArtifact, agent?: string): OfficeArtifactKind {
   agent = agent?.replace(/^office-suite_/, "")
   if (artifact.slides.length > 0 || agent === "office-ppt") return "ppt"

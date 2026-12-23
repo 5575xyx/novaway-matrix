@@ -1,8 +1,31 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { marked } from "marked"
-import { plainParagraphText, plainStreamingRender, stream } from "./markdown-stream"
+import { plainHistoryHTML, plainParagraphText, plainStreamingRender, stream } from "./markdown-stream"
 
 describe("markdown stream", () => {
+  test("first-paint history paragraphs match the parser and defer ambiguous syntax", async () => {
+    for (const text of ["历史记录第一段。\n\n第二段。", "Alice's text & Bob's text.", 'Reply with "quotes".']) {
+      expect(plainHistoryHTML(text)).toBe(await marked.parse(text))
+    }
+    for (const text of [
+      "Title\n===",
+      "One\n\n    code",
+      "Paragraph\n\n1. list",
+      "Text\n\n- bullet",
+      "Use $x$",
+      "Text &amp; more",
+      "See www.example.com",
+      "See https://example.com",
+      "Mail hello@example.org",
+      "Read [[wiki]]",
+      "Example **bold**",
+      "Example <img src=x>",
+      "Hard  \nbreak",
+      "x".repeat(8193),
+    ])
+      expect(plainHistoryHTML(text)).toBeUndefined()
+  })
+
   test("keeps a completed top-level fence stable as the following paragraph grows", () => {
     const head = "Intro\n\n~~~ts\nlet x\n~~~"
     for (const tail of ["\nSummary", "\r\n\r\nSummary **more"]) {

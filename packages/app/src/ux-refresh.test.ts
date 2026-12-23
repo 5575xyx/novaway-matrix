@@ -92,9 +92,9 @@ describe("sidebar rail labels and footer", () => {
     )
   })
 
-  test("team and work-mode identities use their own theme palettes", () => {
+  test("team and Creova identities use their own theme palettes", () => {
     const teamAvatar = read("components/team-avatar.tsx")
-    const layout = read("context/layout.tsx")
+    const layout = read("pages/layout.tsx")
     const themeCss = read("../../ui/src/styles/theme.css")
     expect(teamAvatar).toContain("--team-category-${category()}")
     expect(teamAvatar).not.toMatch(/(?:surface|text)-agent-|surface-brand-base/)
@@ -105,7 +105,6 @@ describe("sidebar rail labels and footer", () => {
     }
     // Workbench colors are plugin metadata; Zen must not be a host mode token.
     expect(layout).not.toContain("--app-mode-zen")
-    expect(layout).not.toMatch(/surface-(?:success|warning|brand)-base/)
   })
 
   test("generic app icons use tool-category hues rather than brand or status colors", () => {

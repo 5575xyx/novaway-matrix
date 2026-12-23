@@ -4,13 +4,11 @@
  * - 标志仅做装饰，`aria-hidden` + `pointer-events-none`，不参与布局，也不吃点击；
  * - 字号不是写死的：先按 30px 量一次自然宽度，再和容器可用宽度比较，
  *   只在两者真的相撞时往下缩（20px 兜底），避免大窗口里文字两侧留白却仍被强行缩小；
- * - 办公模式和编码模式的问候语只差一句话，由 `layout.mode` 决定。
  */
 import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { Mark } from "@novaway/ui/logo"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
-import { appModeIsGroup, useLayout } from "@/context/layout"
 import { greetingMessageId } from "@/utils/greeting"
 
 const MIN_FONT_SIZE_PX = 20
@@ -35,7 +33,6 @@ export function resolveGreetingFontSizePx(availableWidthPx: number, naturalTextW
 
 export function DraftEmptyState(props: { class?: string }) {
   const language = useLanguage()
-  const layout = useLayout()
   const platform = usePlatform()
   const [appIcon, setAppIcon] = createSignal<string>()
 
@@ -46,11 +43,7 @@ export function DraftEmptyState(props: { class?: string }) {
     if (dispose) onCleanup(dispose)
   })
 
-  const greeting = createMemo(() =>
-    appModeIsGroup(layout.mode.current(), "office", layout.mode.all())
-      ? language.t("chat.empty.greeting.office")
-      : language.t(greetingMessageId()),
-  )
+  const greeting = createMemo(() => language.t(greetingMessageId()))
 
   const [fontSizePx, setFontSizePx] = createSignal(MAX_FONT_SIZE_PX)
   let container: HTMLParagraphElement | undefined
@@ -78,14 +71,14 @@ export function DraftEmptyState(props: { class?: string }) {
       frameId = window.requestAnimationFrame(measure)
     }
 
-    measure()
-
     if (typeof ResizeObserver === "undefined") {
+      measure()
       window.addEventListener("resize", schedule)
       onCleanup(() => window.removeEventListener("resize", schedule))
     } else {
-      // 同时观察容器和 30px 原始文案：只有两者真实相撞时才缩字号。
-      const observer = new ResizeObserver(schedule)
+      // Let the browser finish its first layout before measuring. A synchronous
+      // read here would force a full-page layout while the session shell mounts.
+      const observer = new ResizeObserver(measure)
       if (container) observer.observe(container)
       if (measurement) observer.observe(measurement)
       onCleanup(() => observer.disconnect())

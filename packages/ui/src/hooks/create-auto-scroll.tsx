@@ -69,7 +69,7 @@ export function createAutoScroll(options: AutoScrollOptions) {
     autoTimer = setTimeout(expire, 1500)
   }
 
-  const isAuto = (el: HTMLElement) => {
+  const isAuto = (offset: number) => {
     const a = auto
     if (!a) return false
 
@@ -78,7 +78,7 @@ export function createAutoScroll(options: AutoScrollOptions) {
       return false
     }
 
-    return Math.abs(el.scrollTop - a.top) < 2
+    return Math.abs(offset - a.top) < 2
   }
 
   const scrollToBottomNow = (behavior: ScrollBehavior) => {
@@ -140,21 +140,20 @@ export function createAutoScroll(options: AutoScrollOptions) {
     stop()
   }
 
-  const handleScroll = () => {
-    const el = store.scrollRef
-    if (!el) return
+  const handleScrollOffset = (offset: number) => {
+    if (!store.scrollRef) return
 
     // Auto-follow scroll events are already identified by their target offset.
     // Check that marker before reading scrollHeight, which can force layout on
     // every virtualizer-driven update while assistant text is streaming.
-    if (!store.userScrolled && isAuto(el)) return
+    if (!store.userScrolled && isAuto(offset)) return
 
     if (!canScroll()) {
       if (store.userScrolled) setStore("userScrolled", false)
       return
     }
 
-    geometry.scrollTop = el.scrollTop
+    geometry.scrollTop = offset
     if (measuredMaxScrollTop - geometry.scrollTop < threshold()) {
       if (store.userScrolled) setStore("userScrolled", false)
       return
@@ -246,7 +245,10 @@ export function createAutoScroll(options: AutoScrollOptions) {
       setStore("scrollRef", el)
     },
     contentRef: (el: HTMLElement | undefined) => setStore("contentRef", el),
-    handleScroll,
+    handleScrollOffset,
+    handleScroll: () => {
+      if (store.scrollRef) handleScrollOffset(store.scrollRef.scrollTop)
+    },
     // Borrowed snapshot refreshed on resize and manual scroll. Keep frame
     // callbacks from forcing layout after the virtualizer has changed rows.
     geometry: () => geometry as Readonly<typeof geometry>,

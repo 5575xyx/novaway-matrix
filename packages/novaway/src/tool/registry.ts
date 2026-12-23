@@ -128,7 +128,7 @@ import { OrchestratorService, defaultLayer as OrchestratorDefaultLayer } from "@
 import { Glob } from "@novaway/core/util/glob"
 import path from "path"
 import { pathToFileURL } from "url"
-import { Effect, Layer, Context } from "effect"
+import { Effect, Layer, Context, Option } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/unstable/http"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { CrossSpawnSpawner } from "@novaway/core/cross-spawn-spawner"
@@ -151,6 +151,12 @@ import { Instruction } from "../session/instruction"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import { Bus } from "../bus"
 import { Agent } from "../agent/agent"
+import {
+  canUseTask,
+  describeDispatchTarget,
+  searchDispatchTargets,
+  workbenchDispatchTargets,
+} from "../agent/workbench-capability"
 import { Git } from "@/git"
 import { Evolution } from "@/evolution/service"
 import { Skill } from "../skill"
@@ -453,6 +459,7 @@ type ReadDef = Tool.InferDef<typeof ReadTool>
 type State = {
   custom: Tool.Def[]
   builtin: Tool.Def[]
+  searchWithoutTask: Tool.Def
   task: TaskDef
   read: ReadDef
 }
@@ -1149,10 +1156,13 @@ export const layer: Layer.Layer<
             ].map((item) => item.id)
           : []
 
-        const search: Tool.Def = {
+        // The catalog is shared by concurrent sessions. Bind the search policy to the
+        // definition returned for this turn, without mutating the cached tool.
+        const search = (allowTask: boolean): Tool.Def => ({
           id: "tool_search",
           description: [
             "Search available tools by name or keyword. Use it to discover tools that are not in the current prompt.",
+            allowTask && "Use agent:<keyword> to find permitted task agents by specialty, file format, skill or tool.",
             deferredNames.length > 0
               ? `Currently deferred (call tool_search with "select:<id>" to load): ${deferredNames.join(", ")}`
               : undefined,
@@ -1173,27 +1183,29 @@ export const layer: Layer.Layer<
               const limit = Math.max(1, Math.min(Number((args as { max_results?: unknown }).max_results ?? 5) || 5, 20))
               const lookup = /^agent:(.+)$/i.exec(query.trim())?.[1]?.trim().toLowerCase()
               if (lookup) {
+                if (!allowTask)
+                  return {
+                    title: "0 agents",
+                    output: "本轮未开放任务委派。请说明限制，并继续完成可以直接处理的部分。",
+                    metadata: { matches: [], total: 0 },
+                  }
                 const caller = yield* agents.get(ctx.agent)
-                const hits = caller
-                  ? (yield* agents.list()).filter(
-                      (item) =>
-                        item.mode !== "primary" &&
-                        Permission.evaluate("task", item.name, caller.permission).action !== "deny" &&
-                        (item.name.toLowerCase().includes(lookup) || item.description?.toLowerCase().includes(lookup)),
-                    )
-                  : []
-                const top = hits
-                  .toSorted((a, b) => Number(b.name.toLowerCase() === lookup) - Number(a.name.toLowerCase() === lookup))
-                  .slice(0, limit)
+                const session = yield* sessions.get(ctx.sessionID).pipe(Effect.option)
+                const targets =
+                  caller && Option.isSome(session) ? yield* dispatchTargets(caller, session.value.permission ?? []) : []
+                const hits = searchDispatchTargets(targets, lookup)
+                const top = hits.slice(0, limit)
                 return {
                   title: `${top.length} agents`,
                   output:
-                    top.map((item) => `- ${item.name}: ${item.description ?? "Manual invocation only."}`).join(NL) ||
-                    "No matching agents.",
-                  metadata: { matches: top.map((item) => item.name), total: hits.length },
+                    top.map(describeDispatchTarget).join(NL) ||
+                    "No matching agents. 当前项目没有匹配且可派发的能力。可换用任务关键词或文件格式查询，并检查扩展启用状态、工具、技能和会话授权。",
+                  metadata: { matches: top.map((item) => item.agent.name), total: hits.length },
                 }
               }
-              const allDefs = [...builtinList, ...custom.map(decorate)]
+              const allDefs = [...builtinList, ...custom.map(decorate)].filter(
+                (item) => allowTask || item.id !== TaskTool.id,
+              )
               const select = /^select:(.+)$/i.exec(query.trim())
               const pattern = select?.[1]?.trim()
               const matches = select
@@ -1243,11 +1255,12 @@ export const layer: Layer.Layer<
                 metadata: { matches: top.map((item) => item.id), total: allDefs.length },
               }
             }).pipe(Effect.orDie),
-        } as Tool.Def
+        })
 
         return {
           custom: custom.map(decorate),
-          builtin: [search, ...builtinList],
+          builtin: [search(true), ...builtinList],
+          searchWithoutTask: search(false),
           task: decorate(tool.task),
           read: decorate(tool.read),
         }
@@ -1284,34 +1297,47 @@ export const layer: Layer.Layer<
       ].join("\n")
     })
 
-    const describeTask = Effect.fn("ToolRegistry.describeTask")(function* (agent: Agent.Info, compact: boolean) {
-      const items = (yield* agents.list()).filter((item) => item.mode !== "primary")
-      const filtered = items.filter(
-        (item) => Permission.evaluate("task", item.name, agent.permission).action !== "deny",
-      )
-      const list = filtered.toSorted((a, b) => a.name.localeCompare(b.name))
-      const description = list
-        .map(
-          (item) =>
-            `- ${item.name}: ${item.description ?? "This subagent should only be called manually by the user."}`,
-        )
-        .join("\n")
+    const dispatchTargets = Effect.fn("ToolRegistry.dispatchTargets")(function* (
+      agent: Agent.Info,
+      session: Permission.Ruleset,
+    ) {
+      const cfg = yield* config.get()
+      if (!canUseTask(agent, cfg.tools)) return []
+      const items = yield* agents.list()
+      return workbenchDispatchTargets(items, agent.name, Permission.merge(agent.permission, session), {
+        tools: new Set(yield* ids()),
+        skills: new Set((yield* skill.all()).map((item) => item.name)),
+        overrides: cfg.tools,
+        primaryOnly: cfg.experimental?.primary_tools,
+        caller: agent,
+        session,
+      })
+    })
+
+    const describeTask = Effect.fn("ToolRegistry.describeTask")(function* (
+      agent: Agent.Info,
+      compact: boolean,
+      sessionRules: Permission.Ruleset,
+    ) {
+      const list = (yield* dispatchTargets(agent, sessionRules))
+        .toSorted((a, b) => Number(!!b.capability) - Number(!!a.capability) || a.agent.name.localeCompare(b.agent.name))
+      const description = list.map(describeDispatchTarget).join(NL)
       if (!compact || description.length <= 8000)
         return ["Available agent types and the tools they have access to:", description].join("\n")
       return [
         "Available agent types. Use tool_search with query agent:<name or keyword> for specialist descriptions.",
         ...list
-          .filter((item) => item.native)
-          .map((item) => `- ${item.name}: ${item.description ?? "Manual invocation only."}`),
+          .filter((item) => item.capability || item.agent.native)
+          .map(describeDispatchTarget),
         "Specialists: " +
           list
-            .filter((item) => !item.native && item.description)
-            .map((item) => item.name)
+            .filter((item) => !item.capability && !item.agent.native && item.agent.description)
+            .map((item) => item.agent.name)
             .join(", "),
         "Manual invocation only: " +
           list
-            .filter((item) => !item.native && !item.description)
-            .map((item) => item.name)
+            .filter((item) => !item.capability && !item.agent.native && !item.agent.description)
+            .map((item) => item.agent.name)
             .join(", "),
       ].join("\n")
     })
@@ -1368,6 +1394,11 @@ export const layer: Layer.Layer<
       const browserEnabled = cfg.browser?.enabled !== false
       // config.tools 里的显式 false 对任何内置工具都生效（扩展页用它对单个能力做开关）。
       const toolOverrides = cfg.tools ?? {}
+      const disabled = Permission.disabled(
+        [TaskTool.id, "tool_search"],
+        Permission.merge(input.agent.permission, session?.permission ?? []),
+      )
+      const allowTask = canUseTask(input.agent, toolOverrides, input.switches) && !disabled.has(TaskTool.id)
       const deferBuiltin = cfg.experimental?.defer_loading ?? true
       const deferEnabled = deferBuiltin && input.sessionID !== undefined
       const compact =
@@ -1377,11 +1408,10 @@ export const layer: Layer.Layer<
         !deny.has("tool_search") &&
         input.switches?.tool_search !== false &&
         toolOverrides.tool_search !== false &&
-        !Permission.disabled(["tool_search"], Permission.merge(input.agent.permission, session?.permission ?? [])).has(
-          "tool_search",
-        )
+        !disabled.has("tool_search")
       const activated = deferEnabled && input.sessionID ? new Set(yield* activation.list(input.sessionID)) : undefined
       const filtered = allTools.filter((tool) => {
+        if (tool.id === TaskTool.id && !allowTask) return false
         if (allow && !allow.has("*") && !allow.has(tool.id)) return false
         if (deny.has(tool.id)) return false
         // 协作工具按会话模式过滤：显式仅主助手不能看到 team_create / task_*，
@@ -1401,7 +1431,7 @@ export const layer: Layer.Layer<
         if (!browserEnabled && (tool.id.startsWith("browser_") || tool.id === PdfCreateTool.id)) return false
         // 文档评审是主会话向用户本人要拍板的通道；子代理走 plan_approval，
         // 拿到 review_document 只会在没人能点卡片的会话里干等。
-        if (tool.id === ReviewDocumentTool.id && input.agent.mode === "subagent") return false
+        if (tool.id === ReviewDocumentTool.id && (input.agent.mode === "subagent" || session?.parentID)) return false
         // Deferred tools stay out of the request until tool_search activates
         // them for this session.
         if (deferEnabled && tool.capabilities?.deferLoading && !activated?.has(tool.id)) return false
@@ -1424,7 +1454,8 @@ export const layer: Layer.Layer<
 
       return yield* Effect.forEach(
         filtered,
-        Effect.fnUntraced(function* (tool: Tool.Def) {
+        Effect.fnUntraced(function* (definition: Tool.Def) {
+          const tool = definition.id === "tool_search" && !allowTask ? catalog.searchWithoutTask : definition
           using _ = log.time(tool.id)
           const output = {
             description: tool.description,
@@ -1440,7 +1471,7 @@ export const layer: Layer.Layer<
             id: tool.id,
             description: [
               output.description,
-              tool.id === TaskTool.id ? yield* describeTask(input.agent, compact) : undefined,
+              tool.id === TaskTool.id ? yield* describeTask(input.agent, compact, session?.permission ?? []) : undefined,
               tool.id === SkillTool.id ? yield* describeSkill(input.agent) : undefined,
             ]
               .filter(Boolean)

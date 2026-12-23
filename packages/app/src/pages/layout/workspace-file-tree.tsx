@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { batch, For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { Virtualizer } from "virtua/solid"
 import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon } from "@novaway/ui/icon"
@@ -16,6 +16,7 @@ import { useFile } from "@/context/file"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { requestPreviewOpenMode } from "@/pages/session/editor-memory"
+import { hijackLiveFollow } from "@/pages/session/live-follow"
 import { isOfficePreviewPath } from "@/pages/session/office-preview-utils"
 import { usePlatform, type InstalledEditor, type OfficeApp } from "@/context/platform"
 import { useServer } from "@/context/server"
@@ -432,10 +433,14 @@ export function WorkspaceFileTree(props: {
   }
 
   const openFile = (entry: WorkspaceEntry) => {
-    setSelectedPath(entry.path)
-    requestPreviewOpenMode(props.directory, entry.path, "file")
-    void layout.tabs(props.sessionKey()).open(`file://${encodeFilePath(entry.path)}`)
-    layout.sidePane.add(isOfficePreviewPath(entry.path) ? "office" : "preview")
+    const tab = "file://" + encodeFilePath(entry.path)
+    batch(() => {
+      hijackLiveFollow()
+      setSelectedPath(entry.path)
+      requestPreviewOpenMode(props.directory, entry.path, "file")
+      void sessionTabs.open(tab)
+      layout.sidePane.add(isOfficePreviewPath(entry.path) ? "office" : "preview")
+    })
   }
 
   /**

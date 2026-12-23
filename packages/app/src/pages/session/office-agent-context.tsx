@@ -101,6 +101,7 @@ export const { use: useOfficeAgent, provider: OfficeAgentProvider } = createSimp
       quickMode: () => store.quickMode,
       pptTemplate,
       launchConfig,
+      selectedLaunchConfig: () => store.launchConfig,
       pptAnimationEnabled,
       pptNarrationEnabled,
       setLaunchConfig(config: OfficeLaunchConfig | undefined) {

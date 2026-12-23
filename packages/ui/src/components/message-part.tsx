@@ -59,7 +59,7 @@ import { ImagePreview } from "./image-preview"
 import { getDirectory as _getDirectory, getFilename } from "@novaway/core/util/path"
 import { checksum } from "@novaway/core/util/encode"
 import { Tooltip } from "./tooltip"
-import { IconButton } from "./icon-button"
+import { IconButton, MessageAction } from "./icon-button"
 import { Breathing } from "./breathing"
 import { TextShimmer } from "./text-shimmer"
 import { AnimatedCountList } from "./tool-count-summary"
@@ -1538,38 +1538,24 @@ export function UserMessageDisplay(props: { message: UserMessage; parts: PartTyp
               </span>
             </Show>
             <Show when={props.actions?.revert}>
-              <Tooltip value={i18n.t("ui.message.revertMessage")} placement="top" gutter={4}>
-                <IconButton
-                  icon="reset"
-                  size="normal"
-                  variant="ghost"
-                  disabled={!!busy()}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    revert()
-                  }}
-                  aria-label={i18n.t("ui.message.revertMessage")}
-                />
-              </Tooltip>
-            </Show>
-            <Tooltip
-              value={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyMessage")}
-              placement="top"
-              gutter={4}
-            >
-              <IconButton
-                icon={copied() ? "check" : "copy"}
-                size="normal"
-                variant="ghost"
-                onMouseDown={(e) => e.preventDefault()}
+              <MessageAction
+                icon="reset"
+                label={i18n.t("ui.message.revertMessage")}
+                disabled={!!busy()}
                 onClick={(event) => {
                   event.stopPropagation()
-                  void handleCopy()
+                  revert()
                 }}
-                aria-label={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyMessage")}
               />
-            </Tooltip>
+            </Show>
+            <MessageAction
+              icon={copied() ? "check" : "copy"}
+              label={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyMessage")}
+              onClick={(event) => {
+                event.stopPropagation()
+                void handleCopy()
+              }}
+            />
           </div>
         </>
       </Show>
@@ -2484,7 +2470,11 @@ ToolRegistry.register({
       return taskSession(props.input, location.pathname, data.store.session, data.store.agent)
     })
     const agent = createMemo(() => taskAgent(props.input.subagent_type, data.store.agent))
-    const title = createMemo(() => agent().name ?? i18n.t("ui.tool.agent.default"))
+    const title = createMemo(() => {
+      const capability = props.metadata.businessCapability
+      if (typeof capability?.name === "string" && capability.name) return capability.name
+      return agent().name ?? i18n.t("ui.tool.agent.default")
+    })
     const tone = createMemo(() => agent().color)
     // 与设置页的 AI 员工头像同源：按 agent id 生成稳定头像。
     const avatar = createMemo(() => {

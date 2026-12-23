@@ -184,6 +184,7 @@ export function makeSecondaryModelPrompt(content: string, prompt: string) {
     prompt,
     "",
     `Provide a concise response based only on the content above. In your response:
+ - Write explanations and summaries in Simplified Chinese. Preserve verbatim quotes, identifiers, and requested translations.
  - Enforce a strict 125-character maximum for quotes from any source document. Open Source Software is ok as long as we respect the license.
  - Use quotation marks for exact language from articles; any language outside of the quotation should never be word-for-word the same.
  - You are not a lawyer and never comment on the legality of your own prompts and responses.

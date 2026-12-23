@@ -818,6 +818,9 @@ const rawLayer: Layer.Layer<
         projectID: ctx.project.id,
         experimentalWorkspaces: flags.experimentalWorkspaces,
         ...input,
+        // The inbox alias routes the request. Its rows use private directories.
+        directory: ctx.scope === "global" && input?.directory === "global-chat" ? undefined : input?.directory,
+        privateChatDirectory: ctx.scope !== "global" && ctx.project.id === ProjectID.chat ? ctx.directory : undefined,
       }
       if (ctx.scope === "global" && input?.scope === undefined) {
         // The global chat inbox contains legacy global-scope sessions and new
@@ -1356,10 +1359,14 @@ function* listByProject(
     projectID: ProjectID
     scope?: "project" | "global"
     experimentalWorkspaces: boolean
+    privateChatDirectory?: string
   },
 ) {
   const conditions = [eq(SessionTable.scope, input.scope ?? "project")]
-  if (input.projectID !== ProjectID.chat) conditions.push(eq(SessionTable.project_id, input.projectID))
+  if (input.projectID !== ProjectID.chat || input.scope !== "global") {
+    conditions.push(eq(SessionTable.project_id, input.projectID))
+  }
+  if (input.privateChatDirectory) conditions.push(eq(SessionTable.directory, input.privateChatDirectory))
 
   if (input.workspaceID) {
     conditions.push(eq(SessionTable.workspace_id, input.workspaceID))

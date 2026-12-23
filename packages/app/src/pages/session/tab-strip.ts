@@ -8,6 +8,12 @@ export function bindTabStrip(el: HTMLDivElement) {
   }
   el.addEventListener("scroll", edges, { passive: true })
   const reveal = () => {
+    if (
+      !el.hasAttribute("data-scroll-start") &&
+      !el.hasAttribute("data-scroll-end") &&
+      el.scrollWidth <= el.clientWidth
+    )
+      return
     edges()
     const active = el.querySelector<HTMLElement>(
       '[data-active="true"], [data-slot="tabs-trigger-wrapper"]:has([aria-selected="true"])',
@@ -21,7 +27,14 @@ export function bindTabStrip(el: HTMLDivElement) {
   }
   const size = new ResizeObserver(reveal)
   size.observe(el)
-  const changes = new MutationObserver(reveal)
+  let frame = 0
+  const changes = new MutationObserver(() => {
+    if (frame) return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      reveal()
+    })
+  })
   changes.observe(el, {
     subtree: true,
     childList: true,
@@ -59,6 +72,7 @@ export function bindTabStrip(el: HTMLDivElement) {
     el.removeEventListener("scroll", edges)
     el.removeEventListener("keydown", navigate)
     el.removeEventListener("wheel", wheel)
+    cancelAnimationFrame(frame)
     changes.disconnect()
     size.disconnect()
   })

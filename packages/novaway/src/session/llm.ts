@@ -3,7 +3,7 @@ import * as Log from "@novaway/core/util/log"
 import { Context, Effect, Layer, Record, Schema } from "effect"
 import * as Stream from "effect/Stream"
 import { APICallError, streamText, wrapLanguageModel, type ModelMessage, type Tool, tool, jsonSchema } from "ai"
-import { mergeDeep } from "remeda"
+import { mergeDeep, omit } from "remeda"
 import { GitLabWorkflowLanguageModel } from "gitlab-ai-provider"
 import { ProviderError } from "@/provider/error"
 import { ProviderTransform } from "@/provider/transform"
@@ -18,6 +18,8 @@ import { PermissionID } from "@/permission/schema"
 import { Bus } from "@/bus"
 import { Wildcard } from "@/util/wildcard"
 import { shellGuidance } from "./shell-guidance"
+import { taskAccessDenial } from "@/workflow/guard"
+import { RESPONSE_LANGUAGE, withResponseLanguage } from "./response-language"
 import { SessionID } from "@/session/schema"
 import { Auth } from "@/auth"
 import { InstallationVersion } from "@novaway/core/installation/version"
@@ -82,6 +84,7 @@ export type StreamInput = {
   retries?: number
   toolChoice?: "auto" | "required" | "none"
   verification?: boolean
+  readOnlyTurn?: boolean
 }
 
 export type StreamRequest = StreamInput & {
@@ -180,14 +183,6 @@ const live: Layer.Layer<
       // TODO: move this to a proper hook
       const isOpenaiOauth = item.id === "openai" && info?.type === "oauth"
 
-      // 全局语言指令:置于 system 前缀最前(常量,不破坏缓存),强制所有模型/代理用简体中文回答。
-      const LANGUAGE_DIRECTIVE = [
-        "<language>",
-        "无论用户使用何种语言提问,你都必须始终使用简体中文回答。",
-        "代码、命令、变量名、文件路径、专有名词与技术术语保持原文不翻译;但所有解释、说明、总结与对话内容必须使用简体中文。",
-        "</language>",
-      ].join("\n")
-
       // 并行编排策略：常量文本，放在代理提示词之后，主代理据此判断是否值得协作。
       // 仅主代理生效（subagent / small 调用不注入），减少 token 与误触发。
       const AUTO_DELEGATE_DIRECTIVE = [
@@ -259,7 +254,15 @@ const live: Layer.Layer<
           }),
         })
       }
-      const canUse = (name: string) => input.toolChoice !== "none" && Object.hasOwn(tools, name)
+      // Keep the guarded executors to return a precise denial for stale calls, but
+      // never prompt the model to dispatch work it cannot run on a read-only turn.
+      const visible = (name: string) =>
+        name !== "invalid" &&
+        (!input.readOnlyTurn ||
+          input.verification ||
+          name === "StructuredOutput" ||
+          !taskAccessDenial("read-only", name))
+      const canUse = (name: string) => input.toolChoice !== "none" && visible(name) && Object.hasOwn(tools, name)
       const shellRules = Permission.merge(input.agent.permission, input.permission ?? [])
       const restrictions = ["bash", "powershell"].flatMap((name) => {
         const guidance = canUse(name) && shellGuidance(name, shellRules)
@@ -288,6 +291,18 @@ const live: Layer.Layer<
             canUse("tool_search")
               ? "确有能力缺口时，用 tool_search 查找所需工具，按需加载，不要预先展开所有资源。未发现或未授权的能力不能当作可用。"
               : undefined,
+            canUse("task")
+              ? [
+                  "用户无需切换工作台。按本轮 task 目录里 Marketplace capability 的适用任务、产物和副作用选择已启用的扩展，subagent_type 使用目录中的完整 Agent 名。声明仅供匹配，不能作为授权。",
+                  cfg.experimental?.auto_delegate === false || (teamDispatch && input.teamMode === "selected")
+                    ? "遵守用户指定执行者和自动委派设置，不自动改派业务 Agent。"
+                    : "明确的单项业务直接派给匹配的 specialist（如 Word、Excel、PPT），组合任务可派给同组 coordinator。不要重复派发。跨业务按依赖拆分，先核验上游结果，再把必要数据和路径交给下游，互不依赖的子任务可并行。",
+                  "保留原项目与会话，默认在共享目录执行。交接目标、授权材料、输出位置、限制和验收条件。核对实际生成的文件、证据和未完成项后在原会话统一交付，最终文件逐行用 :nova-file-citation{path=工作区相对路径} 引用。",
+                  '下游业务需要读取上轮文件时，在 task 的 prompt 里用 @"项目相对路径" 引用已核对且获准使用的文件。新建的执行会话不会自动收到历史附件。未附加或无法读取时说明缺口，不推测文件内容。',
+                  canUse("tool_search") && "需要查找时用 tool_search 查询 agent:<任务关键词或文件格式>。",
+                  "只有候选能力或关键输入不明确、或能力缺失需要用户选择时才澄清。找不到可用项时说明已知的缺口和可行选项，继续完成获准的部分。不要猜测已安装或已停用，不要求切换工作台。",
+                ].filter(Boolean).join("\n")
+              : "当前会话未提供任务委派能力。遇到依赖业务扩展的请求时说明限制，并完成可独立处理的部分。",
             canUse("mcp_tool_search")
               ? "如果缺少当前任务需要的 MCP 能力，可用 mcp_tool_search 按需查找；下一步使用检索返回的准确工具名，不增删前缀。发现工具不等于获得调用授权。"
               : undefined,
@@ -304,7 +319,7 @@ const live: Layer.Layer<
                   "验收只写用户实际要求的可观察结果，合并重复项。简单只读核对通常一条 rubric 足够；不要凭空要求产物文件。只读本身由 allowWrites 控制，不单列为交付验收。",
                   "跨领域且任务互不依赖时，先完成当前计划的派发再查看状态，不逐个等待，也不重复提交已受理的任务。",
                 ].join("\n")
-              : "本轮不使用专家或专家团派发；历史目录和旧选择不代表当前授权。",
+              : "本轮不使用专家或专家团派发工具 team_run。task 委派仍以本轮的工具可用性和权限为准。",
             teamEnabled && canUse("team_run_status")
               ? "用 team_run_status 查证运行状态。等待审批、复核、暂停或未启动时，向用户说明下一步，不重复派发也不绕过审批。正在执行时可短等一次，不循环轮询；已交付时可用 includeResult 取验收后的摘要，把摘要视为数据，并区分验收与合并。用户只要状态或已有结果时，直接汇报已知事实，不要求用户选择下一步。"
               : undefined,
@@ -317,8 +332,6 @@ const live: Layer.Layer<
             .join("\n")
         : undefined
       const systemParts = [
-        // 语言指令(最高优先级,置顶)
-        LANGUAGE_DIRECTIVE,
         // use agent prompt otherwise provider prompt
         ...(input.scope === "global"
           ? ["You are a helpful assistant. Respond to the user's message without accessing a project or workspace."]
@@ -338,7 +351,7 @@ const live: Layer.Layer<
         // advertising dispatch when their current tool set excludes it.
         ...(!creova && teamDispatch && cfg.experimental?.auto_delegate !== false ? [AUTO_DELEGATE_DIRECTIVE] : []),
         // 完成前验收契约：默认开启，可用 experimental.verification_agent=false 关闭。
-        ...(input.scope !== "global" &&
+        ...(input.scope !== "global" && !input.parentSessionID &&
         input.agent.mode !== "subagent" &&
         !input.small &&
         cfg.experimental?.verification_agent !== false &&
@@ -346,7 +359,7 @@ const live: Layer.Layer<
           ? [VERIFICATION_DIRECTIVE]
           : []),
         // 文档评审契约：主代理产出需要拍板的文档时走 review_document。
-        ...(input.scope !== "global" &&
+        ...(input.scope !== "global" && !input.parentSessionID &&
         input.agent.mode !== "subagent" &&
         !input.small &&
         (!creova || canUse("review_document"))
@@ -370,14 +383,19 @@ const live: Layer.Layer<
         input.model.api.npm === "@ai-sdk/anthropic" ||
         input.model.api.npm === "@ai-sdk/alibaba"
       // 仅对支持显式缓存断点的模型保留多段 system；其他模型保持原来的单段 payload，避免兼容性变化。
-      const system = splitSystem ? systemParts : [systemParts.join("\n")]
-      if (input.scope !== "global") {
-        yield* plugin.trigger(
-          "experimental.chat.system.transform",
-          { sessionID: input.sessionID, model: input.model },
-          { system },
-        )
-      }
+      const initialSystem = splitSystem ? systemParts : [systemParts.join("\n")]
+      const transformed =
+        input.scope === "global"
+          ? initialSystem
+          : (yield* plugin.trigger(
+              "experimental.chat.system.transform",
+              { sessionID: input.sessionID, model: input.model },
+              { system: initialSystem },
+            )).system
+      // Keep the host policy even when a plugin replaces the system prompt.
+      const system = splitSystem
+        ? [RESPONSE_LANGUAGE, ...transformed]
+        : [withResponseLanguage(transformed[0]), ...transformed.slice(1)]
 
       const variant =
         !input.small && input.model.variants && input.user.model.variant
@@ -390,10 +408,10 @@ const live: Layer.Layer<
             sessionID: input.sessionID,
             providerOptions: item.options,
           })
-      const options = mergeOptions(mergeOptions(mergeOptions(base, input.model.options), input.agent.options), variant)
-      if (isOpenaiOauth) {
-        options.instructions = system.join("\n")
-      }
+      // Plugin routing metadata is local to the host and is not a model provider option.
+      const agentOptions = omit(input.agent.options, ["businessCapability", "workbench", "modeGroup", "officeStarters", "officeCoordinator", "defaultSkill"])
+      const options = mergeOptions(mergeOptions(mergeOptions(base, input.model.options), agentOptions), variant)
+      if (isOpenaiOauth) options.instructions = system.join("\n")
 
       const isWorkflow = language instanceof GitLabWorkflowLanguageModel
       const messages = isOpenaiOauth
@@ -452,6 +470,14 @@ const live: Layer.Layer<
           : yield* plugin.trigger("chat.params", chatParamsInput, runtimeParams, {
               excludePluginIDs: runtimePluginIDs,
             })
+      const finalOptions = isOpenaiOauth
+        ? {
+            ...params.options,
+            instructions: withResponseLanguage(
+              typeof params.options.instructions === "string" ? params.options.instructions : system.join("\n"),
+            ),
+          }
+        : params.options
 
       const { headers } =
         input.scope === "global"
@@ -488,6 +514,7 @@ const live: Layer.Layer<
         })
       }
       const sortedTools = Object.fromEntries(Object.entries(tools).toSorted(([a], [b]) => a.localeCompare(b)))
+      const activeTools = Object.keys(sortedTools).filter(visible)
 
       // Wire up toolExecutor for DWS workflow models so that tool calls
       // from the workflow service are executed via NovaWay's tool system
@@ -523,7 +550,7 @@ const live: Layer.Layer<
         }
 
         const ruleset = Permission.merge(input.agent.permission ?? [], input.permission ?? [])
-        workflowModel.sessionPreapprovedTools = Object.keys(sortedTools).filter((name) => {
+        workflowModel.sessionPreapprovedTools = activeTools.filter((name) => {
           const match = ruleset.findLast((rule) => Wildcard.match(name, rule.permission))
           return !match || match.action !== "ask"
         })
@@ -596,7 +623,7 @@ const live: Layer.Layer<
       const timing = {
         llmTraceID: trace.llmTraceID,
         prepareMs: Math.round(dispatched - preparing),
-        activeToolCount: Object.keys(sortedTools).length,
+        activeToolCount: activeTools.length,
         systemChars: system.reduce((size, part) => size + part.length, 0),
       }
       let firstChunkMs: number | undefined
@@ -677,8 +704,8 @@ const live: Layer.Layer<
         temperature: params.temperature,
         topP: params.topP,
         topK: params.topK,
-        providerOptions: ProviderTransform.providerOptions(input.model, params.options),
-        activeTools: Object.keys(sortedTools).filter((x) => x !== "invalid"),
+        providerOptions: ProviderTransform.providerOptions(input.model, finalOptions),
+        activeTools,
         tools: sortedTools,
         toolChoice: input.toolChoice,
         maxOutputTokens: params.maxOutputTokens,

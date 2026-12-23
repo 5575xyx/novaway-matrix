@@ -36,6 +36,7 @@ export function createModelVerifier(input: {
           "Never infer completion from a successful tool call alone.",
           "Return pass only when the Evidence explicitly proves the criterion.",
           "Only cite Evidence IDs present in the supplied Evidence list.",
+          "Write the reason in Simplified Chinese. Preserve Evidence IDs, quoted evidence, and outcome enum values.",
           `Acceptance criterion: ${value.criterion.id}: ${value.criterion.text}`,
           `Evidence: ${JSON.stringify(value.evidence)}`,
         ].join("\n"),

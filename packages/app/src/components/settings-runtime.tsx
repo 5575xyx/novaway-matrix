@@ -2794,6 +2794,7 @@ export const SettingsAgents: Component<{ directory?: string }> = (props) => {
           "Return ONLY a JSON object, no markdown fences, no explanation.",
           'Schema: {"name":"kebab-case-name","description":"one sentence for the agent picker","mode":"primary|subagent","prompt":"complete system prompt"}',
           "The name must be short, lowercase ASCII with hyphens.",
+          "Write the description and prompt in Simplified Chinese. Preserve the JSON keys, name, and mode values.",
           "The prompt must be self-contained, actionable, and describe role, boundaries, workflow, and output style.",
         ].join("\n"),
         message: [

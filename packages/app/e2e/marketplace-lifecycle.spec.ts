@@ -1497,7 +1497,7 @@ test("assistant code wraps independently and copies the original source", async 
   await expect(copy).not.toHaveAttribute("data-copied", "true")
 })
 
-async function prepareDock(page: import("@playwright/test").Page, id: string, sessionDirectory = directory) {
+async function prepareDock(page: import("@playwright/test").Page, id: string, options?: { globalChat: true }) {
   await page.setViewportSize({ width: 1360, height: 860 })
   await page.route("**/extension/marketplace**", (route) =>
     route.fulfill({ json: { sources: [], installed: [], legacy: [] } }),
@@ -1507,8 +1507,9 @@ async function prepareDock(page: import("@playwright/test").Page, id: string, se
   const row = {
     id,
     title: "Workspace review",
-    directory: sessionDirectory,
-    projectID: "market-test",
+    directory: options?.globalChat ? resolve(directory, "global-chat", "sessions", id) : directory,
+    projectID: options?.globalChat ? "global-chat" : "market-test",
+    scope: "project",
     slug: id,
     version: "test",
     time: { created: now, updated: now },
@@ -1833,7 +1834,7 @@ test("scaled draft keeps shortcuts and submit reachable across desktop sizes", a
 })
 
 test("global search opens from the sidebar and keyboard without querying project files", async ({ page }) => {
-  await prepareDock(page, "ses_global_palette", "global-chat")
+  await prepareDock(page, "ses_global_palette", { globalChat: true })
   await page.goto("/global-chat/session", { waitUntil: "commit" })
   await page.locator('[data-component="session-new-hero"]').first().waitFor()
   const context = page.locator('[data-component="composer-context"]')

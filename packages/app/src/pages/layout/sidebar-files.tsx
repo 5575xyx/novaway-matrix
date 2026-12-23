@@ -1,4 +1,5 @@
-import { For, Show, createMemo, createSignal } from "solid-js"
+import { For, Show, batch, createMemo, createSignal } from "solid-js"
+import { hijackLiveFollow } from "@/pages/session/live-follow"
 import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
@@ -32,14 +33,19 @@ export function SidebarFiles(props: { directory: string; sessionKey: () => strin
   })
   const marks = { added: "A", modified: "M", deleted: "D", renamed: "R", unmerged: "U", untracked: "?" }
 
+  const tabs = layout.tabs(props.sessionKey)
   const openFile = (path: string, mode: "diff" | "file") => {
-    requestPreviewOpenMode(props.directory, path, mode)
-    void layout.tabs(props.sessionKey()).open(`file://${encodeFilePath(path)}`)
-    layout.sidePane.add(isOfficePreviewPath(path) ? "office" : "preview")
+    batch(() => {
+      hijackLiveFollow()
+      requestPreviewOpenMode(props.directory, path, mode)
+      void tabs.open(`file://${encodeFilePath(path)}`)
+      layout.sidePane.add(isOfficePreviewPath(path) ? "office" : "preview")
+    })
   }
 
   const openTree = () => {
     // 树嵌在「工作区文件」面板里：展开右栏并确保预览标签在前。
+    hijackLiveFollow()
     layout.sidePane.setTree(true)
     layout.sidePane.add("preview")
     layout.sidePane.open()

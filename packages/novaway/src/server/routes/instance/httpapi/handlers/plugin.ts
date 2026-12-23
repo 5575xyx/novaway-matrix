@@ -5,6 +5,7 @@ import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { AppFileSystem } from "@novaway/core/filesystem"
 import { Global } from "@novaway/core/global"
 import { Bus } from "@/bus"
+import { GlobalBus } from "@/bus/global"
 import { Config } from "@/config/config"
 import * as ConfigParse from "@/config/parse"
 import * as ConfigPaths from "@/config/paths"
@@ -134,13 +135,15 @@ export const pluginHandlers = HttpApiBuilder.group(InstanceHttpApi, "plugin", (h
       return state.value
     })
 
-    const publishChanged = Effect.fn("PluginHttpApi.publishChanged")(function* (pluginID?: string, enabled?: boolean) {
+    const publishChanged = Effect.fn("PluginHttpApi.publishChanged")(function* (pluginID?: string, enabled?: boolean, global = false) {
       const value = yield* nextGeneration()
-      yield* bus.publish(PluginEvent.Changed, {
+      const properties = {
         ...(pluginID === undefined ? {} : { pluginID }),
         ...(enabled === undefined ? {} : { enabled }),
         generation: value,
-      })
+      }
+      yield* bus.publish(PluginEvent.Changed, properties)
+      if (global) GlobalBus.emit("event", { directory: "global", payload: { type: PluginEvent.Changed.type, properties } })
       return value
     })
 
@@ -493,7 +496,7 @@ export const pluginHandlers = HttpApiBuilder.group(InstanceHttpApi, "plugin", (h
               .setEnabled(target, ctx.payload.enabled)
               .pipe(
                 Effect.catch((error) =>
-                  publishChanged(item.id).pipe(
+                  publishChanged(item.id, undefined, item.scope === "global").pipe(
                     Effect.andThen(
                       Effect.fail(
                         new PluginTransitionError({ pluginID: item.id, code: error.code, message: error.message }),
@@ -520,7 +523,7 @@ export const pluginHandlers = HttpApiBuilder.group(InstanceHttpApi, "plugin", (h
           // Runtime 注册贡献后刷新技能快照，切换插件无需重启当前会话。
           yield* skills.reload().pipe(Effect.catchCause(() => Effect.succeed([] as never[])))
           if (Option.isSome(provider)) yield* provider.value.reload()
-          const value = yield* publishChanged(item.id, ctx.payload.enabled)
+          const value = yield* publishChanged(item.id, ctx.payload.enabled, item.scope === "global")
           return { pluginID: item.id, enabled: ctx.payload.enabled, generation: value }
         }),
       )

@@ -175,10 +175,6 @@ export default function TaskCenterPage() {
                         additions={() => row.session.summary?.additions ?? 0}
                         deletions={() => row.session.summary?.deletions ?? 0}
                         waitingBadge={() => status() === "waiting"}
-                        modeColor={() =>
-                          layout.mode.all().find((mode) => mode.id === layout.mode.projectMode(row.session.directory))
-                            ?.color
-                        }
                         onClick={() => openSession(row.session)}
                       />
                     </div>

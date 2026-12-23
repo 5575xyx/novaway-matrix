@@ -222,8 +222,9 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   }
 
   const openFile = () => {
+    const mode = globalChatOnly() ? "global" : "all"
     void import("@/components/dialog-select-file").then((x) => {
-      dialog.show(() => <x.DialogSelectFile mode={globalChatOnly() ? "global" : "all"} />)
+      dialog.show(() => <x.DialogSelectFile mode={mode} />)
     })
   }
 

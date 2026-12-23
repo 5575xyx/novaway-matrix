@@ -152,6 +152,7 @@ export const layer = Layer.effect(
     const contributedCommands = Effect.gen(function* () {
       const serviceOption = yield* Effect.serviceOption(PluginRuntimeService.Service)
       if (Option.isNone(serviceOption)) return [] as Info[]
+      yield* serviceOption.value.syncMarketplace(yield* config.get())
       const host = yield* serviceOption.value.get
       return host.registries.commands.list().map((entry) => ({
         name: entry.name,

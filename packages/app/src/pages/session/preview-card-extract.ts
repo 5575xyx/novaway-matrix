@@ -1,5 +1,5 @@
 // 产物卡提取(分层方案):
-// 素材来源是 AI 的回答正文而不是文件变更列表 —— 模型说什么是交付物,什么才出卡;
+// 产物来自回答正文和业务委派的写入回执。普通文件变更列表不会自动生成卡片。
 // 本轮 diff 只作为 markdown/html 引用的写盘证明,存在性校验由调用方异步兜底。
 // 提取按优先级分层:引用指令 > Markdown 链接 > file:// URL > 引号定界路径 > 裸路径,
 // 每层命中后把区间记入保护区间,后续层跳过重叠,保证一个引用只被最高优先级的层吃掉。
@@ -476,6 +476,8 @@ export interface BuildPreviewCardsInput {
   /** 本轮全部 assistant 正文(text 段按顺序拼接) */
   turnText: string
   workspacePath: string
+  /** Confirmed workspace writes from the original turn's business tasks. */
+  delegated?: readonly string[]
   /** 本轮 diff 的绝对路径,markdown/html 引用的写盘证明 */
   changedFilePaths?: readonly string[]
   /** bash 输出里扫到的本地服务地址(兜底来源,排序垫底) */
@@ -486,7 +488,7 @@ export interface BuildPreviewCardsInput {
 export function buildPreviewCardCandidates(input: BuildPreviewCardsInput): PreviewCardCandidate[] {
   const turnText = input.turnText ?? ""
   const workspacePath = input.workspacePath
-  if (!turnText.trim() && !(input.bashUrls ?? []).length) return []
+  if (!turnText.trim() && !input.bashUrls?.length && !input.delegated?.length) return []
 
   let changedFileIndex: ReturnType<typeof indexChangedFilePaths> | undefined
   const websites = extractAnswerWebsites(turnText)
@@ -522,6 +524,22 @@ export function buildPreviewCardCandidates(input: BuildPreviewCardsInput): Previ
         path,
         title: getFilename(path) || path,
         subtitle: relativeToWorkspace(path, workspacePath) ?? path,
+      },
+    })
+  }
+
+  // A concise parent reply may omit the filenames. Keep the original document cards after reload.
+  for (const path of input.delegated ?? []) {
+    const kind = previewKindForPath(path)
+    if (!kind || !CITATION_KINDS.has(kind) || kind === "image") continue
+    positioned.push({
+      position: -1,
+      candidate: {
+        kind: "file",
+        path,
+        url: normalizePreviewUrl(path) ?? "",
+        title: getFilename(path) || path,
+        subtitle: relativeToWorkspace(path, workspacePath),
       },
     })
   }

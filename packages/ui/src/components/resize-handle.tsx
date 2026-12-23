@@ -30,6 +30,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
   ])
 
   let cancel: (() => void) | undefined
+  let captured: number | undefined
   onCleanup(() => cancel?.())
   const handleMouseDown = (e: MouseEvent) => {
     if (e.button !== 0 || cancel) return
@@ -47,6 +48,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
     const previousOverflow = document.body.style.overflow
     document.body.style.userSelect = "none"
     document.body.style.overflow = "hidden"
+    document.body.setAttribute("data-resizing", "")
 
     // 拖动期间按帧合并：mousemove 在高回报率下每秒可发上千次，逐次写布局会把
     // 拖拽变成一堆排队中的重算。这里只保证「每帧应用到最后的指针位置」。
@@ -60,9 +62,12 @@ export function ResizeHandle(props: ResizeHandleProps) {
 
     const finish = () => {
       cancel = undefined
+      if (captured !== undefined && el?.hasPointerCapture(captured)) el.releasePointerCapture(captured)
+      captured = undefined
       el?.removeAttribute("data-dragging")
       document.body.style.userSelect = previousSelect
       document.body.style.overflow = previousOverflow
+      document.body.removeAttribute("data-resizing")
       document.removeEventListener("mousemove", onMouseMove)
       document.removeEventListener("mouseup", onMouseUp)
       window.removeEventListener("blur", interrupt)
@@ -127,6 +132,13 @@ export function ResizeHandle(props: ResizeHandleProps) {
       classList={{
         ...local.classList,
         [local.class ?? ""]: !!local.class,
+      }}
+      on:pointerdown={(event) => {
+        // The handle moves on the next frame. Keep hover and move events off
+        // the conversation, editor and embedded views while the pointer leads it.
+        if (event.pointerType !== "mouse" || event.button !== 0 || cancel || !event.isTrusted) return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        captured = event.pointerId
       }}
       onMouseDown={handleMouseDown}
     />

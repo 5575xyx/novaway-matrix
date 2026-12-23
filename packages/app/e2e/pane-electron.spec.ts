@@ -244,7 +244,7 @@ test("Electron isolates account cookies and arbitrates claims across windows", a
           const second = new BrowserWindow({ show: false, webPreferences: { preload, contextIsolation: true } })
           await second.loadURL(first.webContents.getURL())
         },
-        join(renderer, "preload.cjs"),
+        process.env.PLAYWRIGHT_DESKTOP_PRELOAD ?? join(renderer, "preload.cjs"),
       )
       const other = await foreign
       expect(await seed(other, a, "must-not-overwrite")).toMatchObject({ success: false })
@@ -316,7 +316,7 @@ test("Electron keeps wake requests independent across reloads and window teardow
           await win.loadURL(original.webContents.getURL())
           original.hide()
         },
-        join(renderer, "preload.cjs"),
+        process.env.PLAYWRIGHT_DESKTOP_PRELOAD ?? join(renderer, "preload.cjs"),
       )
       const second = await opened
       expect(await get(second)).toBe(false)
@@ -556,9 +556,11 @@ test("Electron guest and native window controls survive nested tool splits", asy
     expect(original.state).toMatchObject({ value: "unsaved guest form", hash: "#retained", state: { proof: true } })
 
     const browser = page.locator('[data-tool-tab="browser"]').getByRole("button", { name: /^(Browser|浏览器)$/ })
-    await expect(titlebar.locator('[data-tool-tab="browser"]')).toBeVisible()
+    const toolBar = frame.locator('[data-component="side-pane-titlebar"]')
+    await expect(toolBar.locator('[data-tool-tab="browser"]')).toBeVisible()
+    const toolBox = (await toolBar.boundingBox())!
     const tabBox = (await browser.boundingBox())!
-    expect(Math.abs(tabBox.y + tabBox.height / 2 - (topBefore!.y + topBefore!.height / 2))).toBeLessThan(1)
+    expect(Math.abs(tabBox.y + tabBox.height / 2 - (toolBox.y + toolBox.height / 2))).toBeLessThan(1)
     await browser.click({ button: "right" })
     await page.getByRole("menuitem", { name: /Open Below|在下方打开/ }).click()
     await expect(frame.locator('[data-pane-tab="browser"]')).toHaveAttribute("data-pane-slot", "secondary")

@@ -797,6 +797,9 @@ importers:
       immer:
         specifier: 11.1.4
         version: 11.1.4
+      jszip:
+        specifier: "catalog:"
+        version: 3.10.1
       mime-types:
         specifier: 3.0.2
         version: 3.0.2

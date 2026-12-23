@@ -11,7 +11,7 @@ test("scroll trail retains only mounted edge rows and stays bounded for long his
   const mounted = new Set(["10", "95", "100", "110", "120", "121", "9999"])
   expect(timelineScrollTrail(keys, mounted, 100, 120)).toEqual(["95", "100", "120", "121"])
   expect(timelineScrollTrail(keys, mounted, 100, 115)).toEqual(["95", "100", "110", "120", "121"])
-  expect(timelineScrollTrail(keys, new Set(keys), 100, 9000)).toHaveLength(114)
+  expect(timelineScrollTrail(keys, new Set(keys), 100, 9000)).toHaveLength(50)
   expect(timelineScrollTrail(keys, new Set(["51", "52", "168", "169"]), 100, 120)).toEqual(["52", "168"])
   expect(timelineScrollTrail(keys, mounted, 9999, 9999)).toEqual(["9999"])
   expect(timelineScrollTrail([], mounted, 0, 0)).toEqual([])

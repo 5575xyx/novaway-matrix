@@ -4,10 +4,11 @@ import { Icon } from "@novaway/ui/icon"
 import { AssistantParts, Message } from "@novaway/ui/message-part"
 import { Spinner } from "@novaway/ui/spinner"
 import { TextShimmer } from "@novaway/ui/text-shimmer"
-import { showToast } from "@novaway/ui/toast"
-import type { AssistantMessage, Session, UserMessage } from "@novaway/sdk/v2"
-import { useNavigate } from "@solidjs/router"
-import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show } from "solid-js"
+import type { AssistantMessage, UserMessage } from "@novaway/sdk/v2"
+import { useLocation, useNavigate, useParams } from "@solidjs/router"
+import { createEffect, createMemo, createResource, Index, on, Show } from "solid-js"
+import { useSessionIdentity } from "@/context/session-identity"
+import { pathKey } from "@/utils/path-key"
 import { PromptInput } from "@/components/prompt-input"
 import { DraftEmptyState } from "@/components/session/draft-empty-state"
 import { useLanguage } from "@/context/language"
@@ -22,49 +23,7 @@ import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/sessio
 /** 面板里最多渲染多少条消息（与 side-pane-session 的取舍一致）。 */
 const MAX_ROWS = 40
 
-/**
- * 运营 Agent 由 operations-suite 插件贡献。保留无插件时的 Creova 降级，
- * 这样旧入口不会因为插件被停用而把输入框绑定到不存在的角色。
- */
-function operationsAgentName(agents: readonly { name: string; mode?: string; options?: Record<string, unknown> }[]) {
-  return (
-    agents.find((agent) => agent.name === "operations-suite_pulse-orchestrator")?.name ??
-    agents.find((agent) => agent.name.endsWith("_pulse-orchestrator"))?.name ??
-    agents.find((agent) => agent.mode === "primary" && agent.options?.modeGroup === "operations")?.name ??
-    "creova"
-  )
-}
-
-const storageKey = (directory: string) => `novaway.pulse.chat.session.${directory || "default"}`
-
-function readStoredSession(directory: string): string | undefined {
-  try {
-    return localStorage.getItem(storageKey(directory)) ?? undefined
-  } catch {
-    return undefined
-  }
-}
-
-function writeStoredSession(directory: string, sessionID: string | undefined) {
-  try {
-    if (sessionID) localStorage.setItem(storageKey(directory), sessionID)
-    else localStorage.removeItem(storageKey(directory))
-  } catch {
-    // localStorage 不可用（隐私模式等）时只是不记忆会话，不影响对话本身。
-  }
-}
-
-/**
- * 运营工作台右侧的对话区。
- *
- * **就是一条普通会话**，区别只在角色绑定到当前激活的运营插件 Agent：
- * 输入框用的是会话页那同一个 `PromptInput`（角色 / 模型 / 权限档位 / 附件 /
- * @ 提及 / 技能命令全都在），消息用的是同一套 `Message` + `AssistantParts`。
- * 不另造一套气泡和假 textarea —— 在哪个界面聊天，观感和操作都该一致。
- *
- * 工作台不在会话路由里，所以这里自己管一条会话的生命周期：
- * 打开时复用上次那条（localStorage 按目录记），服务端已经没有了就新建一条。
- */
+/** Use the project conversation. Opening a plugin or toggling its chat must never create a session. */
 export function PulseSessionPane(props: { directory: string }) {
   const language = useLanguage()
   const sdk = useSDK()
@@ -73,68 +32,25 @@ export function PulseSessionPane(props: { directory: string }) {
   const permission = usePermission()
   const navigate = useNavigate()
 
-  const operationsAgent = createMemo(() => operationsAgentName(sync.data.agent))
-  const [session, setSession] = createSignal<Session | undefined>()
-  const [loading, setLoading] = createSignal(true)
-
-  const sessionID = createMemo(() => session()?.id)
+  const identity = useSessionIdentity(useParams)
+  const location = useLocation()
+  const sessionID = () => identity.id
+  const selectSession = (id?: string) => {
+    navigate(location.pathname, { replace: true, state: { workspaceSession: { dir: identity.dir, id } } })
+  }
+  const [ready, { refetch }] = createResource(
+    () => ({ id: sessionID(), directory: props.directory, client: sdk.client }),
+    async ({ id, directory }) => {
+      if (!id) return true
+      const session = await sync.session.sync(id).then(() => sync.session.get(id)).catch(() => undefined)
+      return !!session && pathKey(session.directory) === pathKey(directory)
+    },
+  )
   const messages = createMemo(() => {
     const id = sessionID()
     if (!id) return []
     return sync.data.message[id] ?? []
   })
-
-  let request: AbortController | undefined
-  onCleanup(() => request?.abort())
-
-  const bootstrap = async (directory: string, storedID?: string) => {
-    request?.abort()
-    const controller = new AbortController()
-    request = controller
-    const client = sdk.client
-    const current = () => !controller.signal.aborted && directory === props.directory && client === sdk.client
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
-    setLoading(true)
-    try {
-      if (storedID) {
-        const restored = await sync.session
-          .sync(storedID)
-          .then(() => sync.session.get(storedID))
-          .catch(() => undefined)
-        if (!current()) return
-        if (restored) {
-          setSession(restored)
-          return
-        }
-        // A transient outage must not replace the remembered conversation.
-        const check = await client.session.get({ sessionID: storedID }, { signal, throwOnError: false })
-        if (!current() || check.response.status !== 404) return
-      }
-      const result = await client.session.create({ title: language.t("pulse.chat.title") }, { signal })
-      if (!current() || !result.data?.id) return
-      writeStoredSession(directory, result.data.id)
-      setSession(result.data)
-      await sync.session.sync(result.data.id).catch(() => undefined)
-    } catch {
-      if (current())
-        showToast({
-          variant: "error",
-          title: language.t(storedID ? "common.requestFailed" : "pulse.chat.createFailed"),
-        })
-    } finally {
-      if (current()) setLoading(false)
-    }
-  }
-
-  createEffect(
-    on(
-      () => [props.directory, sdk.client] as const,
-      ([directory]) => {
-        setSession(undefined)
-        void bootstrap(directory, readStoredSession(directory))
-      },
-    ),
-  )
 
   const rows = createMemo(() => {
     const all = messages()
@@ -185,7 +101,7 @@ export function PulseSessionPane(props: { directory: string }) {
       fast: 2_000,
       idle: 12_000,
       active: working,
-      visible: () => !!sessionID() && !loading(),
+      visible: () => !!sessionID() && !ready.loading && !!ready(),
       immediate: false,
     },
   )
@@ -262,11 +178,11 @@ export function PulseSessionPane(props: { directory: string }) {
   const empty = createMemo(() => messages().length === 0)
 
   const composer = () => (
-    <PromptInput session={session()} agent={operationsAgent()} onSubmit={() => queueMicrotask(scrollToBottom)} />
+    <PromptInput onSessionCreated={selectSession} onSubmit={() => queueMicrotask(scrollToBottom)} />
   )
 
   return (
-    <div data-component="pulse-chat" class="flex h-full min-h-0 flex-col">
+    <div data-component="pulse-chat" data-session-id={sessionID()} class="flex h-full min-h-0 flex-col">
       {/* 列标题：和平台网页区分开，并提供"新对话 / 打开完整会话"。 */}
       <div class="flex h-9 shrink-0 items-center gap-1.5 border-b border-border px-3">
         <Icon name="speech-bubble" size="small" class="text-foreground-subtle" />
@@ -287,8 +203,8 @@ export function PulseSessionPane(props: { directory: string }) {
             class="flex size-6 items-center justify-center rounded-[6px] text-foreground-subtle hover:bg-hover hover:text-foreground"
             aria-label={language.t("pulse.chat.new")}
             title={language.t("pulse.chat.new")}
-            disabled={loading()}
-            onClick={() => void bootstrap(props.directory)}
+            disabled={ready.loading}
+            onClick={() => selectSession()}
           >
             <Icon name="plus" size="small" />
           </button>
@@ -296,16 +212,16 @@ export function PulseSessionPane(props: { directory: string }) {
       </div>
 
       <Show
-        when={!loading() && session()}
+        when={!ready.loading && ready()}
         fallback={
           <div class="flex min-h-0 flex-1 items-center justify-center gap-2 text-ui-caption text-foreground-subtle">
             <Show
-              when={loading()}
+              when={ready.loading}
               fallback={
                 <button
                   type="button"
                   class="rounded-md px-3 py-2 hover:bg-hover"
-                  onClick={() => void bootstrap(props.directory, readStoredSession(props.directory))}
+                  onClick={() => void refetch()}
                 >
                   {language.t("session.history.retry")}
                 </button>

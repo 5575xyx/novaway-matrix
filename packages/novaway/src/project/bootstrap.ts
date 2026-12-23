@@ -1,4 +1,5 @@
 import { Plugin } from "../plugin"
+import path from "node:path"
 import { Format } from "../format"
 import { LSP } from "@/lsp/lsp"
 import { File } from "../file"
@@ -114,13 +115,22 @@ export const layer = Layer.effect(
       yield* Effect.forEach(
         enabledInstances,
         (item) =>
-          (item.scope === "builtin" ? pluginRuntime.activateBuiltin(item) : pluginRuntime.setEnabled(item, true)).pipe(
+          (item.scope === "builtin"
+            ? pluginRuntime.activateBuiltin(item)
+            : item.scope === "global" &&
+                item.location.kind === "directory" &&
+                path.dirname(item.location.root) === Marketplace.root() &&
+                PluginStorage.get(item.id, "global")
+              ? pluginRuntime.activateOnDemand(item)
+              : pluginRuntime.setEnabled(item, true)
+          ).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("persisted plugin activation failed", { pluginID: item.id, scope: item.scope, cause }),
             ),
           ),
         { concurrency: 1, discard: true },
       )
+      yield* pluginRuntime.syncMarketplace(cfg)
       // Each service self-manages its own slow work via Effect.forkScoped against
       // its per-instance state scope. We just await materialization here.
       yield* Effect.forEach(

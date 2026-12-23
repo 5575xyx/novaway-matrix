@@ -4,9 +4,7 @@ import { useDialog } from "@novaway/ui/context/dialog"
 import { Icon } from "@novaway/ui/icon"
 import { IconButton } from "@novaway/ui/icon-button"
 import { useLanguage } from "@/context/language"
-import { useLayout } from "@/context/layout"
 import { PlatformAccountsProvider, usePlatformAccounts } from "@/context/platform-accounts"
-import { SDKProvider } from "@/context/sdk"
 import { decode64 } from "@/utils/base64"
 import { PulseChatHost } from "./PulseChatHost"
 import { PulseMain } from "./PulseMain"
@@ -17,11 +15,8 @@ function PulseWorkspaceInner(props: { onBack: () => void }) {
   const language = useLanguage()
   const dialog = useDialog()
   const platform = usePlatformAccounts()
-  const layout = useLayout()
   const params = useParams()
 
-  // 对话要按目录建会话、拉数据。工作台挂在主帧外层（不在 DirectoryLayout 里），
-  // 只能从路由参数解目录，再自己补 provider —— 见 PulseChatHost 的说明。
   const directory = createMemo(() => decode64(params.dir) ?? "")
   // 对话区默认展开：进运营工作台的第一诉求就是"说一句话让它去干活"。
   const [chatOpen, setChatOpen] = createSignal(true)
@@ -35,9 +30,6 @@ function PulseWorkspaceInner(props: { onBack: () => void }) {
     // 迁移/旧版本留下的账号可能只有 cookie 没有昵称头像：打开工作台时后台补一次。
     // 主进程会先打接口、被风控时再用隐藏窗口读页面（见 desktop/platform/profile.ts）。
     void loadWorkspaceData()
-    // 工作台是"账号列表 + 平台网页 + 运营对话"的三栏组合，宽度紧张。打开时把桌面
-    // 侧栏收起来腾地方；返回时不自动展开 —— 展开入口本来就在会话帧 Header 上。
-    layout.sidebar.setExpanded(false)
   })
 
   return (
@@ -105,9 +97,7 @@ function PulseWorkspaceInner(props: { onBack: () => void }) {
           </button>
         </div>
       </Show>
-      {/* 三栏：账号列表 / 账号详情（平台网页） / 运营对话。
-          对话是**一条普通会话**，角色来自当前激活的运营插件 Agent：输入框与
-          消息渲染都用会话页那套（PromptInput / Message / AssistantParts）。 */}
+      {/* 运营视图沿用项目会话和输入框，专业角色仍由 Creova 调度。 */}
       <div class="flex min-h-0 flex-1">
         <div class="w-60 shrink-0 overflow-y-auto border-r border-border bg-background-alt/40">
           <PulseSidebar />
@@ -148,13 +138,9 @@ function PulseWorkspaceInner(props: { onBack: () => void }) {
  * 消息渲染与输入框（见 PulseChat），不再是另一套气泡样式。
  */
 export default function PulseWorkspace(props: { onBack: () => void }) {
-  const params = useParams()
-  const directory = createMemo(() => decode64(params.dir) ?? "")
   return (
-    <SDKProvider directory={directory}>
-      <PlatformAccountsProvider>
-        <PulseWorkspaceInner onBack={props.onBack} />
-      </PlatformAccountsProvider>
-    </SDKProvider>
+    <PlatformAccountsProvider>
+      <PulseWorkspaceInner onBack={props.onBack} />
+    </PlatformAccountsProvider>
   )
 }

@@ -63,4 +63,17 @@ describe("collectTurnWrittenPaths", () => {
     ]
     expect(collectTurnWrittenPaths(parts, WS)).toHaveLength(1)
   })
+
+  test("业务委派只接受宿主记录的当前项目相对路径，不吸收同时间其他任务的补丁", () => {
+    const metadata = {
+      parentSessionId: "parent",
+      businessCapability: { id: "spreadsheet" },
+      writtenFiles: ["财务/年度.xlsx", "../外部.docx", "C:\\其他.xlsx", "/other.pptx", "a/../b.xlsx", null, 5],
+    }
+    const task = { ...tool("task", { status: "completed", metadata }), sessionID: "parent" }
+    const patch = { type: "patch", files: ["unrelated.ts"] }
+    expect(collectTurnWrittenPaths([task, patch], WS, true)).toEqual(["E:/proj/财务/年度.xlsx"])
+    expect(collectTurnWrittenPaths([{ ...task, sessionID: "other" }], WS)).toEqual([])
+    expect(collectTurnWrittenPaths([tool("task", { status: "error", metadata })], WS)).toEqual([])
+  })
 })

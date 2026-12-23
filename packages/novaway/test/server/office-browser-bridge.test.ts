@@ -2,6 +2,7 @@ import { test } from "bun:test"
 import { createInterface } from "node:readline"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { disposeAllInstances } from "../fixture/fixture"
+import { installOfficeArchive, installWorkbenchArchive, removeOfficeArchive, removeWorkbenchArchive } from "../fixture/office-marketplace"
 
 /**
  * Optional browser-test transport: real HttpApi handlers and real file IO.
@@ -13,6 +14,11 @@ import { disposeAllInstances } from "../fixture/fixture"
 test.skipIf(process.env.OFFICE_BROWSER_BRIDGE !== "1")(
   "Office browser request bridge",
   async () => {
+    const archive = process.env.NOVAWAY_OFFICE_ARCHIVE
+    const operations = process.env.NOVAWAY_OPERATIONS_ARCHIVE
+    const operationsPackage = "com.novaway.operations-suite"
+    if (archive) await installOfficeArchive(archive)
+    if (operations) await installWorkbenchArchive(operations, operationsPackage)
     const tasks = new Set<Promise<void>>()
     const controllers = new Set<AbortController>()
     const lines = createInterface({ input: process.stdin })
@@ -87,6 +93,8 @@ test.skipIf(process.env.OFFICE_BROWSER_BRIDGE !== "1")(
     for (const controller of controllers) controller.abort()
     await Promise.all(tasks)
     await disposeAllInstances()
+    if (archive) await removeOfficeArchive()
+    if (operations) await removeWorkbenchArchive(operationsPackage)
   },
   600_000,
 )

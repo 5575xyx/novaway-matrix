@@ -1,7 +1,7 @@
 import { afterEach, describe, expect } from "bun:test"
 import path from "node:path"
 import { isSiblingWorktree, remove as removeWorktree } from "../../src/tool/worktree-helper"
-import { Effect, Exit, Fiber, Layer } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { Agent } from "../../src/agent/agent"
 import { BackgroundJob } from "@/background/job"
 import { Bus } from "@/bus"
@@ -23,7 +23,7 @@ import { defaultLayer as AgentTaskListLayer } from "@/team/task-list"
 import { defaultLayer as AgentMailboxLayer } from "@/team/mailbox"
 import { defaultLayer as HookLayer } from "@/hook/service"
 import { disposeAllInstances } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { awaitWithTimeout, testEffect } from "../lib/effect"
 
 afterEach(async () => {
   await disposeAllInstances()
@@ -138,69 +138,103 @@ function reply(input: SessionPrompt.PromptInput, text: string): MessageV2.WithPa
 }
 
 describe("tool.task fork", () => {
-  it.instance("requested isolation never silently dispatches into a shared directory", () =>
-    Effect.gen(function* () {
-      const sessions = yield* Session.Service
-      const seeded = yield* seed()
-      const child = yield* sessions.create({ parentID: seeded.chat.id, title: "Shared" })
-      const tool = yield* TaskTool
-      const def = yield* tool.init()
-      const sent: SessionPrompt.PromptInput[] = []
-      for (const task_id of [undefined, child.id]) {
-        const result = yield* def.execute(
-          { description: "isolated change", prompt: "work", subagent_type: "general", isolation: "worktree", task_id },
-          {
-            sessionID: seeded.chat.id, messageID: seeded.assistant.id, agent: "build",
-            abort: new AbortController().signal, extra: { promptOps: stubOps({ onPrompt: (input) => sent.push(input) }) },
-            messages: [], metadata: () => Effect.void, ask: () => Effect.void,
-          },
-        ).pipe(Effect.exit)
-        expect(Exit.isFailure(result)).toBe(true)
-        expect(String(result)).toContain("isolated Git worktree")
-      }
-      expect(sent).toHaveLength(0)
-      expect(yield* sessions.children(seeded.chat.id)).toHaveLength(1)
-    }),
+  it.instance(
+    "requested isolation never silently dispatches into a shared directory",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const seeded = yield* seed()
+        const child = yield* sessions.create({ parentID: seeded.chat.id, title: "Shared" })
+        const tool = yield* TaskTool
+        const def = yield* tool.init()
+        const sent: SessionPrompt.PromptInput[] = []
+        for (const task_id of [undefined, child.id]) {
+          const result = yield* def
+            .execute(
+              {
+                description: "isolated change",
+                prompt: "work",
+                subagent_type: "general",
+                isolation: "worktree",
+                task_id,
+              },
+              {
+                sessionID: seeded.chat.id,
+                messageID: seeded.assistant.id,
+                agent: "build",
+                abort: new AbortController().signal,
+                extra: { promptOps: stubOps({ onPrompt: (input) => sent.push(input) }) },
+                messages: [],
+                metadata: () => Effect.void,
+                ask: () => Effect.void,
+              },
+            )
+            .pipe(Effect.exit)
+          expect(Exit.isFailure(result)).toBe(true)
+          expect(String(result)).toContain("isolated Git worktree")
+        }
+        expect(sent).toHaveLength(0)
+        expect(yield* sessions.children(seeded.chat.id)).toHaveLength(1)
+      }),
     { git: false },
   )
 
-  it.instance("isolated forks and resumes use the child worktree for relative writes", () =>
-    Effect.gen(function* () {
-      const sessions = yield* Session.Service
-      const seeded = yield* seed()
-      const parent = seeded.chat.directory
-      const tool = yield* TaskTool
-      const def = yield* tool.init()
-      const target = "isolated-worker.txt"
-      const ops = stubOps()
-      const dispatch = (task_id?: string) => def.execute(
-        { description: "isolated change", prompt: "work", subagent_type: "general", isolation: "worktree",
-          fork: !task_id, task_id },
-        {
-          sessionID: seeded.chat.id, messageID: seeded.assistant.id, agent: "build",
-          abort: new AbortController().signal, messages: [], metadata: () => Effect.void, ask: () => Effect.void,
-          extra: { promptOps: {
-            ...ops,
-            prompt: (input: SessionPrompt.PromptInput) => Effect.gen(function* () {
-              const worker = yield* sessions.get(input.sessionID)
-              yield* Effect.promise(() => Bun.write(path.join(worker.directory, target), task_id ? "resumed" : "first"))
-              return reply(input, "done")
-            }),
-          } },
-        },
-      )
-      const result = yield* dispatch()
-      const worker = yield* sessions.get(result.metadata.sessionId)
-      expect(yield* Effect.promise(() => isSiblingWorktree(parent, worker.directory))).toBe(true)
-      yield* Effect.addFinalizer(() => Effect.promise(() => removeWorktree(parent, worker.directory)))
-      expect(result.metadata).toMatchObject({ separateDirectory: true })
-      expect(result.output).toContain("worker_directory: " + JSON.stringify(worker.directory))
-      const file = Bun.file(path.join(worker.directory, target))
-      expect(yield* Effect.promise(() => file.text())).toBe("first")
-      yield* dispatch(worker.id)
-      expect(yield* Effect.promise(() => file.text())).toBe("resumed")
-      expect(yield* Effect.promise(() => Bun.file(path.join(parent, target)).exists())).toBe(false)
-    }),
+  it.instance(
+    "isolated forks and resumes use the child worktree for relative writes",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const seeded = yield* seed()
+        const parent = seeded.chat.directory
+        const tool = yield* TaskTool
+        const def = yield* tool.init()
+        const target = "isolated-worker.txt"
+        const ops = stubOps()
+        const dispatch = (task_id?: string) =>
+          def.execute(
+            {
+              description: "isolated change",
+              prompt: "work",
+              subagent_type: "general",
+              isolation: "worktree",
+              fork: !task_id,
+              task_id,
+            },
+            {
+              sessionID: seeded.chat.id,
+              messageID: seeded.assistant.id,
+              agent: "build",
+              abort: new AbortController().signal,
+              messages: [],
+              metadata: () => Effect.void,
+              ask: () => Effect.void,
+              extra: {
+                promptOps: {
+                  ...ops,
+                  prompt: (input: SessionPrompt.PromptInput) =>
+                    Effect.gen(function* () {
+                      const worker = yield* sessions.get(input.sessionID)
+                      yield* Effect.promise(() =>
+                        Bun.write(path.join(worker.directory, target), task_id ? "resumed" : "first"),
+                      )
+                      return reply(input, "done")
+                    }),
+                },
+              },
+            },
+          )
+        const result = yield* dispatch()
+        const worker = yield* sessions.get(result.metadata.sessionId)
+        expect(yield* Effect.promise(() => isSiblingWorktree(parent, worker.directory))).toBe(true)
+        yield* Effect.addFinalizer(() => Effect.promise(() => removeWorktree(parent, worker.directory)))
+        expect(result.metadata).toMatchObject({ separateDirectory: true })
+        expect(result.output).toContain("worker_directory: " + JSON.stringify(worker.directory))
+        const file = Bun.file(path.join(worker.directory, target))
+        expect(yield* Effect.promise(() => file.text())).toBe("first")
+        yield* dispatch(worker.id)
+        expect(yield* Effect.promise(() => file.text())).toBe("resumed")
+        expect(yield* Effect.promise(() => Bun.file(path.join(parent, target)).exists())).toBe(false)
+      }),
     { git: true },
   )
 
@@ -210,21 +244,28 @@ describe("tool.task fork", () => {
       const tool = yield* TaskTool
       const def = yield* tool.init()
       const sent: SessionPrompt.PromptInput[] = []
-      const dispatch = (prompt: string) => def.execute(
-        { description: "review", prompt, subagent_type: "verification" },
-        {
-          sessionID: seeded.chat.id, messageID: seeded.assistant.id, agent: "build",
-          abort: new AbortController().signal,
-          extra: {
-            promptOps: stubOps({ onPrompt: (input) => sent.push(input) }),
-            verificationCriteria: JSON.stringify([{ id: "C1-0123456789ab", text: "执行 bun test" }]),
+      const dispatch = (prompt: string) =>
+        def.execute(
+          { description: "review", prompt, subagent_type: "verification" },
+          {
+            sessionID: seeded.chat.id,
+            messageID: seeded.assistant.id,
+            agent: "build",
+            abort: new AbortController().signal,
+            extra: {
+              promptOps: stubOps({ onPrompt: (input) => sent.push(input) }),
+              verificationCriteria: JSON.stringify([{ id: "C1-0123456789ab", text: "执行 bun test" }]),
+            },
+            messages: [],
+            metadata: () => Effect.void,
+            ask: () => Effect.void,
           },
-          messages: [], metadata: () => Effect.void, ask: () => Effect.void,
-        },
-      )
+        )
       const result = yield* dispatch("在项目目录执行 `bun test` 确认全绿。不要修改文件。").pipe(Effect.exit)
       expect(Exit.isFailure(result)).toBe(true)
-      const pilot = yield* dispatch("在项目目录执行 `bun test`，记录完整输出。\n你是只读验证者，不要修改任何文件。").pipe(Effect.exit)
+      const pilot = yield* dispatch(
+        "在项目目录执行 `bun test`，记录完整输出。\n你是只读验证者，不要修改任何文件。",
+      ).pipe(Effect.exit)
       expect(Exit.isFailure(pilot)).toBe(true)
       for (const prompt of [
         "运行命令 `bun test`，不要运行其他命令，不要修改任何文件。",
@@ -246,20 +287,27 @@ describe("tool.task fork", () => {
       const seeded = yield* seed()
       const def = yield* (yield* TaskTool).init()
       const sent: SessionPrompt.PromptInput[] = []
-      const dispatch = (verificationBrief?: string, task_id?: string) => def.execute(
-        { description: "review", prompt: "VERIFY_CURRENT", subagent_type: "verification", task_id },
-        {
-          sessionID: seeded.chat.id, messageID: seeded.assistant.id, agent: "build",
-          abort: new AbortController().signal,
-          extra: {
-            promptOps: { ...stubOps({ onPrompt: (input) => sent.push(input) }),
-              resolvePromptParts: () => Effect.die("brief must not expand references") },
-            verificationCriteria: JSON.stringify([{ id: "C1-0123456789ab", text: "按 id 去重" }]),
-            verificationBrief,
+      const dispatch = (verificationBrief?: string, task_id?: string) =>
+        def.execute(
+          { description: "review", prompt: "VERIFY_CURRENT", subagent_type: "verification", task_id },
+          {
+            sessionID: seeded.chat.id,
+            messageID: seeded.assistant.id,
+            agent: "build",
+            abort: new AbortController().signal,
+            extra: {
+              promptOps: {
+                ...stubOps({ onPrompt: (input) => sent.push(input) }),
+                resolvePromptParts: () => Effect.die("brief must not expand references"),
+              },
+              verificationCriteria: JSON.stringify([{ id: "C1-0123456789ab", text: "按 id 去重" }]),
+              verificationBrief,
+            },
+            messages: [],
+            metadata: () => Effect.void,
+            ask: () => Effect.void,
           },
-          messages: [], metadata: () => Effect.void, ask: () => Effect.void,
-        },
-      )
+        )
       const brief = "仅允许 bun test。检查 @example。不要访问网络。"
       expect(Exit.isFailure(yield* dispatch().pipe(Effect.exit))).toBe(true)
       expect(Exit.isFailure(yield* dispatch(brief, seeded.chat.id).pipe(Effect.exit))).toBe(true)
@@ -668,12 +716,12 @@ describe("tool.task", () => {
           {
             permission: "bash",
             pattern: "*",
-            action: "allow",
+            action: "deny",
           },
           {
             permission: "read",
             pattern: "*",
-            action: "allow",
+            action: "deny",
           },
         ])
         expect(seen?.tools).toEqual({
@@ -800,6 +848,123 @@ describe("tool.task", () => {
       expect(waited.info?.output).toBe("background done")
     }),
   )
+
+  for (const scenario of [
+    "success",
+    "failure",
+    "deleted",
+    "replaced",
+    "mismatched",
+    "wrong-job",
+    "reverted",
+    "archived",
+    "archived-failure",
+  ] as const) {
+    background.instance("background delivery waits for its original tool call — " + scenario, () =>
+      Effect.gen(function* () {
+        const jobs = yield* BackgroundJob.Service
+        const sessions = yield* Session.Service
+        const seeded = yield* seed()
+        const sessionID = seeded.chat.id
+        const messageID = seeded.assistant.id
+        const callID = "call_background"
+        const task = yield* sessions.updatePart({
+          id: PartID.ascending(),
+          messageID,
+          sessionID,
+          type: "tool",
+          callID,
+          tool: "task",
+          state: { status: "running", input: {}, time: { start: Date.now() } },
+        })
+        const waiting = yield* Deferred.make<void>()
+        const saved = yield* Deferred.make<void>()
+        const notifications: SessionPrompt.PromptInput[] = []
+        const failed = scenario === "failure" || scenario === "archived-failure"
+        const promptOps: TaskPromptOps = {
+          ...stubOps(),
+          awaitToolCall: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(saved))),
+          prompt: (input) => {
+            if (!input.noReply && failed) return Effect.die(new Error("worker failed"))
+            return Effect.sync(() => {
+              if (input.noReply) notifications.push(input)
+              return reply(input, "worker done")
+            })
+          },
+        }
+        const def = yield* (yield* TaskTool).init()
+        const result = yield* def.execute(
+          { description: "inspect", prompt: "inspect", subagent_type: "general", background: true },
+          {
+            sessionID,
+            messageID,
+            callID,
+            agent: "build",
+            abort: new AbortController().signal,
+            extra: { promptOps },
+            messages: [],
+            metadata: () => Effect.void,
+            ask: () => Effect.void,
+          },
+        )
+        yield* awaitWithTimeout(Deferred.await(waiting), "worker never waited for its launch record")
+        expect(notifications).toHaveLength(0)
+        expect((yield* jobs.get(result.metadata.sessionId))?.status).toBe("running")
+        const completed = yield* sessions.updatePart({
+          ...task,
+          state: {
+            status: "completed",
+            input: {},
+            output: result.output,
+            metadata: {
+              ...result.metadata,
+              ...(scenario === "mismatched" ? { sessionId: sessionID } : {}),
+              ...(scenario === "wrong-job" ? { jobId: "another-job" } : {}),
+            },
+            title: result.title,
+            time: { start: task.state.time.start, end: Date.now() },
+          },
+        })
+        if (scenario === "deleted" || scenario === "replaced")
+          yield* sessions.removePart({ sessionID, messageID, partID: task.id })
+        if (scenario === "replaced") yield* sessions.updatePart({ ...completed, id: PartID.ascending() })
+        if (scenario === "reverted")
+          yield* sessions.setRevert({
+            sessionID,
+            revert: { messageID },
+            summary: { additions: 0, deletions: 0, files: 0 },
+          })
+        if (scenario === "archived" || scenario === "archived-failure")
+          yield* sessions.setArchived({ sessionID, time: Date.now() })
+        yield* Deferred.succeed(saved, undefined)
+        const done = yield* jobs.wait({ id: result.metadata.sessionId, timeout: 2_000 })
+        expect(done.info?.status).toBe(failed ? "error" : "completed")
+        const savedPart = yield* sessions.getPart({ sessionID, messageID, partID: task.id })
+        if (scenario !== "success" && scenario !== "failure") {
+          expect(notifications).toHaveLength(0)
+          if (scenario === "deleted" || scenario === "replaced") expect(savedPart).toBeUndefined()
+          else expect(savedPart).toMatchObject({ state: { status: "completed", output: result.output } })
+          return
+        }
+        expect(savedPart).toMatchObject({
+          state: {
+            metadata: { parentSessionId: sessionID, sessionId: result.metadata.sessionId, jobId: result.metadata.sessionId },
+            ...(failed
+              ? { status: "error", error: expect.stringContaining("worker failed") }
+              : { status: "completed", output: expect.stringContaining("state: completed") }),
+          },
+        })
+        expect(notifications).toHaveLength(1)
+        expect(notifications[0]?.sessionID).toBe(sessionID)
+        expect(notifications[0]?.parts[0]).toMatchObject({
+          synthetic: true,
+          text: expect.stringContaining(
+            scenario === "failure" ? "<status>failed</status>" : "<status>completed</status>",
+          ),
+        })
+      }),
+    )
+  }
 
   background.instance("background task completion does not wait for the parent resume loop", () =>
     Effect.gen(function* () {

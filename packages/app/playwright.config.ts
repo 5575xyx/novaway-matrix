@@ -33,12 +33,13 @@ export default defineConfig({
   testMatch: officeFixturesOnly
     ? [
         "**/office.spec.ts",
+        "**/creova-office.spec.ts",
         "**/office-canvas.spec.ts",
         "**/office-file-panel.spec.ts",
         "**/office-legacy-file-panel.spec.ts",
       ]
     : interactionFixturesOnly
-      ? "**/interaction-performance.spec.ts"
+      ? ["**/interaction-performance.spec.ts", "**/code-editor-runtime.spec.ts"]
       : marketFixturesOnly
         ? "**/marketplace-lifecycle.spec.ts"
         : undefined,
@@ -83,6 +84,8 @@ export default defineConfig({
       ],
   use: {
     baseURL,
+    // The isolated harness serves the UI from route fixtures and the API on a separate loopback port.
+    ...(officeFixturesOnly ? { launchOptions: { args: ["--disable-features=LocalNetworkAccessChecks"] } } : {}),
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     video: "retain-on-failure",

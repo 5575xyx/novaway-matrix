@@ -15,7 +15,7 @@ import { sessionStatusOf, sortedRootSessions } from "@/pages/layout/helpers"
 import { displaySessionTitle } from "@/utils/session-title"
 import { For, Show, createMemo } from "solid-js"
 import { useSync } from "@/context/sync"
-import { useLayout, appModeIsGroup } from "@/context/layout"
+import { useLayout } from "@/context/layout"
 import { useLanguage } from "@/context/language"
 import { usePrompt } from "@/context/prompt"
 import { PromptInput } from "@/components/prompt-input"
@@ -23,6 +23,7 @@ import { createPromptVeil, PromptInputLoading } from "@/components/prompt-input/
 import { DraftEmptyState } from "@/components/session/draft-empty-state"
 import { OfficeSuggestedPrompts } from "@/components/office-suggested-prompts"
 import { useLocal } from "@/context/local"
+import { DEFAULT_AGENT } from "@/context/agent-permission"
 import { installedOfficeAgent } from "@/pages/session/office-agent-installed"
 import { zenActions } from "@/pages/home/zen-office"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
@@ -223,12 +224,14 @@ export function NewSessionView(props: NewSessionViewProps) {
    */
   const veiling = createPromptVeil(() => prompt.ready()())
 
-  const isOffice = createMemo(() => appModeIsGroup(layout.mode.current(), "office", layout.mode.all()))
+  const isOffice = createMemo(() => local.agent.current()?.options?.modeGroup === "office")
+  const officeAgent = createMemo(() => installedOfficeAgent(local.agent.list(), office.activeID(), local.agent.current()?.name))
+  const showOfficeStarters = () => sdk.directory !== "global-chat" && !!officeAgent() &&
+    (isOffice() || local.agent.current()?.name === DEFAULT_AGENT)
   const [officeMenu, setOfficeMenu] = createStore({ group: "" })
   const starters = createMemo(() => {
-    if (!isOffice() || !language.locale().startsWith("zh")) return []
-    const agent = installedOfficeAgent(local.agent.list(), office.activeID(), local.agent.current()?.name)
-    const items = agent?.options?.officeStarters
+    if (!showOfficeStarters() || !language.locale().startsWith("zh")) return []
+    const items = officeAgent()?.options?.officeStarters
     if (!Array.isArray(items)) return []
     return items.slice(0, 60).flatMap((item: unknown) => {
       if (
@@ -309,7 +312,7 @@ export function NewSessionView(props: NewSessionViewProps) {
                 <PromptInputLoading fading={prompt.ready()()} />
               </Show>
             </div>
-            <Show when={isOffice() && settings.office.showSuggestions() && !prompt.dirty() && prompt.ready()()}>
+            <Show when={showOfficeStarters() && settings.office.showSuggestions() && !prompt.dirty() && prompt.ready()()}>
               <Show when={starters().length > 0}>
                 <div class="flex flex-wrap items-center gap-1" role="group" aria-label="办公场景">
                   <For each={groups()}>

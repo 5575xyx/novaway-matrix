@@ -84,6 +84,7 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
     if (props.nativeParser) {
       const nativeParser = props.nativeParser
       return {
+        custom: true,
         async parse(markdown: string): Promise<string> {
           const html = await nativeParser(markdown)
           const withMath = html.includes("$") ? renderMathExpressions(html, await loadKatex()) : html
@@ -93,6 +94,7 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
     }
 
     return {
+      custom: false,
       async parse(markdown: string) {
         const parser = await loadJSParser()
         if (markdown.includes("$")) await parser.enableMath()

@@ -4,6 +4,7 @@ import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { BackgroundJob } from "@/background/job"
 import { Bus } from "@/bus"
+import { GlobalBus } from "@/bus/global"
 import { Config } from "@/config/config"
 import { Global } from "@novaway/core/global"
 import { Identifier } from "@/id/id"
@@ -95,11 +96,13 @@ export const extensionHandlers = HttpApiBuilder.group(InstanceHttpApi, "extensio
     ) {
       const state = yield* InstanceState.get(generation)
       state.value += 1
-      yield* bus.publish(PluginEvent.Changed, {
+      const properties = {
         ...(pluginID === undefined ? {} : { pluginID }),
         ...(enabled === undefined ? {} : { enabled }),
         generation: state.value,
-      })
+      }
+      yield* bus.publish(PluginEvent.Changed, properties)
+      GlobalBus.emit("event", { directory: "global", payload: { type: PluginEvent.Changed.type, properties } })
     })
 
     /**
@@ -132,7 +135,7 @@ export const extensionHandlers = HttpApiBuilder.group(InstanceHttpApi, "extensio
             return ![...aliases].some((alias) => disabled.has(alias))
           }),
           (item) =>
-            activateInstalledPlugin(item.name, item.root, true).pipe(
+            activateInstalledPlugin(item.name, item.root, true, false).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("installed plugin refresh failed", {
                   pluginID: item.name,
@@ -142,6 +145,7 @@ export const extensionHandlers = HttpApiBuilder.group(InstanceHttpApi, "extensio
             ),
           { concurrency: 1, discard: true },
         )
+        yield* runtime.syncMarketplace(info)
         yield* skills.reload().pipe(Effect.catchCause(() => Effect.succeed([] as never[])))
         return list
       })
@@ -154,7 +158,7 @@ export const extensionHandlers = HttpApiBuilder.group(InstanceHttpApi, "extensio
      * 模型还常常用错解释器。这里改成装进独立 venv，并放到后台跑：pip 动辄几分钟，
      * 不能把安装请求一直挂着。
      */
-    const activateInstalledPlugin = (pluginID: string, installedRoot?: string, enabled = true) =>
+    const activateInstalledPlugin = (pluginID: string, installedRoot?: string, enabled = true, persist = true) =>
       Effect.gen(function* () {
         const context = yield* InstanceState.context
         const info = yield* config.get()
@@ -190,7 +194,14 @@ export const extensionHandlers = HttpApiBuilder.group(InstanceHttpApi, "extensio
             item.status !== "blocked",
         )
         if (!instance) return false
-        yield* runtime.setEnabled(instance, enabled)
+        if (persist) yield* runtime.setEnabled(instance, enabled)
+        else {
+          // A directory refresh may race with a newer toggle in another project.
+          // Reconcile the local host without writing that toggle back to storage.
+          if (instance.status !== "installed" || instance.scope !== "global") return false
+          if (PluginStorage.get(instance.id, "global")?.enabled === 0) return false
+          yield* runtime.activateOnDemand(instance)
+        }
         return true
       })
 

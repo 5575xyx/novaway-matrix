@@ -37,6 +37,31 @@ const serverPart = (messageID: string, status: "running" | "completed", url: str
   }) as Part
 
 describe("previewCandidatesForTurn", () => {
+  test("the parent keeps the delegated Office cards even when its reply omits filenames", () => {
+    const completed = assistant("asst_task", 5)
+    const task = (metadata: Record<string, unknown>) => ({
+      ...serverPart(completed.id, "completed", "http://localhost:9999"),
+      tool: "task",
+      state: {
+        status: "completed", input: {}, output: "草稿已核对，另有未确认的 bogus.docx", title: "核对",
+        metadata: { parentSessionId: user.sessionID, ...metadata }, time: { start: 3, end: 4 },
+      },
+    }) as Part
+    const parts = [
+      task({ writtenFiles: ["交付/经营报告.docx", "交付/季度 指标.xlsx", "汇报.pptx", "计算脚本.ts", "../无关.docx"] }),
+      task({ writtenFiles: ["交付/经营报告.docx"] }),
+      task({ writtenFiles: ["隔离.docx"], separateDirectory: true }),
+      task({ writtenFiles: ["其他会话.xlsx"], parentSessionId: "other" }),
+    ]
+    const show = () => previewCandidatesForTurn(user, [completed], "E:/workspace", () => parts, new Set())
+    expect(show()?.candidates.map((entry) => entry.path)).toEqual([
+      "E:/workspace/交付/经营报告.docx", "E:/workspace/交付/季度 指标.xlsx", "E:/workspace/汇报.pptx",
+    ])
+    parts.push({ type: "text", text: ":nova-file-citation{path=汇报.pptx}" } as Part)
+    expect(show()?.candidates).toHaveLength(3)
+    expect(show()?.candidates[0]?.title).toBe("汇报.pptx")
+  })
+
   test("does not flash a local server card while its assistant turn is still running", () => {
     const running = assistant("asst_running")
     const parts = new Map([[running.id, [serverPart(running.id, "running", "http://localhost:4444")]]])

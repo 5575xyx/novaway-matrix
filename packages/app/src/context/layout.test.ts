@@ -11,9 +11,6 @@ import {
   pruneSessionKeys,
   reduceSidePane,
   resolveWorkspaceSidePane,
-  workbenchModeFromAgent,
-  resolveWorkbenchMode,
-  APP_MODES,
   type SidePaneState,
 } from "./layout"
 
@@ -531,91 +528,14 @@ test("fresh sidePane default is expanded with empty tabs", () => {
   expect(DEFAULT_SIDE_PANE_STATE).toEqual({ opened: true, tabs: [], activeTab: null, dynamic: {}, tree: false })
 })
 
-describe("migrateLayoutStore mode", () => {
-  test("restores the saved workbench after startup and plugin refresh", () => {
-    const saved = { current: "office", hasSelected: true, projects: { "/a": "office" } }
-    const out = migrateLayoutStore({ mode: saved }) as { mode: typeof saved }
-    const loaded = [...APP_MODES, { ...APP_MODES[0]!, id: "office" }]
-    for (const modes of [APP_MODES, loaded, APP_MODES, loaded]) {
-      expect(resolveWorkbenchMode(out.mode.current, modes)).toBe(modes === loaded ? "office" : "forge")
-    }
-    expect(out.mode.current).toBe("office")
-    expect(resolveWorkbenchMode("forge", loaded)).toBe("forge")
-    expect(resolveWorkbenchMode(undefined, loaded)).toBeUndefined()
+test("drops legacy workbench selections without discarding workspace and session preferences", () => {
+  const pinned = { projects: { "/a": 1, "/b": 2 }, sessions: { ses_1: 3 } }
+  const taskGroupOf = { ses_1: "planning" }
+  const migrated = migrateLayoutStore({
+    mode: { current: "zen", hasSelected: true, projects: { "/a": "zen", "/b": "forge" } },
+    pinned,
+    taskGroupOf,
   })
-
-  test("drops the retired 运营 (pulse) mode so the switcher falls back to unselected", () => {
-    const out = migrateLayoutStore({
-      mode: {
-        current: "pulse",
-        hasSelected: true,
-        projects: { "/a": "pulse", "/b": "zen" },
-      },
-    }) as { mode: { current?: string; hasSelected: boolean; projects: Record<string, string> } }
-
-    expect(out.mode.current).toBeUndefined()
-    expect(out.mode.hasSelected).toBe(false)
-    expect(out.mode.projects).toEqual({ "/b": "zen" })
-  })
-
-  test("drops the retired 创意 (spark) / 探索 (future) modes", () => {
-    for (const retired of ["spark", "future"]) {
-      const out = migrateLayoutStore({
-        mode: {
-          current: retired,
-          hasSelected: true,
-          projects: { "/a": retired, "/b": "forge" },
-        },
-      }) as { mode: { current?: string; hasSelected: boolean; projects: Record<string, string> } }
-
-      expect(out.mode.current).toBeUndefined()
-      expect(out.mode.hasSelected).toBe(false)
-      expect(out.mode.projects).toEqual({ "/b": "forge" })
-    }
-  })
-
-  test("keeps a still-valid mode untouched", () => {
-    const mode = { current: "forge", hasSelected: true, projects: { "/a": "forge" } }
-    const out = migrateLayoutStore({ mode }) as { mode: unknown }
-    expect(out.mode).toEqual(mode)
-  })
-})
-
-describe("plugin workbench mode metadata", () => {
-  test("keeps only the host kernel mode in static configuration", () => {
-    expect(APP_MODES.map((mode) => mode.id)).toEqual(["forge"])
-  })
-
-  test("does not synthesize Zen from a legacy office group", () => {
-    expect(
-      workbenchModeFromAgent({
-        mode: "primary",
-        options: { modeGroup: "office" },
-      }),
-    ).toMatchObject({ id: "office", group: "office" })
-  })
-
-  test("exposes the office workbench from a plugin agent", () => {
-    expect(
-      workbenchModeFromAgent({
-        mode: "primary",
-        options: {
-          modeGroup: "office",
-          workbench: { id: "zen", name: "办公模式", shortName: "办公" },
-        },
-      }),
-    ).toMatchObject({ id: "zen", name: "办公工作台", shortName: "办公" })
-  })
-
-  test("creates a dynamic mode for another plugin workbench", () => {
-    expect(
-      workbenchModeFromAgent({
-        mode: "primary",
-        options: {
-          modeGroup: "short-drama",
-          workbench: { id: "short-drama", name: "短剧生成", shortName: "短剧" },
-        },
-      }),
-    ).toMatchObject({ id: "short-drama", name: "短剧生成", shortName: "短剧" })
-  })
+  expect(migrated).not.toHaveProperty("mode")
+  expect(migrated).toMatchObject({ pinned, taskGroupOf })
 })

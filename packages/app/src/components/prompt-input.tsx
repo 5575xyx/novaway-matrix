@@ -35,7 +35,7 @@ import {
   AgentPart,
   FileAttachmentPart,
 } from "@/context/prompt"
-import { appModeIsGroup, useLayout } from "@/context/layout"
+import { useLayout } from "@/context/layout"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useGlobalSync } from "@/context/global-sync"
@@ -58,7 +58,6 @@ import { Switch } from "@novaway/ui/switch"
 import { PermissionModeSelect } from "@/components/permission-mode-select"
 import { TeamModeSelect } from "@/components/team-mode-select"
 import { SessionBackgroundTrigger } from "@/components/session-background-trigger"
-import type { Session } from "@novaway/sdk/v2"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { ModelSelectorPopover } from "@/components/dialog-select-model"
 import { ThinkingEffortPopover } from "@/components/thinking-effort-popover"
@@ -98,7 +97,15 @@ import {
 } from "./prompt-input/goal-resume"
 import { goalReview, goalStepLabel, goalSteps, type GoalRunDetail } from "./prompt-input/goal-review"
 import { goalDiagnostics } from "./prompt-input/goal-diagnostics"
-import { PromptPopover, type AtOption, type SlashCommand } from "./prompt-input/slash-popover"
+import {
+  PromptPopover,
+  slashCategories,
+  slashCommand,
+  type AtOption,
+  type SlashCommand,
+  type SlashGroup,
+  type SlashItem,
+} from "./prompt-input/slash-popover"
 import { PromptContextItems } from "./prompt-input/context-items"
 import { PromptImageAttachments } from "./prompt-input/image-attachments"
 import { PromptDragOverlay } from "./prompt-input/drag-overlay"
@@ -170,13 +177,8 @@ interface PromptInputProps {
   onQueue?: (draft: FollowupDraft) => void
   onAbort?: () => void
   onSubmit?: () => void
-  /**
-   * 显式会话：嵌在**非会话路由**里的输入框（运营工作台）用它代替路由参数。
-   * 传了它就不会走"新建会话 + 跳转"那条路，消息直接发给这条会话。
-   */
-  session?: Session
-  /** 固定角色：运营工作台会话绑定已激活 operations-suite 插件贡献的主 Agent。 */
-  agent?: string
+  /** Embedded pages can keep the newly created project conversation in their own view. */
+  onSessionCreated?: (id: string) => void
 }
 
 const EXAMPLES = [
@@ -413,8 +415,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const platform = usePlatform()
   const modelsCtx = useModels()
   const office = useOfficeAgent()
-  const officeWorkbenchMode = createMemo(() => appModeIsGroup(layout.mode.current(), "office", layout.mode.all()))
-  const creovaAutoAgentMode = createMemo(() => layout.mode.current() === "forge")
+  const officeAgent = createMemo(() =>
+    installedOfficeAgent(local.agent.list(), office.activeID(), local.agent.current()?.name),
+  )
+  const officeWorkbenchMode = createMemo(() => !!officeAgent() && local.agent.current()?.name === officeAgent()?.name)
+  const creovaAutoAgentMode = createMemo(() => local.agent.current()?.name === DEFAULT_AGENT)
+  const officeViaCreova = createMemo(() => !globalChat() && creovaAutoAgentMode() && !!officeAgent())
   const { params, tabs, view } = useSessionLayout()
   let editorRef!: HTMLDivElement
   /** 输入框外壳（编辑器 + 工具栏），用来判断 mousedown 是否落在输入区内部。 */
@@ -448,32 +454,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       .map((entry) => entry.extension)
       .filter((extension) => extensionEnabled(globalSync.data.config, extension)),
   )
-
-  const officeAgent = createMemo(() =>
-    installedOfficeAgent(local.agent.list(), office.activeID(), local.agent.current()?.name),
-  )
-  const officeUnavailable = createMemo(() => !props.agent && officeWorkbenchMode() && !officeAgent())
-  let officeRefreshDirectory: string | undefined
-
-  createEffect(() => {
-    if (!officeUnavailable()) {
-      officeRefreshDirectory = undefined
-      return
-    }
-    // The marketplace can complete before the session's initial agent snapshot
-    // is populated.  Refresh the shared directory store once so an installed
-    // Office Suite is activated and visible here instead of showing the
-    // misleading "install plugin" placeholder indefinitely.
-    if (officeRefreshDirectory === sdk.directory) return
-    officeRefreshDirectory = sdk.directory
-    void globalSync.refreshDirectory(sdk.directory)
-  })
-
-  createEffect(() => {
-    if (!officeWorkbenchMode()) return
-    const next = officeAgent()
-    if (next && next.name !== local.agent.current()?.name) local.agent.set(next.name)
-  })
 
   const mirror = { input: false }
   const inset = 8
@@ -607,9 +587,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
     return paths
   })
-  // 这个输入框作用在**哪条会话**上：嵌入场景（运营工作台）由 props.session 指定，
-  // 否则就是路由里的会话。下面所有"按会话取状态"的地方都用它，而不是光看 params.id。
-  const sessionID = createMemo(() => props.session?.id ?? params.id)
+  const sessionID = createMemo(() => params.id)
   const info = createMemo(() => {
     const id = sessionID()
     return id ? sync.session.get(id) : undefined
@@ -649,6 +627,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   let goalIterationContent: HTMLElement | undefined
   const [store, setStore] = createStore<{
     popover: "at" | "slash" | null
+    slashGroup?: SlashGroup
     historyIndex: number
     savedPrompt: PromptHistoryEntry | null
     placeholder: number
@@ -714,32 +693,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     longTaskRun: undefined,
     longTaskCreating: false,
   })
-  /*
-   * 打开旧会话时对齐「角色 ↔ 档位」。
-   *
-   * 联动只发生在用户操作时的话，历史数据里仍可能是「计划模式 + 锻造工程」这种
-   * 自相矛盾的状态。这里在会话加载完成后（看到 session 且 agent 已就绪）修正一次，
-   * 之后靠两个控件的联动保持。
-   */
-  createEffect(
-    on(
-      () => {
-        // 固定角色的嵌入输入框（运营工作台）不做这层联动：角色是人定死的。
-        if (props.agent) return ""
-        const id = sessionID()
-        if (!id) return ""
-        const session = sync.session.get(id)
-        if (!session) return ""
-        return `${id}:${(session as { permissionMode?: string }).permissionMode ?? ""}`
-      },
-      (key) => {
-        if (!key || props.agent) return
-        const id = sessionID()
-        if (!id) return
-        if (!local.agent.current()?.name) return
-      },
-    ),
-  )
   // Prompt snapshots clone parts on every keystroke. Preserve unchanged thumbnail nodes and focus.
   const imageAttachments = createMemo<ImageAttachmentPart[]>((previous) => {
     const images = prompt.current().filter((part): part is ImageAttachmentPart => part.type === "image")
@@ -1480,6 +1433,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setWorkspaceQuery("")
   }
 
+  const openPptTemplateGallery = () => {
+    void dialog.show(() => (
+      <Suspense fallback={<div class="p-6 text-13-regular text-foreground-subtle">正在加载模板…</div>}>
+        <OfficePptTemplateGallery
+          current={office.pptTemplate()}
+          onSelect={(template) => {
+            office.selectPptTemplate(template)
+            dialog.close()
+          }}
+          onCustom={() => {
+            void import("@/pages/session/office-custom-template").then((module) =>
+              module.openCustomPptTemplateDialog({ office, dialog }),
+            )
+          }}
+        />
+      </Suspense>
+    ))
+  }
+
   const commentCount = createMemo(() => {
     if (store.mode === "shell") return 0
     return prompt.context.items().filter((item) => !!item.comment?.trim()).length
@@ -1548,9 +1520,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const suggest = createMemo(() => !hasUserPrompt())
 
   const placeholder = createMemo(() => {
-    if (officeUnavailable()) return "办公插件正在后台准备，请稍候…"
     if (officeWorkbenchMode() && store.mode === "normal" && commentCount() === 0) {
-      if (officeAgent()?.options?.officeCoordinator === true && language.locale().startsWith("zh")) return "描述要完成的工作，或添加文件并说明希望得到的结果…"
+      if (officeAgent()?.options?.officeCoordinator === true && language.locale().startsWith("zh"))
+        return "描述要完成的工作，或添加文件并说明希望得到的结果…"
       return office.activeAction().placeholder
     }
     return promptPlaceholder({
@@ -1733,7 +1705,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   ])
 
   const closePopover = () => {
-    setStore("popover", null)
+    setStore({ popover: null, slashGroup: undefined })
     setAtScope(undefined)
   }
 
@@ -1804,11 +1776,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   createEffect(() => {
     if (params.id || !suggest() || prompt.dirty() || store.mode !== "normal") return
-    if (commentCount() || officeUnavailable() || officeWorkbenchMode()) return
-    createAdaptivePoll(
-      () => setStore("placeholder", (prev) => (prev + 1) % EXAMPLES.length),
-      { fast: 6500, active: () => true, immediate: false },
-    )
+    if (commentCount() || officeWorkbenchMode()) return
+    createAdaptivePoll(() => setStore("placeholder", (prev) => (prev + 1) % EXAMPLES.length), {
+      fast: 6500,
+      active: () => true,
+      immediate: false,
+    })
   })
 
   const [composing, setComposing] = createSignal(false)
@@ -1995,6 +1968,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     onSelect: handleAtSelect,
   })
 
+  createEffect(() => {
+    if (store.popover === "slash" && !globalChat()) void globalSync.ensureCommands(sdk.directory)
+  })
+
   const slashCommands = createMemo<SlashCommand[]>(() => {
     const builtin = command.options
       .filter(
@@ -2005,26 +1982,33 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           !hiddenSlashCommandIDs.has(opt.id) &&
           (!globalChat() || ["model.choose", "session.new"].includes(opt.id)),
       )
-      .map((opt) => ({
-        id: opt.id,
-        trigger: opt.slash!,
-        title: opt.title,
-        description: opt.description,
-        keybind: opt.keybind,
-        type: "builtin" as const,
-      }))
+      .map((opt) =>
+        slashCommand({
+          id: opt.id,
+          trigger: opt.slash!,
+          title: opt.title,
+          description: opt.description,
+          keybind: opt.keybind,
+          type: "builtin",
+        }),
+      )
 
-    const custom = (globalChat() ? [] : sync.data.command).map((cmd) => ({
-      id: `custom.${cmd.name}`,
-      trigger: cmd.name,
-      title: cmd.name,
-      description: cmd.description,
-      type: "custom" as const,
-      source: cmd.source,
-    }))
+    const custom = (globalChat() ? [] : sync.data.command).map((cmd) =>
+      slashCommand({
+        id: "custom." + cmd.name,
+        trigger: cmd.name,
+        title: cmd.name,
+        description: cmd.description,
+        type: "custom",
+        group: cmd.source === "skill" || cmd.source === "mcp" ? cmd.source : cmd.agent ? "agent" : undefined,
+      }),
+    )
 
     return [...custom, ...builtin]
   })
+
+  const categories = createMemo(() => slashCategories(slashCommands()))
+  const slashScope = createMemo(() => categories().find((item) => item.group === store.slashGroup))
 
   // `/compact keep the API changes` → args after the slash command name.
   const slashArgs = (trigger?: string) => {
@@ -2038,8 +2022,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return match[2]?.trim() || undefined
   }
 
-  const handleSlashSelect = (cmd: SlashCommand | undefined) => {
+  const handleSlashSelect = (cmd: SlashItem | undefined) => {
     if (!cmd) return
+    if (cmd.type === "category") {
+      if (!slashScope()) slashChildren.clear()
+      slashRoot.setActive(cmd.id)
+      setStore("slashGroup", cmd.group)
+      return
+    }
     const args = slashArgs(cmd.trigger)
     closePopover()
     const images = imageAttachments()
@@ -2057,18 +2047,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     command.trigger(cmd.id, "slash", args)
   }
 
-  const {
-    flat: slashFlat,
-    active: slashActive,
-    setActive: setSlashActive,
-    onInput: slashOnInput,
-    onKeyDown: slashOnKeyDown,
-  } = useFilteredList<SlashCommand>({
-    items: slashCommands,
-    key: (x) => x?.id,
+  const slashRoot = useFilteredList<SlashItem>({
+    preserveSelection: true,
+    items: (query) => (query ? slashCommands() : [...categories(), ...slashCommands().filter((item) => !item.group)]),
+    key: (item) => item.id,
     filterKeys: ["trigger", "title"],
     onSelect: handleSlashSelect,
   })
+  const slashChildren = useFilteredList<SlashCommand>({
+    preserveSelection: true,
+    items: () => slashScope()?.items ?? [],
+    key: (item) => item.id,
+    filterKeys: ["trigger", "title"],
+    onSelect: handleSlashSelect,
+  })
+  const slashList = () => (slashScope() ? slashChildren : slashRoot)
+  const slashBack = () => {
+    setStore("slashGroup", undefined)
+    slashRoot.onInput(slashChildren.filter())
+  }
 
   const createPill = (part: FileAttachmentPart | AgentPart) => {
     const pill = document.createElement("span")
@@ -2121,7 +2118,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   // Auto-scroll active command into view when navigating with keyboard
   createEffect(() => {
-    const activeId = slashActive()
+    const activeId = slashList().active()
     if (!activeId || !slashPopoverRef) return
 
     requestAnimationFrame(() => {
@@ -2150,9 +2147,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }
 
     if (store.popover === "slash") {
-      const items = slashFlat()
+      const items = slashList().flat()
       if (items.length === 0) return
-      const active = slashActive()
+      const active = slashList().active()
       const item = items.find((entry) => entry.id === active) ?? items[0]
       handleSlashSelect(item)
     }
@@ -2389,7 +2386,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
     if (!shellMode) {
       const start = mentionStart(rawText, cursorPosition)
-      const slashMatch = rawText.match(/^\/(\S+)(?:[\t ]+([\s\S]*))?$/)
+      const slashMatch = rawText.match(/^\/(\S*)(?:[\t ]+([\s\S]*))?$/)
       // Trailing text is only accepted for a known slash command (`/compact x`),
       // so a message that merely starts with a slash path is not treated as one.
       const slashKnown = !!slashMatch && slashCommands().some((cmd) => cmd.trigger === slashMatch[1])
@@ -2399,7 +2396,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         atOnInput(rawText.slice(start + 1, cursorPosition))
         setStore("popover", "at")
       } else if (slashMatch && (slashMatch[2] === undefined || slashKnown)) {
-        slashOnInput(slashMatch[1])
+        if (store.popover !== "slash") setStore("slashGroup", undefined)
+        slashList().onInput(slashMatch[1])
         setStore("popover", "slash")
       } else {
         closePopover()
@@ -2514,8 +2512,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setStore("popover", "at")
         return
       }
-      slashOnInput("")
-      setStore("popover", "slash")
+      slashRoot.onInput("")
+      setStore({ popover: "slash", slashGroup: undefined })
     }
     const insert = () => {
       const editor = editorRef
@@ -2629,8 +2627,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
 
   const transformPrompt = (value: Prompt) => {
-    if (!officeWorkbenchMode() || store.mode !== "normal") return value
-    const launchConfig = office.launchConfig()
+    if (store.mode !== "normal" || (!officeWorkbenchMode() && !officeViaCreova())) return value
+    const launchConfig = officeViaCreova() ? office.selectedLaunchConfig() : office.launchConfig()
     return import("@/pages/session/office-agent-prompt").then((module) =>
       module.transformOfficePrompt({
         prompt: value,
@@ -2640,6 +2638,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         quickMode: office.quickMode(),
         pptTemplate: office.pptTemplate(),
         launchConfig,
+        delegated: officeViaCreova(),
       }),
     )
   }
@@ -2691,8 +2690,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     },
     onSubmit: props.onSubmit,
     transformPrompt,
-    agentOverride: () =>
-      props.agent ?? (officeWorkbenchMode() ? officeAgent()?.name : creovaAutoAgentMode() ? DEFAULT_AGENT : undefined),
+    onSessionCreated: props.onSessionCreated,
     goalExecution: () => (store.goalPaused ? undefined : store.goalExecution),
     createGoal,
     goalMode: () => prompt.goal.state.goalMode,
@@ -2713,10 +2711,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   onCleanup(disposeStopConfirmation)
 
   const handleSubmit = (event: Event) => {
-    if (officeUnavailable() && !(working() && blank())) {
-      event.preventDefault()
-      return
-    }
     return submitPrompt(event)
   }
   let submittedAutoKey: string | undefined
@@ -2725,7 +2719,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const key = props.autoSubmitKey
     if (!key) return
     if (submittedAutoKey === key) return
-    if (officeWorkbenchMode() && (!office.ready() || officeUnavailable())) return
+    if (officeWorkbenchMode() && !office.ready()) return
     if (blank() || working() || store.optimizing) return
 
     submittedAutoKey = key
@@ -2794,7 +2788,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
     if (event.key === "Escape") {
       if (store.popover) {
-        closePopover()
+        if (store.popover === "slash" && slashScope()) slashBack()
+        else closePopover()
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2845,6 +2840,28 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const ctrl = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
 
     if (store.popover) {
+      if (
+        store.popover === "slash" &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        !isImeComposing(event)
+      ) {
+        if (event.key === "ArrowLeft" && slashScope() && !slashChildren.filter()) {
+          slashBack()
+          event.preventDefault()
+          return
+        }
+        if (event.key === "ArrowRight" && !slashScope()) {
+          const item = slashRoot.flat().find((item) => item.id === slashRoot.active())
+          if (item?.type === "category") {
+            handleSlashSelect(item)
+            event.preventDefault()
+            return
+          }
+        }
+      }
       if (event.key === "Tab") {
         selectPopoverActive()
         event.preventDefault()
@@ -2859,7 +2876,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           return
         }
         if (store.popover === "slash") {
-          slashOnKeyDown(event)
+          slashList().onKeyDown(event)
         }
         event.preventDefault()
         return
@@ -2975,7 +2992,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 - 直接输出优化后的提示词，不要添加任何解释、前缀、后缀或元信息
 - 不改变原文的语气风格（技术/创意/正式/随意等）
 - 如果原文已经足够优秀，可以仅做微调
-- 保持原始语言（输入是中文就输出中文）
+- 用简体中文输出优化后的提示词，保留必要的代码、命令、路径和原文引用
 `
 
       const response = await sdk.client.chat.send({
@@ -3045,15 +3062,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       `}</style>
       <PromptPopover
         popover={store.popover}
+        anchor={() => editorRef}
         setSlashPopoverRef={(el) => (slashPopoverRef = el)}
         atFlat={atFlat()}
         atActive={atActive() ?? undefined}
         atKey={atKey}
         setAtActive={setAtActive}
         onAtSelect={handleAtSelect}
-        slashFlat={slashFlat()}
-        slashActive={slashActive() ?? undefined}
-        setSlashActive={setSlashActive}
+        slashFlat={slashList().flat()}
+        slashActive={slashList().active() ?? undefined}
+        setSlashActive={(id) => slashList().setActive(id)}
+        categories={categories()}
+        slashScope={slashScope()}
+        onSlashBack={slashBack}
         onSlashSelect={handleSlashSelect}
         commandKeybind={command.keybind}
         t={(key) => language.t(key as Parameters<typeof language.t>[0])}
@@ -3665,73 +3686,50 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 </Button>
               </div>
             </Show>
-            <Show when={!props.agent && officeWorkbenchMode()} fallback={<></>}>
-              <Show when={officeWorkbenchMode()}>
-                {/* 办公模式下这里原来是「当前场景」的只读标签 —— 信息量为零：
+            <Show when={officeWorkbenchMode()}>
+              {/* 办公模式下这里原来是「当前场景」的只读标签 —— 信息量为零：
                     场景是你在首页选的，输入框里再显示一遍，什么也点不了。
                     这里改成插件入口：一眼看到启用了几种能力、
                     点一下就能像扩展设置页那样开关。 */}
+              <button
+                type="button"
+                data-component="prompt-office-agent-control"
+                data-action="prompt-office-plugins"
+                title={language.t("office.plugin.picker.hint")}
+                class="flex h-7 min-w-0 max-w-[260px] items-center gap-1.5 rounded-[8px] px-2 text-13-regular text-foreground transition-colors hover:bg-hover"
+                style={control()}
+                onClick={() => {
+                  void import("@/components/office-suggested-prompts").then((x) => {
+                    dialog.show(() => <x.OfficePluginPicker directory={sdk.directory} onClose={() => dialog.close()} />)
+                  })
+                }}
+              >
+                <For each={enabledOfficePlugins().slice(0, 3)}>
+                  {(plugin) => <AppIcon seed={plugin.id} glyph={plugin.icon} size="mini" />}
+                </For>
+                <span class="truncate">
+                  {enabledOfficePlugins().length > 0
+                    ? language.t("office.plugin.picker.enabled", { count: enabledOfficePlugins().length })
+                    : language.t("office.plugin.picker.title")}
+                </span>
+                <Icon name="chevron-down" size="small" class="shrink-0 text-foreground-subtle" />
+              </button>
+              {/* 生成前就能锁模板：以前只能在产物生成完之后、从卡片里再换一次模板重导，
+                    等于「先让模型随便做一版，再挑风格」，用户根本没得选。 */}
+              <Show when={office.activeID() === "ppt"}>
                 <button
                   type="button"
-                  data-component="prompt-office-agent-control"
-                  data-action="prompt-office-plugins"
-                  title={language.t("office.plugin.picker.hint")}
-                  class="flex h-7 min-w-0 max-w-[260px] items-center gap-1.5 rounded-[8px] px-2 text-13-regular text-foreground transition-colors hover:bg-hover"
+                  data-component="prompt-office-ppt-template"
+                  data-action="prompt-office-ppt-template"
+                  title="选择 PPT 模板"
+                  class="flex h-7 min-w-0 max-w-[220px] items-center gap-1.5 rounded-[8px] px-2 text-13-regular text-foreground transition-colors hover:bg-hover"
                   style={control()}
-                  onClick={() => {
-                    void import("@/components/office-suggested-prompts").then((x) => {
-                      dialog.show(() => (
-                        <x.OfficePluginPicker directory={sdk.directory} onClose={() => dialog.close()} />
-                      ))
-                    })
-                  }}
+                  onClick={openPptTemplateGallery}
                 >
-                  <For each={enabledOfficePlugins().slice(0, 3)}>
-                    {(plugin) => <AppIcon seed={plugin.id} glyph={plugin.icon} size="mini" />}
-                  </For>
-                  <span class="truncate">
-                    {enabledOfficePlugins().length > 0
-                      ? language.t("office.plugin.picker.enabled", { count: enabledOfficePlugins().length })
-                      : language.t("office.plugin.picker.title")}
-                  </span>
+                  <Icon name="layout-bottom" size="small" class="shrink-0 text-foreground-subtle" />
+                  <span class="truncate">{officePptTemplateName(office.pptTemplate())}</span>
                   <Icon name="chevron-down" size="small" class="shrink-0 text-foreground-subtle" />
                 </button>
-                {/* 生成前就能锁模板：以前只能在产物生成完之后、从卡片里再换一次模板重导，
-                    等于「先让模型随便做一版，再挑风格」，用户根本没得选。 */}
-                <Show when={office.activeID() === "ppt"}>
-                  <button
-                    type="button"
-                    data-component="prompt-office-ppt-template"
-                    data-action="prompt-office-ppt-template"
-                    title="选择 PPT 模板"
-                    class="flex h-7 min-w-0 max-w-[220px] items-center gap-1.5 rounded-[8px] px-2 text-13-regular text-foreground transition-colors hover:bg-hover"
-                    style={control()}
-                    onClick={() =>
-                      dialog.show(() => (
-                        <Suspense
-                          fallback={<div class="p-6 text-13-regular text-foreground-subtle">正在加载模板…</div>}
-                        >
-                          <OfficePptTemplateGallery
-                            current={office.pptTemplate()}
-                            onSelect={(template) => {
-                              office.selectPptTemplate(template)
-                              dialog.close()
-                            }}
-                            onCustom={() => {
-                              void import("@/pages/session/office-custom-template").then((module) =>
-                                module.openCustomPptTemplateDialog({ office, dialog }),
-                              )
-                            }}
-                          />
-                        </Suspense>
-                      ))
-                    }
-                  >
-                    <Icon name="layout-bottom" size="small" class="shrink-0 text-foreground-subtle" />
-                    <span class="truncate">{officePptTemplateName(office.pptTemplate())}</span>
-                    <Icon name="chevron-down" size="small" class="shrink-0 text-foreground-subtle" />
-                  </button>
-                </Show>
               </Show>
             </Show>
             {/* 电脑控制快捷插入：与 agent 选择器并列。
@@ -4498,7 +4496,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       stopping()
                         ? !!pendingStop()
                         : blank() ||
-                          officeUnavailable() ||
                           store.optimizing ||
                           agentsLoading() ||
                           providersLoading() ||
@@ -4593,6 +4590,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           showVersions()
                         }}
                       />
+                      <Show when={officeViaCreova()}>
+                        <AddMenuItem
+                          action="prompt-office-ppt-template"
+                          icon="layout-bottom"
+                          title="选择 PPT 模板"
+                          description={officePptTemplateName(office.pptTemplate())}
+                          onSelect={() => {
+                            closeAddMenu()
+                            openPptTemplateGallery()
+                          }}
+                        />
+                      </Show>
                       <span class="px-1 pb-1 text-11-regular text-foreground-subtle">添加到本轮</span>
                       <AddMenuGroup label="加内容">
                         <AddMenuItem

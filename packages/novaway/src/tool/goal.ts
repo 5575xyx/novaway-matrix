@@ -198,6 +198,7 @@ export const GoalTool = Tool.define<typeof Parameters, Metadata, Goal.Service | 
               const system = [
                 "你是目标分解助手。把给定的高层目标拆解为 2-6 个具体、可独立推进的子目标。",
                 "每个子目标要有清晰的 title;尽量给出 description 和可验证的 successCriteria。",
+                "用简体中文写标题、描述和成功标准，保留标识符、命令和 JSON 字段。",
                 "子目标应覆盖父目标、彼此尽量不重叠,顺序体现推进路径。不要输出与目标无关的内容。",
               ].join("\n")
               const messages: ModelMessage[] = [

@@ -3,10 +3,8 @@ import { claimPrompt } from "@/session/prompt-receipt"
 import { Provider } from "@/provider/provider"
 import { generateObject, generateText, type ModelMessage } from "ai"
 import { InstanceStore } from "@/project/instance-store"
-import { Project } from "@/project/project"
 import { InstanceRef } from "@/effect/instance-ref"
 import { AppFileSystem } from "@novaway/core/filesystem"
-import { Global } from "@novaway/core/global"
 import path from "node:path"
 import { randomUUID } from "node:crypto"
 import { retryTarget } from "@/background/retry"
@@ -228,16 +226,14 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       // directory and start an ordinary project session rooted there. The
       // directory is private to this conversation; it is not a user project
       // and is never attached to a selected workspace.
-      const directory = path.join(Global.Path.data, "global-chat", "sessions", randomUUID())
+      const directory = path.join(current.directory, "sessions", randomUUID())
       const fs = yield* AppFileSystem.Service
       yield* fs
         .makeDirectory(directory, { recursive: true })
         .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
-      const projects = yield* Project.Service
-      const project = yield* projects.globalChat().pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       const instances = yield* InstanceStore.Service
       const instance = yield* instances
-        .load({ directory, worktree: directory, project, scope: "project" })
+        .load({ directory })
         .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
       return yield* shareSvc.create(ctx.payload).pipe(
         Effect.provideService(InstanceRef, instance),
@@ -641,7 +637,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         {
           role: "system",
           content:
-            "根据最近一轮用户问题和 AI 完整答复，提出 2 到 4 个自然、具体、彼此不同的下一步问题。问题必须贴合当前内容，不要重复已回答的问题，不要虚构事实；若没有自然的后续问题则返回空数组。只生成用户能直接点击发送的问题，使用与上下文一致的语言。若以普通文本返回，请只输出 JSON 字符串数组，不要输出 Markdown 或其他文字。",
+            "根据最近一轮用户问题和 AI 完整答复，用简体中文提出 2 到 4 个自然、具体、彼此不同的下一步问题，无论上下文使用什么语言。问题必须贴合内容，能直接点击发送，不重复已回答的问题，不虚构事实。没有合适的后续问题时返回空数组。若以普通文本返回，只输出 JSON 字符串数组。",
         },
         {
           role: "user",

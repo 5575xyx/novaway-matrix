@@ -22,6 +22,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { Bus } from "@/bus"
 import { File } from "@/file"
 import { FileWatcher } from "@/file/watcher"
+import { SessionTurn } from "../session/turn"
 import * as Tool from "./tool"
 
 const permissionRoot = (instance: { directory: string; worktree: string }) =>
@@ -40,6 +41,7 @@ export const OfficeDocumentCreateTool = Tool.define<typeof CreateParameters, Rec
         "XLSX sheets: [{name,rows}]. Cells are text, numbers, null or {formula:'=SUM(B2:B4)',format:'percent'} (format optional).",
         "Only local cell references, arithmetic and common aggregate functions. Excel recalculates on open.",
         "PPTX slides: [{title,lines:[string]}] or replace lines with table or chart:{categories:[string],series:[{name,values:[number]}]}.",
+        "For a selected real PPTX template, pass its exact ID in pptxTemplate. Use that template on the first creation. Report any template failure instead of silently changing the style.",
         "For text slides set layout to standard, compare (first half left, second half right), or brief (key takeaway at left).",
         "Charts are editable clustered columns. Optional source and notes. For revisions read then use office_document_edit or office_pptx_edit.",
       ].join(" "),
@@ -52,7 +54,18 @@ export const OfficeDocumentCreateTool = Tool.define<typeof CreateParameters, Rec
           if (!/\.(docx|xlsx|pptx)$/i.test(filepath)) throw new Error("仅支持新建 DOCX、XLSX 和 PPTX")
           yield* assertExternalDirectoryEffect(ctx, filepath)
           yield* ctx.ask({ permission: "edit", patterns: [relative], always: ["*"], metadata: { filepath } })
-          const bytes = yield* Effect.promise(() => createNativeDocument(params))
+          const selected =
+            params.slides &&
+            SessionTurn.latestUser(ctx.messages)?.parts.find(
+              (part) =>
+                part.type === "text" &&
+                part.synthetic &&
+                !part.ignored &&
+                typeof part.metadata?.pptxTemplate === "string",
+            )
+          const template = selected?.type === "text" ? selected.metadata?.pptxTemplate : undefined
+          const pptxTemplate = params.pptxTemplate ?? (typeof template === "string" ? template : undefined)
+          const bytes = yield* Effect.promise(() => createNativeDocument({ ...params, pptxTemplate }))
           yield* Effect.promise(async () => {
             ctx.abort.throwIfAborted()
             await mkdir(path.dirname(filepath), { recursive: true })
@@ -65,6 +78,7 @@ export const OfficeDocumentCreateTool = Tool.define<typeof CreateParameters, Rec
             metadata: {},
             output: [
               "已创建可编辑文件 " + relative + "，" + bytes.length + " 字节。宿主已解析生成的文档。",
+              ...(pptxTemplate ? ["已套用 PPTX 模板 " + pptxTemplate + "。"] : []),
               params.sheets ? "公式需要在 Excel 打开后重算。" : "尚未进行视觉验收。",
               ":nova-file-citation{path=" + relative.replaceAll("\\", "/") + "}",
             ].join("\n"),

@@ -15,6 +15,7 @@ import {
   errorMessage,
   hasProjectPermissions,
   latestRootSession,
+  sortedRootSessionsFrom,
 } from "./helpers"
 import { pathKey } from "@/utils/path-key"
 
@@ -104,6 +105,28 @@ describe("layout deep links", () => {
 })
 
 describe("layout workspace helpers", () => {
+  test("keeps isolated and legacy chats in recent tasks without mixing in workspace sessions", () => {
+    const chat = session({
+      id: "chat",
+      directory: "/data/global-chat/sessions/abc",
+      projectID: "global-chat",
+      scope: "project",
+    })
+    const legacy = session({ id: "legacy", directory: "/data/global-chat", scope: "global" })
+    const project = session({ id: "project", directory: "/workspace", projectID: "other", scope: "project" })
+    const rows = [
+      chat,
+      legacy,
+      project,
+      { ...chat, id: "child", parentID: chat.id },
+      { ...chat, id: "archived", time: { created: 1, updated: 2, archived: 3 } },
+    ]
+    const inbox = sortedRootSessionsFrom([{ globalChat: true, session: rows }], 100)
+    const workspace = sortedRootSessionsFrom([{ path: { directory: "/workspace" }, session: rows }], 100)
+    expect(inbox.map((row) => row.id).sort()).toEqual(["chat", "legacy"])
+    expect(workspace.map((row) => row.id)).toEqual(["project"])
+  })
+
   test("normalizes trailing slash in workspace key", () => {
     expect(String(pathKey("/tmp/demo///"))).toBe("/tmp/demo")
     expect(String(pathKey("C:\\tmp\\demo\\\\"))).toBe("C:/tmp/demo")

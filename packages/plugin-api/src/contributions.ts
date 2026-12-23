@@ -51,6 +51,21 @@ export type ToolContribution<Args = unknown> = {
   execute(args: Args, ctx: ToolExecutionContext): Promise<ToolResult>
 }
 
+/** A dispatchable business task owned by this agent. These fields grant no permissions. */
+export type BusinessCapability = {
+  /** Stable identifiers within this extension, independent of its UI surfaces. */
+  id: string
+  group: string
+  name: string
+  whenToUse: string
+  keywords?: string[]
+  /** Required skills and tools, using their registered names. */
+  skills?: string[]
+  tools?: string[]
+  outputs?: string[]
+  sideEffects?: string[]
+}
+
 export type AgentContribution = {
   id: LocalName
   description: string
@@ -66,6 +81,7 @@ export type AgentContribution = {
     modeGroup?: string
     scene?: string
     defaultSkill?: string
+    businessCapability?: BusinessCapability
     /** Metadata used by the Agency AI employee workbench. */
     agencyCategory?: string
     agencyPath?: string
@@ -201,6 +217,7 @@ export type SettingsField =
 
 /** Slot 目录（§9.2）。`file.previewer` 不在这里，它由 PreviewRegistry 单独匹配。 */
 export type SurfaceSlot =
+  | "workbench"
   | "sidebar.item"
   | "sidebar.footer"
   | "settings.section"
@@ -220,15 +237,14 @@ export type SurfaceAction =
 export type ViewRender = { type: "builtin"; component: string } | { type: "iframe"; url: string }
 
 export type SurfaceContribution =
-  | {
-      slot: "sidebar.item"
+  | (({ slot: "sidebar.item" } | { slot: "workbench" }) & {
       id: LocalName
       title: string
       icon: string
       accent?: string
       order?: number
       action: SurfaceAction
-    }
+    })
   | {
       slot: "settings.section"
       id: LocalName

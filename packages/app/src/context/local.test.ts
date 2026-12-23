@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { visibleAgentList } from "./local-agent"
+import { visibleAgentList, workspaceAgent } from "./local-agent"
 
 const agents = [
   { name: "creova", mode: "primary", options: {} },
@@ -10,23 +10,26 @@ const agents = [
 ] as const
 
 describe("visibleAgentList", () => {
-  test("Creova mode exposes all visible primary agents, including workbench agents", () => {
-    expect(visibleAgentList(agents, "forge").map((agent) => agent.name)).toEqual([
+  test("exposes all visible primary agents regardless of workbench metadata", () => {
+    expect(visibleAgentList(agents).map((agent) => agent.name)).toEqual([
       "creova",
       "office-ppt",
       "office-document",
     ])
   })
 
-  test("office mode exposes only office agents", () => {
-    expect(visibleAgentList(agents, "zen").map((agent) => agent.name)).toEqual(["office-ppt", "office-document"])
+  test("restoring a legacy mode, deactivation and reactivation keep the project entry on Creova", () => {
+    const available = visibleAgentList(agents).reverse()
+    for (const saved of [undefined, "office-document", "office-ppt", "removed"]) {
+      expect(workspaceAgent(available, saved)?.name).toBe("creova")
+      expect(workspaceAgent([agents[0]], saved)?.name).toBe("creova")
+    }
   })
 
-  test("no selected mode keeps the primary agent list", () => {
-    expect(visibleAgentList(agents, undefined).map((agent) => agent.name)).toEqual([
-      "creova",
-      "office-ppt",
-      "office-document",
-    ])
+  test("keeps an explicitly selected ordinary agent and handles a disabled Creova", () => {
+    const custom = { name: "my-assistant", mode: "primary" }
+    expect(workspaceAgent([custom, ...agents], custom.name)).toBe(custom)
+    expect(workspaceAgent([custom])).toBe(custom)
+    expect(workspaceAgent([])).toBeUndefined()
   })
 })

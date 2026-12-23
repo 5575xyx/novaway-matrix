@@ -77,6 +77,9 @@ run(
     const instance = discovered.instances.find((item) => item.id === "office-suite")
     expect(instance).toMatchObject({ adapter: "v2", status: "installed", diagnostics: [] })
     if (!instance) throw new Error("Office package was not discovered")
+    // The 0.3.1 archive renamed the bundled PPT skill. Check the exact skill
+    // for each release so 0.3.0 does not ask for a contribution it never shipped.
+    const pptWorkflow = instance.manifest.version === "0.3.0" ? "office-suite_ppt-master" : "office-suite_ppt-workflow"
     const pptAgent = instance.manifest.contributes.agents?.find(
       (agent) => typeof agent !== "string" && agent.id === "office-ppt",
     )
@@ -111,7 +114,7 @@ run(
         Truncate.defaultLayer,
         Layer.mock(Session.Service)({}),
         Layer.mock(TeamService)({}),
-        Layer.mock(PluginRuntimeService.Service)({ get: Effect.succeed(host) }),
+        Layer.mock(PluginRuntimeService.Service)({ get: Effect.succeed(host), syncMarketplace: () => Effect.void }),
       )
       await Effect.runPromise(
         Effect.gen(function* () {
@@ -169,9 +172,9 @@ run(
           // Office contribution without requiring a workbench switch.
           const creova = yield* agents.get("creova")
           if (!creova) throw new Error("Missing Creova agent")
-          expect(Permission.evaluate("skill", "office-suite_ppt-workflow", creova.permission).action).toBe("allow")
+          expect(Permission.evaluate("skill", pptWorkflow, creova.permission).action).toBe("allow")
           expect(Permission.evaluate("workbench-status", "*", creova.permission).action).toBe("allow")
-          expect((yield* skills.available(creova)).some((item) => item.name === "office-suite_ppt-workflow")).toBe(true)
+          expect((yield* skills.available(creova)).some((item) => item.name === pptWorkflow)).toBe(true)
 
           const status = host.registries.tools.list()[0]
           if (!status) throw new Error("Missing Office Workbench status tool")
@@ -191,7 +194,7 @@ run(
 
           const ppt = yield* skills.get("office-suite_office-ppt")
           if (!ppt) throw new Error("Missing PPT Skill")
-          const bundledPptMaster = yield* skills.get("office-suite_ppt-workflow")
+          const bundledPptMaster = yield* skills.get(pptWorkflow)
           if (!bundledPptMaster) throw new Error("Missing bundled PPT Master Skill")
           expect(bundledPptMaster.location.startsWith(installed.root)).toBe(true)
           expect(bundledPptMaster.content).toContain("PPT Master")

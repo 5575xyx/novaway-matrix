@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test"
 import { createComponent, createRoot, createSignal } from "solid-js"
-import { SessionIdentityContext, useSessionIdentity } from "./session-identity"
+import { pluginSessionID, SessionIdentityContext, useSessionIdentity } from "./session-identity"
+
+test("a business view can resume only its own project's conversation", () => {
+  const state = { workspaceSession: { dir: "abc", id: "ses_original" } }
+  expect(pluginSessionID("abc", state)).toBe("ses_original")
+  expect(pluginSessionID("other", state)).toBeUndefined()
+  expect(pluginSessionID("abc", { workspaceSession: { dir: "abc", id: "ses_a/../b" } })).toBeUndefined()
+  expect(pluginSessionID("abc", null)).toBeUndefined()
+})
 
 test("sibling panes read their own reactive identity without router state", () => {
   createRoot((dispose) => {

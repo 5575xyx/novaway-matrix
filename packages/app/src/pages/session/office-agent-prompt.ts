@@ -16,10 +16,35 @@ export function officeAgentSyntheticText(input: {
   launchConfig?: OfficeLaunchConfig
   coordinator?: boolean
   skillName?: string
+  delegated?: boolean
 }) {
   const action = zenActions.find((item) => item.id === input.actionID) ?? zenActions[0]
   const nativeOffice =
     "新建 Word、Excel 或 PowerPoint 时优先使用 office_document_create，以便右侧 Office 面板跟随制作。已有文件或指定模板先读取，按要求用 office_document_edit 或 office_pptx_edit 局部修改并重读核对。工具未显示时先用 tool_search 查询。"
+  const templateOption = officePptTemplateFile(input.pptTemplate)
+    ? "新建 PPTX 时将 pptxTemplate 参数设为 " + input.pptTemplate + "。如无法使用该模板，请说明原因。"
+    : undefined
+  if (input.delegated) {
+    const template =
+      input.pptTemplate !== "auto" &&
+      [
+        "仅当本轮需要制作或编辑演示文稿时应用已选模板「" + officePptTemplateName(input.pptTemplate) + "」。",
+        officePptTemplateDescription(input.pptTemplate),
+        templateOption,
+      ]
+        .filter(Boolean)
+        .join("\n")
+    const config = input.actionID === "ppt" && input.launchConfig && JSON.stringify(input.launchConfig)
+    if (!template && !config && !input.quickMode) return ""
+    return [
+      "以下是用户在界面设置的办公偏好。仅当本轮需求涉及相应办公业务时应用，直接需求优先。委派时将相关偏好传给业务协调 Agent。",
+      input.quickMode && "办公任务采用快速模式，非关键缺失项标为待确认。关键歧义、覆盖文件和对外操作仍须确认。",
+      template,
+      config && "PPT 配置 " + config,
+    ]
+      .filter(Boolean)
+      .join("\n")
+  }
   if (input.coordinator && input.skillName) {
     return [
       `调用 skill 加载「${input.skillName}」。以本轮需求和附件决定任务与交付格式，支持跨场景组合。界面上次选择的「${action.title}」仅作提示，用户明确的目标优先。`,
@@ -32,7 +57,7 @@ export function officeAgentSyntheticText(input: {
             input.launchConfig && JSON.stringify(input.launchConfig),
             officePptTemplateName(input.pptTemplate),
             officePptTemplateDescription(input.pptTemplate),
-            officePptTemplateFile(input.pptTemplate),
+            templateOption,
           ]
         : []),
     ]
@@ -106,11 +131,19 @@ export function transformOfficePrompt(input: {
   launchConfig?: OfficeLaunchConfig
   coordinator?: boolean
   skillName?: string
+  delegated?: boolean
 }) {
   const text = input.prompt.map((part) => ("content" in part ? part.content : "")).join("")
   if (text.trim().startsWith("/")) return input.prompt
+  const syntheticText = officeAgentSyntheticText(input)
+  if (!syntheticText) return input.prompt
   return {
     prompt: input.prompt,
-    syntheticText: officeAgentSyntheticText(input),
+    syntheticText,
+    ...(typeof input.pptTemplate === "string" &&
+    officePptTemplateFile(input.pptTemplate) &&
+    (input.delegated || input.actionID === "ppt")
+      ? { syntheticMetadata: { pptxTemplate: input.pptTemplate } }
+      : {}),
   }
 }

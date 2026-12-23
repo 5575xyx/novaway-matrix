@@ -11,6 +11,7 @@ import { SuperAgentPanel } from "@/pages/session/super-agent-panel"
 import {
   For,
   lazy,
+  mapArray,
   on,
   onCleanup,
   onMount,
@@ -29,7 +30,6 @@ import { ResizeHandle } from "@novaway/ui/resize-handle"
 import { createFrameCoalescer } from "@novaway/ui/util/frame-coalesce"
 import { ContextMenu } from "@novaway/ui/context-menu"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
-import { Tabs } from "@novaway/ui/tabs"
 import type { SnapshotFileDiff, VcsFileDiff } from "@novaway/sdk/v2"
 import { writeClipboard } from "@novaway/ui/util/clipboard"
 import { useDialog } from "@novaway/ui/context/dialog"
@@ -41,6 +41,8 @@ import { useFile, type SelectedLineRange } from "@/context/file"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
+import { pathKey } from "@/utils/path-key"
 import {
   SIDE_PANE_TREE_MAX_WIDTH,
   DEFAULT_SIDE_PANE_TREE_WIDTH,
@@ -155,6 +157,7 @@ export function SessionSidePanel(props: {
   const language = useLanguage()
   const platform = usePlatform()
   const sdk = useSDK()
+  const sync = useSync()
   const dialog = useDialog()
   const paneLoading = () => (
     <div class="nw-loading-lines" role="status" aria-label={language.t("common.loading")}>
@@ -173,6 +176,31 @@ export function SessionSidePanel(props: {
   }
   const panelOwner = createMemo(() => params.id && (layout.chatCompanion.focused() ?? params.id))
   createEffect(on(panelOwner, resetOffice))
+  // The host records a task's parent and directory before the worker starts.
+  // Follow only descendants in this workspace, including the coordinator's own workers.
+  const taskParents = new Map<string, string | null>()
+  createEffect(on(() => sdk.directory, () => taskParents.clear()))
+  const belongsToOfficePanel = (sessionID: string) => {
+    const owner = panelOwner()
+    if (!owner) return false
+    const visited = new Set<string>()
+    for (let id: string | undefined = sessionID; id && !visited.has(id); ) {
+      if (id === owner) return true
+      visited.add(id)
+      const known = taskParents.get(id)
+      if (known === null) return false
+      // A remounted side panel may have missed agent.started. Only trust a
+      // synchronized parent when the child is in the current workspace.
+      const session = sync.session.get(id)
+      if (session && pathKey(session.directory) !== pathKey(sdk.directory)) return false
+      id = known ?? session?.parentID
+    }
+    return false
+  }
+  onCleanup(sdk.event.on("agent.started", (event) => {
+    const data = event.properties
+    taskParents.set(data.sessionID, data.worktree ? null : data.parentSessionID)
+  }))
   const [androidEmulatorReady, setAndroidEmulatorReady] = createSignal(false)
   const [androidEmulatorStatusLoaded, setAndroidEmulatorStatusLoaded] = createSignal(false)
   const updateAndroidEmulatorReadiness = (status: AndroidEmulatorStatusSnapshot) => {
@@ -318,7 +346,7 @@ export function SessionSidePanel(props: {
   onCleanup(
     sdk.event.on("message.part.delta", (event) => {
       const data = event.properties
-      if (data.sessionID !== panelOwner() || data.field !== "officeDraft" || !followOffice()) return
+      if (!belongsToOfficePanel(data.sessionID) || data.field !== "officeDraft" || !followOffice()) return
       const raw = ((drafts.get(data.partID) ?? "") + data.delta).slice(0, 131072)
       drafts.set(data.partID, raw)
       if (officeActivity()?.id !== data.partID && !revealOffice()) return
@@ -330,7 +358,7 @@ export function SessionSidePanel(props: {
       const part = event.properties.part
       if (
         part.type !== "tool" ||
-        part.sessionID !== panelOwner() ||
+        !belongsToOfficePanel(part.sessionID) ||
         !["office_document_create", "office_document_edit", "office_pptx_edit"].includes(part.tool)
       )
         return
@@ -475,29 +503,35 @@ export function SessionSidePanel(props: {
 
   const openFilesFromPicker = openNewFile
   /** 最后一个编辑器关闭时，只收起没有其他内容的宿主；展开的文件树不是空态。 */
+  let fileHostCleanupGeneration = 0
   createEffect(
     on(
       () => openedTabs().length,
       (count, previous) => {
-        const active = layout.sidePane.activeTab()
-        if (active === "office" && officeActivity()) return
-        const decision = resolveFileHostCleanup({
-          count,
-          previous,
-          opened: layout.sidePane.opened(),
-          activeTab: active,
-          workspaceFileCount: workspaceFileTabs().length,
-          officeFileCount: officeFileTabs().length,
-          hasBrowserTab: layout.sidePane.tabs().includes("browser"),
-          treeOpen: layout.sidePane.tree(),
+        const generation = ++fileHostCleanupGeneration
+        onCleanup(() => { fileHostCleanupGeneration++ })
+        queueMicrotask(() => {
+          if (generation !== fileHostCleanupGeneration || openedTabs().length !== count) return
+          const active = layout.sidePane.activeTab()
+          if (active === "office" && officeActivity()) return
+          const decision = resolveFileHostCleanup({
+            count,
+            previous,
+            opened: layout.sidePane.opened(),
+            activeTab: active,
+            workspaceFileCount: workspaceFileTabs().length,
+            officeFileCount: officeFileTabs().length,
+            hasBrowserTab: layout.sidePane.tabs().includes("browser"),
+            treeOpen: layout.sidePane.tree(),
+          })
+          if (decision === "none") return
+          if (decision === "switch-browser") {
+            if (active === "office") layout.sidePane.remove(active)
+            layout.sidePane.setActive("browser")
+            return
+          }
+          if (active) layout.sidePane.remove(active)
         })
-        if (decision === "none") return
-        if (decision === "switch-browser") {
-          if (active === "office") layout.sidePane.remove(active)
-          layout.sidePane.setActive("browser")
-          return
-        }
-        layout.sidePane.remove(active!)
       },
     ),
   )
@@ -538,6 +572,7 @@ export function SessionSidePanel(props: {
   const legacy = () => !!secondary() && !layout.sidePane.tabs().includes(secondary()!.tab)
   const tools = layout.sidePane.tools
   const groups = createMemo(() => toolPaneLeaves(tools().root))
+  const split = createMemo(() => tools().root.kind === "split")
   const [size, setSize] = createSignal({ width: 0, height: 0 })
   const [resize, setResize] = createStore<{ tools?: PaneResize; secondary?: number }>({})
   const geometry = createMemo(() => {
@@ -613,16 +648,9 @@ export function SessionSidePanel(props: {
     const width = group && !legacy() ? bounds(group)?.width : size().width
     return width || layout.sidePane.width()
   })
-  const overlayTree = () => previewWidth() < 500 && !!activeWorkspaceFileTab()
-  const treeWidth = () => {
-    const saved = layout.sidePane.treeWidth()
-    if (!activeWorkspaceFileTab()) return saved
-    if (overlayTree()) return Math.min(saved, Math.max(180, previewWidth() - 44))
-    return Math.min(
-      saved,
-      Math.max(SIDE_PANE_TREE_MIN_WIDTH, previewWidth() - (saved === DEFAULT_SIDE_PANE_TREE_WIDTH ? 350 : 280)),
-    )
-  }
+  const overlayTree = createMemo(() => previewWidth() < 500 && !!activeWorkspaceFileTab())
+  const editorMinWidth = () => (layout.sidePane.treeWidth() === DEFAULT_SIDE_PANE_TREE_WIDTH ? 350 : 280)
+  let treePanel: HTMLDivElement | undefined
   createEffect(
     on(
       activeWorkspaceFileTab,
@@ -643,6 +671,7 @@ export function SessionSidePanel(props: {
         />
       </Show>
       <div
+        ref={treePanel}
         data-component="side-pane-file-tree"
         data-overlay={overlayTree()}
         aria-hidden={!treeVisible()}
@@ -652,7 +681,14 @@ export function SessionSidePanel(props: {
           "translate-x-0 opacity-100 border-r": treeVisible(),
           "-translate-x-3 opacity-0 border-r-0": !treeVisible(),
         }}
-        style={{ width: `${treeVisible() ? treeWidth() : 0}px`, "max-width": overlayTree() ? "90%" : "70%" }}
+        style={{
+          width: `${treeVisible() ? layout.sidePane.treeWidth() : 0}px`,
+          "max-width": overlayTree()
+            ? "min(90%, max(180px, 100% - 44px))"
+            : activeWorkspaceFileTab()
+              ? `min(70%, max(${SIDE_PANE_TREE_MIN_WIDTH}px, 100% - ${editorMinWidth()}px))`
+              : "70%",
+        }}
       >
         <div class="relative flex h-full min-h-0 w-full min-w-0 flex-col">
           {/* Keep the tree measurable so switching views doesn't reset its virtual scroll window. */}
@@ -679,7 +715,7 @@ export function SessionSidePanel(props: {
             <ResizeHandle
               direction="horizontal"
               edge="end"
-              size={treeWidth()}
+              size={treePanel?.offsetWidth ?? layout.sidePane.treeWidth()}
               min={SIDE_PANE_TREE_MIN_WIDTH}
               max={SIDE_PANE_TREE_MAX_WIDTH}
               onResize={(next) => layout.sidePane.resizeTree(next)}
@@ -759,14 +795,14 @@ export function SessionSidePanel(props: {
     if (!id) return emptyPane()
     if (file.pathFromTab(id)) {
       return (
-        <Tabs value={id} onChange={(value) => tabs().setActive(value)} class="flex min-h-0 flex-1 flex-col">
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* 文件资源挂起时仅替换编辑器内容，文件树和文件标签仍然显示。 */}
           <Suspense fallback={paneLoading()}>
             <Show when={sdk.directory || "global"} keyed>
               {(_directory) => <FileTabContent tab={id} onBrowse={(path) => openFileTab(file.tab(path))} />}
             </Show>
           </Suspense>
-        </Tabs>
+        </div>
       )
     }
     if (id === "browser") {
@@ -1124,10 +1160,31 @@ export function SessionSidePanel(props: {
     const visible = () => visiblePaneIds().includes(id)
     const isSecondary = () => secondary()?.tab === id && tab() !== id
     const group = () => (legacy() ? (isSecondary() ? "secondary" : "primary") : toolTabGroup(tools(), id))
-    const box = () => (!legacy() && group() ? bounds(group()!) : undefined)
+    // A single host fills the body via flex. Feeding its measured pixels back
+    // into the editor would cause a second layout on every divider movement.
+    const box = () => (split() && !legacy() && group() ? bounds(group()!) : undefined)
     const fileHost = id === "preview" || id === "office"
     const fileTabs = id === "preview" ? workspaceFileTabs : officeFileTabs
     const activeFile = id === "preview" ? activeWorkspaceFileTab : activeOfficeFileTab
+    // Return only the selected DOM. Keep at most two small text editors detached
+    // so switching back preserves their CodeMirror view without retaining large files.
+    const recent = createMemo((previous: string[]) => {
+      if (id !== "preview") return []
+      const active = activeFile()
+      if (!active) return []
+      const candidates = [active]
+      for (const tab of previous) {
+        if (tab === active || !fileTabs().includes(tab) || tab === secondary()?.tab) continue
+        const path = filePathOfTab(tab)
+        if (!path || !/\.(?:txt|tsx?|jsx?|json|css|py|go|rs|ya?ml|xml|java|c|cpp|h|sql|sh)$/i.test(path)) continue
+        const content = file.get(path)?.content
+        if (content?.type !== "text" || content.content.length > 128 * 1024) continue
+        candidates.push(tab)
+        if (candidates.length === 3) break
+      }
+      return candidates
+    }, [])
+    const editors = createMemo(mapArray(recent, renderPane))
     const ratio = () => resize.secondary ?? secondary()?.ratio
     return (
       <div
@@ -1193,7 +1250,7 @@ export function SessionSidePanel(props: {
                 {(activity) => <OfficeDraft activity={activity()} />}
               </Show>
               <Show when={activeFile()} keyed fallback={id === "office" && officeActivity() ? null : emptyPane()}>
-                {renderPane}
+                {(tab) => id === "preview" ? editors()[0] : renderPane(tab)}
               </Show>
             </div>
           </div>
@@ -1271,7 +1328,9 @@ export function SessionSidePanel(props: {
                   classList={{ "border-l border-border": bounds(group).x > 0 }}
                   style={{
                     left: `${Math.max(0, bounds(group).x - (bounds(group).x ? 2 : 0))}px`,
-                    width: `max(0px, min(${bounds(group).width + 2}px, 100% - ${bounds(group).x}px))`,
+                    width: split()
+                      ? `max(0px, min(${bounds(group).width + 2}px, 100% - ${bounds(group).x}px))`
+                      : "100%",
                   }}
                 >
                   {renderToolStrip(group)}

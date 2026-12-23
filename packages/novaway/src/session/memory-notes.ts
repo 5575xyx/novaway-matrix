@@ -204,6 +204,7 @@ export function extractionPrompt(current: string, notesPath: string) {
     "Rules:",
     "- Do NOT add, remove, or rename sections, and do not add text outside the existing structure.",
     "- Do NOT reference this note-taking process anywhere in the notes.",
+    "- Write new descriptions and summaries in Simplified Chinese. Preserve verbatim evidence, identifiers, and required headings.",
     "- Write detailed, info-dense content: file paths, function names, error messages, exact commands.",
     "- Keep each section under ~2000 tokens; drop less important details before hitting the limit.",
     "- Always update Current State to the most recent work - it is the continuity anchor after compaction.",

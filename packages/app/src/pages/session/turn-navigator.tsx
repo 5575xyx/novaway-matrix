@@ -5,6 +5,9 @@ import { useSync } from "@/context/sync"
 
 const PREVIEW_CHARS = 220
 const PREVIEW_PARAGRAPHS = 2
+// Track visibility for a strip of marks at a time. Per-mark display locking
+// makes Chromium check every turn on each frame of the main chat scroll.
+const BARS_PER_GROUP = 32
 const emptyParts: PartType[] = []
 const emptyAssistantMessages: AssistantMessage[] = []
 
@@ -88,6 +91,7 @@ export function TurnNavigator(props: {
   const extended = createMemo(() => stripHover() || hovered() !== undefined)
 
   const itemOrder = createMemo(() => new Map(items().map((message, index) => [message.id, index])))
+  const groups = createMemo(() => Array.from({ length: Math.ceil(items().length / BARS_PER_GROUP) }, (_, i) => i * BARS_PER_GROUP))
   // Reuse the index across bars, then release it when the strip collapses.
   const assistantMessagesByParent = createMemo(() => {
     if (!navigatorWideEnough() || !extended()) return
@@ -220,26 +224,37 @@ export function TurnNavigator(props: {
           onScroll={() => setHovered(undefined)}
         >
           <div class="relative w-6">
-            <For each={items()}>
-              {(message, index) => (
-                <TurnNavigatorBar
-                  message={message}
-                  index={index()}
-                  setSize={items().length}
-                  isActive={isActive(index())}
-                  extended={extended()}
-                  isFocused={isFocused}
-                  onHover={hoverBar}
-                  onJump={() => {
-                    setActiveIndex(index())
-                    setHovered(undefined)
-                    props.onJumpToMessage(
-                      message,
-                      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-                    )
-                  }}
-                />
-              )}
+            <For each={groups()}>
+              {(start) => {
+                const group = createMemo(() => items().slice(start, start + BARS_PER_GROUP))
+                return (
+                  <div style={{ "content-visibility": "auto", height:String(group().length * 0.625) + "rem" }}>
+                    <For each={group()}>
+                      {(message, offset) => {
+                        const index = () => start + offset()
+                        return (
+                          <TurnNavigatorBar
+                            index={index()}
+                            setSize={items().length}
+                            isActive={isActive(index())}
+                            extended={extended()}
+                            isFocused={isFocused}
+                            onHover={hoverBar}
+                            onJump={() => {
+                              setActiveIndex(index())
+                              setHovered(undefined)
+                              props.onJumpToMessage(
+                                message,
+                                window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+                              )
+                            }}
+                          />
+                        )
+                      }}
+                    </For>
+                  </div>
+                )
+              }}
             </For>
           </div>
         </div>
@@ -278,7 +293,6 @@ export function TurnNavigator(props: {
 }
 
 function TurnNavigatorBar(props: {
-  message: UserMessage
   index: number
   setSize: number
   isActive: boolean
@@ -296,13 +310,9 @@ function TurnNavigatorBar(props: {
   const visual = createMemo(() => barVisual(distance(), props.extended, props.isActive))
 
   return (
-    <div
-      class="h-2.5 w-6"
-      data-bar-index={props.index}
-      style={{ "content-visibility": "auto", "contain-intrinsic-size": "10px" }}
-    >
       <button
         type="button"
+        data-bar-index={props.index}
         aria-label={`跳转到第 ${props.index + 1} 条提问`}
         aria-posinset={props.index + 1}
         aria-setsize={props.setSize}
@@ -323,6 +333,5 @@ function TurnNavigatorBar(props: {
           style={{ opacity: visual().opacity, transform: `scaleX(${visual().scaleX})` }}
         />
       </button>
-    </div>
   )
 }

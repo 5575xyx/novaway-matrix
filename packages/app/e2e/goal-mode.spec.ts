@@ -259,6 +259,75 @@ test("/goal opens goal mode from the composer", async ({ page }) => {
   await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
 })
 
+test("the slash menu opens on / and filters localized command names", async ({ page }) => {
+  await openGoalMenu(page)
+  await page.keyboard.press("Escape")
+  const editor = page.locator('[data-component="prompt-input"]')
+  await editor.click()
+  await editor.pressSequentially("/")
+  const goal = page.locator('[data-slash-id="prompt.goal"]')
+  await expect(goal).toBeVisible()
+  await expect(goal).toContainText("目标模式")
+  await editor.pressSequentially("目标")
+  await expect(goal).toBeVisible()
+  await expect(page.locator('[data-slash-id="workspace.toggle"]')).toHaveCount(0)
+  await editor.press("Enter")
+  await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
+})
+
+test("slash categories open submenus without inserting a command until selection", async ({ page }, testInfo) => {
+  await page.route(/\/command(\?|$)/, (route) =>
+    route.fulfill({
+      json: [
+        { name: "review", source: "command" },
+        { name: "pdf-tools", source: "skill", description: "Read PDF files" },
+        { name: "slides", source: "skill", description: "Create a presentation" },
+        { name: "docs.lookup", source: "mcp", description: "Search documentation" },
+        { name: "translate", source: "command", agent: "writer", description: "Translate with writer" },
+      ].map((item) => ({ ...item, template: "", hints: [] })),
+    }),
+  )
+  await openGoalMenu(page)
+  await page.keyboard.press("Escape")
+  const editor = page.locator('[data-component="prompt-input"]')
+  const menu = page.locator('[data-component="slash-menu"]')
+  const row = (id: string) => menu.locator('[data-slash-id="' + id + '"]')
+  await editor.click()
+  await editor.pressSequentially("/")
+  await expect(row("category.skill")).toContainText("技能2")
+  await expect(row("category.mcp")).toContainText("MCP")
+  await expect(row("category.agent")).toContainText("Agent")
+  await expect(row("custom.review")).toContainText("审查代码改动")
+  await expect(menu.locator('[data-slash-id^="custom."]')).toHaveCount(1)
+  await menu.screenshot({ path: testInfo.outputPath("slash-root.png") })
+  await row("category.skill").click()
+  await expect(editor).toHaveText("/")
+  await expect(row("custom.pdf-tools")).toContainText("Read PDF files")
+  await expect(menu.locator("[data-slash-id]")).toHaveCount(2)
+  await menu.screenshot({ path: testInfo.outputPath("slash-skills.png") })
+  await menu.locator('[data-slash-group="mcp"]').click()
+  await expect(row("custom.docs.lookup")).toContainText("Search documentation")
+  await expect(row("custom.pdf-tools")).toHaveCount(0)
+  await menu.locator('[data-action="slash-back"]').click()
+  await row("category.agent").click()
+  await expect(row("custom.translate")).toContainText("Translate with writer")
+  await editor.press("Escape")
+  await expect(row("category.skill")).toBeVisible()
+  await row("category.skill").hover()
+  await editor.press("ArrowRight")
+  await expect(row("custom.slides")).toBeVisible()
+  await editor.pressSequentially("slide")
+  await expect(row("custom.pdf-tools")).toHaveCount(0)
+  await editor.press("Enter")
+  await expect(editor).toHaveText("/slides")
+  await expect(menu).toHaveCount(0)
+  await editor.press("ControlOrMeta+a")
+  await editor.pressSequentially("/docs.lookup")
+  await row("custom.docs.lookup").click()
+  await expect(editor).toHaveText("/docs.lookup")
+  await expect(menu).toHaveCount(0)
+})
+
 test("normalizing the workspace URL keeps the draft and goal configuration mounted", async ({ page }) => {
   const release = Promise.withResolvers<void>()
   const canonical = directory.includes(":/") ? directory.replaceAll("/", "\\") : directory + "/"

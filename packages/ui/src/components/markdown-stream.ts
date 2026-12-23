@@ -152,6 +152,16 @@ export type PlainStreamingRender = {
 }
 
 const paragraphMarkup = (text: string) => (text ? `<p>${escapeHTML(text)}</p>\n` : "")
+
+// Limit the synchronous history path to unambiguous, single-line paragraphs.
+// Indentation, hard breaks, math, GFM links and block markers need the full parser.
+export function plainHistoryHTML(text: string) {
+  if (!text || text.length > 8192 || /[\r\t$@]|www\.|:\/\//i.test(text)) return
+  const paragraphs = text.split("\n\n")
+  if (!paragraphs.every((p) => /^\p{L}/u.test(p) && !p.includes("\n") && plainParagraphText(p) !== undefined)) return
+  return paragraphs.map(paragraphMarkup).join("")
+}
+
 const plainAppendHazard = /[`*_~\[\]!<>|#\\&@.:\/]/
 
 export function canAppendPlainTail(text: string) {

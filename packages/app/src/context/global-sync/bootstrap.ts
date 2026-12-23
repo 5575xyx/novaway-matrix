@@ -12,7 +12,7 @@ import type {
 } from "@novaway/sdk/v2/client"
 import { showToast } from "@novaway/ui/toast"
 import { getFilename } from "@novaway/core/util/path"
-import { retry } from "@novaway/core/util/retry"
+import { isTransientError, retry } from "@novaway/core/util/retry"
 import { batch } from "solid-js"
 import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import type { State, VcsCache } from "./types"
@@ -187,6 +187,25 @@ export const loadPluginContributionsQuery = (directory: string, sdk: NovawayClie
     queryFn: () => retry(() => sdk.plugin.contributions().then((x) => x.data ?? [])),
   })
 
+export function loadOptionalCommands(sdk: NovawayClient) {
+  const list = async () => {
+    const response = await sdk.command.list(undefined, requestDeadline())
+    if (!Array.isArray(response.data)) throw new Error("Missing workspace command list")
+    return response.data.filter((command) => typeof command?.name === "string" && command.name.length > 0)
+  }
+  return retry(list, {
+    attempts: 2,
+    retryIf: (error) => {
+      const cause = error instanceof Error ? error.cause : undefined
+      if (cause && typeof cause === "object" && "status" in cause && cause.status === 499) return true
+      return isTransientError(error)
+    },
+  }).catch((error: unknown) => {
+    console.warn("Failed to load workspace slash commands", error)
+    return undefined
+  })
+}
+
 export const loadProvidersQuery = (directory: string | null, sdk: NovawayClient) =>
   queryOptions({
     queryKey: [directory, "providers"],
@@ -266,7 +285,7 @@ export async function bootstrapDirectory(input: {
           }
           return input.queryClient
             .fetchQuery(loadProvidersQuery(input.directory, input.sdk))
-            .then((data) => input.setStore("provider_project", reconcile(data)))
+            .then((data) => input.setStore("provider_project", data))
         }),
       () => input.loadActivity(input.directory),
       !seededProject &&
@@ -284,7 +303,6 @@ export async function bootstrapDirectory(input: {
             if (next) input.vcsCache.setStore("value", next)
           }),
         ),
-      () => retry(() => input.sdk.command.list().then((x) => input.setStore("command", x.data ?? []))),
       () =>
         retry(() =>
           input.sdk.question.list().then((x) => {

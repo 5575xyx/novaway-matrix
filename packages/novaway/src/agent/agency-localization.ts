@@ -118,7 +118,7 @@ export function localizeAgencyAgent(name: string, options?: Record<string, unkno
 
 export function agencyDescription(name: string, options?: Record<string, unknown>) {
   const localized = localizeAgencyAgent(name, options)
-  if (!localized) return undefined
+  if (!localized?.agencyCategory) return undefined
   const display = String(localized.displayName)
   const category = String(localized.category)
   return `内置${category} AI 员工，适合处理${display}相关任务。`

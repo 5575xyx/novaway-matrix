@@ -70,7 +70,11 @@ export function createMountTransition(open: Accessor<boolean>, durationMs = 320)
  */
 export function replayAnimation(el: HTMLElement | undefined, className: string) {
   if (!el) return
-  el.classList.remove(className)
-  void el.offsetWidth
+  // A newly mounted stage has no animation to reset. Measuring it here forces
+  // layout of the whole workspace while the first view is still assembling.
+  if (el.classList.contains(className)) {
+    el.classList.remove(className)
+    void el.offsetWidth
+  }
   el.classList.add(className)
 }

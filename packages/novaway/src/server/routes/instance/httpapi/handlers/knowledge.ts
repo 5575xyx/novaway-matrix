@@ -686,6 +686,7 @@ export const knowledgeHandlers = HttpApiBuilder.group(InstanceHttpApi, "knowledg
                   'Return ONLY JSON: {"entities":[{"name":"..."}],"relations":[{"source":"...","target":"...","relation":"..."}]}',
                   "Entities must be concrete nouns, systems, products, teams, people or processes.",
                   "Relations must connect two entities that appear in the entity list.",
+                  "Write relation descriptions in Simplified Chinese. Preserve entity names as written in the source and keep JSON keys unchanged.",
                   "Prefer 5-30 entities and at most 40 relations. No commentary.",
                 ].join(" "),
                 messages: [

@@ -2,7 +2,7 @@ import { createMemo, For, Show, type Accessor, type JSX } from "solid-js"
 import { base64Encode } from "@novaway/core/util/encode"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { IconButton } from "@novaway/ui/icon-button"
-import { useLayout, type AppMode, type LocalProject } from "@/context/layout"
+import { useLayout, type LocalProject } from "@/context/layout"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
@@ -16,7 +16,6 @@ export type ProjectSidebarContext = {
   navigateToProject: (directory: string) => void
   navigateToNewSession: (directory: string) => void
   closeProject: (directory: string) => void
-  moveProjectToMode: (directory: string, mode: AppMode) => void
   showEditProjectDialog: (project: LocalProject) => void
   toggleProjectWorkspaces: (project: LocalProject) => void
   workspacesEnabled: (project: LocalProject) => boolean
@@ -96,27 +95,6 @@ export function ProjectMenu(props: { project: LocalProject; ctx: ProjectSidebarC
           <DropdownMenu.Item onSelect={revealInExplorer}>
             <DropdownMenu.ItemLabel>{language.t("sidebar.project.openInExplorer")}</DropdownMenu.ItemLabel>
           </DropdownMenu.Item>
-          <DropdownMenu.Sub>
-            <DropdownMenu.SubTrigger>
-              <span>{language.t("sidebar.project.moveToMode")}</span>
-            </DropdownMenu.SubTrigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.SubContent>
-                <For each={layout.mode.all()}>
-                  {(mode) => (
-                    <DropdownMenu.Item onSelect={() => ctx.moveProjectToMode(project.worktree, mode.id)}>
-                      <DropdownMenu.ItemLabel>
-                        {mode.name}
-                        <Show when={layout.mode.projectMode(project.worktree) === mode.id}>
-                          · {language.t("sidebar.project.currentMode")}
-                        </Show>
-                      </DropdownMenu.ItemLabel>
-                    </DropdownMenu.Item>
-                  )}
-                </For>
-              </DropdownMenu.SubContent>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Sub>
           <DropdownMenu.Item
             data-action="project-workspaces-toggle"
             data-project={base64Encode(project.worktree)}

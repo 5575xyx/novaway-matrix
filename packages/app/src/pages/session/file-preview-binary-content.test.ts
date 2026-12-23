@@ -30,7 +30,11 @@ describe("media preview recovery", () => {
   })
 
   test("project files use installed editors only with a local desktop connection", () => {
-    expect(tabs).toContain('platform.platform !== "desktop" || !platform.getInstalledEditors')
+    expect(tabs).toContain('if (platform.platform === "desktop") {')
+    expect(tabs).toContain("cached && cached.expires > Date.now() ? cached : desktopFileApps(platform)")
+    expect(tabs).toContain("platform.getInstalledEditors?.().catch(() => [])")
+    expect(tabs).toContain('const localDesktop = platform.platform === "desktop" && server.isLocal()')
+    expect(tabs).toContain("if (localDesktop && absolute)")
     expect(tabs).toContain("if (!absolute || !platform.openInEditor || !server.isLocal() || !connection) return")
     expect(tabs).toContain('platform.openInEditor(appId, absolute, "file", connection)')
     expect(tabs).toContain("if (file.isExternal(p))")

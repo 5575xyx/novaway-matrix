@@ -2,6 +2,23 @@ import { describe, expect, test } from "bun:test"
 import { officeAgentSyntheticText, transformOfficePrompt } from "./office-agent-prompt"
 
 describe("office agent prompt", () => {
+  test("leaves Creova's general prompt untouched when no Office preference was set", () => {
+    const prompt = [{ type: "text" as const, content: "检查项目测试", start: 0, end: 6 }]
+    expect(transformOfficePrompt({ prompt, actionID: "document", quickMode: false, pptTemplate: "auto", delegated: true })).toBe(prompt)
+  })
+
+  test("sends a selected template as a conditional preference for Creova", () => {
+    const text = officeAgentSyntheticText({
+      actionID: "document", quickMode: false, pptTemplate: "pptx-swiss-grid", delegated: true,
+    })
+    expect(text).toContain("仅当本轮需要制作或编辑演示文稿")
+    expect(text).toContain("Swiss Grid 瑞士网格")
+    expect(text).toContain("pptxTemplate 参数设为 pptx-swiss-grid")
+    expect(text).not.toContain("/assets/")
+    expect(text).toContain("直接需求优先")
+    expect(text).not.toContain("office_document_create")
+  })
+
   test("loads the installed namespaced skill without a built-in fallback", () => {
     const input = { actionID: "document" as const, quickMode: false, pptTemplate: "auto" as const }
     expect(officeAgentSyntheticText(input)).not.toContain("skill 工具加载")

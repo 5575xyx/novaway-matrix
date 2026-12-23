@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useParams } from "@solidjs/router"
 import { createEffect, createMemo, createResource, type ParentProps, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { LocalProvider } from "@/context/local"
+import { pluginSessionID, SessionIdentityContext } from "@/context/session-identity"
 import { DevServerProvider } from "@/context/dev-server"
 import { PreviewProvider } from "@/context/preview"
 import { SDKProvider } from "@/context/sdk"
@@ -23,6 +24,10 @@ function DirectoryDataProvider(props: ParentProps<{ directory: string }>) {
   const layout = useLayout()
   const language = useLanguage()
   const slug = createMemo(() => base64Encode(props.directory))
+  const identity = createMemo(() => ({
+    dir: params.dir,
+    id: params.pluginID ? pluginSessionID(params.dir, location.state) : params.id,
+  }))
 
   /**
    * 子代理摘要行点击 → 在**右侧面板**打开子会话，而不是整页跳走。
@@ -33,7 +38,7 @@ function DirectoryDataProvider(props: ParentProps<{ directory: string }>) {
    * 面板顶部留了「在主线打开」，需要完整能力（fork / retry / 编辑）时再跳过去。
    */
   const openSubagentSession = (sessionID: string) => {
-    const parentID = params.id ?? ""
+    const parentID = identity().id ?? ""
     // 标题优先用会话自己的；子会话常常还没进 `sync.data.session`（那份列表只装根会话），
     // 这时先给一个中性标签 —— 面板顶部还有子代理图标，不会认错。
     const title = sync.data.session.find((item) => item.id === sessionID)?.title ?? language.t("sidePane.subagent")
@@ -50,7 +55,10 @@ function DirectoryDataProvider(props: ParentProps<{ directory: string }>) {
     const next = sync.data.path.directory
     if (!next || next === props.directory) return
     const path = location.pathname.slice(slug().length + 1)
-    navigate(`/${base64Encode(next)}${path}${location.search}${location.hash}`, { replace: true })
+    navigate(`/${base64Encode(next)}${path}${location.search}${location.hash}`, {
+      replace: true,
+      state: params.pluginID ? { workspaceSession: { dir: base64Encode(next), id: identity().id } } : location.state,
+    })
   })
 
   createResource(
@@ -67,7 +75,9 @@ function DirectoryDataProvider(props: ParentProps<{ directory: string }>) {
       onNavigateToSession={openSubagentSession}
       onSessionHref={(sessionID: string) => `/${slug()}/session/${sessionID}`}
     >
-      <LocalProvider>{props.children}</LocalProvider>
+      <SessionIdentityContext.Provider value={identity}>
+        <LocalProvider>{props.children}</LocalProvider>
+      </SessionIdentityContext.Provider>
     </DataProvider>
   )
 }

@@ -173,6 +173,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
     <div
       ref={row}
       data-component="task-row"
+      data-session-id={props.sessionID}
       aria-current={selected() ? "true" : undefined}
       draggable={!editing() && !!props.onDragStart}
       onDragStart={props.onDragStart}

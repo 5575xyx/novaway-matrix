@@ -10,8 +10,7 @@ import type { useNotification } from "@/context/notification"
 
 type SessionStore = {
   session?: Session[]
-  path: { directory: string }
-}
+} & ({ path: { directory: string } } | { globalChat: true })
 
 export const sessionStatusOf = (
   globalSync: ReturnType<typeof useGlobalSync>,
@@ -107,10 +106,12 @@ export const dateBucketOf = (session: Session, now: number): TaskDateBucket => {
 }
 
 export const roots = (store: SessionStore) => {
-  const directory = pathKey(store.path.directory)
-  return (store.session ?? []).filter(
-    (session) => !session.parentID && !session.time?.archived && pathKey(session.directory) === directory,
-  )
+  const directory = "path" in store ? pathKey(store.path.directory) : undefined
+  return (store.session ?? []).filter((session) => {
+    if (session.parentID || session.time?.archived) return false
+    if ("globalChat" in store) return session.scope === "global" || session.projectID === "global-chat"
+    return pathKey(session.directory) === directory
+  })
 }
 
 export const sortedRootSessions = (store: SessionStore, now: number) => roots(store).sort(sortSessions(now))

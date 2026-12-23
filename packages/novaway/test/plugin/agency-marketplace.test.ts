@@ -76,7 +76,7 @@ run(
       expect(host.registries.agents.list()).toHaveLength(184)
       const layer = Layer.mergeAll(
         Agent.defaultLayer,
-        Layer.mock(PluginRuntimeService.Service)({ get: Effect.succeed(host) }),
+        Layer.mock(PluginRuntimeService.Service)({ get: Effect.succeed(host), syncMarketplace: () => Effect.void }),
       )
       await Effect.runPromise(
         Effect.gen(function* () {

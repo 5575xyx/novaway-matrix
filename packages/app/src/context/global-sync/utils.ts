@@ -17,14 +17,28 @@ export function normalizeAgentList(input: unknown): Agent[] {
   return Object.values(input).filter(isAgent)
 }
 
-export function normalizeProviderList(input: ProviderListResponse): ProviderListResponse {
-  return {
-    ...input,
-    all: input.all.map((provider) => ({
-      ...provider,
-      models: Object.fromEntries(Object.entries(provider.models).filter(([, info]) => info.status !== "deprecated")),
-    })),
+// The server always replaces the complete catalog. Solid treats class instances
+// as atomic values, so query notifications and project overrides only track a
+// reference change instead of unwrapping thousands of nested model records.
+class ProviderCatalog implements ProviderListResponse {
+  readonly all
+  readonly connected
+  readonly default
+
+  constructor(input: ProviderListResponse) {
+    this.connected = input.connected
+    this.default = input.default
+    this.all = input.all.map((provider) => {
+      const models = Object.entries(provider.models)
+      const available = models.filter(([, info]) => info.status !== "deprecated")
+      if (available.length === models.length) return provider
+      return { ...provider, models: Object.fromEntries(available) }
+    })
   }
+}
+
+export function normalizeProviderList(input: ProviderListResponse): ProviderListResponse {
+  return new ProviderCatalog(input)
 }
 
 export function sanitizeProject(project: Project) {

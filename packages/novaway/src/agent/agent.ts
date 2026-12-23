@@ -37,8 +37,11 @@ export const DEFAULT_AGENT = "creova"
  * namespaced contribution (for example agents-orchestrator ->
  * agency-agents_agents-orchestrator).
  */
-function agentNameMatches(candidate: string, requested: string) {
-  return candidate === requested || candidate.endsWith(`_${requested}`)
+function resolveAgentName(items: Info[], requested: string) {
+  const exact = items.find((item) => item.name === requested)
+  if (exact) return exact
+  const matches = items.filter((item) => item.name.endsWith("_" + requested))
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 export const Info = Schema.Struct({
@@ -579,9 +582,7 @@ export const layer = Layer.effect(
           if (configuredName) {
             const agent =
               agents[configuredName] ??
-              (yield* Effect.map(pluginAgents, (items) =>
-                items.find((item) => agentNameMatches(item.name, configuredName)),
-              ))
+              (yield* Effect.map(pluginAgents, (items) => resolveAgentName(items, configuredName)))
             if (!agent) throw new Error(`default agent "${configuredName}" not found`)
             if (agent.mode === "subagent") throw new Error(`default agent "${configuredName}" is a subagent`)
             if (agent.hidden === true) throw new Error(`default agent "${configuredName}" is hidden`)
@@ -618,6 +619,7 @@ export const layer = Layer.effect(
     const pluginAgents = Effect.gen(function* () {
       const serviceOption = yield* Effect.serviceOption(PluginRuntimeService.Service)
       if (Option.isNone(serviceOption)) return [] as Info[]
+      yield* serviceOption.value.syncMarketplace(yield* config.get())
       const host = yield* serviceOption.value.get
       return host.registries.agents.list().map((entry) => {
         const contribution = entry.item
@@ -652,13 +654,15 @@ export const layer = Layer.effect(
      * current agent still denies it (and it is filtered out of the system
      * prompt).
      */
-    const withCurrentSkillPermissions = Effect.fn("Agent.withCurrentSkillPermissions")(function* (agent: Info) {
+    const currentSkillPermissions = Effect.fn("Agent.currentSkillPermissions")(function* () {
       const current = yield* skill.all()
-      if (current.length === 0) return agent
-      const allowed = Permission.fromConfig({
+      return Permission.fromConfig({
         skill: Object.fromEntries(current.map((item) => [item.name, "allow" as const])),
       })
-      return { ...agent, permission: Permission.merge(agent.permission, allowed) }
+    })
+
+    const withCurrentSkillPermissions = Effect.fn("Agent.withCurrentSkillPermissions")(function* (agent: Info) {
+      return { ...agent, permission: Permission.merge(agent.permission, yield* currentSkillPermissions()) }
     })
 
     const runtimeList = (base: Info[]) =>
@@ -666,19 +670,18 @@ export const layer = Layer.effect(
         const configValue = yield* config.get()
         const plugins = yield* pluginAgents
         const combined = new Map(plugins.map((item) => [item.name, item]))
-        for (const item of base) combined.set(item.name, item)
-        const permissioned = yield* Effect.forEach([...combined.values()], withCurrentSkillPermissions)
+        // Keep extension allow-lists intact. The dynamic host skill grant belongs to host agents only.
+        const allowed = yield* currentSkillPermissions()
+        for (const item of base) combined.set(item.name, { ...item, permission: Permission.merge(item.permission, allowed) })
+        const permissioned = [...combined.values()]
+        const preferred = configValue.default_agent
+          ? resolveAgentName(permissioned, configValue.default_agent)?.name
+          : DEFAULT_AGENT
         return sortBy(
           permissioned.filter(
             (item) => (item.name !== "build" && item.name !== "plan") || item.name === configValue.default_agent,
           ),
-          [
-            (x) =>
-              configValue.default_agent
-                ? agentNameMatches(x.name, configValue.default_agent)
-                : x.name === DEFAULT_AGENT,
-            "desc",
-          ],
+          [(x) => x.name === preferred, "desc"],
           [(x) => x.name, "asc"],
         )
       })
@@ -692,13 +695,12 @@ export const layer = Layer.effect(
           Effect.flatMap(withCurrentSkillPermissions),
         )
       const base = yield* InstanceState.useEffect(state, (s) => s.list())
-      const selected =
-        base.find((item) => agentNameMatches(item.name, configuredName)) ??
-        (yield* Effect.map(pluginAgents, (items) => items.find((item) => agentNameMatches(item.name, configuredName))))
+      const host = resolveAgentName(base, configuredName)
+      const selected = host ?? (yield* Effect.map(pluginAgents, (items) => resolveAgentName(items, configuredName)))
       if (!selected) throw new Error(`default agent "${cfg.default_agent}" not found`)
       if (selected.mode === "subagent") throw new Error(`default agent "${cfg.default_agent}" is a subagent`)
       if (selected.hidden === true) throw new Error(`default agent "${cfg.default_agent}" is hidden`)
-      return yield* withCurrentSkillPermissions(selected)
+      return host ? yield* withCurrentSkillPermissions(host) : selected
     })
 
     return Service.of({
@@ -714,11 +716,7 @@ export const layer = Layer.effect(
           const resolved = legacyAlias ? { ...fromBase, name: requested } : fromBase
           return yield* withCurrentSkillPermissions(resolved)
         }
-        const pluginAgent = yield* Effect.map(pluginAgents, (items) =>
-          items.find((item) => agentNameMatches(item.name, agent)),
-        )
-        if (!pluginAgent) return undefined
-        return yield* withCurrentSkillPermissions(pluginAgent)
+        return resolveAgentName(yield* pluginAgents, agent)
       }),
       list: Effect.fn("Agent.list")(function* () {
         const base = yield* InstanceState.useEffect(state, (s) => s.list())

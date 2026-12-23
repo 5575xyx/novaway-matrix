@@ -35,8 +35,9 @@ describe("top bar removal keeps every entry reachable", () => {
     expect(layoutSource).toContain("backPath")
   })
 
-  test("mode and theme stay in the sidebar footer, global pages sink into the left rail", () => {
-    expect(layoutSource).toContain("<ModeSwitchButton")
+  test("Creova stays as the only workbench entry and theme stays in the sidebar footer", () => {
+    expect(layoutSource).not.toContain("<ModeSwitchButton")
+    expect(layoutSource).toContain('data-app-mode="forge"')
     expect(layoutSource).toContain("<ThemeSchemeToggle")
     // 数据库 / 知识库 / 自动化 / 扩展 / 设置从"每项一整行"的底部菜单收进最左侧窄图标条，
     // 只留图标 + hover 提示，把垂直空间还给任务列表（对齐 Codex 的 activity rail）。

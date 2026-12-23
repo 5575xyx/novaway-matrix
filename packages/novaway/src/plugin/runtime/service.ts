@@ -1,6 +1,9 @@
 import { Effect, Layer, Semaphore } from "effect"
 import { createHash } from "node:crypto"
 import path from "node:path"
+import { stat } from "node:fs/promises"
+import type { Config } from "@/config/config"
+import { root as marketplaceRoot } from "@/extension/marketplace"
 import { Global } from "@novaway/core/global"
 import * as Log from "@novaway/core/util/log"
 import { isPluginError, pluginError, type PluginError, type PluginStatus } from "@novaway/plugin-api"
@@ -117,8 +120,13 @@ export const layer: Layer.Layer<Service> = Layer.effect(
             instance.location.kind === "directory" &&
             previous.root === instance.location.root &&
             previous.manifest.version === instance.manifest.version
-          )
+          ) {
+            // Activation on demand may already have populated this directory before
+            // the user explicitly enabled the package in the shared ledger.
+            if (shouldPersist && instance.scope === "global" && PluginStorage.get(instance.id, "global")?.enabled !== 1)
+              yield* persist(instance, true, "active")
             return
+          }
           const plugin = yield* Effect.try({
             try: () => {
               const identity = createHash("sha256")
@@ -159,8 +167,93 @@ export const layer: Layer.Layer<Service> = Layer.effect(
           loaded.set(id, plugin)
         })
         yield* Effect.addFinalizer(() => Effect.sync(() => host.dispose()).pipe(Effect.provide(EffectLogger.layer)))
+        const syncMarketplace = Effect.fn("PluginRuntimeHost.syncMarketplace")(function* (config: Config.Info) {
+          if (context.scope === "global") return
+          const market = marketplaceRoot()
+          const saved = PluginStorage.listForInstance(context.directory)
+          const global = saved.filter(
+            (item) => item.scope === "global" && item.root && path.dirname(item.root) === market,
+          )
+          const current = [...loaded.values()].filter(
+            (item) => item.scope === "global" && path.dirname(item.root) === market,
+          )
+          if (!global.length && !current.length) return
+          const roots = new Set([...global.flatMap((item) => item.root ?? []), ...current.map((item) => item.root)])
+          const present = yield* Effect.promise(() =>
+            Promise.all(
+              [...roots].map(
+                async (root) =>
+                  [
+                    root,
+                    await stat(root).then(
+                      (item) => item.isDirectory(),
+                      () => false,
+                    ),
+                  ] as const,
+              ),
+            ).then((items) => new Map(items)),
+          )
+          const disabled = new Set(config.plugins?.disabled ?? [])
+          const allowed = (id: string) => !disabled.has(id) && !disabled.has("global:" + id)
+          for (const plugin of current) {
+            const record = global.find((item) => item.plugin_id === plugin.id)
+            if (
+              allowed(plugin.id) &&
+              record?.enabled !== 0 &&
+              present.get(plugin.root) &&
+              (!record?.root || record.root === plugin.root)
+            )
+              continue
+            host.deactivate(plugin.id, "global")
+            loaded.delete("global:" + plugin.id)
+          }
+          const missing = global.filter(
+            (item) =>
+              item.enabled === 1 &&
+              item.root &&
+              present.get(item.root) &&
+              allowed(item.plugin_id) &&
+              host.state(item.plugin_id, "global")?.status !== "active",
+          )
+          if (!missing.length) return
+          const discovered = yield* Effect.promise(async () =>
+            (await import("../host")).inspect({
+              config: Global.Path.config,
+              home: Global.Path.home,
+              directory: context.directory,
+              worktree: context.worktree,
+              plugins: config.plugin_origins,
+              disabled: [
+                ...disabled,
+                ...saved.filter((item) => !item.enabled).map((item) => item.scope + ":" + item.plugin_id),
+              ],
+            }),
+          )
+          for (const instance of discovered.instances) {
+            if (
+              instance.scope !== "global" ||
+              instance.adapter !== "v2" ||
+              instance.status !== "installed" ||
+              instance.location.kind !== "directory"
+            )
+              continue
+            const entry = missing.find((item) => item.plugin_id === instance.id)
+            if (
+              !entry ||
+              entry.root !== instance.location.root ||
+              PluginStorage.get(instance.id, "global")?.enabled !== 1
+            )
+              continue
+            yield* transition(instance, true, false).pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("marketplace activation failed", { pluginID: instance.id, error }),
+              ),
+            )
+          }
+        })
         return {
           host,
+          syncMarketplace: (config: Config.Info) => lock.withPermits(1)(syncMarketplace(config)),
           setEnabled: (instance: DiscoveredPlugin, enabled: boolean) =>
             lock.withPermits(1)(transition(instance, enabled)),
           activateBuiltin: (instance: DiscoveredPlugin) => lock.withPermits(1)(transition(instance, true, false)),
@@ -170,6 +263,7 @@ export const layer: Layer.Layer<Service> = Layer.effect(
     )
     return Service.of({
       get: InstanceState.use(state, (current) => current.host),
+      syncMarketplace: (config) => InstanceState.useEffect(state, (current) => current.syncMarketplace(config)),
       invalidate: Effect.asVoid(InstanceState.invalidate(state)),
       setEnabled: (instance, enabled) =>
         InstanceState.useEffect(state, (current) => current.setEnabled(instance, enabled)),

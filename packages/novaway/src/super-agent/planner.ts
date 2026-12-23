@@ -60,6 +60,7 @@ export async function planGoalWithModel(input: {
       "Verification must depend on all work that could change its result. Include a negative or boundary case when appropriate.",
       "Keep acceptanceIDs empty on baseline tests before edits. Put those IDs on the final tests after edits.",
       "Every task must be independently reviewable and have a precise objective.",
+      "Write titles and objectives in Simplified Chinese. Preserve identifiers, commands, tool inputs, and schema values.",
       "Use dependencies only when a task truly needs another task's output.",
       "Every task must be executable with one of the available tools; do not return abstract or checkpoint-only tasks.",
       "For a verification task, set evidenceKind to test only when the selected tool returns a real exit code; never use evidenceKind to pretend an ordinary tool call passed.",

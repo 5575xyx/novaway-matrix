@@ -113,7 +113,7 @@ app.whenReady().then(async () => {
     frame: false,
     titleBarStyle: "hidden",
     webPreferences: {
-      preload: startup?.preload ?? resolve(root, "preload.cjs"),
+      preload: startup?.preload ?? process.env.PLAYWRIGHT_DESKTOP_PRELOAD ?? resolve(root, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: true,
@@ -156,13 +156,16 @@ app.whenReady().then(async () => {
     "update:auto-enabled": () => undefined,
     "check-app-exists": () => false,
     "android-emulator:status": () => ({ enabled: false }),
-    "store-get": (name, key) => store.get(`${name}:${key}`) ?? null,
-    "store-set": (name, key, value) => {
-      store.set(`${name}:${key}`, value)
-    },
-    "store-delete": (name, key) => {
-      store.delete(`${name}:${key}`)
-    },
+    "store-batch": (name, operations) => ({
+      results: operations.map((operation) => {
+        const key = `${name}:${operation[0]}`
+        if (operation.length === 1) return store.get(key) ?? null
+        if (operation[1] === null) store.delete(key)
+        else store.set(key, operation[1])
+        return null
+      }),
+      failed: false,
+    }),
     "window:is-maximized": () => win.isMaximized(),
     "window:toggle-maximize": () => (win.isMaximized() ? win.unmaximize() : win.maximize()),
     "window:minimize": () => win.minimize(),

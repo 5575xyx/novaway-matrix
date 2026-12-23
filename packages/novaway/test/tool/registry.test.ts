@@ -282,8 +282,19 @@ describe("deferred tools", () => {
         metadata: () => Effect.void,
         ask: () => Effect.void,
       }
-      const lookup = yield* search.execute({ query: "agent:explore" }, context)
-      expect(lookup.output).toContain("explore")
+      const query = { query: "agent:explore" }
+      expect((yield* search.execute(query, context)).metadata.matches).toContain("explore")
+      const disabled = yield* registry.tools({ ...ref, agent: build, sessionID: chat.id, switches: { task: false } })
+      expect(disabled.some((tool) => tool.id === "task")).toBe(false)
+      const restricted = disabled.find((tool) => tool.id === "tool_search")
+      if (!restricted) throw new Error("tool_search missing")
+      expect(restricted.description).not.toContain("agent:<keyword>")
+      const lookup = yield* restricted.execute(query, context)
+      expect(lookup.metadata).toMatchObject({ matches: [], total: 0 })
+      expect(lookup.output).toContain("本轮未开放任务委派")
+      expect((yield* restricted.execute({ query: "select:task" }, context)).metadata.matches).toEqual([])
+      expect((yield* search.execute(query, context)).metadata.matches).toContain("explore")
+
       yield* search.execute({ query: "select:office_document_edit" }, context)
       yield* search.execute(
         { query: "select:browser_click" },
@@ -299,6 +310,7 @@ describe("deferred tools", () => {
       )
 
       const after = yield* registry.tools({ ...ref, agent: build, sessionID: chat.id })
+      expect(after.find((tool) => tool.id === "task")?.description).toContain("- explore:")
       expect(after.some((tool) => tool.id === "browser_click")).toBe(true)
       expect(after.some((tool) => tool.id === "office_document_edit")).toBe(true)
     }),

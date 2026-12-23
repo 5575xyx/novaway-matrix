@@ -10,6 +10,9 @@ const slug = Buffer.from(directory).toString("base64url")
 const sessionID = "ses_perf_main"
 const childID = "ses_perf_child"
 const turnCount = 32
+// Only the offscreen test windows override Chromium's frame rate. A visible
+// desktop window follows the display's refresh rate.
+const electronFps = Number(process.env.NOVAWAY_ELECTRON_FPS ?? 60)
 const lastAssistant = "msg_perf_31_b"
 const textPart = "part_perf_31_b"
 
@@ -142,6 +145,7 @@ async function openFixture(
     otherDirectory?: string
     extraTasks?: number
     origin?: string
+    idle?: boolean
   },
 ) {
   let archiveCalls = 0
@@ -293,7 +297,7 @@ async function openFixture(
             : [],
         )
       case "/session/status":
-        return json(longChat ? { [sessionID]: { type: "busy" } } : {})
+        return json(longChat && !options?.idle ? { [sessionID]: { type: "busy" } } : {})
       case "/config":
         return json(withCompanion ? { enabled_providers: ["test"] } : {})
       case "/global/config":
@@ -320,6 +324,89 @@ async function openFixture(
   return { archiveCalls: () => archiveCalls }
 }
 
+test("a large model catalog can arrive while editing without walking every model in the store", async ({ page }) => {
+  const project = Promise.withResolvers<void>()
+  const global = Promise.withResolvers<void>()
+  const archive = Array.from({ length: 40 }, (_, i) => ({
+    id: "archive-" + i,
+    name: "Archive " + i,
+    source: "env",
+    env: [],
+    options: {},
+    models: Object.fromEntries(
+      Array.from({ length: 100 }, (_, j) => [
+        "m" + j,
+        {
+          ...splitModel,
+          id: "m" + j,
+          providerID: "archive-" + i,
+          options: { catalogProbe: true },
+          cost: { input: 1, output: 2, cache: { read: 0, write: 0 } },
+          limit: { context: 128000, output: 16000 },
+        },
+      ]),
+    ),
+  }))
+  await page.addInitScript(() => {
+    const descriptors = Object.getOwnPropertyDescriptors
+    let walks = 0
+    Object.getOwnPropertyDescriptors = (object) => {
+      if (object && typeof object === "object" && "catalogProbe" in object) walks++
+      return descriptors(object)
+    }
+    Object.defineProperty(window, "catalogWalks", { get: () => walks })
+  })
+  await openFixture(page, true, undefined, messages, undefined, true, async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.pathname !== "/provider" || request.method() !== "GET") return false
+    const scoped = url.searchParams.get("directory") || request.headers()["x-novaway-directory"]
+    await (scoped ? project : global).promise
+    const name = scoped ? "Workspace model" : "Global model"
+    const selected = {
+      id: "test",
+      name: "Test",
+      source: "config",
+      env: [],
+      options: {},
+      models: { test: { ...splitModel, name } },
+    }
+    await route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: { all: [...archive, selected], connected: ["test"], default: { test: "test" } },
+    })
+    return true
+  })
+  try {
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    await editor.click()
+    await page.keyboard.insertText("draft")
+    const model = page.locator('[data-action="prompt-model"]').first()
+    const probe = await page.evaluateHandle(() => {
+      const tasks: number[] = []
+      const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => e.duration)))
+      observer.observe({ type: "longtask" })
+      return () => {
+        tasks.push(...observer.takeRecords().map((e) => e.duration))
+        observer.disconnect()
+        return { walks: Reflect.get(window, "catalogWalks"), tasks }
+      }
+    })
+    global.resolve()
+    await expect(model).toContainText("Global model", { timeout: 20_000 })
+    project.resolve()
+    await expect(model).toContainText("Workspace model", { timeout: 20_000 })
+    await page.keyboard.insertText(" preserved")
+    await expect(editor).toContainText("draft preserved")
+    const sample = await probe.evaluate((stop) => stop())
+    console.info("model-catalog", sample)
+    expect(sample.walks).toBe(0)
+  } finally {
+    global.resolve()
+    project.resolve()
+  }
+})
+
 test("session changes exclude unrelated workspace files in the turn and composer", async ({ page }) => {
   const history = [...fixtureTurn(0), ...fixtureTurn(turnCount - 1)]
   const diffs = ["index.html", "other.docx"].map((file) => ({ file, patch: "", additions: 9, deletions: 9 }))
@@ -340,6 +427,51 @@ test("session changes exclude unrelated workspace files in the turn and composer
   await expect(card).toContainText("index.html")
   await expect(card).not.toContainText("other.docx")
   await expect(page.getByText("1 个文件已修改", { exact: true })).toBeVisible()
+})
+
+test("a file reopened from the sidebar survives completion of automatic file follow", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openFixture(page, true, undefined, messages, {
+    "manual.txt": async () => "user selection",
+    "generated.txt": async () => "automatic preview",
+  })
+  const pane = page.locator("#side-pane")
+  await pane.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await pane.getByRole("treeitem", { name: "manual.txt", exact: true }).click()
+  await expect(pane.locator(".cm-content")).toHaveText("user selection")
+  await pane.locator('[data-tool-tab="preview"] [data-tool-tab-close]').click()
+  await expect(pane).toHaveAttribute("data-open", "false")
+  await page.evaluate(({ sessionID, lastAssistant, directory }) => {
+    const end = Date.now()
+    window.interactionFixture!.push({
+      type: "message.part.updated",
+      properties: {
+        part: {
+          id: "part_perf_31_write", callID: "call_write", messageID: lastAssistant, sessionID,
+          type: "tool", tool: "write",
+          state: {
+            status: "completed", input: { filePath: directory + "/generated.txt" },
+            title: "Write", output: "Written", metadata: {}, time: { start: end - 10, end },
+          },
+        },
+      },
+    })
+  }, { sessionID, lastAssistant, directory })
+  await expect(pane.locator('[data-component="file-preview-header"]')).toContainText("generated.txt")
+  await page.locator('[data-action="show-session-sidebar"]').click()
+  const sidebar = page.locator('[data-component="sidebar-nav-desktop"]')
+  await sidebar.getByRole("button", { name: /^(Files|文件)$/ }).click()
+  await sidebar.locator('[data-action="sidebar-recent-open"][data-path="manual.txt"]').click({ timeout: 8000 })
+  await expect(pane.locator(".cm-content")).toHaveText("user selection")
+  await page.route(mock + "/session/status**", (route) =>
+    route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: {} }),
+  )
+  await page.evaluate((sessionID) => {
+    window.interactionFixture!.push({ type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+  }, sessionID)
+  await expect(page.locator('[data-component="turn-fold-trigger"][data-working="true"]')).toHaveCount(0)
+  await expect(pane).toHaveAttribute("data-open", "true")
+  await expect(pane.locator(".cm-content")).toHaveText("user selection")
 })
 
 test("closing the last workspace tab collapses the right panel", async ({ page }) => {
@@ -435,20 +567,33 @@ test("tool failures update the badge without opening the active fold in auto mod
     })
   }, { suffix, sessionID, lastAssistant })
   const badge = fold.locator('[data-slot="fold-failure"]')
+  const detail = page.locator('[data-component="turn-fold-detail"][id="' + (await fold.getAttribute("aria-controls")) + '"]')
+  const rows = detail.locator('[data-component="turn-fold-rows"]').first()
   await fail("c")
   await expect(badge).toContainText("1")
   await expect(fold).toHaveAttribute("aria-expanded", "false")
-  await fold.click()
+  await expect(rows).toHaveCount(0)
+  await fold.press("Enter")
+  await expect(rows).toBeVisible()
+  const mounted = await rows.elementHandle()
   await fail("d")
   await expect(badge).toContainText("2")
   await expect(fold).toHaveAttribute("aria-expanded", "true")
   await fold.click()
   await expect(fold).toHaveAttribute("aria-expanded", "false")
+  await expect(detail).toHaveAttribute("aria-hidden", "true")
+  await expect(detail).toHaveJSProperty("inert", true)
+  await fold.press("Space")
+  await expect(rows).toBeVisible()
+  expect(await rows.evaluate((current, previous) => current === previous, mounted)).toBe(true)
 })
 
 test("scrolling both ways keeps streamed text attached without measuring each wheel", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 960 })
   await openFixture(page, true)
+  const viewport = page.locator(".session-timeline-scroll > .scroll-view__viewport")
+  await expect(viewport).toHaveCSS("contain", "layout paint")
+  await expect(viewport).toHaveCSS("will-change", "scroll-position")
   await measureStreamingScroll(page)
 })
 
@@ -458,59 +603,166 @@ async function measureStreamingScroll(page: Page) {
   await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(8)
   const sample = await viewport.evaluate(async (el, ids) => {
     const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
-    const gaps: number[] = []
     // Virtualization replaces estimated heights above the viewport. Measure travel
     // relative to the end so those corrections don't count as user movement.
     await document.fonts.ready
     for (let i = 0; i < 20; i++) await frame()
     const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop
-    const start = gap()
-    let peak = start
-    let previous = await frame()
     const height = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!.get!
+    const offset = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!
+    let scrollReads = 0
+    let scrollEvents = 0
+    const countScroll = () => scrollEvents++
+    el.addEventListener("scroll", countScroll)
+    Object.defineProperty(el, "scrollTop", {
+      configurable: true,
+      get() {
+        scrollReads++
+        return offset.get!.call(el)
+      },
+      set: offset.set,
+    })
     let wheelReads = 0
     let wheel = false
     Object.defineProperty(el, "clientHeight", { configurable: true, get() {
       if (wheel) wheelReads++
       return height.call(el)
     } })
-    try {
+    const run = async (cached: boolean) => {
+      const gaps: number[] = []
+      const wall: number[] = []
+      const start = gap()
+      let peak = start
+      let previous = await frame()
+      let callback = performance.now()
+      // The first pass ends 1440px above the bottom. Reverse immediately within
+      // that same 4320px so the second pass can reuse the just-mounted rows.
       for (let i = 0; i < 120; i++) {
-        const deltaY = i < 60 ? -72 : 48
+        const deltaY = i < 60 ? (cached ? -48 : -72) : 48
         wheel = true
         el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY }))
         wheel = false
-        el.scrollTop += deltaY
+        el.scrollTop = offset.get!.call(el) + deltaY
         if (i === 59) peak = gap()
         window.interactionFixture!.push({
           type: "message.part.delta",
-          properties: { ...ids, field: "text", delta: " streaming-" + i },
+          properties: { ...ids, field: "text", delta: " streaming-" + (cached ? 120 + i : i) },
         })
+        const now = await frame()
+        const called = performance.now()
+        wall.push(called - callback)
+        callback = called
+        gaps.push(now - previous)
+        previous = now
+      }
+      gaps.sort((a, b) => a - b)
+      wall.sort((a, b) => a - b)
+      return {
+        up: peak - start,
+        down: peak - gap(),
+        fps: (1000 * gaps.length) / gaps.reduce((sum, ms) => sum + ms, 0),
+        median: gaps[59],
+        p95: gaps[113],
+        max: gaps.at(-1),
+        slow: gaps.filter((ms) => ms > 34).length,
+        over12_5: gaps.filter((ms) => ms > 12.5).length,
+        wallP95: wall[113],
+        wallMax: wall.at(-1),
+      }
+    }
+    try {
+      const first = await run(false)
+      const cached = await run(true)
+      return { first, cached, wheelReads, scrollReads, scrollEvents }
+    } finally {
+      Reflect.deleteProperty(el, "clientHeight")
+      Reflect.deleteProperty(el, "scrollTop")
+      el.removeEventListener("scroll", countScroll)
+    }
+  }, { messageID: lastAssistant, partID: textPart })
+  console.info("stream-scroll", JSON.stringify(sample))
+  if (process.env.PLAYWRIGHT_PRODUCTION === "1") {
+    await expect(viewport.locator('[data-slot="timeline-recovery-window"]')).toHaveCount(0)
+    expect(sample.first.p95).toBeLessThan(50)
+    expect(sample.cached.p95).toBeLessThan(34)
+  }
+  expect(sample.wheelReads).toBe(0)
+  expect(sample.scrollEvents).toBeGreaterThan(120)
+  // Allow occasional geometry refreshes as newly mounted rows change height.
+  expect(sample.scrollReads).toBeLessThan(sample.scrollEvents * 2)
+  for (const pass of [sample.first, sample.cached]) {
+    expect(pass.up).toBeGreaterThan(2000)
+    expect(pass.down).toBeGreaterThan(1000)
+  }
+  await expect(page.getByText(/streaming-119/).first()).toBeAttached()
+  await expect(page.getByText(/streaming-239/).first()).toBeAttached()
+}
+
+test("completed timeline reuses rows during a quick scroll reversal and releases them on idle", async ({ baseURL }, info) => {
+  const app = await launchRenderer(info.outputPath("renderer-completed-scroll.cjs"))
+  try {
+    const page = await app.firstWindow()
+    const history = messages.slice(0, -2) // Omit the running turn.
+    await openFixture(page, true, undefined, history, undefined, false, undefined, {
+      origin: baseURL,
+      extraTasks: 500,
+      idle: true,
+    })
+    const timeline = page.locator('[data-component="message-timeline"]')
+    const viewport = timeline.locator(".scroll-view__viewport").first()
+    await expect(page.getByText("Historical question 30", { exact: true })).toBeVisible()
+    await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(8)
+    const result = await viewport.evaluate(async (el) => {
+      await document.fonts.ready
+      const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
+      for (let i = 0; i < 20; i++) await frame()
+      const rows = () => Array.from(el.querySelectorAll("[data-timeline-row][data-message-id]"))
+      const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop
+      const initial = rows()
+      const gaps: number[] = []
+      let previous = await frame()
+      const scroll = async (deltaY: number) => {
+        el.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY }))
+        el.scrollTop += deltaY
         const now = await frame()
         gaps.push(now - previous)
         previous = now
       }
-    } finally {
-      Reflect.deleteProperty(el, "clientHeight")
-    }
-    gaps.sort((a, b) => a - b)
-    return { wheelReads, up: peak - start, down: peak - gap(),
-      p95: gaps[113], max: gaps.at(-1), slow: gaps.filter((ms) => ms > 34).length }
-  }, { messageID: lastAssistant, partID: textPart })
-  console.info("stream-scroll", sample)
-  // Measure first-time row mounts separately from repeated, cached scrolling.
-  if (process.env.PLAYWRIGHT_PRODUCTION === "1") {
-    await expect(viewport.locator('[data-slot="timeline-recovery-window"]')).toHaveCount(0)
-    expect(sample.p95).toBeLessThan(50)
+      for (let i = 0; i < 40; i++) await scroll(-72)
+      const peak = gap()
+      const crossed = rows().filter((row) => !initial.includes(row))
+      for (let i = 0; i < 40; i++) await scroll(72)
+      const retained = crossed.filter((row) => row.isConnected).length
+      const sorted = gaps.toSorted((a, b) => a - b)
+      return {
+        peak,
+        bottom: gap(),
+        crossed: crossed.length,
+        retained,
+        mounted: rows().length,
+        fps: (1000 * gaps.length) / gaps.reduce((sum, ms) => sum + ms, 0),
+        p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
+        max: sorted.at(-1),
+      }
+    })
+    console.info("completed-scroll-reversal", JSON.stringify(result))
+    expect(result.peak).toBeGreaterThan(1200)
+    expect(result.bottom).toBeLessThan(8)
+    expect(result.crossed).toBeGreaterThan(4)
+    expect(result.retained).toBe(result.crossed)
+    expect(result.p95).toBeLessThan(25)
+    expect(result.max).toBeLessThan(50)
+    await expect(timeline).not.toHaveAttribute("data-reading-history", "")
+    await expect.poll(() => viewport.locator("[data-timeline-row][data-message-id]").count()).toBeLessThan(result.mounted)
+    await expect(page.getByText("Historical question 30", { exact: true })).toBeInViewport()
+  } finally {
+    await app.close()
   }
-  expect(sample.wheelReads).toBe(0)
-  expect(sample.up).toBeGreaterThan(2000)
-  expect(sample.down).toBeGreaterThan(1000)
-  await expect(page.getByText(/streaming-119/).first()).toBeAttached()
-}
+})
 
 async function launchRenderer(entry: string, windows = 1) {
   const executablePath = process.env.NOVAWAY_TEST_ELECTRON
+  expect([60, 120]).toContain(electronFps)
   test.skip(!executablePath, "Set NOVAWAY_TEST_ELECTRON to the local Electron executable")
   await writeFile(
     entry,
@@ -523,7 +775,7 @@ async function launchRenderer(entry: string, windows = 1) {
           show: false, frame: false, titleBarStyle: "hidden", width: 1600, height: 960,
           webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true, partition: "fixture-" + i }
         })
-        win.webContents.setFrameRate(60)
+        win.webContents.setFrameRate(${electronFps})
         win.loadURL("about:blank")
       }
     })
@@ -661,13 +913,14 @@ test("Electron typing and divider latency during streaming", async ({ baseURL },
             items.sort((a, b) => a - b)
             return {
               n: items.length,
+              median: items[Math.floor(items.length / 2)],
               p95: items[Math.floor(items.length * 0.95)],
               max: items.at(-1),
               slow: items.filter((ms) => ms > 34).length,
             }
           }
           return {
-            frames: stats(frames),
+            frames: { ...stats(frames), fps: (1000 * frames.length) / frames.reduce((sum, ms) => sum + ms, 0) },
             inputToFrame: stats(inputs),
             keyToFrame: stats(keys),
             reportedKeyDurations: stats(slowKeys),
@@ -685,7 +938,9 @@ test("Electron typing and divider latency during streaming", async ({ baseURL },
           Math.round(1000 * (after[name] - before[name])),
         ]),
       )
-      console.info("interaction", phase, JSON.stringify({ ...sample, ms }))
+      const layouts = after.LayoutCount - before.LayoutCount
+      const styles = after.RecalcStyleCount - before.RecalcStyleCount
+      console.info("interaction", phase, JSON.stringify({ electronFps, ...sample, ms, layouts, styles }))
       expect(sample.frames.n).toBeGreaterThan(10)
       return sample
     }
@@ -736,7 +991,9 @@ test("Electron typing and divider latency during streaming", async ({ baseURL },
         }
       })
       await page.mouse.up()
-      if (process.env.PLAYWRIGHT_PRODUCTION === "1") expect.soft(drag.frames.p95, side).toBeLessThan(50)
+      if (process.env.PLAYWRIGHT_PRODUCTION === "1") {
+        expect.soft(drag.frames.p95, side).toBeLessThan(electronFps === 120 ? 34 : 50)
+      }
     }
     await editor.focus()
     await page.keyboard.press("Control+End")
@@ -829,7 +1086,7 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
                 type: "message.part.delta",
                 properties: { ...ids, partID: textPart, field: "text", delta },
               })
-              window.postMessage({ type: "perf-marker", kind: "delta" }, "*")
+              window.dispatchEvent(new Event("fixture-delta"))
               n++
             }, 100)
             return () => {
@@ -888,57 +1145,57 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
     const samples = () => Promise.all(windows.map((w) => w.sample()))
     const baseline = await samples()
     const before = await Promise.all(windows.map((w) => w.counters()))
-    if (process.env.NOVAWAY_SOAK_TRACE === "1") await windows[1]!.trace(true)
+    if (process.env.NOVAWAY_SOAK_TRACE === "1") await windows[0]!.trace(true)
     const probes = await Promise.all(
       windows.map((w) =>
         w.page.evaluateHandle(() => {
-          const gaps: number[] = []
-          const stalls: { at: number; ms: number; scrollTop: number; heapMiB?: number; kind: string }[] = []
-          let lastScroll = 0
-          let lastDelta = 0
-          let deltaCount = 0
-          window.addEventListener("message", (event) => {
-            if (event.data?.type !== "perf-marker") return
-            if (event.data.kind === "delta") {
-              lastDelta = performance.now()
-              deltaCount++
-            }
+          const frames: number[] = []
+          const stalls: { at: number; ms: number; heapMiB?: number; kind: string }[] = []
+          const scrollActivity: number[] = []
+          const deltaActivity: number[] = []
+          window.addEventListener("fixture-delta", () => {
+            deltaActivity.push(performance.now())
           })
           const tasks: number[] = []
           const viewport = document.querySelector('[data-component="message-timeline"] .scroll-view__viewport')
           const memory = performance as Performance & { memory?: { usedJSHeapSize: number } }
-          let scrollTop = viewport?.scrollTop ?? 0
-          viewport?.addEventListener("scroll", () => { scrollTop = viewport.scrollTop; lastScroll = performance.now() }, { passive: true })
+          viewport?.addEventListener("scroll", () => scrollActivity.push(performance.now()), { passive: true })
           const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => e.duration)))
           observer.observe({ type: "longtask" })
-          let previous = 0
           const tick = (now: number) => {
-            if (previous) gaps.push(now - previous)
-            if (previous && now - previous > 40 && stalls.length < 50) {
-              stalls.push({
-                at: Math.round(performance.timeOrigin + previous),
-                ms: Math.round(now - previous),
-                scrollTop: Math.round(scrollTop),
-                heapMiB: memory.memory && Math.round(memory.memory.usedJSHeapSize / 1048576),
-                kind: performance.now() - lastDelta < 120 ? "delta" : performance.now() - lastScroll < 120 ? "scroll" : "idle",
-              })
-            }
-            previous = now
+            frames.push(now)
             frame = requestAnimationFrame(tick)
           }
           let frame = requestAnimationFrame(tick)
           return () => {
             cancelAnimationFrame(frame)
             observer.disconnect()
+            const gaps = frames.slice(1).map((now, index) => now - frames[index]!)
             gaps.sort((a, b) => a - b)
+            const heapMiB = memory.memory && Math.round(memory.memory.usedJSHeapSize / 1048576)
+            for (let index = 0; index < frames.length - 1 && stalls.length < 50; index++) {
+              const ms = frames[index + 1]! - frames[index]!
+              if (ms <= 40) continue
+              const endedAt = frames[index + 1]!
+              const recentDelta = deltaActivity.findLast((at) => at <= endedAt)
+              const recentScroll = scrollActivity.findLast((at) => at <= endedAt)
+              stalls.push({
+                at: Math.round(performance.timeOrigin + frames[index]!),
+                ms: Math.round(ms),
+                heapMiB,
+                kind: recentDelta !== undefined && endedAt - recentDelta < 120 ? "delta" : recentScroll !== undefined && endedAt - recentScroll < 120 ? "scroll" : "idle",
+              })
+            }
             return {
               frames: gaps.length,
+              fps: (1000 * gaps.length) / gaps.reduce((sum, ms) => sum + ms, 0),
+              median: gaps[Math.floor(gaps.length / 2)],
               stalls,
               p95: gaps[Math.floor(gaps.length * 0.95)],
               max: gaps.at(-1),
               over50: gaps.filter((n) => n > 50).length,
               over34: gaps.filter((n) => n > 34).length,
-              deltaCount,
+              deltaCount: deltaActivity.length,
               longTasks: tasks.length,
               longestTask: Math.max(0, ...tasks),
             }
@@ -966,7 +1223,7 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
     }
     const metrics = await Promise.all(probes.map((probe) => probe.evaluate((stop) => stop())))
     const traces =
-      process.env.NOVAWAY_SOAK_TRACE === "1" ? [await windows[1]!.trace(false)] : []
+      process.env.NOVAWAY_SOAK_TRACE === "1" ? [await windows[0]!.trace(false)] : []
     const after = await Promise.all(windows.map((w) => w.counters()))
     const durations = ["TaskDuration", "ScriptDuration", "LayoutDuration", "RecalcStyleDuration"]
     console.info(
@@ -1043,7 +1300,10 @@ test("large sidebar stays bounded during multi-window scrolling and preview swit
       )
       const scroll = page.locator('[data-slot="sidebar-task-scroll"]').first()
       await expect(scroll.locator('[data-slot="task-block"]').first()).toBeAttached()
-      await expect.poll(() => scroll.locator('[data-slot="task-block"]').count()).toBeGreaterThan(seconds ? 370 : 40)
+      // Every tenth fixture session is a root. The fixture retains at most 250 roots
+      // in the session list, so this checks the bounded virtualized shape directly.
+      const roots = Math.min(1 + (seconds ? 500 : 50), 250)
+      await expect(scroll.locator('[data-slot="task-block"]')).toHaveCount(Math.ceil(roots / 12))
       const panel = page.locator("#side-pane")
       await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
       const step = async (i: number) => {
@@ -1159,6 +1419,9 @@ const taskRow = '[data-component="task-row"]'
 test("desktop sidebar follows the pointer without a width transition during resizing", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await openFixture(page)
+  const pane = page.locator("#side-pane")
+  await pane.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+  await expect.poll(() => pane.evaluate((el) => el.clientWidth)).toBeGreaterThan(600)
   const nav = page.locator('[data-component="sidebar-nav-desktop"]')
   const panel = nav.locator('[data-component="sidebar-panel-slot"]')
   await expect(panel.locator(taskRow).first()).toBeVisible()
@@ -1169,10 +1432,16 @@ test("desktop sidebar follows the pointer without a width transition during resi
   const x = bounds.x + bounds.width / 2
   const y = bounds.y + bounds.height / 2
   const before = await panel.evaluate((el) => el.getBoundingClientRect().width)
+  await handle.evaluate((el) => {
+    el.addEventListener("gotpointercapture", () => el.setAttribute("data-captured", "true"))
+    el.addEventListener("lostpointercapture", () => el.removeAttribute("data-captured"))
+  })
   await page.mouse.move(x, y)
   await page.mouse.down()
   try {
     await page.mouse.move(x + 48, y)
+    await expect(handle).toHaveAttribute("data-captured", "true")
+    await expect(pane).toHaveCSS("transition-duration", "0s")
     await expect(panel).not.toHaveCSS("transition-property", "width")
     await expect(nav).not.toHaveCSS("transition-property", "width")
     await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(before)
@@ -1180,6 +1449,8 @@ test("desktop sidebar follows the pointer without a width transition during resi
     await page.mouse.up()
   }
   await expect(panel).toHaveCSS("transition-property", "width")
+  await expect(handle).not.toHaveAttribute("data-captured", "true")
+  await expect(pane).not.toHaveCSS("transition-duration", "0s")
 })
 
 test("project metadata refresh keeps existing sidebar task rows mounted", async ({ page }) => {
@@ -1852,6 +2123,10 @@ test("artifact correction ignores late file verification and keeps the verificat
         : []
     })
     await expect(page.getByText("An answer in progress", { exact: true })).toBeVisible({ timeout: 40_000 })
+    // A status refresh after the idle event must reflect the completed turn as well.
+    await page.route(`${mock}/session/status**`, (route) =>
+      route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: {} }),
+    )
     const completed = { ...messages.at(-1)!.info, time: { ...messages.at(-1)!.info.time, completed: now + 1000 } }
     await page.evaluate(
       ({ completed, older, sessionID, lastAssistant, textPart, image, now }) => {
@@ -2920,6 +3195,8 @@ test("tool and chat groups stay scoped while switching workspace routes", async 
 
 test("terminal keeps its running connection while the tool tab splits and merges", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 })
+  let createAttempts = 0
+  let ticketAttempts = 0
   const id = "pty_split_fixture"
   const other = "pty_other_fixture"
   const history = "\x1b[32mBUILD\x1b[0m compiling file sample.ts\r\n".repeat(4000)
@@ -2947,10 +3224,25 @@ test("terminal keeps its running connection while the tool tab splits and merges
       return true
     }
     if (url.pathname === `/pty/${id}/connect-token` || url.pathname === `/pty/${other}/connect-token`) {
+      if (url.pathname === `/pty/${id}/connect-token`) ticketAttempts++
+      if (ticketAttempts === 1) {
+        await route.fulfill({ headers, status: 403, json: { message: "Forbidden" } })
+        return true
+      }
+      if (ticketAttempts === 2) {
+        await route.fulfill({ headers, status: 503, json: { message: "Temporarily unavailable" } })
+        return true
+      }
       await route.fulfill({ headers, json: { ticket: "fixture-ticket" } })
       return true
     }
-    if (method === "POST" && url.pathname === "/pty") creates++
+    if (method === "POST" && url.pathname === "/pty") {
+      if (++createAttempts === 1) {
+        await route.fulfill({ headers, status: 500, json: { message: "Unexpected server error" } })
+        return true
+      }
+      creates++
+    }
     if (method === "DELETE") removes++
     const pty = {
       id: creates === 1 ? id : other,
@@ -2974,9 +3266,17 @@ test("terminal keeps its running connection while the tool tab splits and merges
   const tool = frame.locator('[data-pane-tab="terminal"]')
   const tab = page.locator('[data-tool-tab="terminal"]').getByRole("button", { name: /^(Terminal|终端)$/ })
   const view = tool.locator('[data-component="terminal-frame"]')
+  const reconnect = view.getByRole("button", { name: /^(Reconnect|重新连接)$/ })
+  await expect(view.locator('[data-component="terminal-connect-error"]')).toBeVisible()
+  await reconnect.click()
   await expect(view.getByRole("tab", { name: "Split fixture terminal" })).toBeVisible({ timeout: 40_000 })
+  await expect(view.getByText(/PTY connect ticket rejected/)).toBeVisible()
+  expect({ createAttempts, ticketAttempts, connections }).toEqual({ createAttempts: 2, ticketAttempts: 1, connections: 0 })
+  await reconnect.click()
   expect(creates).toBe(1)
   await expect.poll(() => connections, { timeout: 30_000 }).toBe(1)
+  expect(ticketAttempts).toBe(3)
+  expect(creates).toBe(1)
   const original = await view.elementHandle()
   await tab.click({ button: "right" })
   await page.getByRole("menuitem", { name: /Open Below|在下方打开/ }).click()
@@ -3342,10 +3642,12 @@ test("panel resize tracks the pointer and resets to responsive width", async ({ 
   const box = (await handle.boundingBox())!
   await page.mouse.move(box.x + 2, box.y + 80)
   await page.mouse.down()
+  await expect(page.locator("body")).toHaveAttribute("data-resizing", "")
   await expect(panel).toHaveCSS("transition-duration", "0s")
   await page.mouse.move(box.x - 78, box.y + 80)
   await expect.poll(width).toBe(728)
   await page.keyboard.press("Escape")
+  await expect(page.locator("body")).not.toHaveAttribute("data-resizing", "")
   await page.mouse.up()
   await expect.poll(width).toBe(648)
   await expect(handle).not.toHaveAttribute("data-dragging", "")
@@ -3353,6 +3655,7 @@ test("panel resize tracks the pointer and resets to responsive width", async ({ 
   await page.mouse.down()
   await page.mouse.move(box.x - 78, box.y + 80)
   await page.mouse.up()
+  await expect(page.locator("body")).not.toHaveAttribute("data-resizing", "")
   await handle.press("ArrowRight")
   await expect.poll(width).toBe(712)
   await handle.press("End")

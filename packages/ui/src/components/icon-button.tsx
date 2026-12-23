@@ -9,6 +9,37 @@ export interface IconButtonProps extends ComponentProps<typeof Kobalte> {
   variant?: "primary" | "secondary" | "ghost"
 }
 
+// Message history can mount multiple toolbars in a single scroll frame. These
+// are always native buttons, with no menus or nested interactive controls.
+export function MessageAction(props: {
+  icon: IconProps["name"]
+  label: string
+  onClick: (event: MouseEvent) => void
+  disabled?: boolean
+  pressed?: boolean
+  copied?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      data-component="icon-button"
+      data-pressable
+      data-icon={props.icon}
+      data-size="normal"
+      data-variant="ghost"
+      data-copied={props.copied || undefined}
+      aria-label={props.label}
+      title={props.label}
+      aria-pressed={props.pressed}
+      disabled={props.disabled}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => props.onClick(event)}
+    >
+      <Icon name={props.icon} size="small" />
+    </button>
+  )
+}
+
 export function IconButton(props: ComponentProps<"button"> & IconButtonProps) {
   const [split, rest] = splitProps(props, ["variant", "size", "iconSize", "class", "classList"])
   return (

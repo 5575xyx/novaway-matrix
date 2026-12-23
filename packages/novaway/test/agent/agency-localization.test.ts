@@ -16,5 +16,7 @@ describe("agency localization", () => {
 
   test("does not rewrite ordinary agents", () => {
     expect(localizeAgencyAgent("build", { displayName: "Build" })).toEqual({ displayName: "Build" })
+    expect(agencyDescription("office-suite_document", { displayName: "文档编审" })).toBeUndefined()
+    expect(agencyDescription("operations-suite_pulse-orchestrator", {})).toBeUndefined()
   })
 })

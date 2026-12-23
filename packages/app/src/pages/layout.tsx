@@ -20,7 +20,8 @@ import {
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { useLocation, useNavigate, useParams } from "@solidjs/router"
-import { useLayout, LocalProject, sidePaneSideChatTabId, type AppModeConfig } from "@/context/layout"
+import { useLayout, LocalProject, sidePaneSideChatTabId } from "@/context/layout"
+import { pluginSessionID } from "@/context/session-identity"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { ElicitationDialog } from "@/components/elicitation-dialog"
 import { createMountTransition } from "@/utils/mount-transition"
@@ -86,8 +87,6 @@ import { applyPath, backPath, forwardPath, type TitlebarHistory } from "@/compon
 import { useServer } from "@/context/server"
 import { workspacePanelRadiusPx } from "@/utils/workspace-chrome"
 import { useLanguage, type Locale } from "@/context/language"
-import { officeMarketTarget } from "@novaway/core/builtin-extensions"
-import { NOVAWAY_MARKETPLACE_ENTRIES } from "@/constants/novaway-marketplace"
 import { pathKey } from "@/utils/path-key"
 import {
   CLOSE_FRAME_PAGES_EVENT,
@@ -107,7 +106,6 @@ import {
 import { drainPendingOpenFiles, openFilesEvent, queueOpenFiles } from "./layout/open-files"
 import { resolveWorkspaceTreeDirectory } from "./layout/workspace-file-tree-helpers"
 import { ProjectMenu, type ProjectSidebarContext } from "./layout/sidebar-project"
-import { ModeSwitchButton } from "@/components/mode-switch"
 import { ThemeSchemeToggle } from "@/components/theme-scheme-toggle"
 import { SettingsRailMenu } from "@/components/settings-rail-menu"
 import { OPEN_MATERIALS_EVENT, type MaterialsTarget } from "./materials-space-events"
@@ -466,17 +464,6 @@ export default function Layout(props: ParentProps) {
   }
   onCleanup(() => clearTimeout(interactionTimer))
 
-  const modeStyle = createMemo(() => {
-    const mode = layout.mode.all().find((item) => item.id === layout.mode.current())
-    if (!mode) return {}
-    return {
-      "--novaway-mode-color": mode.color,
-      "--novaway-mode-foreground": mode.foreground,
-      "--novaway-mode-tint": `color-mix(in srgb, ${mode.color} 14%, transparent)`,
-      "--novaway-mode-soft": `color-mix(in srgb, ${mode.color} 8%, transparent)`,
-      "--novaway-mode-border": `color-mix(in srgb, ${mode.color} 38%, transparent)`,
-    }
-  })
 
   // 无项目聊天是独立路由（没有 :dir），不能触发「自动打开最近项目」——
   // 否则进去的瞬间会被重定向回项目会话。
@@ -668,18 +655,6 @@ export default function Layout(props: ParentProps) {
   createEffect(() => {
     if (layout.sidebar.opened()) layout.sidebar.close()
   })
-
-  // 项目/工作区切换时会复用同一个布局持久化状态，但右侧文件面板属于当前目录。
-  // 路由变化后统一关闭并清理，避免新项目恢复旧项目的文件标签、文件树或分屏。
-  createEffect(
-    on(
-      () => params.dir,
-      (directory, previous) => {
-        if (previous !== undefined && directory !== previous) layout.sidePane.close()
-      },
-      { defer: true },
-    ),
-  )
 
   createEffect(() => {
     if (!state.autoselect) return
@@ -1061,116 +1036,6 @@ export default function Layout(props: ParentProps) {
     if (!root) return
 
     return projects.find((p) => p.worktree === root)
-  })
-
-  let officeProvisioning: Promise<void> | undefined
-
-  /**
-   * 工作台切换是用户明确表达「现在要办公」的时机。启动时的全量自动装配
-   * 是顺序执行的，办公插件可能排在其它官方插件之后，导致模式已经出现但
-   * 当前 Agent 快照里还没有办公插件。这里针对性触发一次后台安装/激活，
-   * 不阻塞模式切换，也不弹出安装页面；装好后主动刷新所有已知目录。
-   */
-  const ensureOfficePlugin = (directories: readonly string[]) => {
-    const fallback = NOVAWAY_MARKETPLACE_ENTRIES.find((item) => item.name === "com.novaway.office-suite")
-    if (!fallback || officeProvisioning) return
-
-    const refreshDirectories = [...new Set(["global-chat", directories[0]].filter(Boolean))]
-    const requestDirectory = "global-chat"
-    const installedNames = new Set([fallback.name, fallback.name.replace(/^com\.novaway\./, "")])
-
-    officeProvisioning = globalSDK.client.extension
-      .marketplaceCatalog({ directory: requestDirectory })
-      .then((response) => {
-        const installed = response.data?.installed ?? []
-        if (installed.some((item) => installedNames.has(item.name))) return
-        const entry = officeMarketTarget(fallback, response.data?.novaway)
-        return globalSDK.client.extension.marketplaceInstall({
-          directory: requestDirectory,
-          kind: entry.kind,
-          name: entry.name,
-          url: entry.url,
-          ...(entry.version ? { version: entry.version } : {}),
-          ...(entry.sha256 ? { sha256: entry.sha256 } : {}),
-          ...(entry.sourceId ? { sourceId: entry.sourceId } : {}),
-        })
-      })
-      .catch((error) => {
-        // 自动装配失败不影响工作台切换；下次切换或启动自动装配会继续重试。
-        console.warn("[workbench] office plugin provisioning failed", error)
-      })
-      .then(() => Promise.all(refreshDirectories.map((directory) => globalSync.refreshDirectory(directory))))
-      .then(() => undefined)
-      .finally(() => {
-        officeProvisioning = undefined
-      })
-  }
-
-  const selectWorkbench = (mode: AppModeConfig) => {
-    // 先保存旧工作台的目录：切换后项目列表会立即按新工作台过滤，不能再从过滤后的列表取。
-    const candidates = Array.from(
-      new Set([currentDir(), ...layout.projects.all().map((project) => project.worktree)].filter(Boolean)),
-    ) as string[]
-
-    layout.mode.select(mode.id)
-    // Refresh the destination project, which can differ from the previous mode's project.
-    if (mode.group === "office") {
-      const destination = layout.projects.list()[0]?.worktree
-      void ensureOfficePlugin(destination ? [destination] : candidates)
-    }
-
-    if (mode.id === "operations") {
-      // 运营工作台没有运营项目时也不能落到空白首页：优先打开插件声明的工作台 Surface，
-      // 账号矩阵、平台页面和运营对话都由这个 Surface 统一承载。
-      const openSurface = (directory: string) => {
-        const contribution = globalSync.child(directory, { bootstrap: false })[0].plugin_contributions.find((item) => {
-          if (item.kind !== "surface" || item.status !== "active") return false
-          const action = parsePluginSurfaceAction(item.action)
-          return action?.type === "view" && action.viewId === "operations-workbench"
-        })
-        if (!contribution) return false
-        navigate(pluginSurfaceViewPath(base64Encode(directory), contribution.pluginID, "operations-workbench"))
-        return true
-      }
-
-      for (const directory of candidates) {
-        if (openSurface(directory)) return
-      }
-
-      // 某些目录尚未完成 child store bootstrap，先补齐插件贡献后再打开 Surface。
-      const bootstrapDirectory = candidates[0]
-      if (bootstrapDirectory) {
-        void globalSync.bootstrapInstance(bootstrapDirectory).then(() => {
-          if (layout.mode.current() !== mode.id) return
-          openSurface(bootstrapDirectory)
-        })
-        return
-      }
-    }
-
-    // 从运营 Surface 切回普通工作台时，离开插件页面并进入新工作台的第一个项目。
-    const next = layout.projects.list()[0]
-    navigate(next ? `/${base64Encode(next.worktree)}/session` : "/")
-  }
-
-  let modeRedirectKey = ""
-  createEffect(() => {
-    const mode = layout.mode.current()
-    const directory = currentDir()
-    if (!mode || !directory || !pageReady() || !layoutReady()) return
-    if (mode === "operations" && location.pathname.includes("/plugin-view/")) return
-
-    const project = currentProject()
-    if (project) {
-      modeRedirectKey = ""
-      return
-    }
-
-    const next = layout.projects.list()[0]
-    const target = next ? `/${base64Encode(next.worktree)}/session` : "/"
-    if (modeRedirectKey === `${mode}:${target}`) return
-    modeRedirectKey = `${mode}:${target}`
-    navigateWithSidebarReset(target)
   })
 
   let acceptRuntimeDeepLinks = platform.platform !== "desktop"
@@ -2548,7 +2413,6 @@ export default function Layout(props: ParentProps) {
   }
 
   function openProject(directory: string, navigate = true) {
-    layout.projects.assign(directory)
     layout.projects.open(directory)
     server.projects.touch(directory)
     if (navigate) return navigateToProject(directory)
@@ -2662,12 +2526,6 @@ export default function Layout(props: ParentProps) {
     }
     if (project.vcs !== "git") return
     layout.sidebar.toggleWorkspaces(project.worktree)
-  }
-
-  const moveProjectToMode = (directory: string, mode: Parameters<typeof layout.projects.assign>[1]) => {
-    layout.projects.assign(directory, mode)
-    if (mode === layout.mode.current()) return
-    if (pathKey(currentProject()?.worktree ?? "") === pathKey(directory)) navigate("/")
   }
 
   const showEditProjectDialog = (project: LocalProject) => {
@@ -3114,9 +2972,7 @@ export default function Layout(props: ParentProps) {
   const RAIL_WIDTH = 48
   const isMacDesktop = createMemo(() => platform.platform === "desktop" && platform.os === "macos")
   // 当前模式色：图标条和会话面板都要用（rail 在面板外侧，得自己继承一份）。
-  const modeAccent = createMemo(
-    () => layout.mode.all().find((mode) => mode.id === layout.mode.current())?.color ?? "var(--border-hover)",
-  )
+  const modeAccent = () => "var(--app-mode-forge)"
   // 会话面板内容宽度（下限 264px）。
   const panel = createMemo(() => Math.max(264, layout.sidebar.width()))
   // 侧栏总占位 = 图标条 + 展开时的面板宽度；收起后只剩图标条。
@@ -3308,7 +3164,6 @@ export default function Layout(props: ParentProps) {
     navigateToProject,
     navigateToNewSession: (directory) => navigateWithSidebarReset(`/${base64Encode(directory)}/session`),
     closeProject,
-    moveProjectToMode,
     showEditProjectDialog,
     toggleProjectWorkspaces,
     workspacesEnabled: (project) => project.vcs === "git" && layout.sidebar.workspaces(project.worktree)(),
@@ -3858,13 +3713,11 @@ export default function Layout(props: ParentProps) {
         }}
         style={{
           width: panelProps.mobile ? undefined : "100%",
-          // 模式色统一挂在这一层：品牌字标（`Way` 上色）与顶部模式按钮都读它，
-          // 不用各自再找一次当前模式。
           "--mode-accent": modeAccent(),
         }}
       >
         {/* 顶带：窗口拖拽区。桌面端品牌标识已经上移到最左侧图标条顶部（logo 归 rail），
-            这里只在移动端抽屉里保留品牌；桌面端这条带子只剩右侧的收起按钮。
+            移动端抽屉保留品牌，两端都显示固定的 Creova 标识。
             macOS 红绿灯占窗口左上角约 78px，图标条吃掉 48px 后这里让出剩下的 ~30px。 */}
         <div
           data-component="sidebar-top-band"
@@ -3879,7 +3732,7 @@ export default function Layout(props: ParentProps) {
               onClick={() => navigate("/")}
               aria-label={language.t("command.home.open")}
               title={language.t("command.home.open")}
-              aria-current={!layout.mode.hasSelected() ? "page" : undefined}
+              aria-current={location.pathname === "/" ? "page" : undefined}
             >
               <Show
                 when={platform.platform === "desktop" && appAppearance.iconData}
@@ -3887,17 +3740,14 @@ export default function Layout(props: ParentProps) {
               >
                 {(src) => <img src={src()} alt="" class="size-5 shrink-0 object-contain" draggable={false} />}
               </Show>
-              {/* 品牌字标：`Nova` 用前景色、`Way` 用当前模式色。
-                  比纯文本多一档识别度（用户要求"特殊格式"），同时顺带当作模式指示。 */}
               <span class="brand-wordmark text-ui-base truncate">
                 Nova<span class="text-[var(--mode-accent)]">Way</span>
               </span>
             </button>
           </Show>
-          {/* 模式切换放在顶带左侧的留白里：它是全局作用域最重的选择（决定整个工作台的能力面），
-              顶带这一行原本只有右上角一个收起按钮，logo 右边这片空白正好放它（用户指定的位置）。
-              用胶囊形态，不额外撑出一条工具栏。 */}
-          <ModeSwitchButton compact onSelect={selectWorkbench} />
+          <span data-component="active-workbench" class="creova-wordmark shrink-0 px-1.5">
+            Creova
+          </span>
           {/* 更新入口：紧挨着 logo 所在的那条图标栏。
               检查中 → 灰色"检查中"；查到新版本 → 绿色"更新 vX"（点一下开始下载）；
               下载中 → 绿色进度条 + 百分比（进度由主进程推，切页面继续走）；
@@ -3966,9 +3816,7 @@ export default function Layout(props: ParentProps) {
               </Show>
             </span>
           </Tooltip>
-          {/* 导航控件（设置 → 通用 → 高级 → 导航控件）：前进/后退就放在工作模式选择右边，
-              和模式胶囊同一行。以前这两个按钮只在全局标题栏存在，标题栏移除后开关就"没反应"了；
-              现在由这里承接，关掉开关整组消失。 */}
+          {/* 设置 → 通用 → 高级 → 导航控件控制 Creova 右侧的前进和后退按钮。 */}
           <Show when={settings.general.showNavigation()}>
             <div class="flex shrink-0 items-center gap-0.5">
               <Tooltip value={language.t("common.goBack")} placement="bottom">
@@ -4724,6 +4572,11 @@ export default function Layout(props: ParentProps) {
   }
 
   // 全局页面常驻图标栏；会话面板收起时再把新建任务入口移入。
+  const openPluginView = (dir: string, pluginID: string, viewId: string) => {
+    const id = params.id ?? pluginSessionID(dir, location.state)
+    navigate(pluginSurfaceViewPath(dir, pluginID, viewId), { state: { workspaceSession: { dir, id } } })
+  }
+
   const railItems = (): SidebarRailItem[] => {
     const items: SidebarRailItem[] = []
     if (!sidebarVisible()) {
@@ -4803,14 +4656,15 @@ export default function Layout(props: ParentProps) {
       ? globalSync.child(directory, { bootstrap: false })[0].plugin_contributions
       : []
     for (const contribution of pluginContributions) {
-      if (contribution.kind !== "surface" || contribution.slot !== "sidebar.item" || contribution.status !== "active")
+      if (
+        contribution.kind !== "surface" ||
+        (contribution.slot !== "sidebar.item" && contribution.slot !== "workbench") ||
+        contribution.status !== "active"
+      )
         continue
       if (!contribution.title) continue
       const action = parsePluginSurfaceAction(contribution.action)
       if (!action) continue
-      // 运营工作台由顶部工作台切换器打开，不再占用左侧图标栏。
-      // 保留这个兼容判断，让旧版仍声明 sidebar.item 的已安装插件也立即隐藏。
-      if (action.type === "view" && action.viewId === "operations-workbench") continue
       const viewPath =
         action.type === "view" ? pluginSurfaceViewPath(directorySlug, contribution.pluginID, action.viewId) : undefined
       items.push({
@@ -4828,7 +4682,7 @@ export default function Layout(props: ParentProps) {
             openPluginSurfaceUrl(action.url)
             return
           }
-          navigate(pluginSurfaceViewPath(directorySlug, contribution.pluginID, action.viewId))
+          openPluginView(directorySlug, contribution.pluginID, action.viewId)
         },
       })
     }
@@ -4879,7 +4733,7 @@ export default function Layout(props: ParentProps) {
           onClick: () => {
             if (action.type === "command") dispatchPluginCommand(contribution, action.command, pluginContributions)
             else if (action.type === "url") openPluginSurfaceUrl(action.url)
-            else navigate(pluginSurfaceViewPath(directorySlug, contribution.pluginID, action.viewId))
+            else openPluginView(directorySlug, contribution.pluginID, action.viewId)
           },
         })
       }
@@ -4901,12 +4755,11 @@ export default function Layout(props: ParentProps) {
       // 而不是和面板同色糊成一片。
       class="relative bg-background-win-alt flex-1 min-h-0 min-w-0 flex flex-col select-none [&_input]:select-text [&_textarea]:select-text [&_[contenteditable]]:select-text"
       style={{
-        ...modeStyle(),
         // 四帧同心圆：值由运行平台决定，桌面端由 Windows 5px / macOS 6px 收窄，
         // Web 与 Linux 保持 12px（= 现有 rounded-lg，因此 Web 观感不变）。
         "--workspace-panel-radius": `${workspacePanelRadiusPx(platform.os)}px`,
       }}
-      data-app-mode={layout.mode.current() ?? "none"}
+      data-app-mode="forge"
       data-workspace-panel-radius={workspacePanelRadiusPx(platform.os)}
       // 所有整帧页面只覆盖主工作区的内容区域；主页面 Header（包括唯一一组窗控）始终保留。
       // 页面自身从 Header 下方开始渲染，避免打开设置/扩展/数据库时再盖住主帧顶栏。
@@ -4951,7 +4804,7 @@ export default function Layout(props: ParentProps) {
                           class="flex size-10 items-center justify-center rounded-[10px] text-foreground transition-colors hover:bg-hover"
                           onClick={() => navigate("/")}
                           aria-label={language.t("command.home.open")}
-                          aria-current={!layout.mode.hasSelected() ? "page" : undefined}
+                          aria-current={location.pathname === "/" ? "page" : undefined}
                         >
                           <Show
                             when={appAppearance.iconData}
@@ -5093,6 +4946,7 @@ export default function Layout(props: ParentProps) {
                   还正好压在 Header 标题上，既难点中又遮住标题。 */}
               <main
                 class="size-full overflow-x-hidden flex flex-col items-start min-w-0"
+                data-sidebar-resizing={state.sizing ? "" : undefined}
                 data-app-startup-screen={startupSessionReady() ? "ready" : undefined}
               >
                 <Suspense

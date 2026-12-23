@@ -40,18 +40,22 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
     const scope = yield* Scope.Scope
     const cache = new Map<string, Entry>()
     const globalDirectory = path.join(Global.Path.data, "global-chat")
+    const chatSessionsDirectory = path.join(globalDirectory, "sessions")
 
     const boot = (input: LoadInput & { directory: string }) =>
       Effect.gen(function* () {
-        const ctx: InstanceContext =
-          input.scope === "global"
-            ? {
-                directory: globalDirectory,
-                worktree: globalDirectory,
-                project: yield* project.globalChat(),
-                scope: "global",
-              }
-            : input.project && input.worktree
+        // A private chat directory keeps its owner and filesystem boundary on a cold load.
+        const chat =
+          input.scope === "global" || path.dirname(input.directory) === AppFileSystem.resolve(chatSessionsDirectory)
+        const directory = input.scope === "global" ? globalDirectory : input.directory
+        const ctx: InstanceContext = chat
+          ? {
+              directory,
+              worktree: directory,
+              project: yield* project.globalChat(),
+              scope: input.scope ?? "project",
+            }
+          : input.project && input.worktree
               ? {
                   directory: input.directory,
                   worktree: input.worktree,

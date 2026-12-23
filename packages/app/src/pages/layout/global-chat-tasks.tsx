@@ -20,10 +20,16 @@ export function GlobalChatTasks() {
   const language = useLanguage()
   const navigate = useNavigate()
   const params = useParams()
-  const [store] = globalSync.child("global-chat", { bootstrap: false })
+  const directory = "global-chat"
+  const [store, setStore] = globalSync.child(directory, { bootstrap: false })
 
   const sessions = createMemo(() =>
-    sortedRootSessionsFrom([store], Date.now(), layout.pinned.sessions(), layout.taskList.sortBy()),
+    sortedRootSessionsFrom(
+      [{ globalChat: true, session: store.session }],
+      Date.now(),
+      layout.pinned.sessions(),
+      layout.taskList.sortBy(),
+    ),
   )
   const [collapsed, setCollapsed] = createSignal(new Set<string>())
   const customGroups = createMemo(() => {
@@ -45,8 +51,7 @@ export function GlobalChatTasks() {
   })
 
   const removeSession = (session: Session) => {
-    const [, setSessionStore] = globalSync.child(session.directory)
-    setSessionStore(
+    setStore(
       "session",
       produce((draft) => {
         const index = draft.findIndex((item) => item.id === session.id)
@@ -56,9 +61,8 @@ export function GlobalChatTasks() {
   }
 
   const archiveSession = async (session: Session) => {
-    await globalSync.sdkForDirectory("global-chat").session.update({
+    await globalSync.sdkForDirectory(directory).session.update({
       sessionID: session.id,
-      directory: session.directory,
       time: { archived: Date.now() },
     })
     removeSession(session)
@@ -79,17 +83,15 @@ export function GlobalChatTasks() {
         updated={() => session.time?.updated}
         selected={() => params.id === session.id}
         sessionID={session.id}
-        directory={session.directory}
+        directory={directory}
         pinned={layout.pinned.session(session.id)}
         onTogglePin={() => layout.pinned.toggleSession(session.id)}
         onRename={async (title) => {
-          await globalSync.sdkForDirectory("global-chat").session.update({
+          await globalSync.sdkForDirectory(directory).session.update({
             sessionID: session.id,
             title,
-            directory: session.directory,
           })
-          const [, setSessionStore] = globalSync.child(session.directory)
-          setSessionStore(
+          setStore(
             "session",
             produce((draft) => {
               const item = draft.find((entry) => entry.id === session.id)

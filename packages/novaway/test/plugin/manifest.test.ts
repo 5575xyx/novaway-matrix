@@ -321,6 +321,13 @@ describe("v2 Surface / Previewer declarations", () => {
               title: "Settings",
               view: { type: "declarative", fields: [{ key: "enabled", type: "boolean", label: "Enabled" }] },
             },
+            {
+              slot: "workbench",
+              id: "operations",
+              title: "运营工作台",
+              icon: "globe",
+              action: { type: "view", viewId: "operations", render: { type: "builtin", component: "operations-workbench" } },
+            },
           ],
           previewers: [
             {
@@ -339,6 +346,10 @@ describe("v2 Surface / Previewer declarations", () => {
     expect(hit.manifest.contributes.surfaces?.[0]).toMatchObject({
       slot: "sidebar.item",
       action: { type: "view", render: { type: "iframe", url: "https://example.test/ui" } },
+    })
+    expect(hit.manifest.contributes.surfaces?.[2]).toMatchObject({
+      slot: "workbench",
+      action: { type: "view", viewId: "operations", render: { type: "builtin", component: "operations-workbench" } },
     })
     expect(hit.manifest.contributes.previewers?.[0]).toMatchObject({
       id: "foo",

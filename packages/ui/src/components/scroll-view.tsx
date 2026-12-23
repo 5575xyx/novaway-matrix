@@ -236,7 +236,7 @@ export function ScrollView(props: ScrollViewProps) {
         ref={viewportRef}
         class="scroll-view__viewport"
         onScroll={(e) => {
-          scheduleThumbUpdate()
+          if (!local.hideScrollbar) scheduleThumbUpdate()
           if (typeof events.onScroll === "function") events.onScroll(e as any)
         }}
         onWheel={events.onWheel as any}

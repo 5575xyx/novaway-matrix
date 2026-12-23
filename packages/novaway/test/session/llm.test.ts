@@ -6,6 +6,7 @@ import z from "zod"
 import { makeRuntime } from "../../src/effect/run-service"
 import { InstanceRef } from "../../src/effect/instance-ref"
 import { LLM } from "../../src/session/llm"
+import { RESPONSE_LANGUAGE } from "../../src/session/response-language"
 import type { InstanceContext } from "../../src/project/instance-context"
 import {
   Service as PluginRuntimeServiceTag,
@@ -433,6 +434,7 @@ describe("session.llm.stream", () => {
           setEnabled: () => Effect.void,
           activateBuiltin: () => Effect.void,
           activateOnDemand: () => Effect.void,
+          syncMarketplace: () => Effect.void,
         } satisfies PluginRuntimeServiceInterface
         try {
           await drain(
@@ -442,7 +444,7 @@ describe("session.llm.stream", () => {
               model: resolved,
               agent,
               teamMode: "auto",
-              system: ["You are a helpful assistant."],
+              system: ["Respond in English."],
               messages: [{ role: "user", content: "Hello" }],
               tools: {},
             },
@@ -472,6 +474,8 @@ describe("session.llm.stream", () => {
           .filter((message) => message.role === "system")
           .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)))
           .join("\n")
+        expect(systemText.startsWith(RESPONSE_LANGUAGE + "\n")).toBe(true)
+        expect(systemText).toContain("Respond in English.")
         expect(systemText).toContain("<creova-orchestrator>")
         expect(systemText).toContain("主助手和编排总控")
         expect(systemText).toContain("<novaway-workflow-policy>")
@@ -788,6 +792,7 @@ describe("session.llm.stream", () => {
         expect(body.model).toBe(resolved.api.id)
         expect(body.stream).toBe(true)
         expect((body.reasoning as { effort?: string } | undefined)?.effort).toBe("high")
+        expect(JSON.stringify(body.input)).toContain(JSON.stringify(RESPONSE_LANGUAGE).slice(1, -1))
 
         const maxTokens = body.max_output_tokens as number | undefined
         expect(maxTokens).toBe(ProviderTransform.maxOutputTokens(resolved))
@@ -1138,6 +1143,7 @@ describe("session.llm.stream", () => {
         const body = capture.body
 
         expect(capture.url.pathname.endsWith("/messages")).toBe(true)
+        expect((body.system as { text: string }[])[0]?.text).toBe(RESPONSE_LANGUAGE)
         expect(body.model).toBe(resolved.api.id)
         expect(body.max_tokens).toBe(ProviderTransform.maxOutputTokens(resolved))
         expect(body.temperature).toBe(0.4)
@@ -1508,6 +1514,7 @@ describe("session.llm.stream", () => {
           | undefined
 
         expect(capture.url.pathname).toBe(pathSuffix)
+        expect(JSON.stringify(body.systemInstruction)).toContain(JSON.stringify(RESPONSE_LANGUAGE).slice(1, -1))
         expect(config?.temperature).toBe(0.3)
         expect(config?.topP).toBe(0.8)
         expect(config?.maxOutputTokens).toBe(ProviderTransform.maxOutputTokens(resolved))

@@ -34,6 +34,7 @@ import {
   bootstrapGlobal,
   loadAgentsQuery,
   loadGlobalConfigQuery,
+  loadOptionalCommands,
   loadPathQuery,
   loadPluginContributionsQuery,
   loadProjectsQuery,
@@ -56,7 +57,7 @@ import type { ProjectMeta } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
-import { cmp, directoryKey } from "./global-sync/utils"
+import { cmp, directoryKey, type DirectoryKey } from "./global-sync/utils"
 import { PathKey } from "@/utils/path-key"
 import { sessionLibraryOf } from "@/utils/server-health"
 
@@ -111,6 +112,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
 
   const desktop = usePlatform().platform === "desktop"
   const sdkCache = new Map<string, NovawayClient>()
+  const commandLoads = new Map<DirectoryKey, Promise<void>>()
   const booting = new Map<string, Promise<void>>()
   const sessionLoads = new Map<string, Promise<void>>()
   const activityLoads = new Map<string, Promise<void>>()
@@ -171,11 +173,6 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     beginResourceLoad(key, label, true)
     return request
   }
-  // Solid child stores are normally sufficient to invalidate the mode memo. Keep
-  // an explicit revision as well because Agent refreshes can happen from an SSE
-  // callback outside the computation that first created a child store.
-  const [agentRevision, bumpAgentRevision] = createSignal(0)
-
   const sdkFor = (directory: string) => {
     const key = directoryKey(directory)
     const cached = sdkCache.get(key)
@@ -261,11 +258,8 @@ function createGlobalSync(sessionCacheIdentity?: string) {
         })
         void warmResource("global:providers", "供应商与模型目录", () => loadProviders(), 0)
       } finally {
-        // Release speculative directory/provider work once the first-screen
-        // bootstrap settles, whether it succeeded or failed. Without this,
-        // background jobs remain queued forever and agent/model readiness can
-        // never complete.
-        background.setOpen(true)
+        // Layout opens the queue after the foreground list and messages settle.
+        // An unconditional open here races that gate and the input idle guard.
         finishResourceLoad("global:critical", success)
       }
       bootedAt = Date.now()
@@ -342,6 +336,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       sessionMeta.delete(key)
       queryClient.removeQueries({ queryKey: [...childListKey, key] })
       activityLoaded.delete(key)
+      commandLoads.delete(key)
       sdkCache.delete(key)
       const resourceKey = `directory:${key}`
       const completed = resourceCompleted.delete(resourceKey)
@@ -366,7 +361,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     if (!projectProviderOverride(store.config)) return
     const data = await queryClient.fetchQuery(queryOptionsApi.providers(key)).catch(() => undefined)
     if (!data) return
-    setStore("provider_project", reconcile(data))
+    setStore("provider_project", data)
   }
 
   function applySessionList(directory: string, rows: Session[], total: number, loadedLimit: number) {
@@ -491,24 +486,57 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     })
   }
 
-  /**
-   * Reconcile one directory after a plugin installation or activation.
-   *
-   * Marketplace installs can finish before the session's initial bootstrap has
-   * populated its child store.  In that window the workbench picker may already
-   * be visible (from the mode discovery request), while PromptInput still sees
-   * the old agent list and incorrectly tells the user to install the plugin.
-   * Keep this repair path in the shared sync layer so every consumer updates the
-   * same child store instead of maintaining a second, stale agent snapshot.
-   */
+  // Share both in-flight and successful loads. A failed refresh keeps the last working
+  // snapshot but allows the next slash-menu opening to request a fresh one.
+  function ensureCommands(directory: string, refresh = false) {
+    const key = directoryKey(directory)
+    const child = children.children[key]
+    if (!child || key === "global-chat") return Promise.resolve()
+    const previous = commandLoads.get(key)
+    if (previous && !refresh) return previous
+    const request = loadOptionalCommands(sdkFor(directory)).then((commands) => {
+      if (commandLoads.get(key) !== request) return
+      if (!commands) {
+        commandLoads.delete(key)
+        return
+      }
+      child[1]("command", commands)
+    })
+    commandLoads.set(key, request)
+    return request
+  }
+
+  const refreshingPlugins = new Map<string, { again: boolean }>()
   async function refreshDirectory(directory: string) {
     const key = directoryKey(directory)
     if (!key) return
-    const [store, setStore] = children.child(directory, { bootstrap: false })
+    const pending = refreshingPlugins.get(key)
+    if (pending) {
+      pending.again = true
+      return
+    }
+    const state = { again: false }
+    refreshingPlugins.set(key, state)
+    children.pin(key)
+    try {
+      do {
+        state.again = false
+        await refreshPluginLists(directory, key, state)
+      } while (state.again)
+    } finally {
+      refreshingPlugins.delete(key)
+      children.unpin(key)
+    }
+  }
+
+  async function refreshPluginLists(directory: string, key: DirectoryKey, state: { again: boolean }) {
+    const [, setStore] = children.child(directory, { bootstrap: false })
     await sdkFor(directory)
       .extension.reload({ directory })
       .catch(() => undefined)
-    const [agents, contributions, commands] = await Promise.all([
+    if (state.again) return
+    void ensureCommands(directory, true)
+    const [agents, contributions] = await Promise.all([
       queryClient
         .invalidateQueries({ queryKey: queryOptionsApi.agents(key).queryKey })
         .then(() => queryClient.fetchQuery(queryOptionsApi.agents(key)))
@@ -517,16 +545,11 @@ function createGlobalSync(sessionCacheIdentity?: string) {
         .invalidateQueries({ queryKey: queryOptionsApi.contributions(key).queryKey })
         .then(() => queryClient.fetchQuery(queryOptionsApi.contributions(key)))
         .catch(() => undefined),
-      sdkFor(directory)
-        .command.list()
-        .then((response) => response.data ?? [])
-        .catch(() => undefined),
     ])
+    if (state.again) return
     batch(() => {
       if (agents) setStore("agent", agents)
       if (contributions) setStore("plugin_contributions", contributions)
-      if (commands) setStore("command", commands)
-      if (agents) bumpAgentRevision((revision) => revision + 1)
     })
   }
 
@@ -579,15 +602,6 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       )
   }
 
-  async function warmAgents(directory: string) {
-    const key = directoryKey(directory)
-    if (!key) return
-    const data = await queryClient.ensureQueryData(queryOptionsApi.agents(key))
-    const [store, setStore] = children.ensureChild(directory)
-    if (store.agent === data) return
-    setStore("agent", data)
-  }
-
   async function bootstrapInstance(directory: string) {
     const key = directoryKey(directory)
     if (!key) return
@@ -617,14 +631,15 @@ function createGlobalSync(sessionCacheIdentity?: string) {
             (await background.run(async () => {
               const data = await queryClient.ensureQueryData(loadAgentsQuery(directory, sdk))
               child[1]("agent", data)
-              bumpAgentRevision((revision) => revision + 1)
               await loadActivity(directory)
               return true
             }, 0)) === true && child[0].sessionList !== "error"
           child[1]("status", "complete")
           return
         }
-        success = await bootstrapDirectory({
+        // Optional commands must not hold up project readiness or the refresh queue.
+        const refreshCommands = child[0].status === "complete"
+        const ready = bootstrapDirectory({
           directory,
           global: {
             config: globalStore.config,
@@ -640,7 +655,11 @@ function createGlobalSync(sessionCacheIdentity?: string) {
           translate: language.t,
           queryClient,
         })
-        bumpAgentRevision((revision) => revision + 1)
+        void background.run(
+          () => (children.children[key] === child ? ensureCommands(directory, refreshCommands) : undefined),
+          1,
+        )
+        success = await ready
       })
       .catch((error) => {
         console.warn("Failed to refresh workspace", directory, error)
@@ -684,50 +703,10 @@ function createGlobalSync(sessionCacheIdentity?: string) {
 
     if (directory === "global") {
       if (event.type === "plugin.changed") {
-        // 插件安装/启停/卸载通常通过 global 目录广播。它没有对应的项目
-        // child event，因此必须主动刷新所有已知项目的 Agent、命令和 Surface，
-        // 否则左上角工作台和左侧插件入口会等到下次打开项目才更新。
-        const directories = new Set(globalStore.project.map((project) => project.worktree))
-        for (const projectDirectory of directories) {
-          const projectKey = directoryKey(projectDirectory)
-          const existing = children.children[projectKey]
-          if (!existing) {
-            void bootstrapInstance(projectDirectory)
-            continue
-          }
-
-          const [store, setStore] = existing
-          const props = event.properties as { pluginID?: string; enabled?: boolean }
-          if (props.pluginID && props.enabled === false) {
-            setStore(
-              "plugin_contributions",
-              store.plugin_contributions.filter((item) => item.pluginID !== props.pluginID),
-            )
-          }
-          void sdkFor(projectDirectory)
-            .extension.reload({ directory: projectDirectory })
-            .catch(() => undefined)
-            .then(() =>
-              queryClient
-                .invalidateQueries({ queryKey: queryOptionsApi.agents(projectKey).queryKey })
-                .then(() => queryClient.fetchQuery(queryOptionsApi.agents(projectKey)))
-                .then((data) => {
-                  setStore("agent", data)
-                  bumpAgentRevision((revision) => revision + 1)
-                }),
-            )
-          void sdkFor(projectDirectory)
-            .extension.contributions({ directory: projectDirectory })
-            .catch(() => undefined)
-            .then(() =>
-              queryClient
-                .invalidateQueries({ queryKey: queryOptionsApi.contributions(projectKey).queryKey })
-                .then(() => queryClient.fetchQuery(queryOptionsApi.contributions(projectKey)))
-                .then((data) => setStore("plugin_contributions", data)),
-            )
-          void sdkFor(projectDirectory)
-            .command.list()
-            .then((response) => setStore("command", response.data ?? []))
+        // Marketplace changes affect all open projects, including worktrees and projects
+        // whose metadata has not loaded yet.
+        for (const directory of children.directories()) {
+          if (directory !== "global-chat") void refreshDirectory(directory)
         }
       }
 
@@ -781,13 +760,10 @@ function createGlobalSync(sessionCacheIdentity?: string) {
           .then(() => queryClient.fetchQuery(queryOptionsApi.agents(key)))
           .then((data) => {
             setStore("agent", data)
-            bumpAgentRevision((revision) => revision + 1)
           })
       },
       loadCommands: () => {
-        void sdkFor(directory)
-          .command.list()
-          .then((response) => setStore("command", response.data ?? []))
+        void ensureCommands(directory, true)
       },
       loadContributions: () => {
         void queryClient
@@ -889,7 +865,6 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       return globalStore.ready
     },
     warmResource,
-    warmAgents,
     background,
     messageLoadFailed(directory: string, id: string) {
       return failedStartupMessage() === sessionViewKey(directory, id)
@@ -929,10 +904,9 @@ function createGlobalSync(sessionCacheIdentity?: string) {
     },
     directoryList: children.directoryList,
     directories: children.directories,
-    agentRevision,
     peek: children.peek,
     bootstrapInstance,
-    refreshDirectory,
+    ensureCommands,
     queryOptions: queryOptionsApi,
     sdkForDirectory: sdkFor,
     // bootstrap,

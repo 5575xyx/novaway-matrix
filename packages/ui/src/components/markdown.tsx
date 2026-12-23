@@ -11,7 +11,7 @@ import { downloadFile, filenameFromUrl } from "../util/download"
 import { ComponentProps, createEffect, createMemo, createResource, createSignal, onCleanup, splitProps } from "solid-js"
 import { isServer } from "solid-js/web"
 import { sharePendingMarkdown } from "./markdown-pending"
-import { plainStreamingRender, stream } from "./markdown-stream"
+import { plainHistoryHTML, plainStreamingRender, stream } from "./markdown-stream"
 import { dirPath, filePath, fileReferences, urlPattern } from "./markdown-file-path"
 import { fileIconArtwork } from "./file-icon"
 
@@ -641,7 +641,7 @@ export function Markdown(
   const [root, setRoot] = createSignal<HTMLDivElement>()
   let previousPlainRender: ReturnType<typeof plainStreamingRender>
   const plainRender = createMemo(() => {
-    if (!local.streaming) {
+    if (!local.streaming || marked.custom) {
       previousPlainRender = undefined
       return undefined
     }
@@ -710,6 +710,9 @@ export function Markdown(
       }
       if (!src.streaming) {
         cancelStreamParse()
+        // Avoid two DOM passes and a row-height correction on first scroll into view.
+        const prose = !marked.custom && plainHistoryHTML(src.text)
+        if (prose) return { html: prose }
         // A virtualized history row can paint cached HTML synchronously, without
         // first laying out a plain-text placeholder at a different height.
         const hash = checksum(src.text)
@@ -908,7 +911,7 @@ export function Markdown(
       }
     }
 
-    if (!singleCode || local.onTaskToggle) temp.innerHTML = content
+    if (!singleCode || local.onTaskToggle || content.includes('class="shiki"')) temp.innerHTML = content
     const tailIsLast = !!standaloneTail && standaloneTail.isEqualNode(temp.lastElementChild)
     decorate(temp, labels, onFileOpen)
     if (!local.streaming && container.closest('[data-component="text-part"]')) {

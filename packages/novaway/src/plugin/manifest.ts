@@ -366,6 +366,7 @@ function readKind(raw: Record<string, unknown>, issues: Issue[]): PluginKind | u
 }
 
 const SURFACE_SLOTS = new Set([
+  "workbench",
   "sidebar.item",
   "sidebar.footer",
   "settings.section",

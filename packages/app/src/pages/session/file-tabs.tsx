@@ -29,7 +29,6 @@ import { decryptPdf, isEncryptedPdf } from "@novaway/core/office/pdf/decrypt"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { Button } from "@novaway/ui/button"
 import { IconButton } from "@novaway/ui/icon-button"
-import { Tabs } from "@novaway/ui/tabs"
 import { showToast } from "@novaway/ui/toast"
 import { writeClipboard } from "@novaway/ui/util/clipboard"
 import { selectionFromLines, useFile, type FileSelection, type SelectedLineRange } from "@/context/file"
@@ -518,6 +517,28 @@ function PluginFilePreviewerHost(props: {
   )
 }
 
+// Share in-flight desktop discovery across tabs. Match the desktop editor detection TTL.
+function desktopFileApps(platform: ReturnType<typeof usePlatform>) {
+  const icons = async () => {
+    const result: Record<string, string> = {}
+    if (platform.os !== "windows" || !platform.resolveAppPath || !platform.getFileIcon) return result
+    for (const name of ["explorer.exe", "wt.exe", "powershell.exe", "cmd.exe"]) {
+      const resolved = await platform.resolveAppPath(name).catch(() => null)
+      if (!resolved) continue
+      const icon = await platform.getFileIcon(resolved).catch(() => null)
+      if (icon) result[name] = icon
+    }
+    return result
+  }
+  return {
+    expires: Date.now() + 60_000,
+    editors: platform.getInstalledEditors?.().catch(() => []),
+    office: platform.getOfficeApps?.().catch(() => []),
+    icons: icons(),
+  }
+}
+const fileApps = new WeakMap<ReturnType<typeof usePlatform>, ReturnType<typeof desktopFileApps>>()
+
 export function FileTabContent(props: { tab: string; onBrowse?: (path: string) => void }) {
   const file = useFile()
   const comments = useComments()
@@ -572,65 +593,21 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   const activeFilePreviewer = createMemo(() => pluginFilePreviewer(path(), directoryStore.plugin_contributions))
   // 关闭守卫由 Office 编辑器保活缓存常驻注册（见 office-editor-keepalive）：
   // 标签 inactive 时编辑器仍保活，守卫读缓存实例的脏状态，关闭照样能拦截。
-  createEffect(() => {
-    if (platform.platform !== "desktop" || !platform.getInstalledEditors) {
-      setInstalledEditors([])
-      return
-    }
+  if (platform.platform === "desktop") {
+    const cached = fileApps.get(platform)
+    const apps = cached && cached.expires > Date.now() ? cached : desktopFileApps(platform)
+    fileApps.set(platform, apps)
     let active = true
-    void platform
-      .getInstalledEditors()
-      .then((editors) => {
-        if (active) setInstalledEditors(editors)
-      })
-      .catch(() => {
-        if (active) setInstalledEditors([])
-      })
-    onCleanup(() => {
-      active = false
-    })
-  })
-  createEffect(() => {
-    if (platform.platform !== "desktop" || !platform.resolveAppPath || !platform.getFileIcon) return
-    let active = true
-    const names = platform.os === "windows" ? ["explorer.exe", "wt.exe", "powershell.exe", "cmd.exe"] : []
-    void (async () => {
-      const icons: Record<string, string> = {}
-      for (const name of names) {
-        const resolved = await platform.resolveAppPath?.(name).catch(() => null)
-        if (!resolved) continue
-        const icon = await platform.getFileIcon?.(resolved).catch(() => null)
-        if (icon) icons[name] = icon
-      }
+    onCleanup(() => { active = false })
+    void apps.editors?.then((editors) => active && setInstalledEditors(editors))
+    void apps.office?.then((apps) => active && setOfficeApps(apps))
+    void apps.icons.then((icons) => {
       if (!active) return
       setSystemAppIcons(icons)
       if (icons["wt.exe"]) setTerminalApp("wt.exe")
-      else if (icons["powershell.exe"]) setTerminalApp("powershell.exe")
-      else if (icons["cmd.exe"]) setTerminalApp("cmd.exe")
-    })()
-    onCleanup(() => {
-      active = false
+      else if (!icons["powershell.exe"] && icons["cmd.exe"]) setTerminalApp("cmd.exe")
     })
-  })
-
-  createEffect(() => {
-    if (platform.platform !== "desktop" || !platform.getOfficeApps) {
-      setOfficeApps([])
-      return
-    }
-    let active = true
-    void platform
-      .getOfficeApps()
-      .then((apps) => {
-        if (active) setOfficeApps(apps)
-      })
-      .catch(() => {
-        if (active) setOfficeApps([])
-      })
-    onCleanup(() => {
-      active = false
-    })
-  })
+  }
   // 该文件在当前会话里有没有改动。有的话预览直接走「变更前后对照」，
   // 而不是把改动后的内容当普通文本铺开 —— 用户点的是"变更里的文件"。
   const sessionDiff = useSessionDiff()
@@ -1092,7 +1069,11 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
       if (gutterRef) gutterRef.scrollTop = view.scrollTop
       // 文件被别处改短了：偏移量要夹回当前长度，否则 setSelectionRange 会抛错。
       const length = el.value.length
-      el.setSelectionRange(Math.min(view.selectionStart, length), Math.min(view.selectionEnd, length))
+      // Restoring a saved cursor must not steal focus from the tree or trigger completion.
+      const start = Math.min(view.selectionStart, length)
+      const end = Math.min(view.selectionEnd, length)
+      if (el instanceof HTMLTextAreaElement) el.setSelectionRange(start, end)
+      else el.setSelectionRange(start, end, false)
     })
   }
 
@@ -2766,7 +2747,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
   createEffect(() => {
     if (!editing() || !layout.sidePane.opened()) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+      if (!contentRef?.isConnected || !(event.metaKey || event.ctrlKey) || event.altKey) return
       const key = event.key.toLowerCase()
       const redo = event.shiftKey ? key === "z" : key === "y"
       if (!redo && key !== "z") return
@@ -4065,6 +4046,14 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
     }),
   )
 
+  createEffect(on(activeFileTab, (active, previous) => {
+    if (previous !== props.tab || active === props.tab) return
+    setSelectionMenu(undefined)
+    setContextMenu(undefined)
+    flushDrafts()
+    void saves.flush()
+  }))
+
   onCleanup(() => {
     disposed = true
     const p = path()
@@ -4595,7 +4584,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
 
   return (
     <>
-      <Tabs.Content value={props.tab} class="relative h-full">
+      <div role="tabpanel" aria-label={path()} class="relative min-h-0 flex-1 overflow-y-auto" data-slot="file-content">
         <div
           ref={(el) => {
             contentRef = el
@@ -5821,7 +5810,7 @@ export function FileTabContent(props: { tab: string; onBrowse?: (path: string) =
             )}
           </Show>
         </div>
-      </Tabs.Content>
+      </div>
       <Show when={shortcutHelpOpen()}>
         <ShortcutHelp onClose={() => setShortcutHelpOpen(false)} />
       </Show>

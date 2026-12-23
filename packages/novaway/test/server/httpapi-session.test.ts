@@ -16,6 +16,7 @@ import { Project } from "../../src/project/project"
 import { ProjectID } from "../../src/project/schema"
 import { Server } from "../../src/server/server"
 import { SessionPaths } from "../../src/server/routes/instance/httpapi/groups/session"
+import { GlobalPaths } from "../../src/server/routes/instance/httpapi/groups/global"
 import { Session } from "@/session/session"
 import { MessageID, PartID, SessionID, type SessionID as SessionIDType } from "../../src/session/schema"
 import { MessageV2 } from "../../src/session/message-v2"
@@ -230,6 +231,7 @@ describe("session HttpApi", () => {
   it.instance("creates isolated conversations outside user project scope", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
+      const ordinary = yield* createSession()
       const response = yield* request(SessionPaths.globalCreate, { method: "POST" })
       const created = yield* json<Session.Info>(response)
       expect(created.scope).toBe("project")
@@ -259,6 +261,16 @@ describe("session HttpApi", () => {
         body: JSON.stringify({ messageID, noReply: true, parts: [{ type: "text", text: "hello" }] }),
       })
       expect(accepted.status).toBe(200)
+      const listInbox = () =>
+        requestJson<Session.Info[]>(`${SessionPaths.list}?directory=global-chat&roots=true&limit=50`)
+      const inbox = yield* listInbox()
+      const ids = inbox.map((row) => row.id)
+      expect(ids).toContain(created.id)
+      expect(ids).toContain(second.id)
+      expect(ids).not.toContain(ordinary.id)
+      const privateHeaders = { "x-novaway-directory": created.directory }
+      const privateRows = yield* requestJson<Session.Info[]>(SessionPaths.list, { headers: privateHeaders })
+      expect(privateRows.map((row) => row.id)).toEqual([created.id])
       for (const text of ["hello", "changed"]) {
         const replay = yield* request(sessionPath(SessionPaths.prompt), {
           headers: { ...headers, "content-type": "application/json" },
@@ -267,6 +279,15 @@ describe("session HttpApi", () => {
         })
         expect(replay.status).toBe(400)
       }
+      // Drop the actual HTTP server's instance cache before reopening the conversation.
+      expect(yield* requestJson<boolean>(GlobalPaths.dispose, { method: "POST" })).toBe(true)
+      const history = yield* requestJson<MessageV2.WithParts[]>(sessionPath(SessionPaths.messages), { headers })
+      expect(history[0]?.parts.filter((part) => part.type === "text")).toMatchObject([{ text: "hello" }])
+      const reopened = yield* requestJson<Project.Info>("/project/current", { headers: privateHeaders })
+      expect(reopened.id).toBe(ProjectID.chat)
+      const reopenedPath = yield* requestJson<{ worktree: string }>("/path", { headers: privateHeaders })
+      expect(reopenedPath.worktree).toBe(created.directory)
+      expect((yield* listInbox()).map((row) => row.id)).toContain(created.id)
       const asyncID = MessageID.ascending()
       const dispatch = (text: string) =>
         request(sessionPath(SessionPaths.promptAsync), {

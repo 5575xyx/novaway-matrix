@@ -48,9 +48,8 @@ import { DiffChanges } from "@novaway/ui/diff-changes"
 import { FileIcon } from "@novaway/ui/file-icon"
 import { FileReferenceText } from "@novaway/ui/file-reference-text"
 import { Icon } from "@novaway/ui/icon"
-import { IconButton } from "@novaway/ui/icon-button"
+import { IconButton, MessageAction } from "@novaway/ui/icon-button"
 import { ImagePreview } from "@novaway/ui/image-preview"
-import { Tooltip } from "@novaway/ui/tooltip"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { InlineInput } from "@novaway/ui/inline-input"
 import { SessionRetry } from "@novaway/ui/session-retry"
@@ -293,7 +292,9 @@ function sameKeys(a: readonly string[] | undefined, b: readonly string[] | undef
 }
 
 const timelineCacheLimit = 16
-const timelineFallbackItemSize = 60
+// A turn mixes short controls and taller text. A closer estimate avoids
+// mounting extra rows that disappear again on the first height correction.
+const timelineFallbackItemSize = 96
 const timelineCache = new Map<string, { keys: readonly string[]; cache: VirtualizerHandle["cache"] }>()
 
 function readTimelineCache(id: string, keys: readonly string[]) {
@@ -993,12 +994,12 @@ export function MessageTimeline(props: {
   setScrollRef: (el: HTMLDivElement | undefined) => void
   onTimelineTitleChange?: (visible: boolean) => void
   onScheduleScrollState: (el: HTMLDivElement) => void
-  onAutoScrollHandleScroll: () => void
+  onAutoScrollHandleScroll: (offset: number) => void
   onPauseFollow: () => void
   onMarkScrollGesture: (target?: EventTarget | null) => void
   hasScrollGesture: () => boolean
   onUserScroll: () => void
-  onHistoryScroll: () => void
+  onHistoryScroll: (offset: number) => void
   onAutoScrollInteraction: (event: MouseEvent) => void
   shouldAnchorBottom: () => boolean
   centered: boolean
@@ -2090,10 +2091,10 @@ export function MessageTimeline(props: {
     props.onMarkScrollGesture(event.currentTarget)
   }
 
-  // Keep receiving SSE updates in the store, but defer expensive Markdown
-  // projection for the live tail during a manual scroll through history.
+  // Both completed and active conversations can reverse direction during a
+  // gesture. Only an active reply needs to defer Markdown while reading.
   const [readingHistory, setReadingHistory] = createSignal(false)
-  const deferStreaming = createMemo(() => readingHistory() && !props.shouldAnchorBottom())
+  const deferStreaming = createMemo(() => readingHistory() && working() && !props.shouldAnchorBottom())
   let readingTimer: ReturnType<typeof setTimeout> | undefined
   const readingIdleMs = 250
   const finishReading = () => {
@@ -2107,25 +2108,36 @@ export function MessageTimeline(props: {
     setReadingHistory(false)
   }
   let lastReadingScroll = 0
-  onCleanup(() => clearTimeout(readingTimer))
+  createEffect(
+    on(sessionKey, () => {
+      setScrollTrail([])
+      setReadingHistory(false)
+      onCleanup(() => {
+        clearTimeout(readingTimer)
+        readingTimer = undefined
+      })
+    }),
+  )
 
-  const handleListScroll = (event: Event & { currentTarget: HTMLDivElement }) => {
+  // Virtua reads the offset before mounting rows. Reuse that sample so that
+  // follow mode and history pagination don't force layout after the DOM changes.
+  const handleListScroll = (offset: number) => {
     // Programmatic virtualizer scrolls already follow the active bottom anchor.
     // Avoid scroll-state/scrollHeight work unless a recent user gesture can change it.
-    if (!props.hasScrollGesture()) return
+    const root = listRoot
+    if (!root || !props.hasScrollGesture()) return
     if (fallbackFrame !== undefined) cancelAnimationFrame(fallbackFrame)
     fallbackFrame = undefined
     widthAnchor = undefined
     previewAnchor = undefined
     if (virtualizer) readingAnchor = captureViewportAnchor(virtualizer)
     props.onUserScroll()
-    props.onAutoScrollHandleScroll()
+    props.onAutoScrollHandleScroll(offset)
     measuredBottomAnchored = props.shouldAnchorBottom()
-    if (!measuredBottomAnchored && working()) {
+    if (!measuredBottomAnchored) {
       if (virtualizer && !virtualFallback()) {
-        const top = virtualizer.scrollOffset
-        const first = virtualizer.findItemIndex(top + 1)
-        const last = virtualizer.findItemIndex(top + virtualizer.viewportSize)
+        const first = virtualizer.findItemIndex(offset + 1)
+        const last = virtualizer.findItemIndex(offset + virtualizer.viewportSize)
         setScrollTrail(timelineScrollTrail(timelineRowKeys(), mountedRows, first, last))
       }
       lastReadingScroll = performance.now()
@@ -2134,9 +2146,9 @@ export function MessageTimeline(props: {
         readingTimer = setTimeout(finishReading, readingIdleMs)
       }
     }
-    props.onMarkScrollGesture(event.currentTarget)
-    props.onHistoryScroll()
-    props.onScheduleScrollState(event.currentTarget)
+    props.onMarkScrollGesture(root)
+    props.onHistoryScroll(offset)
+    props.onScheduleScrollState(root)
   }
 
   // 聊天列宽变化后的滚动补偿:开/关右侧面板、居中模式切换都会改列宽,行高随之重排。
@@ -3246,6 +3258,12 @@ export function MessageTimeline(props: {
       // Failed calls update the badge without expanding the group or moving the reading position.
       return settings.appearance.toolDetails() === "expanded"
     })
+    // Keep the summary live. Build tool views on first expansion and retain them
+    // for the closing transition and subsequent opens of this particular group.
+    const revealed = createMemo<string | undefined>((previous) => {
+      const key = foldKey()
+      return key === previous || open() ? key : undefined
+    })
     const toggle = () => {
       const next = !open()
       setTurnFoldOpen(foldKey(), next)
@@ -3358,7 +3376,9 @@ export function MessageTimeline(props: {
         working={stillWorking()}
         onToggle={toggle}
       >
-        {rail()}
+        <Show when={revealed()} keyed>
+          {rail()}
+        </Show>
       </TurnFoldView>
     )
   }
@@ -3411,61 +3431,37 @@ export function MessageTimeline(props: {
         data-turn-actions={userMessageID()}
         class="flex w-full min-w-0 items-center gap-0.5 py-1"
       >
-        <Tooltip value={copyLabel()} placement="top" gutter={4}>
-          <IconButton
-            icon={state.copied ? "check" : "copy"}
-            variant="ghost"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={handleCopy}
-            aria-label={copyLabel()}
-            data-copied={state.copied ? "true" : undefined}
-          />
-        </Tooltip>
+        <MessageAction
+          icon={state.copied ? "check" : "copy"}
+          label={copyLabel()}
+          onClick={handleCopy}
+          copied={state.copied}
+        />
         <Show when={props.savedTurns}>
           {(saved) => (
-            <Tooltip value={language.t("session.find.pin")} placement="top" gutter={4}>
-              <IconButton
-                icon="pin"
-                variant="ghost"
-                disabled={!saved().ready()}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => saved().toggle(userMessageID())}
-                aria-label={language.t("session.find.pin")}
-                aria-pressed={pinned()}
-              />
-            </Tooltip>
+            <MessageAction
+              icon="pin"
+              label={language.t("session.find.pin")}
+              disabled={!saved().ready()}
+              onClick={() => saved().toggle(userMessageID())}
+              pressed={pinned()}
+            />
           )}
         </Show>
         <span data-slot="turn-action-divider" aria-hidden="true" />
-        <Tooltip value={likeLabel()} placement="top" gutter={4}>
-          <IconButton
-            icon="lu-thumbs-up"
-            variant="ghost"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => toggleFeedback("like")}
-            aria-label={likeLabel()}
-            aria-pressed={state.feedback === "like"}
-          />
-        </Tooltip>
-        <Tooltip value={dislikeLabel()} placement="top" gutter={4}>
-          <IconButton
-            icon="lu-thumbs-down"
-            variant="ghost"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => toggleFeedback("dislike")}
-            aria-label={dislikeLabel()}
-            aria-pressed={state.feedback === "dislike"}
-          />
-        </Tooltip>
-        <Tooltip value={language.t("session.turn.actions.fork")} placement="top" gutter={4}>
-          <IconButton
-            icon="branch"
-            variant="ghost"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={handleFork}
-            aria-label={language.t("session.turn.actions.fork")}
-          />
-        </Tooltip>
+        <MessageAction
+          icon="lu-thumbs-up"
+          label={likeLabel()}
+          onClick={() => toggleFeedback("like")}
+          pressed={state.feedback === "like"}
+        />
+        <MessageAction
+          icon="lu-thumbs-down"
+          label={dislikeLabel()}
+          onClick={() => toggleFeedback("dislike")}
+          pressed={state.feedback === "dislike"}
+        />
+        <MessageAction icon="branch" label={language.t("session.turn.actions.fork")} onClick={handleFork} />
         <span data-slot="turn-status" role="status" class="truncate text-12-regular">
           {state.copied ? copyLabel() : ""}
         </span>
@@ -3634,7 +3630,11 @@ export function MessageTimeline(props: {
   }
 
   return (
-    <div data-component="message-timeline" class="relative w-full h-full min-w-0">
+    <div
+      data-component="message-timeline"
+      data-reading-history={readingHistory() ? "" : undefined}
+      class="relative w-full h-full min-w-0"
+    >
       <button
         type="button"
         data-action="jump-to-latest"
@@ -3665,7 +3665,9 @@ export function MessageTimeline(props: {
             onTouchEnd={handleListTouchEnd}
             onTouchCancel={handleListTouchEnd}
             onPointerDown={handleListPointerDown}
-            onScroll={handleListScroll}
+            onScroll={(event) => {
+              if (virtualFallback()) handleListScroll(event.currentTarget.scrollTop)
+            }}
             onKeyDown={(event) => {
               const key = scrollKey(event)
               if (event.target !== event.currentTarget || !key) return
@@ -3727,7 +3729,10 @@ export function MessageTimeline(props: {
                             classList={{ "opacity-0": workingStatus() === "hiding" }}
                           >
                             <div class="relative size-4 flex items-center justify-center">
-                              <div class="absolute inset-0 rounded-full border-[1.5px] border-interactive-base animate-[ping_1.5s_cubic-bezier(0,0,0.2,1)_infinite] opacity-75" />
+                              <div
+                                data-slot="working-ping"
+                                class="absolute inset-0 rounded-full border-[1.5px] border-interactive-base animate-[ping_1.5s_cubic-bezier(0,0,0.2,1)_infinite] opacity-75"
+                              />
                               <div class="size-1.5 rounded-full bg-surface-interactive-base" />
                             </div>
                           </div>
@@ -3874,6 +3879,8 @@ export function MessageTimeline(props: {
                     const root = () => scrollRoot()!
                     return (
                       <Virtualizer
+                        item="section"
+                        onScroll={handleListScroll}
                         bufferSize={240}
                         data={timelineRowKeys()}
                         cache={virtualCache()}

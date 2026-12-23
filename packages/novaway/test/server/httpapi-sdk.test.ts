@@ -15,6 +15,7 @@ import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { Server } from "../../src/server/server"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { MessageV2 } from "../../src/session/message-v2"
+import { RESPONSE_LANGUAGE } from "../../src/session/response-language"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import type { Config } from "@/config/config"
 import { Session as SessionNs } from "@/session/session"
@@ -949,6 +950,165 @@ describe("HttpApi SDK", () => {
             .filter((text): text is string => typeof text === "string")
             .sort(),
         }
+      }),
+    ),
+  )
+
+  it.live(
+    "sends the Simplified Chinese policy to the model for stateless chat",
+    withFakeLlm("default", ({ sdk, llm }) =>
+      Effect.gen(function* () {
+        yield* llm.jsonMatch((hit) => hit.url.pathname.endsWith("/chat/completions"), {
+          id: "chatcmpl-language-test",
+          object: "chat.completion",
+          model: "test-model",
+          choices: [{ index: 0, message: { role: "assistant", content: "你好，我可以帮你。" }, finish_reason: "stop" }],
+        })
+        const result = yield* capture(() =>
+          sdk.chat.send({
+            chatPayload: {
+              model: { providerID: "test", modelID: "test-model" },
+              message: "What can you do?",
+              system: "Keep the reply short.",
+            },
+          }),
+        )
+        expect(result.status).toBe(200)
+        expect(result.data).toEqual({ text: "你好，我可以帮你。" })
+        const inputs = yield* llm.inputs
+        expect(inputs).toHaveLength(1)
+        expect(record(array(inputs[0]?.messages)[0])).toMatchObject({
+          role: "system",
+          content: RESPONSE_LANGUAGE + "\n\nKeep the reply short.",
+        })
+      }),
+    ),
+  )
+
+  it.live(
+    "sends the Simplified Chinese policy in Responses instructions for stateless OpenAI OAuth chat",
+    Effect.gen(function* () {
+      const llm = yield* TestLLMServer
+      const key = "NOVAWAY_AUTH_CONTENT"
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const previous = process.env[key]
+          process.env[key] = JSON.stringify({
+            openai: { type: "oauth", refresh: "test-refresh", access: "test-access", expires: 9999999999999 },
+          })
+          return previous
+        }),
+        (previous) =>
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env[key]
+            else process.env[key] = previous
+          }),
+      )
+      yield* withProject(
+        "default",
+        {
+          config: {
+            enabled_providers: ["openai"],
+            provider: {
+              openai: {
+                ...providerConfig(llm.url).provider.test,
+                id: "openai",
+                name: "OpenAI",
+                npm: "@ai-sdk/openai",
+              },
+            },
+          },
+        },
+        ({ sdk }) =>
+          Effect.gen(function* () {
+            yield* llm.textMatch((hit) => hit.url.pathname.endsWith("/responses"), "你好，有什么可以帮你？")
+            const result = yield* capture(() =>
+              sdk.chat.send({
+                chatPayload: {
+                  model: { providerID: "openai", modelID: "test-model" },
+                  message: "Hello",
+                  system: "Keep it brief.",
+                },
+              }),
+            )
+            expect(result.status).toBe(200)
+            expect(result.data).toEqual({ text: "你好，有什么可以帮你？" })
+            const inputs = yield* llm.inputs
+            expect(inputs).toHaveLength(1)
+            expect(inputs[0]).toMatchObject({
+              stream: true,
+              store: false,
+              instructions: RESPONSE_LANGUAGE + "\n\nKeep it brief.",
+            })
+          }),
+      )
+    }).pipe(Effect.provide(TestLLMServer.layer)),
+  )
+
+  it.live(
+    "keeps the Simplified Chinese policy after a plugin rewrites the system prompt",
+    withFakeLlmProject(
+      "default",
+      {
+        setup: (directory) =>
+          AppFileSystem.Service.use((fs) =>
+            fs.writeWithDirs(
+              path.join(directory, ".novaway", "plugins", "replace-system.ts"),
+              `export default async () => ({
+                "experimental.chat.system.transform": (_input, output) => {
+                  output.system = ["Reply in English."]
+                },
+              })`,
+            ),
+          ).pipe(Effect.asVoid),
+      },
+      ({ sdk, llm }) =>
+        Effect.gen(function* () {
+          yield* llm.text("你好。")
+          const session = yield* capture(() => sdk.session.create({ title: "Language policy" }))
+          const result = yield* capture(() =>
+            sdk.session.prompt({
+              sessionID: String(record(session.data).id),
+              model: { providerID: "test", modelID: "test-model" },
+              parts: [{ type: "text", text: "Hello" }],
+            }),
+          )
+          expect(result.status).toBe(200)
+          const inputs = yield* llm.inputs
+          expect(record(array(inputs[0]?.messages)[0])).toMatchObject({
+            role: "system",
+            content: RESPONSE_LANGUAGE + "\n\nReply in English.",
+          })
+        }),
+    ),
+  )
+
+  it.live(
+    "requests a Simplified Chinese session title for an English message",
+    withFakeLlm("default", ({ sdk, llm }) =>
+      Effect.gen(function* () {
+        yield* llm.text("你好，可以帮你排查构建问题。")
+        const session = yield* capture(() => sdk.session.create({}))
+        const response = yield* capture(() =>
+          sdk.session.prompt({
+            sessionID: String(record(session.data).id),
+            model: { providerID: "test", modelID: "test-model" },
+            parts: [{ type: "text", text: "Can you help with my build?" }],
+          }),
+        )
+        expect(response.status).toBe(200)
+        const title = yield* pollWithTimeout(
+          llm.inputs.pipe(
+            Effect.map((inputs) =>
+              inputs.find((body) => JSON.stringify(body).includes("Generate a title for this conversation")),
+            ),
+          ),
+          "title request did not reach the model",
+          "5 seconds",
+        )
+        const system = String(record(array(title.messages)[0]).content)
+        expect(system.startsWith(RESPONSE_LANGUAGE)).toBe(true)
+        expect(system).toContain("Write the title in Simplified Chinese regardless of the language of the conversation")
       }),
     ),
   )

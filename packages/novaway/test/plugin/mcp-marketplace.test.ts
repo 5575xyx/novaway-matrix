@@ -49,6 +49,7 @@ const layer = MCP.layer.pipe(
       setEnabled: () => Effect.void,
       activateBuiltin: () => Effect.void,
       activateOnDemand: () => Effect.void,
+      syncMarketplace: () => Effect.void,
     }),
   ),
 )

@@ -9,9 +9,8 @@ import { useProviders } from "@/hooks/use-providers"
 import { configuredModel, firstSelectableModel, isAutoModel, orderFallbackProviders } from "@/utils/model"
 import { Persist, persisted } from "@/utils/persist"
 import { cycleModelVariant, getConfiguredAgentVariant, resolveModelVariant } from "./model-variant"
-import { visibleAgentList } from "./local-agent"
+import { visibleAgentList, workspaceAgent } from "./local-agent"
 import { DEFAULT_AGENT } from "./agent-permission"
-import { useLayout } from "./layout"
 import { useSDK } from "./sdk"
 import { useSync } from "./sync"
 
@@ -60,14 +59,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
   init: () => {
     const params = useSessionIdentity(useParams)
-    const layout = useLayout()
     const sdk = useSDK()
     const sync = useSync()
     const providers = useProviders()
     const models = useModels()
 
     const id = createMemo(() => params.id || undefined)
-    const list = createMemo(() => visibleAgentList(sync.data.agent, layout.mode.current()))
+    const list = createMemo(() => visibleAgentList(sync.data.agent))
     const connected = createMemo(() => new Set(providers.connected().map((item) => item.id)))
 
     const [saved, setSaved] = persisted(
@@ -174,7 +172,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const agent = {
       list,
       current() {
-        return pickAgent(scope()?.agent ?? store.current)
+        return workspaceAgent(list(), scope()?.agent ?? store.current)
       },
       set(name: string | undefined) {
         const item = pickAgent(name)

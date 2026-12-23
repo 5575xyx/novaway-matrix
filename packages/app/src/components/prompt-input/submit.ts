@@ -39,6 +39,7 @@ export type FollowupDraft = {
   sessionDirectory: string
   prompt: Prompt
   syntheticText?: string
+  syntheticMetadata?: Record<string, unknown>
   context: (ContextItem & { key: string })[]
   agent: string
   model: { providerID: string; modelID: string }
@@ -176,6 +177,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     images,
     text,
     syntheticText: input.draft.syntheticText,
+    syntheticMetadata: input.draft.syntheticMetadata,
     sessionID: input.draft.sessionID,
     messageID,
     sessionDirectory: input.draft.sessionDirectory,
@@ -276,13 +278,9 @@ type PromptSubmitInput = {
     prompt: Prompt,
   ) =>
     | Prompt
-    | { prompt: Prompt; syntheticText?: string }
-    | Promise<Prompt | { prompt: Prompt; syntheticText?: string }>
-  /**
-   * 固定角色（嵌入场景，如运营工作台）：给了它就跳过"按模式推断角色"的逻辑，
-   * 也不用去动 local 里的角色选择 —— 那个选择属于整个工作区，不该被面板改掉。
-   */
-  agentOverride?: () => string | undefined
+    | { prompt: Prompt; syntheticText?: string; syntheticMetadata?: Record<string, unknown> }
+    | Promise<Prompt | { prompt: Prompt; syntheticText?: string; syntheticMetadata?: Record<string, unknown> }>
+  onSessionCreated?: (id: string) => void
   goalExecution?: Accessor<{ sessionID: string; goalId: string; title: string } | undefined>
   createGoal?: (
     text: string,
@@ -406,8 +404,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
     const currentModel = local.model.current()
-    const overrideAgent = input.agentOverride?.()
-    const currentAgent = overrideAgent ? { name: overrideAgent } : local.agent.current()
+    const currentAgent = local.agent.current()
     const variant = local.model.variant.current()
     if (!currentModel || !currentAgent) {
       showToast({
@@ -527,11 +524,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
         local.session.promote(sessionDirectory, session.id)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
-        navigate(
-          projectDirectory === "global-chat"
-            ? `/global-chat/session/${session.id}`
-            : `/${base64Encode(sessionDirectory)}/session/${session.id}`,
-        )
+        if (input.onSessionCreated && sessionDirectory === projectDirectory && !globalChat) {
+          input.onSessionCreated(session.id)
+        } else {
+          navigate(
+            projectDirectory === "global-chat"
+              ? `/global-chat/session/${session.id}`
+              : `/${base64Encode(sessionDirectory)}/session/${session.id}`,
+          )
+        }
       }
     }
     if (!session) {
@@ -549,11 +550,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       modelID: finalModel.id,
       providerID: finalModel.provider.id,
     }
-    // 固定角色（嵌入场景）不做模式推断：运营工作台的输入框永远发给运营主智能体。
-    const agent = overrideAgent ?? currentAgent.name
-    if (!overrideAgent && agent !== currentAgent.name) {
-      local.agent.set(agent)
-    }
+    // Embedded business pages supply their own agent without changing the project composer.
+    const agent = currentAgent.name
     if (!agent) {
       showToast({
         title: language.t("prompt.toast.modelAgentRequired.title"),
@@ -582,6 +580,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       sessionDirectory,
       prompt: currentPrompt,
       syntheticText,
+      syntheticMetadata: Array.isArray(transformed) ? undefined : transformed.syntheticMetadata,
       goalExecution:
         goalExecution?.sessionID === session.id
           ? {

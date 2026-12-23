@@ -34,6 +34,7 @@ type BuildRequestPartsInput = {
   images: ImageAttachmentPart[]
   text: string
   syntheticText?: string
+  syntheticMetadata?: Record<string, unknown>
   messageID: string
   sessionID: string
   sessionDirectory: string
@@ -107,6 +108,7 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
             type: "text" as const,
             text: input.syntheticText.trim(),
             synthetic: true,
+            ...(input.syntheticMetadata ? { metadata: input.syntheticMetadata } : {}),
           },
         ]
       : []),

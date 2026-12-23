@@ -113,6 +113,7 @@ import {
   endFollow,
   followTab,
   hasFollowableContent,
+  hijackLiveFollow,
   isLiveWritePath,
   liveFollowState,
   setLiveFollowState,
@@ -259,7 +260,6 @@ type SessionHistoryWindowInput = {
   historyLoading: () => boolean
   loadMore: (sessionID: string) => Promise<void>
   userScrolled: () => boolean
-  scroller: () => HTMLDivElement | undefined
 }
 
 function createSessionHistoryLoader(input: SessionHistoryWindowInput) {
@@ -325,11 +325,8 @@ function createSessionHistoryLoader(input: SessionHistoryWindowInput) {
 
   const loadAndReveal = () => fetchOlderMessages()
 
-  const onScrollerScroll = () => {
-    if (!input.userScrolled()) return
-    const el = input.scroller()
-    if (!el) return
-    if (el.scrollTop >= historyScrollThreshold) return
+  const onScrollerScroll = (offset: number) => {
+    if (!input.userScrolled() || offset >= historyScrollThreshold) return
 
     void fetchOlderMessages()
   }
@@ -1611,14 +1608,15 @@ export default function Page(props: { embedded?: boolean; reviewTurn?: (messageI
   // Only the route page owns the shared panel, including when a split chat has focus.
   if (!props.embedded) {
     createEffect(
-      on(panelOwner, (id, previous) => {
-        if (!previous || id === previous) return
+      on([panelOwner, sessionKey], ([id, key], prev) => {
+        const previous = prev?.[0]
+        if (!previous || (id === previous && key === prev?.[1])) return
         setStore({ reviewSessionID: undefined, reviewMessageID: undefined })
         cancelFollow()
         finishFollow({ layoutOnly: true })
         const keys = [sessionKey(), `${params.dir}/${previous}`]
         if (id) keys.push(`${params.dir}/${id}`)
-        layout.sidePane.resetSession(keys)
+        layout.sidePane.resetSession(keys, key === prev?.[1])
         preview.clear()
       }),
     )
@@ -1973,9 +1971,12 @@ export default function Page(props: { embedded?: boolean; reviewTurn?: (messageI
     tabForPath: file.tab,
     openTab: (tab) => {
       const target = file.pathFromTab(tab)
-      if (target) requestPreviewOpenMode(sdk.directory, target, "diff")
-      void tabs().open(tab)
-      layout.sidePane.add(target && isOfficePreviewPath(target) ? "office" : "preview")
+      batch(() => {
+        hijackLiveFollow()
+        if (target) requestPreviewOpenMode(sdk.directory, target, "diff")
+        void tabs().open(tab)
+        layout.sidePane.add(target && isOfficePreviewPath(target) ? "office" : "preview")
+      })
     },
     setActive: tabs().setActive,
     loadFile: file.load,
@@ -2334,7 +2335,6 @@ export default function Page(props: { embedded?: boolean; reviewTurn?: (messageI
     historyLoading,
     loadMore: (sessionID) => sync.session.history.loadMore(sessionID),
     userScrolled: autoScroll.userScrolled,
-    scroller: () => scroller,
   })
 
   fill = () => {
@@ -3176,7 +3176,7 @@ export default function Page(props: { embedded?: boolean; reviewTurn?: (messageI
                                     setScrollRef={setScrollRef}
                                     onTimelineTitleChange={(visible) => setUi("timelineTitle", visible)}
                                     onScheduleScrollState={scheduleScrollState}
-                                    onAutoScrollHandleScroll={autoScroll.handleScroll}
+                                    onAutoScrollHandleScroll={autoScroll.handleScrollOffset}
                                     onPauseFollow={autoScroll.pause}
                                     onMarkScrollGesture={markScrollGesture}
                                     hasScrollGesture={hasScrollGesture}

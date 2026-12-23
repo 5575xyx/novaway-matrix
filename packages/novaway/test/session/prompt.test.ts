@@ -62,7 +62,7 @@ import { Format } from "../../src/format"
 import { Reference } from "../../src/reference/reference"
 import { TestInstance } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
-import { reply, TestLLMServer } from "../lib/llm-server"
+import { httpError, reply, TestLLMServer } from "../lib/llm-server"
 import { SyncEvent } from "@/sync"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { defaultLayer as TeamOpLogLayer, Service as TeamOpLogService } from "@/team/op-log"
@@ -80,6 +80,22 @@ import * as WorkflowPolicy from "@/workflow/policy"
 import { SessionWorkflowPolicyTable } from "@/workflow/policy.sql"
 import { goalCriteria, requestCriteria } from "@/session/goal-criteria"
 import { rename, unlink, utimes } from "node:fs/promises"
+import { Global } from "@novaway/core/global"
+import { engineFor } from "@novaway/core/office/engine/registry"
+import { entryData, readPptxDocument, readSlideCharts, readZip } from "@novaway/core/office/pptx-edit"
+import { loadPptxTemplate } from "@/office/pptx/template-assets"
+import { PluginHost } from "@/plugin/host"
+import { PluginRuntimeService } from "@/plugin/runtime/service"
+import { PluginStorage } from "@/plugin/storage"
+import {
+  installOfficeArchive,
+  installOfficeSpecialists,
+  installWorkbenchArchive,
+  officeCoordinator,
+  officePluginID,
+  removeOfficeArchive,
+  removeWorkbenchArchive,
+} from "../fixture/office-marketplace"
 
 void Log.init({ print: false })
 
@@ -198,14 +214,18 @@ function makeHttp(input?: {
   teamRuns?: () => TeamRun[]
   failTeamRunLookup?: boolean
   blockTeamRunLookup?: boolean
+  pluginRuntime?: boolean
 }) {
+  const agents = input?.pluginRuntime
+    ? AgentSvc.defaultLayer.pipe(Layer.provideMerge(PluginRuntimeService.layer))
+    : AgentSvc.defaultLayer
   const deps = Layer.mergeAll(
     input?.learning ? Memory.defaultLayer : Layer.empty,
     Session.defaultLayer,
     Snapshot.defaultLayer,
     LLM.defaultLayer,
     Env.defaultLayer,
-    AgentSvc.defaultLayer,
+    agents,
     Command.defaultLayer,
     Permission.defaultLayer,
     Plugin.defaultLayer,
@@ -311,6 +331,7 @@ const it = testEffect(makeHttp() as any)
 const race = testEffect(makeHttp({ processor: "blocking" }) as any)
 const workflow = testEffect(makeHttp({ workflow: true }) as any)
 const unix = process.platform !== "win32" ? it.instance : it.instance.skip
+const marketplace = testEffect(makeHttp({ pluginRuntime: true }) as any)
 
 // Config that registers a custom "test" provider with a "test-model" model
 // so provider model lookup succeeds inside the loop.
@@ -447,6 +468,11 @@ workflow.instance(
         ),
       )
       expect(denied).toEqual(["write", "bash", "task"])
+      const request = (yield* llm.hits)[0]!.body
+      expect(hasTool(request, "task")).toBe(false)
+      expect(hasTool(request, "tool_search")).toBe(false)
+      expect(hasTool(request, "read")).toBe(true)
+      expect(JSON.stringify(request)).not.toContain("Marketplace capability")
       expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
       expect(yield* Effect.promise(() => Bun.file(path.join(directory, "shell-marker.txt")).exists())).toBe(false)
       expect(yield* sessions.children(session.id)).toHaveLength(0)
@@ -1957,6 +1983,938 @@ const useServerConfig = Effect.fn("test.useServerConfig")(function* (config: (ur
   yield* writeConfig(dir, config(llm.url))
   return { dir, llm }
 })
+
+const officeArchive = process.env.NOVAWAY_OFFICE_ARCHIVE
+const hasTool = (body: Record<string, unknown>, tool: string) =>
+  Array.isArray(body.tools) && body.tools.some((entry) => (entry.function?.name ?? entry.name) === tool)
+const officeSpecialists = Effect.fn("test.officeSpecialists")(function* () {
+  const { dir, llm } = yield* useServerConfig((url) => ({
+    ...providerCfg(url),
+    experimental: { background_subagents: true },
+    command: {
+      "office-inline": { agent: officeCoordinator, template: "检查模板 $ARGUMENTS", subtask: false },
+    },
+  }))
+  const runtime = yield* PluginRuntimeService.Service
+  const sessions = yield* Session.Service
+  const prompt = yield* SessionPrompt.Service
+  yield* Effect.acquireRelease(
+    Effect.promise(() => installOfficeSpecialists(officeArchive)),
+    () => Effect.promise(removeOfficeArchive),
+  )
+  const discovered = yield* Effect.promise(() =>
+    PluginHost.inspect({
+      config: Global.Path.config,
+      home: Global.Path.home,
+      directory: dir,
+      worktree: dir,
+      builtin: "",
+      cache: Global.Path.cache,
+    }),
+  )
+  const office = discovered.instances.find((item) => item.id === officePluginID)
+  if (!office) throw new Error("Office plugin missing")
+  expect(office.status, JSON.stringify(office.issues)).toBe("installed")
+  yield* Effect.acquireRelease(runtime.setEnabled(office, true), () =>
+    runtime.setEnabled(office, false).pipe(Effect.orDie),
+  )
+  return { dir, llm, sessions, prompt }
+})
+
+marketplace.instance(
+  "Creova hides Office dispatch for one restricted turn, including queued tasks, then restores it",
+  () =>
+    Effect.gen(function* () {
+      const { llm, sessions, prompt } = yield* officeSpecialists()
+      const permission = [{ permission: "edit", pattern: "private/*", action: "deny" as const }]
+      const chat = yield* sessions.create({ title: "临时关闭委派", permissionMode: "bypassPermissions", permission })
+      const agent = "office-suite_document"
+      yield* llm.tool("tool_search", { query: "agent:DOCX" })
+      yield* llm.text("本轮未开放任务委派。")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        model: ref,
+        tools: { task: false },
+        parts: [
+          { type: "text", text: "查询 Word 能力。" },
+          { type: "subtask", agent, prompt: "草拟纪要", description: "整理 Word 文档" },
+        ],
+      })
+      expect((yield* sessions.get(chat.id)).permission).toEqual(permission)
+      const first = (yield* llm.hits)[0]!.body
+      expect(hasTool(first, "task")).toBe(false)
+      expect(hasTool(first, "tool_search")).toBe(true)
+      expect(JSON.stringify(first)).not.toContain("Marketplace capability")
+      const calls = (yield* sessions.messages({ sessionID: chat.id })).flatMap((msg) => msg.parts)
+      expect(calls.find((part) => part.type === "tool" && part.tool === "task")).toMatchObject({
+        state: { status: "error", error: expect.stringContaining("本轮未开放任务委派") },
+      })
+      expect(calls.find((part) => part.type === "tool" && part.tool === "tool_search")).toMatchObject({
+        state: {
+          status: "completed",
+          metadata: { matches: [], total: 0 },
+          output: expect.stringContaining("本轮未开放任务委派"),
+        },
+      })
+      expect(yield* sessions.children(chat.id)).toEqual([])
+
+      const continuation = yield* llm.calls
+      yield* llm.tool("tool_search", { query: "agent:DOCX" })
+      yield* llm.text("自动续跑仍未开放任务委派。")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        model: ref,
+        parts: [{ type: "text", synthetic: true, text: "后台检查已结束，继续整理本轮结果。" }],
+      })
+      const resumed = (yield* llm.hits).slice(continuation)
+      expect(resumed).toHaveLength(2)
+      expect(resumed.every((hit) => !hasTool(hit.body, "task"))).toBe(true)
+      expect(JSON.stringify(resumed.at(-1)?.body.messages)).not.toContain("Marketplace capability specialist")
+
+      const start = yield* llm.calls
+      yield* llm.tool("tool_search", { query: "agent:DOCX" })
+      yield* llm.text("已找到 Word 文档能力。")
+      yield* prompt.prompt({ sessionID: chat.id, model: ref, parts: [{ type: "text", text: "再次查询 Word 能力。" }] })
+      const next = (yield* llm.hits)[start]!.body
+      expect(hasTool(next, "task")).toBe(true)
+      expect(JSON.stringify(next)).toContain("Marketplace capability specialist")
+      const search = (yield* sessions.messages({ sessionID: chat.id }))
+        .flatMap((msg) => msg.parts)
+        .findLast((part) => part.type === "tool" && part.tool === "tool_search")
+      expect(search).toMatchObject({ state: { metadata: { matches: expect.arrayContaining([agent]) } } })
+
+      const denied = [...permission, { permission: "task", pattern: "*", action: "deny" as const }]
+      yield* sessions.setPermission({ sessionID: chat.id, permission: denied })
+      yield* llm.text("会话未授权委派。")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        model: ref,
+        tools: { task: true },
+        parts: [{ type: "text", text: "检查会话允许的委派能力。" }],
+      })
+      expect(hasTool((yield* llm.hits).at(-1)!.body, "task")).toBe(false)
+      expect((yield* sessions.get(chat.id)).permission).toEqual(denied)
+    }),
+  { git: true },
+  60_000,
+)
+
+marketplace.instance(
+  "Creova enforces path denials on new and resumed Office jobs and reports only this dispatch's successful writes",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm, sessions, prompt } = yield* officeSpecialists()
+      const parent = yield* sessions.create({ title: "受限的办公任务", permissionMode: "acceptEdits" })
+      for (const folder of ["protected", "locked"]) {
+        const child = (yield* sessions.children(parent.id))[0]
+        yield* sessions.setPermission({
+          sessionID: parent.id,
+          permission: [
+            { permission: "task", pattern: "*", action: "allow" },
+            { permission: "edit", pattern: folder + "/*", action: "deny" },
+          ],
+        })
+        const blocked = folder + "/draft.docx"
+        const allowed = folder + "-public.docx"
+        yield* llm.tool("task", {
+          description: "生成草稿",
+          prompt: "保存授权范围内的文档",
+          subagent_type: "office-suite_document",
+          background: false,
+          ...(child && { task_id: child.id }),
+        })
+        for (const filePath of [blocked, allowed]) {
+          yield* llm.tool("office_document_create", {
+            filePath,
+            title: "草稿",
+            sections: [{ heading: "会议", text: "正文" }],
+          })
+        }
+        yield* llm.text("仅写入允许位置。")
+        yield* llm.text("已整理草稿。")
+        yield* prompt.prompt({
+          sessionID: parent.id,
+          model: ref,
+          parts: [{ type: "text", text: "整理 " + folder + " 的会议纪要为 Word 草稿。" }],
+        })
+        const workers = yield* sessions.children(parent.id)
+        expect(workers).toHaveLength(1)
+        if (child) expect(workers[0]?.id).toBe(child.id)
+        const calls = (yield* sessions.messages({ sessionID: workers[0]!.id }))
+          .flatMap((msg) => msg.parts)
+          .filter((part) => part.type === "tool" && part.tool === "office_document_create")
+        expect(calls.slice(-2)).toMatchObject([
+          { state: { status: "error", input: { filePath: blocked } } },
+          { state: { status: "completed", input: { filePath: allowed } } },
+        ])
+        expect(yield* Effect.promise(() => Bun.file(path.join(dir, blocked)).exists())).toBe(false)
+        expect(yield* Effect.promise(() => Bun.file(path.join(dir, allowed)).exists())).toBe(true)
+        const task = (yield* sessions.messages({ sessionID: parent.id }))
+          .flatMap((msg) => msg.parts)
+          .findLast((part) => part.type === "tool" && part.tool === "task")
+        expect(task).toMatchObject({ state: { metadata: { writtenFiles: [allowed] } } })
+      }
+    }),
+  { git: true },
+  60_000,
+)
+
+marketplace.instance(
+  "Creova returns background Office writes to the originating task and conversation",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm, sessions, prompt } = yield* officeSpecialists()
+      const jobs = yield* BackgroundJob.Service
+      const parent = yield* sessions.create({ title: "后台草稿", permissionMode: "bypassPermissions" })
+      const filePath = "background.docx"
+      yield* llm.tool("task", {
+        description: "整理纪要",
+        prompt: "生成纪要并核对",
+        subagent_type: "office-suite_document",
+        background: true,
+      })
+      yield* llm.toolMatch((hit) => !hasTool(hit.body, "task"), "office_document_create", {
+        filePath,
+        title: "会议纪要",
+        sections: [{ heading: "安排", text: "周二复盘" }],
+      })
+      yield* llm.textMatch((hit) => !hasTool(hit.body, "task"), "已完成后台纪要。")
+      yield* llm.text("已安排后台整理。")
+      yield* llm.text("后台草稿已交付。")
+      yield* prompt.prompt({
+        sessionID: parent.id,
+        model: ref,
+        parts: [{ type: "text", text: "后台生成周二复盘的 Word 纪要。" }],
+      })
+      const [worker] = yield* sessions.children(parent.id)
+      if (!worker) throw new Error("Missing background specialist")
+      const done = yield* jobs.wait({ id: worker.id, timeout: 20_000 })
+      expect(done.info?.status).toBe("completed")
+      expect(yield* Effect.promise(() => Bun.file(path.join(dir, filePath)).exists())).toBe(true)
+      const parts = (yield* sessions.messages({ sessionID: parent.id })).flatMap((msg) => msg.parts)
+      expect(parts.find((part) => part.type === "tool" && part.tool === "task")).toMatchObject({
+        sessionID: parent.id,
+        state: {
+          status: "completed",
+          output: expect.stringContaining("state: completed"),
+          metadata: {
+            sessionId: worker.id,
+            background: true,
+            writtenFiles: [filePath],
+          },
+        },
+      })
+      expect(
+        parts.some(
+          (part) =>
+            part.type === "text" &&
+            part.synthetic &&
+            part.text.includes("<task-id>" + worker.id + "</task-id>") &&
+            part.text.includes(filePath),
+        ),
+      ).toBe(true)
+    }),
+  { git: true },
+  60_000,
+)
+
+marketplace.instance(
+  "Creova records a failed background Office request on the original task and notifies the same conversation once",
+  () =>
+    Effect.gen(function* () {
+      const { llm, sessions, prompt } = yield* officeSpecialists()
+      const jobs = yield* BackgroundJob.Service
+      const parent = yield* sessions.create({ title: "后台失败", permissionMode: "bypassPermissions" })
+      yield* llm.tool("task", {
+        description: "整理纪要",
+        prompt: "生成会议纪要",
+        subagent_type: "office-suite_document",
+        background: true,
+      })
+      yield* llm.pushMatch(
+        (hit) => hit.headers["x-session-affinity"] !== parent.id,
+        httpError(400, { error: { message: "Office request rejected" } }),
+      )
+      yield* llm.text("已安排后台整理。")
+      yield* llm.text("后台生成失败，没有交付文件。")
+      yield* prompt.prompt({
+        sessionID: parent.id,
+        model: ref,
+        parts: [{ type: "text", text: "后台生成会议纪要 Word 文档。" }],
+      })
+      const [worker] = yield* sessions.children(parent.id)
+      if (!worker) throw new Error("Missing background specialist")
+      const done = yield* jobs.wait({ id: worker.id, timeout: 20_000 })
+      expect(done.info).toMatchObject({ status: "error", error: expect.stringContaining("HTTP 400") })
+      const parts = (yield* sessions.messages({ sessionID: parent.id })).flatMap((msg) => msg.parts)
+      const notifications = parts.filter(
+        (part) => part.type === "text" && part.synthetic && part.text.includes("<task-id>" + worker.id + "</task-id>"),
+      )
+      expect(notifications).toMatchObject([{ text: expect.stringContaining("<status>failed</status>") }])
+      const task = parts.find((part) => part.type === "tool" && part.tool === "task")
+      expect(task).toMatchObject({
+        state: {
+          status: "error",
+          error: expect.stringContaining("HTTP 400"),
+          metadata: { background: true, sessionId: worker.id, parentSessionId: parent.id, jobId: worker.id },
+        },
+      })
+      expect(task).not.toHaveProperty("state.metadata.writtenFiles")
+      expect(task).not.toHaveProperty("state.output")
+    }),
+  { git: true },
+  60_000,
+)
+
+marketplace.instance(
+  "Creova routes Word, Excel and PPT to specialists and records only verified project writes on the parent task",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm, sessions, prompt } = yield* officeSpecialists()
+      const chat = yield* sessions.create({ title: "经营复盘", permissionMode: "bypassPermissions" })
+      const jobs = [
+        {
+          id: "document",
+          format: "DOCX",
+          filePath: "纪要.docx",
+          content: { sections: [{ heading: "业务回顾", text: "合计 212 万元。" }] },
+        },
+        {
+          id: "spreadsheet",
+          format: "XLSX",
+          filePath: "明细.xlsx",
+          content: {
+            sheets: [
+              {
+                name: "销售",
+                rows: [
+                  ["区域", "金额"],
+                  ["华北", 100],
+                  ["华南", 112],
+                  ["合计", { formula: "=SUM(B2:B3)" }],
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: "presentation",
+          format: "PPTX",
+          filePath: "汇报.pptx",
+          content: {
+            slides: [
+              { title: "销售汇报", lines: ["合计 212 万元"] },
+              { title: "分区", lines: ["华北 100 万元", "华南 112 万元"] },
+            ],
+          },
+        },
+      ]
+      for (const job of jobs) {
+        const agent = officePluginID + "_" + job.id
+        const text = "生成可编辑的 " + job.format + "。材料为华北 100 万元、华南 112 万元。"
+        const read = job.id === "presentation" ? "office_pptx_read" : "office_document_read"
+        const start = yield* llm.calls
+        yield* llm.tool("tool_search", { query: "agent:" + job.format })
+        yield* llm.tool("task", {
+          description: job.format,
+          prompt: "整理、合计并核对材料。",
+          subagent_type: agent,
+          background: false,
+        })
+        yield* llm.tool("skill", { name: "office-suite_office-copilot" })
+        yield* llm.tool("office_document_create", { filePath: job.filePath, title: "销售汇报", ...job.content })
+        yield* llm.tool(read, { filePath: job.filePath })
+        // Neither answer supplies the path. The receipt must originate in completed write calls.
+        yield* llm.text("已回读并核对合计 212 万元。")
+        yield* llm.text("已核对，合计 212 万元。")
+        const response = yield* prompt.prompt({ sessionID: chat.id, model: ref, parts: [{ type: "text", text }] })
+        expect(response.info).toMatchObject({ agent: "creova", sessionID: chat.id })
+        const hits = (yield* llm.hits).slice(start)
+        expect(JSON.stringify(hits[0]?.body).includes("Marketplace capability specialist")).toBe(true)
+        expect(JSON.stringify(hits[2]?.body.messages).includes(text)).toBe(true)
+        expect(JSON.stringify(hits.at(-1)?.body.messages).includes(job.filePath)).toBe(true)
+        const child = (yield* sessions.children(chat.id)).find((item) => item.agent === agent)
+        expect(child).toMatchObject({ parentID: chat.id, directory: dir })
+        if (!child) throw new Error("No worker for " + agent)
+        const calls = (yield* sessions.messages({ sessionID: child.id }))
+          .flatMap((msg) => msg.parts)
+          .flatMap((part) =>
+            part.type === "tool"
+              ? [[part.tool, part.state.status, part.state.status === "error" ? part.state.error : ""]]
+              : [],
+          )
+        expect(calls).toEqual(["skill", "office_document_create", read].map((tool) => [tool, "completed", ""]))
+        const parts = (yield* sessions.messages({ sessionID: chat.id })).flatMap((msg) => msg.parts)
+        const search = parts.findLast((part) => part.type === "tool" && part.tool === "tool_search")
+        expect(search).toMatchObject({
+          state: { status: "completed", metadata: { matches: expect.arrayContaining([agent]) } },
+        })
+        const task = parts.findLast((part) => part.type === "tool" && part.tool === "task")
+        expect(task).toMatchObject({
+          sessionID: chat.id,
+          state: {
+            status: "completed",
+            metadata: {
+              parentSessionId: chat.id,
+              sessionId: child.id,
+              businessCapability: { id: job.id, group: "office" },
+              writtenFiles: [job.filePath],
+            },
+          },
+        })
+      }
+      expect(yield* sessions.children(chat.id)).toHaveLength(3)
+      const proof = yield* Effect.promise(async () => {
+        const bytes = (name: string) => Bun.file(path.join(dir, name)).bytes()
+        const doc = await engineFor("docx")!.open(await bytes("纪要.docx"))
+        const sheet = await readZip(await bytes("明细.xlsx"))
+        const xml = sheet.entries.find((entry) => entry.name === "xl/worksheets/sheet1.xml")
+        const data = xml ? new TextDecoder().decode(await entryData(sheet.bytes, xml)) : ""
+        return { doc, data, deck: await readPptxDocument(await bytes("汇报.pptx")) }
+      })
+      expect(proof.doc.ok).toBe(true)
+      expect(JSON.stringify(proof.doc)).toContain("合计 212 万元")
+      expect(proof.data).toContain("<f>SUM(B2:B3)</f>")
+      expect(proof.data).toContain("<v>112</v>")
+      expect(proof.deck.slideCount).toBe(2)
+      expect(proof.deck.nodes.flatMap((node) => node.paragraphs)).toContain("合计 212 万元")
+      const denied = yield* sessions.create({
+        title: "禁用办公技能",
+        permissionMode: "bypassPermissions",
+        permission: [{ permission: "skill", pattern: "office-suite_office-copilot", action: "deny" }],
+      })
+      const agent = "office-suite_document"
+      yield* llm.tool("tool_search", { query: "agent:" + agent })
+      yield* llm.tool("task", { description: "生成文档", prompt: "整理草稿", subagent_type: agent, background: false })
+      yield* llm.text("当前会话未授权办公技能。")
+      yield* prompt.prompt({ sessionID: denied.id, model: ref, parts: [{ type: "text", text: "写一份 Word 草稿。" }] })
+      const parts = (yield* sessions.messages({ sessionID: denied.id })).flatMap((msg) => msg.parts)
+      expect(parts.find((part) => part.type === "tool" && part.tool === "tool_search")).toMatchObject({
+        state: { status: "completed", metadata: { matches: [] } },
+      })
+      expect(parts.find((part) => part.type === "tool" && part.tool === "task")).toMatchObject({
+        state: { status: "error", error: expect.stringContaining("技能 office-suite_office-copilot") },
+      })
+      expect(yield* sessions.children(denied.id)).toEqual([])
+    }),
+  { git: true },
+  90_000,
+)
+;(officeArchive ? marketplace.instance : marketplace.instance.skip)(
+  "Creova keeps the root conversation when an Office slash command names a primary coordinator",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm, sessions, prompt } = yield* officeSpecialists()
+      const commands = yield* Command.Service
+      const command = "office-suite_office-workbench-check"
+      // A global toggle from a second project must reach command lookup before any Agent lookup.
+      PluginStorage.setEnabled(officePluginID, "global", false)
+      expect(yield* commands.get(command)).toBeUndefined()
+      PluginStorage.setEnabled(officePluginID, "global", true)
+      expect(yield* commands.get(command)).toMatchObject({ agent: officeCoordinator })
+      const chat = yield* sessions.create({ title: "办公命令", permissionMode: "bypassPermissions" })
+      yield* Effect.promise(() => Bun.write(path.join(dir, "minutes.md"), "纪要模板编号 NW-0463"))
+      const input = {
+        sessionID: chat.id,
+        agent: "creova",
+        command,
+        arguments: "检查纪要模板 @minutes.md",
+        model: "test/test-model",
+        parts: [
+          {
+            type: "file" as const,
+            mime: "text/plain",
+            filename: "note.txt",
+            url: "data:text/plain;base64,bm90ZSBjb250ZW50",
+          },
+        ],
+      }
+      yield* llm.text("办公助手已核对纪要模板。")
+      yield* llm.text("已收到模板检查结果。")
+      const response = yield* prompt.command(input)
+      expect(response.info).toMatchObject({ sessionID: chat.id, agent: "creova" })
+      expect((yield* sessions.get(chat.id)).agent).toBe("creova")
+      const workers = yield* sessions.children(chat.id)
+      expect(workers).toMatchObject([{ directory: dir, agent: officeCoordinator, parentID: chat.id }])
+      const hits = yield* llm.hits
+      expect(hits.map((hit) => hit.headers["x-session-affinity"])).toEqual([workers[0]!.id, chat.id])
+      expect(JSON.stringify(hits[0]!.body.messages)).toContain(input.arguments)
+      expect(JSON.stringify(hits[0]!.body.messages).match(/纪要模板编号 NW-0463/g)).toHaveLength(1)
+      expect(JSON.stringify(hits[0]!.body.messages)).toContain("note content")
+      expect(JSON.stringify(hits[1]!.body.messages)).toContain("办公助手已核对纪要模板")
+      yield* sessions.setPermission({
+        sessionID: chat.id,
+        permission: [{ permission: "task", pattern: officeCoordinator, action: "deny" }],
+      })
+      for (const name of [command, "office-inline"]) {
+        yield* llm.text("此会话未授权调用办公助手。")
+        yield* prompt.command({ ...input, command: name })
+        expect(yield* sessions.children(chat.id)).toHaveLength(1)
+        const task = (yield* sessions.messages({ sessionID: chat.id }))
+          .flatMap((msg) => msg.parts)
+          .findLast((part) => part.type === "tool" && part.tool === "task")
+        expect(task).toMatchObject({
+          state: { status: "error", input: { command: name }, error: expect.stringContaining("未授权此业务能力") },
+        })
+        expect((yield* sessions.get(chat.id)).agent).toBe("creova")
+      }
+    }),
+  { git: true },
+  60_000,
+)
+
+;(officeArchive ? marketplace.instance : marketplace.instance.skip)(
+  "Creova delegates to the enabled Office marketplace coordinator and delivers its document in the original session",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig(providerCfg)
+      const runtime = yield* PluginRuntimeService.Service
+      const agents = yield* AgentSvc.Service
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      yield* Effect.acquireRelease(
+        Effect.promise(() => installOfficeArchive(officeArchive!)),
+        () => Effect.promise(removeOfficeArchive),
+      )
+      const discovered = yield* Effect.promise(() =>
+        PluginHost.inspect({
+          config: Global.Path.config,
+          home: Global.Path.home,
+          directory: dir,
+          worktree: dir,
+          builtin: "",
+          cache: Global.Path.cache,
+        }),
+      )
+      const office = discovered.instances.find((item) => item.id === officePluginID)
+      expect(office?.status).toBe("installed")
+      if (!office) throw new Error("Office archive was not discovered")
+      expect(yield* agents.get(officeCoordinator)).toBeUndefined()
+      yield* runtime.setEnabled(office, true)
+      expect(yield* agents.get(officeCoordinator)).toMatchObject({
+        mode: "primary",
+        options: { officeCoordinator: true },
+      })
+
+      const chat = yield* sessions.create({ title: "Creova Office", permissionMode: "bypassPermissions" })
+      const userText = "把季度记录整理成可编辑的 Word 纪要"
+      const sourceText = "材料：季度营收增长 12%。"
+      const task = {
+        description: "整理季度纪要",
+        prompt: "用本轮材料制作记录。",
+        subagent_type: officeCoordinator,
+        background: false,
+      }
+      yield* llm.tool("task", task)
+      yield* llm.tool("office_document_create", {
+        filePath: "quarterly.docx",
+        title: "季度纪要",
+        sections: [{ heading: "经营情况", text: "季度营收增长 12%。" }],
+      })
+      yield* llm.tool("office_document_read", { filePath: "quarterly.docx" })
+      yield* llm.text("已读取并核对季度营收增长 12%。:nova-file-citation{path=quarterly.docx}")
+      yield* llm.text("季度纪要已整理并核对。:nova-file-citation{path=quarterly.docx}")
+      const delivered = yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "creova",
+        model: ref,
+        parts: [
+          { type: "text", text: userText },
+          { type: "text", text: sourceText, synthetic: true },
+        ],
+      })
+      const delegation = (yield* sessions.messages({ sessionID: chat.id }))
+        .flatMap((entry) => entry.parts)
+        .find((part) => part.type === "tool" && part.tool === "task")
+      expect(delegation).toMatchObject({
+        state: { status: "completed", metadata: { writtenFiles: ["quarterly.docx"] } },
+      })
+      expect(delivered.info).toMatchObject({ sessionID: chat.id, agent: "creova" })
+      expect(delivered.parts.some((part) => part.type === "text" && part.text.includes("quarterly.docx"))).toBe(true)
+      const hits = yield* llm.hits
+      expect(JSON.stringify(hits[0].body)).toContain("Marketplace capability coordinator")
+      expect(JSON.stringify(hits[0].body)).toContain(officeCoordinator)
+      expect(JSON.stringify(hits[1].body)).toContain(userText)
+      expect(JSON.stringify(hits[1].body)).toContain(sourceText)
+      expect(hasTool(hits[1].body, "office_document_create")).toBe(true)
+      expect(JSON.stringify(hits.at(-1)?.body)).toContain("已读取并核对季度营收增长 12%")
+      const doc = yield* Effect.promise(async () =>
+        engineFor("docx")!.open(await Bun.file(path.join(dir, "quarterly.docx")).bytes()),
+      )
+      expect(doc.ok).toBe(true)
+      expect(JSON.stringify(doc)).toContain("季度营收增长 12%")
+      const children = yield* sessions.children(chat.id)
+      expect(children).toHaveLength(1)
+      expect(children[0].agent).toBe(officeCoordinator)
+      const resume = { ...task, task_id: children[0].id, prompt: "再次核对已生成的季度纪要。" }
+      yield* llm.tool("task", resume)
+      yield* llm.text("原办公任务继续核对 quarterly.docx。")
+      yield* llm.text("已在原会话确认季度纪要。")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "creova",
+        model: ref,
+        parts: [{ type: "text", text: "再核对一次纪要。" }],
+      })
+      expect((yield* sessions.children(chat.id)).map((item) => item.id)).toEqual([children[0].id])
+      const continued = (yield* sessions.messages({ sessionID: chat.id }))
+        .flatMap((entry) => entry.parts)
+        .findLast((part) => part.type === "tool" && part.tool === "task")
+      expect(continued).toMatchObject({ state: { status: "completed", metadata: { writtenFiles: [] } } })
+      expect(
+        (yield* sessions.messages({ sessionID: children[0].id })).some((message) =>
+          message.parts.some((part) => part.type === "text" && part.text.includes("原办公任务继续核对")),
+        ),
+      ).toBe(true)
+      yield* llm.tool("task", { ...resume, subagent_type: "general" })
+      yield* llm.text("保持原任务的业务协调者。")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "creova",
+        model: ref,
+        parts: [{ type: "text", text: "继续核对纪要。" }],
+      })
+      expect(
+        (yield* sessions.messages({ sessionID: chat.id })).some((message) =>
+          message.parts.some(
+            (part) =>
+              part.type === "tool" &&
+              part.state.status === "error" &&
+              part.state.error.includes("can only resume with that agent"),
+          ),
+        ),
+      ).toBe(true)
+
+      const templateID = "pptx-swiss-grid"
+      yield* llm.tool("task", {
+        ...task,
+        description: "制作经营汇报",
+        prompt: "根据用户材料制作 PPTX，保留用户选择的模板。",
+      })
+      yield* llm.tool("office_document_create", {
+        filePath: "quarterly.pptx",
+        title: "经营季度汇报",
+        slides: [
+          { title: "经营季度汇报", lines: ["季度营收增长 12%"], notes: "按季度核对" },
+          {
+            title: "季度营收对比",
+            chart: { categories: ["上季", "本季"], series: [{ name: "营收", values: [100, 112] }] },
+          },
+          {
+            title: "数字验证",
+            table: [
+              ["指标", "结果"],
+              ["增长", "12%"],
+            ],
+          },
+        ],
+      })
+      yield* llm.tool("office_pptx_read", { filePath: "quarterly.pptx" })
+      yield* llm.text("已套用瑞士网格母版并核对。:nova-file-citation{path=quarterly.pptx}")
+      yield* llm.text("可编辑汇报已完成。:nova-file-citation{path=quarterly.pptx}")
+      const presentation = yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "creova",
+        model: ref,
+        parts: [
+          { type: "text", text: "用季度记录做可编辑 PPT。" },
+          {
+            type: "text",
+            text: "新建 PPTX 时将 pptxTemplate 参数设为 " + templateID,
+            synthetic: true,
+            metadata: { pptxTemplate: templateID },
+          },
+        ],
+      })
+      expect(presentation.info).toMatchObject({ sessionID: chat.id, agent: "creova" })
+      expect(presentation.parts.some((part) => part.type === "text" && part.text.includes("quarterly.pptx"))).toBe(true)
+      expect(
+        (yield* llm.hits).some(
+          (hit) =>
+            hasTool(hit.body, "office_document_create") &&
+            JSON.stringify(hit.body.messages).includes("新建 PPTX 时将 pptxTemplate 参数设为 " + templateID),
+        ),
+      ).toBe(true)
+      const proof = yield* Effect.promise(async () => {
+        const bytes = await Bun.file(path.join(dir, "quarterly.pptx")).bytes()
+        const actual = await readZip(bytes)
+        const template = await readZip((await loadPptxTemplate(templateID)).bytes)
+        const masters = template.entries.filter(
+          (item) => item.name.startsWith("ppt/slideMasters/") && item.name.endsWith(".xml"),
+        )
+        const preserved = await Promise.all(
+          masters.map(async (entry) => {
+            const saved = actual.entries.find((item) => item.name === entry.name)
+            return (
+              saved && Buffer.from(await entryData(actual.bytes, saved)).equals(await entryData(template.bytes, entry))
+            )
+          }),
+        )
+        return { doc: await readPptxDocument(bytes), charts: await readSlideCharts(bytes), preserved }
+      })
+      expect(proof.preserved.length).toBeGreaterThan(0)
+      expect(proof.preserved.every(Boolean)).toBe(true)
+      expect(proof.doc.slideCount).toBe(3)
+      expect(proof.doc.nodes.flatMap((node) => node.paragraphs)).toContain("3 / 3")
+      expect(proof.doc.nodes.flatMap((node) => node.paragraphs)).not.toContain("4 / 6")
+      expect(proof.doc.slides[0]?.notes).toBe("按季度核对")
+      expect(proof.doc.nodes.some((node) => node.paragraphs.includes("季度营收增长 12%"))).toBe(true)
+      expect(proof.doc.nodes.flatMap((node) => node.cells ?? []).some((cell) => cell.paragraphs.includes("12%"))).toBe(
+        true,
+      )
+      expect(proof.charts[0]?.series[0]).toMatchObject({
+        name: "营收",
+        points: [
+          { label: "上季", value: 100 },
+          { label: "本季", value: 112 },
+        ],
+      })
+
+      const denied = yield* sessions.create({
+        title: "Office dispatch denied",
+        permissionMode: "bypassPermissions",
+        permission: [{ permission: "task", pattern: officeCoordinator, action: "deny" }],
+      })
+      const calls = yield* llm.calls
+      yield* llm.tool("task", task)
+      yield* llm.text("此会话未授权调用办公扩展。")
+      yield* prompt.prompt({
+        sessionID: denied.id,
+        agent: "creova",
+        model: ref,
+        parts: [{ type: "text", text: userText }],
+      })
+      const deniedHits = (yield* llm.hits).slice(calls).filter((hit) => hasTool(hit.body, "task"))
+      expect(deniedHits.length).toBeGreaterThanOrEqual(2)
+      expect(JSON.stringify(deniedHits[0].body)).not.toContain(officeCoordinator)
+      expect(
+        deniedHits.some((hit) => JSON.stringify(hit.body.messages).includes("Task permission denies dispatch")),
+      ).toBe(true)
+      expect(yield* sessions.children(denied.id)).toEqual([])
+
+      yield* runtime.setEnabled(office, false)
+      expect(yield* agents.get(officeCoordinator)).toBeUndefined()
+      yield* llm.tool("tool_search", { query: "agent:" + officeCoordinator })
+      yield* llm.text("当前没有可调用的 Office 扩展。")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "creova",
+        model: ref,
+        parts: [{ type: "text", text: "现在还能调用办公扩展吗？" }],
+      })
+      const found = (yield* sessions.messages({ sessionID: chat.id }))
+        .flatMap((message) => message.parts)
+        .find((part) => part.type === "tool" && part.tool === "tool_search")
+      expect(found).toMatchObject({
+        state: { status: "completed", output: expect.stringContaining("当前项目没有匹配且可派发的能力") },
+      })
+      yield* llm.tool("task", resume)
+      yield* llm.text("已停用办公扩展，原有文件仍然可用。")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "creova",
+        model: ref,
+        parts: [{ type: "text", text: "继续原办公任务。" }],
+      })
+      expect(
+        (yield* sessions.messages({ sessionID: chat.id })).some((message) =>
+          message.parts.some(
+            (part) =>
+              part.type === "tool" && part.state.status === "error" && part.state.error.includes("Unknown agent type"),
+          ),
+        ),
+      ).toBe(true)
+      // A different directory can update the shared ledger without this client reloading.
+      PluginStorage.setEnabled(officePluginID, "global", true)
+      expect(yield* agents.get(officeCoordinator)).toMatchObject({ mode: "primary" })
+      PluginStorage.setEnabled(officePluginID, "global", false)
+      expect(yield* agents.get(officeCoordinator)).toBeUndefined()
+      expect((yield* runtime.get).state(officePluginID, "global")?.status).toBe("disabled")
+      yield* runtime.setEnabled(office, true)
+      yield* Effect.promise(removeOfficeArchive)
+      expect(yield* agents.get(officeCoordinator)).toBeUndefined()
+      expect((yield* sessions.children(chat.id)).some((item) => item.id === children[0].id)).toBe(true)
+      expect(yield* Effect.promise(() => Bun.file(path.join(dir, "quarterly.docx")).exists())).toBe(true)
+    }),
+  { git: true },
+  90_000,
+)
+
+const operationsArchive = process.env.NOVAWAY_OPERATIONS_ARCHIVE
+;(operationsArchive && officeArchive ? marketplace.instance : marketplace.instance.skip)(
+  "Creova dispatches Office and operations requests in one project conversation",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig(providerCfg)
+      const runtime = yield* PluginRuntimeService.Service
+      const agents = yield* AgentSvc.Service
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const operations = "com.novaway.operations-suite"
+      const coordinator = "operations-suite_pulse-orchestrator"
+      yield* Effect.acquireRelease(
+        Effect.promise(() => installOfficeArchive(officeArchive!)),
+        () => Effect.promise(removeOfficeArchive),
+      )
+      yield* Effect.acquireRelease(
+        Effect.promise(() => installWorkbenchArchive(operationsArchive!, operations)),
+        () => Effect.promise(() => removeWorkbenchArchive(operations)),
+      )
+      const discovered = yield* Effect.promise(() =>
+        PluginHost.inspect({
+          config: Global.Path.config,
+          home: Global.Path.home,
+          directory: dir,
+          worktree: dir,
+          builtin: "",
+          cache: Global.Path.cache,
+        }),
+      )
+      for (const id of [officePluginID, "operations-suite"]) {
+        const item = discovered.instances.find((instance) => instance.id === id)
+        if (!item) throw new Error("Missing workbench " + id)
+        expect(item.status, JSON.stringify(item.issues)).toBe("installed")
+        yield* runtime.setEnabled(item, true)
+      }
+      expect(yield* agents.get(coordinator)).toMatchObject({ mode: "primary", options: { modeGroup: "operations" } })
+      const parent = yield* sessions.create({ title: "季度经营", permissionMode: "bypassPermissions" })
+      const work = [
+        { agent: officeCoordinator, text: "把季度记录整理为会议纪要草稿", result: "季度纪要草稿已整理" },
+        { agent: coordinator, text: "为这次季度复盘规划公众号选题，不发布", result: "运营建议为季度复盘专题" },
+      ]
+      for (const turn of work) {
+        const start = yield* llm.calls
+        yield* llm.tool("task", {
+          description: turn.text,
+          prompt: "仅提供草稿，禁止对外发布。",
+          subagent_type: turn.agent,
+          background: false,
+        })
+        yield* llm.text(turn.result)
+        yield* llm.text("已核对。" + turn.result)
+        const response = yield* prompt.prompt({
+          sessionID: parent.id,
+          agent: "creova",
+          model: ref,
+          parts: [{ type: "text", text: turn.text }],
+        })
+        expect(response.info).toMatchObject({ sessionID: parent.id, agent: "creova" })
+        const hits = (yield* llm.hits).slice(start)
+        expect(JSON.stringify(hits[0]?.body)).toContain(officeCoordinator)
+        expect(JSON.stringify(hits[0]?.body)).toContain(coordinator)
+        expect(JSON.stringify(hits[1]?.body.messages)).toContain(turn.text)
+        expect(JSON.stringify(hits.at(-1)?.body.messages)).toContain(turn.result)
+        const child = (yield* sessions.children(parent.id)).find((item) => item.agent === turn.agent)
+        expect(child).toMatchObject({ parentID: parent.id, directory: dir })
+      }
+      expect(yield* sessions.children(parent.id)).toHaveLength(2)
+      // A single request, two dependent business actions. An older package without a specialist
+      // declaration is already covered by the two legacy coordinator turns above.
+      const writer = "office-suite_document"
+      if (!(yield* agents.get(writer))?.options.businessCapability) return
+      const project = yield* sessions.create({ title: "经营结果与运营初稿", permissionMode: "bypassPermissions" })
+      const start = yield* llm.calls
+      const material = "华北 100 万元、华南 112 万元。先汇总到 Word，再按核对后的数据起草公众号选题，不发布。"
+      const checked = "已核对总额为 212 万元"
+      const file = "季度 经营复盘.docx"
+      const handoff = "根据核对结果（" + checked + "，见 " + file + "）仅拟一个公众号选题，禁止发布。"
+      yield* llm.tool("task", {
+        description: "整理 Word",
+        prompt: "汇总本轮材料并回读核对",
+        subagent_type: writer,
+        background: false,
+      })
+      yield* llm.tool("office_document_create", {
+        filePath: file,
+        title: "经营汇总",
+        sections: [{ heading: "销售", text: "华北 100 万元、华南 112 万元，合计 212 万元。" }],
+      })
+      yield* llm.tool("office_document_read", { filePath: file })
+      yield* llm.text(checked)
+      yield* llm.tool("task", {
+        description: "公众号初稿",
+        prompt: handoff,
+        subagent_type: coordinator,
+        background: false,
+      })
+      yield* llm.tool("skill", { name: "operations-suite_media-ops" })
+      yield* llm.tool("operations-suite_workbench-status", {})
+      yield* llm.text("选题草稿《212 万元背后的两地协作》，未发布。")
+      yield* llm.text("已核对经营汇总及选题草稿，未发布。")
+      const response = yield* prompt.prompt({
+        sessionID: project.id,
+        model: ref,
+        parts: [
+          { type: "text", text: material },
+          { type: "text", synthetic: true, text: "仅此轮使用的资料编号 NW-7128" },
+        ],
+      })
+      expect(response.info).toMatchObject({ sessionID: project.id, agent: "creova" })
+      const hits = (yield* llm.hits).slice(start)
+      expect(JSON.stringify(hits[4]?.body.messages).includes(checked)).toBe(true)
+      expect(JSON.stringify(hits[4]?.body.messages).includes(file)).toBe(true)
+      expect(JSON.stringify(hits[5]?.body.messages).includes(handoff)).toBe(true)
+      expect(JSON.stringify(hits.at(-1)?.body.messages).includes("212 万元背后的两地协作")).toBe(true)
+      const tasks = (yield* sessions.messages({ sessionID: project.id }))
+        .flatMap((item) => item.parts)
+        .filter((part) => part.type === "tool" && part.tool === "task")
+      expect(tasks).toMatchObject([
+        { state: { status: "completed", metadata: { businessCapability: { group: "office" }, writtenFiles: [file] } } },
+        { state: { status: "completed", metadata: { businessCapability: { group: "operations" }, writtenFiles: [] } } },
+      ])
+      const workers = yield* sessions.children(project.id)
+      expect(workers.map((item) => item.agent).sort()).toEqual([writer, coordinator])
+      expect(workers.every((item) => item.directory === dir)).toBe(true)
+      const operationsWorker = workers.find((item) => item.agent === coordinator)!
+      const tools = (yield* sessions.messages({ sessionID: operationsWorker.id }))
+        .flatMap((item) => item.parts)
+        .flatMap((part) =>
+          part.type === "tool"
+            ? [[part.tool, part.state.status, part.state.status === "error" ? part.state.error : ""]]
+            : [],
+        )
+      expect(tools).toEqual([
+        ["skill", "completed", ""],
+        ["operations-suite_workbench-status", "completed", ""],
+      ])
+
+      // A fresh operations worker on the next turn gets the referenced Word file,
+      // without the previous turn's attachments or other restricted project files.
+      yield* Effect.promise(() => Bun.write(path.join(dir, "private.txt"), "受限附件编号 NW-3694"))
+      yield* sessions.setPermission({
+        sessionID: project.id,
+        permission: [{ permission: "read", pattern: "private.txt", action: "deny" }],
+      })
+      const followUp = yield* llm.calls
+      yield* llm.tool("task", {
+        description: "从上轮文档起草导语",
+        prompt: '仅按获准材料写导语，参考 @"' + file + '"、@private.txt。',
+        subagent_type: coordinator,
+        background: false,
+      })
+      yield* llm.text("导语草稿已完成，未发布。")
+      yield* llm.text("已收到导语草稿。")
+      const next = yield* prompt.prompt({
+        sessionID: project.id,
+        model: ref,
+        parts: [{ type: "text", text: "用上轮 Word 的数字为公众号写导语，不发布。" }],
+      })
+      expect(next.info).toMatchObject({ sessionID: project.id, agent: "creova" })
+      const resumed = (yield* llm.hits).slice(followUp)
+      expect(resumed).toHaveLength(3)
+      expect(JSON.stringify(resumed[0]?.body.messages)).toContain(file)
+      const worker = JSON.stringify(resumed[1]?.body.messages)
+      expect(worker).toContain("office:docx")
+      expect(worker).toContain("华北 100 万元、华南 112 万元，合计 212 万元。")
+      expect(worker).not.toContain("NW-7128")
+      expect(worker).not.toContain("NW-3694")
+      expect(worker).toContain("未附加项目文件")
+      expect(resumed[1]?.headers["x-session-affinity"]).not.toBe(operationsWorker.id)
+      expect(JSON.stringify(resumed[2]?.body.messages)).toContain("导语草稿已完成")
+    }),
+  { git: true },
+  90_000,
+)
 
 // Wait for a session's runner to enter a busy state. SessionStatus is flipped to
 // "busy" inside Runner.startShell's modifyEffect at the same moment the runner

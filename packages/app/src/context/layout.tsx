@@ -41,92 +41,6 @@ const DEFAULT_SESSION_WIDTH = 600
 const DEFAULT_TERMINAL_HEIGHT = 280
 const DEFAULT_SIDE_PANE_WIDTH = 360
 export type AvatarColorKey = (typeof AVATAR_COLOR_KEYS)[number]
-export type AppMode = string
-
-export type AppModeConfig = {
-  id: AppMode
-  name: string
-  shortName: string
-  icon: string
-  description: string
-  color: string
-  foreground: string
-  /** Plugin-declared group used by the host's optional productized UI. */
-  group?: string
-}
-
-/**
- * 只有宿主内核模式固定存在；所有产品化工作台都由已激活插件的 Agent
- * `options.workbench` 元数据动态提供。这里不能放 Zen、办公、短剧等模式，
- * 否则卸载插件后它们仍会被宿主重新创建。
- */
-export const APP_MODES: AppModeConfig[] = [
-  {
-    id: "forge",
-    name: "Creova",
-    shortName: "Creova",
-    icon: "N",
-    description: "NovaWay 通用工作模式，可使用已启用的工作台、智能体与技能。",
-    color: "var(--app-mode-forge)",
-    foreground: "var(--app-mode-forge-foreground)",
-  },
-]
-
-export function resolveWorkbenchMode(saved: AppMode | undefined, modes: readonly AppModeConfig[]) {
-  if (!saved || modes.some((mode) => mode.id === saved)) return saved
-  return "forge"
-}
-
-export const appModeConfig = (mode: AppMode | undefined | null) => APP_MODES.find((item) => item.id === mode)
-
-/** 通过插件声明的 group 判断产品化 UI，不依赖某个固定模式 id。 */
-export function appModeIsGroup(mode: AppMode | undefined | null, group: string, modes: readonly AppModeConfig[]) {
-  return Boolean(mode && modes.find((item) => item.id === mode)?.group === group)
-}
-
-type WorkbenchAgent = {
-  mode?: string
-  hidden?: boolean
-  options?: Record<string, unknown>
-}
-
-function textOption(value: unknown) {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined
-}
-
-/** 从插件 Agent 的 options 中读取工作台元数据。没有显式 id 时，使用插件声明的 modeGroup；宿主不再把 office 映射成 Zen。 */
-export function workbenchModeFromAgent(agent: WorkbenchAgent): AppModeConfig | undefined {
-  if (agent.mode === "subagent" || agent.hidden || !agent.options) return undefined
-  const group = textOption(agent.options.modeGroup)
-  if (!group || group === "forge") return undefined
-  const raw = agent.options.workbench
-  const workbench = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
-  const id = textOption(workbench.id) ?? group
-  if (!id || id === "forge" || RETIRED_APP_MODES.has(id)) return undefined
-  const configuredName = textOption(workbench.name)
-  const name = group === "office" && configuredName === "办公模式" ? "办公工作台" : (configuredName ?? id)
-
-  return {
-    id,
-    group,
-    name,
-    shortName: textOption(workbench.shortName) ?? id,
-    icon: textOption(workbench.icon) ?? "W",
-    description: textOption(workbench.description) ?? `${id} 工作台。`,
-    color: textOption(workbench.color) ?? "var(--app-mode-workbench, var(--app-mode-forge))",
-    foreground:
-      textOption(workbench.foreground) ?? "var(--app-mode-workbench-foreground, var(--app-mode-forge-foreground))",
-  }
-}
-
-/**
- * 曾经存在、后已下线的模式。
- *
- * "pulse"（运营）改为图标条常驻入口；"spark"（创意）、"future"（探索）整体下线。
- * 持久化里残留的这些 id 必须在迁移时清掉 ——
- * 否则侧栏读到的 current 是个未知模式，模式开关会显示成未选择的占位、项目过滤也全部失效。
- */
-const RETIRED_APP_MODES = new Set(["pulse", "spark", "future"])
 
 export function getAvatarColors(key?: string) {
   if (key && AVATAR_COLOR_KEYS.includes(key as AvatarColorKey)) {
@@ -570,28 +484,6 @@ export function migrateLayoutStore(value: unknown) {
     return { ...rest, opened, tabs: storedTabs, activeTab, width, dynamic, secondary, tree, treeWidth }
   })()
 
-  const mode = value.mode
-  const migratedMode = (() => {
-    if (!isRecord(mode)) return mode
-    const projectModes = isRecord(mode.projects) ? mode.projects : {}
-    const keptProjects = Object.fromEntries(
-      Object.entries(projectModes).filter((entry): entry is [string, AppMode] => {
-        const id = entry[1]
-        return typeof id === "string" && !RETIRED_APP_MODES.has(id)
-      }),
-    )
-    const current = typeof mode.current === "string" && !RETIRED_APP_MODES.has(mode.current) ? mode.current : undefined
-    const droppedCurrent = current === undefined && typeof mode.current === "string"
-    if (!droppedCurrent && Object.keys(keptProjects).length === Object.keys(projectModes).length) return mode
-    return {
-      ...mode,
-      current,
-      // 模式被下线后不能还留着"已选择"：否则首页不会回到未选择状态。
-      hasSelected: current === undefined ? false : mode.hasSelected,
-      projects: keptProjects,
-    }
-  })()
-
   const chatPanesV2 = isRecord(value.chatPanesV2)
     ? Object.fromEntries(
         Object.entries(value.chatPanesV2).flatMap(([key, pane]) => {
@@ -610,12 +502,12 @@ export function migrateLayoutStore(value: unknown) {
     migratedSessionTabs === sessionTabs &&
     migratedSessionView === sessionView &&
     migratedSidePane === sidePane &&
-    migratedMode === mode
+    !("mode" in value)
   ) {
     return value
   }
 
-  const { git: _legacyGit, fileTree: _legacyFileTree, ...rest } = value
+  const { git: _legacyGit, fileTree: _legacyFileTree, mode: _legacyMode, ...rest } = value
   return {
     ...rest,
     sidebar: migratedSidebar,
@@ -623,7 +515,6 @@ export function migrateLayoutStore(value: unknown) {
     sessionTabs: migratedSessionTabs,
     sessionView: migratedSessionView,
     sidePane: migratedSidePane,
-    mode: migratedMode,
     ...("chatPanesV2" in value ? { chatPanesV2 } : {}),
   }
 }
@@ -961,11 +852,6 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         sessionView: {} as Record<string, SessionView>,
         handoff: {
           tabs: undefined as TabHandoff | undefined,
-        },
-        mode: {
-          current: undefined as AppMode | undefined,
-          hasSelected: false,
-          projects: {} as Record<string, AppMode>,
         },
         statusPanel: {
           workspaces: {} as Record<string, { collapsed: boolean; open: Record<string, boolean> }>,
@@ -1323,76 +1209,10 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       writeSidePane(next.focusedGroup === "secondary" && !next.secondary ? { ...next, focusedGroup: "primary" } : next)
     }
 
-    /**
-     * 工作台不是宿主硬编码菜单：插件激活后，它的 primary Agent options 中的
-     * `workbench`/`modeGroup` 会被实时合并进左上角切换器。plugin.changed 事件会让
-     * global-sync 重拉 Agent，因此安装、启用、停用都不需要重启客户端。
-     */
-    const workbenchRequested = new Set<string>()
-
-    const knownDirectories = () =>
-      new Set<string>(
-        [
-          ...server.projects.list().map((project) => project.worktree),
-          ...globalSync.data.project.map((project) => project.worktree),
-          ...globalSync.directories(),
-          globalSync.data.path.worktree,
-          globalSync.data.path.directory,
-        ]
-          .filter((directory): directory is string => Boolean(directory))
-          .map((directory) => pathKey(directory)),
-      )
-
-    createEffect(() => {
-      for (const directory of knownDirectories()) {
-        if (workbenchRequested.has(directory)) continue
-        workbenchRequested.add(directory)
-        void globalSync.background
-          .run(() => globalSync.warmAgents(directory), 2)
-          .catch(() => workbenchRequested.delete(directory))
-      }
-    })
-
-    const availableModes = createMemo<AppModeConfig[]>(() => {
-      globalSync.agentRevision()
-      const result = [APP_MODES[0]!] as AppModeConfig[]
-      const seen = new Set<string>([result[0]!.id])
-      const directories = knownDirectories()
-      for (const directory of directories) {
-        const [child] = globalSync.child(directory, { bootstrap: false })
-        const agents = child.agent as WorkbenchAgent[]
-        const byGroup = new Map<string, WorkbenchAgent>()
-        for (const agent of agents) {
-          if (agent.mode === "subagent" || agent.hidden || !agent.options) continue
-          const group = textOption(agent.options.modeGroup)
-          if (!group || group === "forge") continue
-          // Prefer the Agent that carries the complete workbench metadata. The
-          // remaining Agents in that group inherit the same dynamic mode.
-          const raw = agent.options.workbench
-          const hasWorkbench = raw && typeof raw === "object" && !Array.isArray(raw)
-          if (!byGroup.has(group) || hasWorkbench) byGroup.set(group, agent)
-        }
-        for (const agent of byGroup.values()) {
-          const mode = workbenchModeFromAgent(agent)
-          if (!mode || seen.has(mode.id)) continue
-          seen.add(mode.id)
-          result.push(mode)
-        }
-      }
-      return result
-    })
-
-    // 插件列表可能晚于布局恢复。临时回退只影响当前视图，不覆盖用户保存的选择。
-    const currentMode = createMemo(() => resolveWorkbenchMode(store.mode.current, availableModes()))
-
     const list = createMemo(() => {
-      const mode = currentMode()
-      const visible = !mode
-        ? allProjects()
-        : allProjects().filter((project) => (store.mode.projects[pathKey(project.worktree)] ?? "forge") === mode)
       // 置顶的项目排在最前（多个置顶按置顶时间倒序），其余保持原有顺序。
       const pins = store.pinned?.projects ?? {}
-      return [...visible]
+      return [...allProjects()]
         .sort((a, b) => {
           const pa = pins[pathKey(a.worktree)] ?? 0
           const pb = pins[pathKey(b.worktree)] ?? 0
@@ -1462,14 +1282,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         open(directory: string) {
           const root = rootFor(directory)
           if (server.projects.list().find((x) => x.worktree === root)) return
-          const mode = currentMode()
-          if (mode) setStore("mode", "projects", pathKey(root), mode)
           void globalSync.project.loadSessions(root)
           server.projects.open(root)
-        },
-        assign(directory: string, mode = currentMode()) {
-          if (!mode) return
-          setStore("mode", "projects", pathKey(rootFor(directory)), mode)
         },
         close(directory: string) {
           server.projects.close(directory)
@@ -1482,26 +1296,6 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         },
         move(directory: string, toIndex: number) {
           server.projects.move(directory, toIndex)
-        },
-      },
-      mode: {
-        all: availableModes,
-        current: currentMode,
-        hasSelected: createMemo(() => store.mode.hasSelected),
-        projectMode(directory: string) {
-          return store.mode.projects[pathKey(directory)]
-        },
-        select(mode: AppMode) {
-          batch(() => {
-            // 工作台只是切换当前视图，不再把所有项目强行改成同一个 mode。
-            // 项目归属在创建/打开时记录，切换后项目和其会话任务自然保持隔离。
-            setStore("mode", "current", mode)
-            setStore("mode", "hasSelected", true)
-          })
-        },
-        reset() {
-          setStore("mode", "current", undefined)
-          setStore("mode", "hasSelected", false)
         },
       },
       lastVisit,
@@ -1644,16 +1438,19 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       },
       sidePane: {
         generation: panelGeneration,
-        resetSession(keys: string[]) {
+        resetSession(keys: string[], keepTools = false) {
           batch(() => {
             setPanelGeneration((value) => value + 1)
-            writeSidePane({
-              ...DEFAULT_SIDE_PANE_STATE,
-              opened: false,
-              secondary: undefined,
-              focusedGroup: "primary",
-              toolPanes: undefined,
-            })
+            // Focus changes between visible chats should preserve the workspace tool split.
+            const pane = readSidePane()
+            const cleared = { ...DEFAULT_SIDE_PANE_STATE, opened: false, secondary: undefined, focusedGroup: "primary" as const, toolPanes: undefined }
+            const next = keepTools
+              ? pane.tabs.reduce<SidePaneState>((state, tab) =>
+                  tab === "office" || (tab === "preview" && !pane.tree)
+                    ? reduceSidePane(state, { type: "remove", tab })
+                    : state, pane)
+              : cleared
+            if (next !== pane) writeSidePane(next)
             for (const key of keys) {
               if (store.sessionTabs[key]) setStore("sessionTabs", key, { all: [], active: undefined })
             }

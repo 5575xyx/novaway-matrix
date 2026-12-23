@@ -1,13 +1,13 @@
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
-import { Config } from "@/config/config"
+import { withResponseLanguage } from "@/session/response-language"
 import { ChatPayload, ChatResponse } from "../groups/chat"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
 import { Auth } from "@/auth"
 import { InstallationVersion } from "@novaway/core/installation/version"
-import { generateText, wrapLanguageModel, type LanguageModelMiddleware } from "ai"
+import { generateText, streamText } from "ai"
 import * as Log from "@novaway/core/util/log"
 
 const log = Log.create({ service: "chat-httpapi" })
@@ -33,7 +33,6 @@ function errorMessage(cause: unknown) {
 export const chatHandlers = HttpApiBuilder.group(InstanceHttpApi, "chat", (handlers) =>
   Effect.gen(function* () {
     const provider = yield* Provider.Service
-    const config = yield* Config.Service
     const auth = yield* Auth.Service
 
     const send = Effect.fn("ChatHttpApi.send")(function* (ctx: { payload: typeof ChatPayload.Type }) {
@@ -60,23 +59,15 @@ export const chatHandlers = HttpApiBuilder.group(InstanceHttpApi, "chat", (handl
         }),
       )
 
-      // 与会话路径对齐：读取凭证；失败仅记录，避免 orDie 直接 500
-      yield* auth.get(providerID).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const credential = yield* auth.get(providerID).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      const isOpenaiOauth = item.id === "openai" && credential?.type === "oauth"
+      const system = withResponseLanguage(ctx.payload.system)
 
-      const cfg = yield* config.get()
       const baseOptions = ProviderTransform.options({
         model,
         providerOptions: item.options,
         sessionID: "chat-optimize",
       })
-
-      const params = {
-        temperature: ctx.payload.temperature ?? ProviderTransform.temperature(model),
-        maxOutputTokens: ctx.payload.maxOutputTokens ?? ProviderTransform.maxOutputTokens(model),
-        topP: ctx.payload.topP ?? ProviderTransform.topP(model),
-      }
-
-      const middleware: LanguageModelMiddleware[] = []
 
       // 有图片时用多模态 content parts；没有则保持纯文本（兼容所有模型）。
       const images = ctx.payload.images ?? []
@@ -92,26 +83,29 @@ export const chatHandlers = HttpApiBuilder.group(InstanceHttpApi, "chat", (handl
               })),
             ]
 
-      // 使用 generateText（非流式）更适合提示词优化这种一次性请求
+      const params = {
+        messages: [{ role: "user" as const, content }],
+        model: language,
+        temperature: ctx.payload.temperature ?? ProviderTransform.temperature(model),
+        topP: ctx.payload.topP ?? ProviderTransform.topP(model),
+        maxOutputTokens: ctx.payload.maxOutputTokens ?? ProviderTransform.maxOutputTokens(model),
+        providerOptions: ProviderTransform.providerOptions(
+          model,
+          isOpenaiOauth ? { ...baseOptions, instructions: system, store: false } : baseOptions,
+        ),
+        headers: {
+          "User-Agent": `NovaWay/${InstallationVersion}`,
+          ...model.headers,
+        },
+        maxRetries: 2,
+      }
+
+      // Codex OAuth takes the system prompt through Responses instructions and requires streaming.
       const result = yield* Effect.tryPromise({
         try: () =>
-          generateText({
-            system: ctx.payload.system,
-            messages: [{ role: "user" as const, content }],
-            model: wrapLanguageModel({
-              model: language,
-              middleware,
-            }),
-            temperature: params.temperature,
-            topP: params.topP,
-            maxOutputTokens: params.maxOutputTokens,
-            providerOptions: ProviderTransform.providerOptions(model, baseOptions),
-            headers: {
-              "User-Agent": `NovaWay/${InstallationVersion}`,
-              ...model.headers,
-            },
-            maxRetries: 2,
-          }),
+          isOpenaiOauth
+            ? streamText({ ...params, onError: () => {} }).text
+            : generateText({ ...params, system }).then((response) => response.text),
         catch: (cause) => cause,
       }).pipe(
         Effect.mapError((cause) => {
@@ -135,7 +129,7 @@ export const chatHandlers = HttpApiBuilder.group(InstanceHttpApi, "chat", (handl
         }),
       )
 
-      const text = (result.text ?? "").trim()
+      const text = result.trim()
       if (!text) {
         log.error("chat empty response", { providerID, modelID })
         return yield* new HttpApiError.InternalServerError({})

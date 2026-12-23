@@ -51,7 +51,7 @@ function message(sessionID: string, n: number, text: string) {
   }
 }
 
-test("desktop opens a large workspace before loading child tasks and unrelated workspaces", async () => {
+test("desktop prioritizes the foreground task and keeps the large sidebar root-only", async () => {
   test.skip(test.info().config.metadata.paneElectron !== true, "Run with playwright.pane-electron.config.ts")
   const otherList = barrier()
   const messages = barrier()
@@ -175,20 +175,20 @@ test("desktop opens a large workspace before loading child tasks and unrelated w
     await expect(page.getByText("Recent turn 32", { exact: true })).toBeVisible()
     expect(firstMessageCalls()).toHaveLength(1)
     await expect.poll(otherListCalls).toHaveLength(1)
-    await expect.poll(() => childCalls().some((call) => call.path === `/session/${primary}/children`)).toBe(true)
+    expect(childCalls()).toHaveLength(0)
     const sidebar = page.locator('[data-component="sidebar-nav-desktop"]')
     await expect(sidebar.getByText(childRow.title, { exact: true })).toHaveCount(0)
     expect(childCalls().some((call) => call.path === `/session/${offscreenRow.id}/children`)).toBe(false)
     expect(activeLists()).toMatchObject([{ roots: true, limit: 250 }])
     await expect.poll(() => !!events).toBe(true)
-    for (const info of [{ ...staleChild, time: { ...time, archived: Date.now() } }, livePrimary]) {
+    for (const info of [childRow, { ...staleChild, time: { ...time, archived: Date.now() } }, livePrimary]) {
       const event = { directory: active, payload: { type: "session.updated", properties: { info } } }
       events?.write(`data: ${JSON.stringify(event)}\n\n`)
     }
-    // Wait for the live update before letting the older snapshot answer.
+    // Receiving a live child update must not turn the root-only sidebar into a tree.
     await expect(sidebar.getByText(livePrimary.title, { exact: true })).toBeVisible()
     children.release()
-    await expect(sidebar.getByText(childRow.title, { exact: true })).toBeVisible()
+    await expect(sidebar.getByText(childRow.title, { exact: true })).toHaveCount(0)
     await expect(sidebar.getByText(staleChild.title, { exact: true })).toHaveCount(0)
 
     // The cursor should still load older data through the real timeline, not a startup cache.
@@ -198,10 +198,15 @@ test("desktop opens a large workspace before loading child tasks and unrelated w
     await expect(page.getByText("Older page still available", { exact: true })).toBeAttached()
 
     otherList.release()
-    await sidebar.getByText(offscreenRow.title, { exact: true }).scrollIntoViewIfNeeded()
-    await expect(sidebar.getByText(offscreenChild.title, { exact: true })).toBeAttached()
+    const scroll = sidebar.locator('[data-slot="sidebar-task-scroll"]').first()
+    await scroll.locator('[data-slot="task-block"]').nth(11).scrollIntoViewIfNeeded()
+    await expect(sidebar.getByText(offscreenRow.title, { exact: true })).toBeAttached()
+    await expect(sidebar.getByText(offscreenChild.title, { exact: true })).toHaveCount(0)
+    expect(childCalls()).toHaveLength(0)
     await sidebar.getByText(secondaryRow.title, { exact: true }).click()
     await expect(page.getByText("Second workspace message", { exact: true })).toBeVisible()
+    // Selecting the second project scrolls past the virtualized first project.
+    await scroll.evaluate((el) => el.scrollTo({ top: 0, behavior: "instant" }))
     await sidebar.getByText(livePrimary.title, { exact: true }).click()
     await expect(page.getByText("Recent turn 32", { exact: true })).toBeVisible()
     await expect(page.getByText("Second workspace message", { exact: true })).toHaveCount(0)

@@ -1,5 +1,6 @@
 type WritePart = {
   type: string
+  sessionID?: string
   tool?: string
   state?: { status: string; input?: unknown; metadata?: unknown; output?: unknown }
   files?: readonly string[]
@@ -32,6 +33,17 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined
 }
 
+/** Only host-recorded, workspace-relative writes from this task belong to its parent turn. */
+export function delegatedFiles(part: WritePart) {
+  if (part.type !== "tool" || part.tool !== "task" || part.state?.status !== "completed") return []
+  const metadata = asRecord(part.state.metadata)
+  if (!part.sessionID || metadata?.parentSessionId !== part.sessionID || metadata.separateDirectory) return []
+  if (!Array.isArray(metadata.writtenFiles)) return []
+  return metadata.writtenFiles.filter((file): file is string =>
+    typeof file === "string" && !!file.trim() && !/^[\\/]|[:\r\n\0]|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(file),
+  )
+}
+
 /**
  * 从本轮工具调用里收集写盘目标（绝对路径、去重、保持出现顺序）。
  * 只做证据收集，不做存在性校验 —— 那是调用方的 stat 校验负责的事。
@@ -57,10 +69,14 @@ export function collectTurnWrittenPaths(
       indirect = false
     }
     if (part.type !== "tool" || !part.tool || part.state?.status !== "completed") continue
-    // Shell and delegated tools lack a structured destination. Only use patches from their own step.
-    if (includeStepPatches && ["bash", "shell", "powershell", "task"].includes(part.tool)) indirect = true
     const input = asRecord(part.state.input)
     const metadata = asRecord(part.state.metadata)
+    if (part.tool === "task" && (metadata?.businessCapability || metadata?.separateDirectory || metadata?.writtenFiles)) {
+      for (const file of delegatedFiles(part)) add(file)
+      continue
+    }
+    // Only fall back to a step patch when the tool cannot report individual writes.
+    if (includeStepPatches && ["bash", "shell", "powershell", "task"].includes(part.tool)) indirect = true
 
     // 1) 写入结果自带的 file diff 目标（edit/write 都会写 metadata.filediff）
     add(asRecord(metadata?.filediff)?.file)

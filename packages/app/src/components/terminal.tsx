@@ -41,7 +41,7 @@ export interface TerminalProps extends ComponentProps<"div"> {
   onSubmit?: () => void
   snapshots?: ReturnType<typeof createTerminalSnapshots>
   onConnect?: () => void
-  onConnectError?: (error: unknown) => void
+  onSessionMissing?: () => void
 }
 
 let shared: Promise<{ mod: typeof import("ghostty-web"); ghostty: Ghostty }> | undefined
@@ -168,7 +168,7 @@ export const Terminal = (props: TerminalProps) => {
     "active",
     "autoFocus",
     "onConnect",
-    "onConnectError",
+    "onSessionMissing",
   ])
   const id = local.pty.id
   const snapshots = local.snapshots
@@ -504,7 +504,6 @@ export const Terminal = (props: TerminalProps) => {
         if (once.value) return
         once.value = true
         setConnectError(err instanceof Error ? err.message : language.t("terminal.connectError.description"))
-        local.onConnectError?.(err)
       }
 
       const gone = () =>
@@ -533,12 +532,18 @@ export const Terminal = (props: TerminalProps) => {
         if (!result) return
         if (result.response.status === 200 && result.data?.ticket) return result.data.ticket
         if (result.response.status === 404 || result.response.status === 405) return
-        if (result.response.status === 403)
-          throw new Error("PTY connect ticket rejected by origin or CSRF checks. Check the server CORS config.")
-        throw new Error(`PTY connect ticket failed with ${result.response.status}`)
+        const status = result.response.status
+        const error = new Error(status === 403
+          ? "PTY connect ticket rejected by origin or CSRF checks. Check the server CORS config."
+          : `PTY connect ticket failed with ${status}`)
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+          fail(error)
+          return
+        }
+        throw error
       }
 
-      const retry = (err: unknown) => {
+      const retry = () => {
         if (disposed) return
         if (reconn !== undefined) return
 
@@ -548,7 +553,8 @@ export const Terminal = (props: TerminalProps) => {
           if (disposed) return
           if (await gone()) {
             if (disposed) return
-            fail(err)
+            fail(new Error("PTY session not found (404)"))
+            local.onSessionMissing?.()
             return
           }
           if (disposed) return
@@ -562,9 +568,17 @@ export const Terminal = (props: TerminalProps) => {
         drop?.()
 
         const ticket = await connectToken().catch((err) => {
-          fail(err)
+          if (disposed) return
+          if (tries >= 5) {
+            fail(err)
+            return
+          }
+          // A transient API failure should not clone or discard the PTY. Retry the
+          // connection in place so terminal output and the user's process survive.
+          retry()
           return undefined
         })
+        if (!ticket && reconn !== undefined) return
         if (once.value) return
         if (disposed) return
 
@@ -642,7 +656,7 @@ export const Terminal = (props: TerminalProps) => {
           socket.removeEventListener("close", handleClose)
           if (disposed) return
           if (event.code === 1000) return
-          retry(new Error(language.t("terminal.connectionLost.abnormalClose", { code: event.code })))
+          retry()
         }
 
         drop = stop
@@ -663,7 +677,6 @@ export const Terminal = (props: TerminalProps) => {
         title: language.t("terminal.connectionLost.title"),
         description: err instanceof Error ? err.message : language.t("terminal.connectionLost.description"),
       })
-      local.onConnectError?.(err)
     })
   })
 

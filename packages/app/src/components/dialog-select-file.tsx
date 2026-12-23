@@ -210,7 +210,12 @@ export function DialogSelectFile(props: { mode?: DialogSelectFileMode; onOpenFil
   const recentTasks = createMemo(() => {
     if (!global()) return []
     const store = globalSync.child("global-chat", { bootstrap: false })[0]
-    const sessions = sortedRootSessionsFrom([store], Date.now(), layout.pinned.sessions(), layout.taskList.sortBy())
+    const sessions = sortedRootSessionsFrom(
+      [{ globalChat: true, session: store.session }],
+      Date.now(),
+      layout.pinned.sessions(),
+      layout.taskList.sortBy(),
+    )
     const category = language.t("sidebar.project.recentSessions")
     return sessions.map((session) =>
       createSessionEntry(

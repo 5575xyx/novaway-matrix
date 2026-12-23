@@ -26,6 +26,19 @@ function context(): Tool.Context {
 }
 
 describe("plugin tool adapter", () => {
+  test("reports a malformed JavaScript tool result before it can break the next model step", async () => {
+    const tool = adaptTool({
+      name: "demo_status",
+      contribution: {
+        id: "status",
+        description: "Status",
+        parameters,
+        execute: async () => JSON.parse('{"name":"status"}'),
+      },
+    })
+    await expect(Effect.runPromise(tool.execute({ value: "ok" }, context()))).rejects.toThrow("demo_status")
+  })
+
   test("metadata and permission callbacks retain the caller's Effect context", async () => {
     const RequestID = Context.Reference<string>("plugin-test/RequestID", { defaultValue: () => "missing" })
     const seen: string[] = []

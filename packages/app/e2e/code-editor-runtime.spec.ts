@@ -12,6 +12,7 @@ const slug = Buffer.from(DIRECTORY, "utf8")
   .replace(/=+$/, "")
 
 const apiPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+const project = { id: "editor", worktree: DIRECTORY, sandboxes: [], time: { created: Date.now(), updated: Date.now() } }
 
 const model = {
   id: "mock-model",
@@ -39,20 +40,21 @@ const provider = {
 }
 
 function json(route: import("@playwright/test").Route, body: unknown, status = 200) {
-  return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+  return route.fulfill({ status, headers: { "access-control-allow-origin": "*" }, json: body })
 }
 
 async function openCodeFile(page: import("@playwright/test").Page) {
+  await page.addInitScript(({ url, worktree }) => {
+    localStorage.setItem("novaway.settings.dat:defaultServerUrl", url)
+    localStorage.setItem("novaway.global.dat:server", JSON.stringify({
+      list: [{ type: "http", http: { url } }], projects: { local: [{ worktree, expanded: true }] },
+    }))
+  }, { url: "http://127.0.0.1:" + apiPort, worktree: DIRECTORY })
   await page.goto(`/${slug}/session`, { waitUntil: "domcontentloaded" })
   await expect(page.locator('[data-component="sidebar-nav-desktop"]')).toBeVisible({ timeout: 30_000 })
-  const files = page.getByRole("menuitem", { name: /^(Workspace files|工作区文件)$/ }).first()
   const input = page.getByPlaceholder(/Search (?:workspace )?files|搜索(?:工作区)?文件/).first()
   if (!(await input.isVisible())) {
-    await page
-      .getByRole("button", { name: /Add panel tab|新增面板标签/ })
-      .first()
-      .click()
-    await files.click()
+    await page.locator('[data-component="side-pane-launcher-workspace-tree"]').click({ timeout: 15000 })
   }
   await expect(input).toBeVisible({ timeout: 15_000 })
   await expect(page.locator('[data-action="side-pane-file-tree-close"]')).toHaveCount(0)
@@ -82,8 +84,11 @@ test("代码编辑器运行时：AI 修改、撤销重做、自动保存和冲�
       return route.continue()
     }
 
+    if (url.pathname === "/git") return json(route, { message: "Not a git repository" }, 404)
+    if (url.pathname === "/global/health") return json(route, { healthy: true, version: "0.0.0-test" })
     if (url.pathname === "/global/config" || url.pathname === "/config") return json(route, {})
-    if (url.pathname === "/project") return json(route, [])
+    if (url.pathname === "/project") return json(route, [project])
+    if (url.pathname === "/project/current") return json(route, project)
     if (url.pathname === "/path")
       return json(route, { directory: DIRECTORY, home: DIRECTORY, state: "", config: "", worktree: "" })
     if (url.pathname === "/provider") {
@@ -135,7 +140,7 @@ test("代码编辑器运行时：AI 修改、撤销重做、自动保存和冲�
     if (url.pathname === "/session" && request.method() === "POST") return json(route, { id: "inline-session" })
     if (url.pathname === "/session/inline-session/prompt_async") {
       promptCount++
-      return route.fulfill({ status: 204, body: "" })
+      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
     }
     if (url.pathname === "/session/inline-session/message") {
       messageCount++
@@ -151,7 +156,7 @@ test("代码编辑器运行时：AI 修改、撤销重做、自动保存和冲�
       ])
     }
     if (url.pathname === "/session/inline-session" && request.method() === "DELETE") return json(route, true)
-    return route.continue()
+    return json(route, [])
   })
 
   await openCodeFile(page)
@@ -215,8 +220,11 @@ test("代码编辑器运行时：可以取消进行中的 AI 修改", async ({ p
       return route.continue()
     }
 
+    if (url.pathname === "/git") return json(route, { message: "Not a git repository" }, 404)
+    if (url.pathname === "/global/health") return json(route, { healthy: true, version: "0.0.0-test" })
     if (url.pathname === "/global/config" || url.pathname === "/config") return json(route, {})
-    if (url.pathname === "/project") return json(route, [])
+    if (url.pathname === "/project") return json(route, [project])
+    if (url.pathname === "/project/current") return json(route, project)
     if (url.pathname === "/path") {
       return json(route, { directory: DIRECTORY, home: DIRECTORY, state: "", config: "", worktree: "" })
     }
@@ -266,7 +274,7 @@ test("代码编辑器运行时：可以取消进行中的 AI 修改", async ({ p
     if (url.pathname === "/session/cancel-session/prompt_async") {
       promptStarted = true
       await promptReleased
-      return route.fulfill({ status: 204, body: "" })
+      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
     }
     if (url.pathname === "/session/cancel-session/abort") {
       abortCount++
@@ -274,7 +282,7 @@ test("代码编辑器运行时：可以取消进行中的 AI 修改", async ({ p
       return json(route, true)
     }
     if (url.pathname === "/session/cancel-session" && request.method() === "DELETE") return json(route, true)
-    return route.continue()
+    return json(route, [])
   })
 
   await openCodeFile(page)

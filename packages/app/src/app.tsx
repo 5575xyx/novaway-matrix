@@ -35,6 +35,7 @@ import { CommandProvider } from "@/context/command"
 import { CommentsProvider } from "@/context/comments"
 import { DevServerProvider } from "@/context/dev-server"
 import { LocalProvider } from "@/context/local"
+import { useSessionIdentity } from "@/context/session-identity"
 import { SDKProvider } from "@/context/sdk"
 import { SyncProvider, useSync } from "@/context/sync"
 import { DataProvider } from "@novaway/ui/context"
@@ -135,6 +136,9 @@ function pluginViewRender(value: unknown): PluginViewRender | undefined {
 function PluginSurfaceViewRoute() {
   const params = useParams()
   const navigate = useNavigate()
+  const language = useLanguage()
+  const session = useSessionIdentity(useParams)
+  const back = () => navigate("/" + params.dir + "/session" + (session.id ? "/" + session.id : ""), { replace: true })
   const globalSync = useGlobalSync()
   const contribution = createMemo(() => {
     const directory = decode64(params.dir) ?? ""
@@ -162,9 +166,12 @@ function PluginSurfaceViewRoute() {
       fallback={
         <div
           data-app-startup-screen
-          class="size-full flex items-center justify-center text-14-regular text-foreground-subtle"
+          class="size-full flex flex-col gap-3 items-center justify-center text-14-regular text-foreground-subtle"
         >
           插件视图不可用
+          <button type="button" class="px-3 py-1 rounded-md hover:bg-hover" onClick={back}>
+            {language.t("common.back")}
+          </button>
         </div>
       }
     >
@@ -202,7 +209,7 @@ function PluginSurfaceViewRoute() {
               }
             >
               <Suspense fallback={<Loading />}>
-                <PulseWorkspace onBack={() => navigate(`/${params.dir}`)} />
+                <PulseWorkspace onBack={back} />
               </Suspense>
             </Show>
           </main>

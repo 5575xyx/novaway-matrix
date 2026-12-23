@@ -44,6 +44,7 @@ export interface Handle {
     toolCallID: string,
     update: (part: MessageV2.ToolPart) => MessageV2.ToolPart,
   ) => Effect.Effect<MessageV2.ToolPart | undefined>
+  readonly awaitToolCall: (toolCallID: string) => Effect.Effect<void>
   readonly completeToolCall: (
     toolCallID: string,
     output: {
@@ -165,7 +166,7 @@ export const layer = Layer.effect(
           sessionID: call.sessionID,
         })
         if (!part || part.type !== "tool") {
-          delete ctx.toolcalls[toolCallID]
+          yield* settleToolCall(toolCallID)
           return
         }
         return { call, part }
@@ -755,6 +756,7 @@ export const layer = Layer.effect(
               time: { start: "time" in part.state ? part.state.time.start : end, end },
             },
           })
+          yield* settleToolCall(toolCallID)
         }
         ctx.toolcalls = {}
         ctx.assistantMessage.time.completed = Date.now()
@@ -875,6 +877,11 @@ export const layer = Layer.effect(
           return ctx.assistantMessage
         },
         updateToolCall,
+        awaitToolCall: (toolCallID) =>
+          Effect.suspend(() => {
+            const call = ctx.toolcalls[toolCallID]
+            return call ? Deferred.await(call.done) : Effect.void
+          }),
         completeToolCall,
         process,
       } satisfies Handle

@@ -47,6 +47,10 @@ export function adaptTool(input: { name: string; contribution: ToolContribution 
             }),
           catch: (error) => (error instanceof Error ? error : new Error(String(error))),
         }).pipe(Effect.orDie)
+        // A malformed JS contribution must fail here, before a non-string output enters the transcript.
+        if (typeof result !== "string" && typeof result?.output !== "string") {
+          return yield* Effect.die(new Error("插件工具 " + input.name + " 返回格式无效，需要字符串或含字符串 output 的对象。"))
+        }
         return result
       }).pipe(
         Effect.map((result) =>

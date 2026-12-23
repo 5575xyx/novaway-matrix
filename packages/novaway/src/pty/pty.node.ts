@@ -13,7 +13,9 @@ type NodePty = typeof import("@lydell/node-pty")
 // the native terminal binary.
 let nodePty: NodePty | undefined
 const loadNodePty = () => {
-  nodePty ??= createRequire(import.meta.url)("@lydell/node-pty") as NodePty
+  // Electron ships the platform package directly. createRequire bypasses Vite's resolveId.
+  const name = process.versions.electron ? `@lydell/node-pty-${process.platform}-${process.arch}` : "@lydell/node-pty"
+  nodePty ??= createRequire(import.meta.url)(name) as NodePty
   return nodePty
 }
 

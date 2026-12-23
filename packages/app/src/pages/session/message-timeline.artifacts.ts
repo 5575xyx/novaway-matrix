@@ -1,4 +1,5 @@
 import type { AssistantMessage, Part, UserMessage } from "@novaway/sdk/v2"
+import { delegatedFiles } from "@novaway/core/written-files"
 import { LOCAL_URL, normalizeLocalUrl, stripAnsi } from "@/utils/dev-server-detect"
 import { isExcludedPath, resolveWorkspacePath } from "@/utils/preview-sources"
 import { uniqueSummaryDiffs } from "./message-timeline.summary-diffs"
@@ -34,8 +35,14 @@ export function previewCandidatesForTurn(
   const completedAssistants = assistants.filter((item) => typeof item.time.completed === "number")
   const parts = completedAssistants.flatMap((message) => partsOf(message.id))
   const text: string[] = []
+  const delegated: string[] = []
   const urls = new Set<string>()
   for (const part of parts) {
+    if (part.type === "tool" && part.tool === "task" && part.sessionID === message.sessionID) {
+      for (const file of delegatedFiles(part)) {
+        if (!isExcludedPath(file)) delegated.push(resolveWorkspacePath(file, directory))
+      }
+    }
     if (part.type === "text" && !part.synthetic && !part.ignored && part.text) text.push(part.text)
     if (
       part.type !== "tool" ||
@@ -62,6 +69,7 @@ export function previewCandidatesForTurn(
     buildPreviewCardCandidates({
       turnText: text.join("\n\n"),
       workspacePath: directory,
+      delegated,
       changedFilePaths,
       bashUrls: [...urls],
     }),

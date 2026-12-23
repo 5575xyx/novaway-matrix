@@ -72,13 +72,10 @@ const getBase = (): Configuration => ({
     // effect 的 TS 源码只在开发时用得到，运行走 dist。
     "!node_modules/effect/src{,/**/*}",
     // 只保留本架构的 node-pty 预编译包；asar 里带着四个平台的 `.node` + conpty。
-    "!node_modules/@lydell/node-pty-darwin-arm64{,/**/*}",
-    "!node_modules/@lydell/node-pty-darwin-x64{,/**/*}",
-    "!node_modules/@lydell/node-pty-linux-arm64{,/**/*}",
-    "!node_modules/@lydell/node-pty-linux-x64{,/**/*}",
-    ...((process.env.NOVAWAY_DESKTOP_NODE_ARCH ?? process.arch) === "arm64"
-      ? ["!node_modules/@lydell/node-pty-win32-x64{,/**/*}"]
-      : ["!node_modules/@lydell/node-pty-win32-arm64{,/**/*}"]),
+    ...["darwin", "linux", "win32"]
+      .flatMap((platform) => ["arm64", "x64"].map((arch) => `${platform}-${arch}`))
+      .filter((target) => target !== `${process.platform}-${process.env.NOVAWAY_DESKTOP_NODE_ARCH ?? process.arch}`)
+      .map((target) => `!node_modules/@lydell/node-pty-${target}{,/**/*}`),
   ],
   // NSIS 用 LZMA，maximum 能再省几个百分点；构建慢一点但只在发布时跑。
   compression: "maximum",
@@ -106,7 +103,7 @@ const getBase = (): Configuration => ({
       filter: ["**/*"],
     },
   ],
-  asarUnpack: [],
+  asarUnpack: ["node_modules/@lydell/node-pty-*/**/*"],
   afterPack: async (context) => {
     const playwrightMcpSrc = path.join(context.packager.projectDir, "resources", "playwright-mcp")
     const playwrightMcpDest = path.join(context.appOutDir, "resources", "playwright-mcp")

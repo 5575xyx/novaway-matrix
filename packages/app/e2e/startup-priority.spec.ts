@@ -57,7 +57,8 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
     },
     { mockServer, active, other },
   )
-  await page.route("**/src/pages/session.tsx*", async (route) => {
+  // Vite serves the source module in development and a hashed route chunk in preview.
+  await page.route(/\/(?:src\/pages\/session\.tsx|assets\/session-[\w-]+\.js)(?:\?.*)?$/, async (route) => {
     sessionModuleRequests++
     await sessionModule.wait
     await route.continue()
@@ -130,7 +131,7 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
     }
     if (/^\/session\/[^/]+\/team$/.test(path)) return fulfill({ members: [], tasks: [] })
     if (path === "/git") return route.fulfill({ status: 404, headers: cors, json: { message: "Not a git repository" } })
-    if (path === "/api/fs/find") return fulfill({ data: [] })
+    if (path === "/api/fs/find") return fulfill({ data: [{ path: "startup.txt", type: "file" }] })
     if (path === "/provider") {
       await provider.wait
       return fulfill({ all: [], connected: [], default: {} })
@@ -151,7 +152,7 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
   try {
     await page.goto(`/${slug}/session/${primary}`, { waitUntil: "domcontentloaded" })
     await expect(page.locator('[data-component="route-loading"]')).toBeVisible({ timeout: 30_000 })
-    expect(sessionModuleRequests).toBeGreaterThan(0)
+    await expect.poll(() => sessionModuleRequests).toBeGreaterThan(0)
     sessionModule.release()
     await expect.poll(() => called("/session", active), { timeout: 40_000 }).toBe(1)
     await expect.poll(() => called(`/session/${primary}/message`)).toBe(1)
@@ -169,6 +170,12 @@ test("first-screen lists and messages beat warmups; navigation and cached rows d
     await expect(page.getByText("First message page is ready", { exact: true })).toBeVisible({ timeout: 25_000 })
     await expect(startupScreen).toBeVisible()
     await expect.poll(() => called("/provider"), { timeout: 20_000 }).toBe(1)
+    // The workspace tree is lazy. Opening it must work even while the global
+    // model catalogue is still in flight, without an extra speculative listing.
+    expect(called("/api/fs/find")).toBe(0)
+    const panel = page.locator("#side-pane")
+    await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+    await expect(panel.getByRole("treeitem", { name: "startup.txt", exact: true })).toBeVisible()
     await expect.poll(() => called("/api/fs/find", active), { timeout: 20_000 }).toBe(1)
     const sidebar = page.locator('[data-component="sidebar-nav-desktop"]')
     await sidebar.locator('[data-action="rail-menu-trigger"]').click()

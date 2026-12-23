@@ -344,6 +344,68 @@ test("首页进入全局会话，而不是已退役的任务中心", async ({ pa
   await expect(page).toHaveURL(/\/global-chat\/session$/)
 })
 
+test("不选工作区发消息后，可以刷新并从最近任务重新打开会话", async ({ page }) => {
+  test.setTimeout(150_000)
+  const model = {
+    id: "test",
+    providerID: "test",
+    name: "Test model",
+    api: { id: "test", url: "", npm: "" },
+    capabilities: { input: { text: true }, output: { text: true }, toolcall: true },
+    limit: { context: 100000, output: 8000 },
+  }
+  await page.route(/\/provider(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        all: [{ id: "test", name: "Test provider", source: "config", env: [], options: {}, models: { test: model } }],
+        connected: ["test"],
+        default: { test: "test" },
+      },
+    }),
+  )
+  await page.route(/\/(?:agent|app\/agents)(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: [
+        { name: "build", mode: "primary", model: { providerID: "test", modelID: "test" }, permission: [], options: {} },
+      ],
+    }),
+  )
+  // Exercise the server's normal send and persistence path without calling a paid provider.
+  await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) =>
+    route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), noReply: true }) }),
+  )
+
+  await page.goto("/global-chat/session", { waitUntil: "commit" })
+  const draft = page.locator('[data-component="prompt-input"]').first()
+  await expect(page.getByRole("button", { name: "Test model" })).toBeVisible({ timeout: 60_000 })
+  const message = "验证未选择工作区时消息和会话仍能找回"
+  await draft.fill(message)
+  await expect(draft).toHaveText(message)
+  const sent = page.waitForResponse(
+    (response) => new URL(response.url()).pathname.endsWith("/prompt_async") && response.request().method() === "POST",
+    { timeout: 20_000 },
+  )
+  await page.locator('[data-action="prompt-submit"]').first().click()
+  const response = await sent
+  expect(response.status()).toBe(204)
+  await expect(page).toHaveURL(/\/global-chat\/session\/ses_/)
+  const activeURL = page.url()
+  const id = new URL(activeURL).pathname.split("/").at(-1)
+  const task = page.locator(`[data-global-chat-section]:visible [data-session-id="${id}"]`)
+  await expect(task).toBeVisible()
+  const history = new URL(`/session/${id}/message?directory=global-chat`, response.url()).href
+  await expect.poll(async () => (await (await page.request.get(history)).text())).toContain(message)
+  await page.unrouteAll({ behavior: "wait" })
+  await page.reload({ waitUntil: "commit" })
+  await expect(task).toBeVisible()
+  await expect(page.getByText(message, { exact: true })).toBeVisible({ timeout: 45_000 })
+  await page.locator("[data-global-chat-section]:visible").getByRole("button", { name: /New task|新建任务/ }).click()
+  await expect(page).toHaveURL(/\/global-chat\/session$/)
+  await task.click()
+  await expect(page).toHaveURL(activeURL)
+  await expect(page.getByText(message, { exact: true })).toBeVisible()
+})
+
 test("WorkspaceHeader 单行且不溢出", async ({ page }) => {
   const slug = workspaceRootSlug()
   await page.setViewportSize({ width: 1440, height: 900 })

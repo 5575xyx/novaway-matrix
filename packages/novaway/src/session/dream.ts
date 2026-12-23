@@ -135,6 +135,7 @@ export const layer: Layer.Layer<Service, never, Session.Service | Provider.Servi
         const language = yield* provider.getLanguage(input.model)
         const system = [
           "你是 NovaWay 的会话反思器(dream)。回顾整段会话,提炼可复用的经验。",
+          "用简体中文写模式、观察、示例和建议，保留原文引用、JSON 字段和枚举值。",
           "patterns: 归纳成功/失败/优化模式,frequency 为大致出现次数,examples 给 1-3 个简短例子。",
           "insights: 关于代码风格、错误处理、性能、架构的观察,confidence 为 0-1 的置信度。",
           "suggestions: 值得沉淀的改进建议,type 区分 memory(记忆)/evolution(能力进化)/workflow(工作流),priority 为 high/medium/low。",

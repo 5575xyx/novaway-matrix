@@ -3,6 +3,7 @@ import { docxFromBlocks, xlsxFromSheets } from "@novaway/core/office/create"
 import { engineFor, officeFormatOf } from "@novaway/core/office/engine/registry"
 import { readSlideCharts } from "@novaway/core/office/pptx-edit"
 import { slideFrames } from "@novaway/core/office/slide-layout"
+import { loadPptxTemplate } from "./pptx/template-assets"
 
 const Table = Schema.Array(Schema.Array(Schema.Union([Schema.String, Schema.Number])))
 const Cell = Schema.Union([
@@ -19,6 +20,12 @@ const Chart = Schema.Struct({
 export const CreateParameters = Schema.Struct({
   filePath: Schema.String.annotate({ description: "New .docx, .xlsx or .pptx file, relative to the workspace." }),
   title: Schema.String,
+  pptxTemplate: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "PPTX only. Exact real template ID from the user or template picker, such as pptx-swiss-grid. Omit for automatic styling.",
+    }),
+  ),
   sections: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -188,6 +195,8 @@ export async function createNativeDocument(input: NativeDocument) {
     throw new Error("需要标题和与文件类型对应的 sections、sheets 或 slides")
   if (/\\u00(?:0[0-8bcef]|1[0-9a-f])/i.test(JSON.stringify(input).replaceAll("\\\\", "")))
     throw new Error("文档包含无效控制字符")
+  if (input.pptxTemplate !== undefined && (format !== "pptx" || !input.slides?.length))
+    throw new Error("pptxTemplate 仅适用于使用 slides 新建 PPTX")
   const build = async () => {
     if (format === "docx" && input.sections?.length) {
       return docxFromBlocks(
@@ -217,7 +226,61 @@ export async function createNativeDocument(input: NativeDocument) {
         input.sheets.map((sheet) => ({ ...sheet, header: true })),
       )
     }
-    if (format === "pptx" && input.slides?.length) return presentation(input.title, input.slides)
+    if (format === "pptx" && input.slides?.length) {
+      if (input.pptxTemplate === undefined) return presentation(input.title, input.slides)
+      const [template, module] = await Promise.all([
+        loadPptxTemplate(input.pptxTemplate),
+        import("@novaway/core/office/pptx-template-fill"),
+      ])
+      const slides = input.slides.map((slide, index) => {
+        const chart = slide.chart
+        if (!slide.title.trim() || [slide.lines?.length, slide.table, chart].filter(Boolean).length !== 1)
+          throw new Error("每页需提供标题和一种内容（lines、table 或 chart）")
+        if (
+          chart &&
+          (!chart.categories.length ||
+            !chart.series.length ||
+            chart.series.some((series) => series.values.length !== chart.categories.length))
+        )
+          throw new Error("柱状图的每个系列必须与类别一一对应")
+        if (
+          slide.table &&
+          (!slide.table[0]?.length || slide.table.some((row) => row.length !== slide.table?.[0].length))
+        )
+          throw new Error("幻灯片表格各行列数必须一致")
+        return {
+          index: index + 1,
+          title: slide.title,
+          content: [...(slide.lines ?? []), ...(slide.source ? ["来源 " + slide.source] : [])].join("\n"),
+          notes: slide.notes,
+          table: slide.table?.map((row) => row.map(String)),
+          chart: chart && {
+            categories: [...chart.categories],
+            series: chart.series.map((series) => ({ name: series.name, values: [...series.values] })),
+          },
+        }
+      })
+      return module.fillPptxTemplate(
+        template.bytes,
+        {
+          title: input.title,
+          body: "",
+          memory: "",
+          filename: input.filePath,
+          slides,
+        },
+        {
+          chartTemplateXml: template.chartTemplateXml,
+          disableAnimations: true,
+          replaceSampleContent: true,
+          fillPlan: slides.map((slide) => ({
+            slide: slide.index,
+            texts: [slide.title, slide.content],
+            ...(slide.chart ? { charts: [slide.chart] } : slide.table ? { tables: [slide.table] } : {}),
+          })),
+        },
+      )
+    }
     throw new Error("DOCX 使用 sections，XLSX 使用 sheets，PPTX 使用 slides，内容不能为空")
   }
   const bytes = await build()

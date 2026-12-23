@@ -390,9 +390,6 @@ export function ProjectTaskList(props: {
               const selected = selectedTask()
               return selected?.id === session.id && selected.directory === sessionDirectory
             }}
-            modeColor={() =>
-              layout.mode.all().find((mode) => mode.id === layout.mode.projectMode(session.directory))?.color
-            }
             onClick={() => {
               notification.session.markViewed(session.id)
               // 数据库 / 设置等整帧页面开着时，点任务应当先退出去。

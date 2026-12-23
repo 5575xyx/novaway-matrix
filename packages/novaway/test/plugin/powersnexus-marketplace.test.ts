@@ -96,7 +96,7 @@ run(
         Truncate.defaultLayer,
         Layer.mock(Session.Service)({}),
         Layer.mock(TeamService)({}),
-        Layer.mock(PluginRuntimeService.Service)({ get: Effect.succeed(host) }),
+        Layer.mock(PluginRuntimeService.Service)({ get: Effect.succeed(host), syncMarketplace: () => Effect.void }),
       )
       await Effect.runPromise(
         Effect.gen(function* () {

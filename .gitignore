@@ -106,6 +106,7 @@ packages/app/e2e/window3301-results/
 
 # 本地临时脚本 / 构建产物 / 调试文件
 /.tmp-*
+packages/app/.tmp/
 packages/app/.tmp-*
 packages/app/public/.tmp-*
 packages/app/src/.tmp-*

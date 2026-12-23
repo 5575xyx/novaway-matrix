@@ -19,9 +19,7 @@ import { Select } from "@novaway/ui/select"
 import { Switch } from "@novaway/ui/switch"
 import { useTheme, type ColorScheme } from "@novaway/ui/theme/context"
 import { showToast } from "@novaway/ui/toast"
-import { useNavigate } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
-import { useLayout } from "@/context/layout"
 import { usePlatform, type DisplayBackend } from "@/context/platform"
 import { canCheckUpdate, checkForUpdate, updateState } from "@/context/update"
 import { useGlobalSync } from "@/context/global-sync"
@@ -173,8 +171,6 @@ export const SettingsGeneral: Component = () => {
   const theme = useTheme()
   const [themePresets] = createResource(() => Promise.all(COLOR_THEME_IDS.map((id) => theme.loadTheme(id))))
   const platform = usePlatform()
-  const navigate = useNavigate()
-  const layout = useLayout()
   const settings = useSettings()
   const [picture, setPicture] = createStore({ busy: false, error: false })
   let picker!: HTMLInputElement
@@ -504,28 +500,6 @@ export const SettingsGeneral: Component = () => {
   const GeneralSection = () => (
     <div data-settings-anchor="basic" class="flex flex-col gap-1">
       <SettingsGroup>
-        <SettingsRow
-          title={language.t("settings.general.mode.title")}
-          description={language.t("settings.general.mode.description")}
-        >
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() => {
-              layout.mode.reset()
-              navigate("/")
-              showToast({
-                variant: "success",
-                icon: "circle-check",
-                title: language.t("settings.general.mode.done"),
-                description: language.t("settings.general.mode.hint"),
-              })
-            }}
-          >
-            {language.t("settings.general.mode.reset")}
-          </Button>
-        </SettingsRow>
-
         <SettingsRow
           title={language.t("settings.general.row.shell.title")}
           description={language.t("settings.general.row.shell.description")}

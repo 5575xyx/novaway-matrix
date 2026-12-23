@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import type { Agent } from "@novaway/sdk/v2/client"
-import { directoryKey, normalizeAgentList } from "./utils"
+import type { Agent, Model, ProviderListResponse } from "@novaway/sdk/v2/client"
+import { createStore } from "solid-js/store"
+import { directoryKey, normalizeAgentList, normalizeProviderList } from "./utils"
 
 const agent = (name = "build") =>
   ({
@@ -31,6 +32,47 @@ describe("normalizeAgentList", () => {
   test("drops invalid payloads", () => {
     expect(normalizeAgentList({ name: "AbortError" })).toEqual([])
     expect(normalizeAgentList([{ name: "build" }, agent("docs")])).toEqual([agent("docs")])
+  })
+})
+
+describe("normalizeProviderList", () => {
+  const catalog = (name: string): ProviderListResponse => ({
+    connected: ["local"],
+    default: { local: "test" },
+    all: [
+      {
+        id: "local",
+        source: "config",
+        name: "Local",
+        env: [],
+        options: {},
+        models: { test: { id: "test", name, status: "active" } as Model },
+      },
+    ],
+  })
+
+  test("filters deprecated models without changing the server response", () => {
+    const input = catalog("Original")
+    input.all[0]!.models.old = { id: "old", status: "deprecated" } as Model
+    const result = normalizeProviderList(input)
+    expect(result.connected).toEqual(["local"])
+    expect(result.default).toEqual({ local: "test" })
+    expect(Object.keys(result.all[0]!.models)).toEqual(["test"])
+    expect(input.all[0]!.models.old?.status).toBe("deprecated")
+    expect(result.all[0]!.models.test).toBe(input.all[0]!.models.test)
+  })
+
+  test("replaces a catalog as one snapshot even when provider and model IDs stay the same", () => {
+    const input = catalog("First")
+    const first = normalizeProviderList(input)
+    const [state, set] = createStore({ provider: first })
+    expect(first.all[0]).toBe(input.all[0])
+    expect(state.provider).toBe(first)
+    const next = normalizeProviderList(catalog("Second"))
+    set("provider", next)
+    expect(state.provider).toBe(next)
+    expect(state.provider.all[0]!.models.test?.name).toBe("Second")
+    expect(first.all[0]!.models.test?.name).toBe("First")
   })
 })
 
