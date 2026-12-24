@@ -1,7 +1,8 @@
-import { createMemo, For, Show, type Accessor, type JSX } from "solid-js"
+import { createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js"
 import { base64Encode } from "@novaway/core/util/encode"
 import { DropdownMenu } from "@novaway/ui/dropdown-menu"
 import { IconButton } from "@novaway/ui/icon-button"
+import { showToast } from "@novaway/ui/toast"
 import { useLayout, type LocalProject } from "@/context/layout"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
@@ -24,7 +25,6 @@ export type ProjectSidebarContext = {
   workspaceExpanded: (directory: string, local: boolean) => boolean
   setWorkspaceExpanded: (directory: string, value: boolean) => void
   isBusy: (directory: string) => boolean
-  createWorkspace: (project: LocalProject) => void
   openWorkspace: (directory: string) => void
   showRenameWorkspaceDialog: (directory: string, projectId?: string) => void
   showResetWorkspaceDialog: (root: string, directory: string) => void
@@ -56,6 +56,25 @@ export function ProjectMenu(props: { project: LocalProject; ctx: ProjectSidebarC
   }
 
   const dirs = () => ctx.workspaceIds(project)
+  const [gitBusy, setGitBusy] = createSignal(false)
+
+  // 工作树依赖 git worktree：非 git 项目无法启用。这里把「启用工作树」换成
+  // 「初始化 Git 仓库」，点一下就地建仓并刷新项目元数据，不必再去项目行找入口。
+  const initGit = async () => {
+    if (gitBusy()) return
+    setGitBusy(true)
+    try {
+      await globalSDK.createClient({ directory: project.worktree }).project.initGit()
+      globalSync.project.refresh()
+      showToast({ variant: "success", icon: "circle-check", title: language.t("git.init.success") })
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : typeof error === "string" ? error : language.t("git.init.failed")
+      showToast({ variant: "error", title: language.t("git.init.failed"), description: message })
+    } finally {
+      setGitBusy(false)
+    }
+  }
 
   const unseenCount = createMemo(() =>
     dirs().reduce((total, directory) => total + notification.project.unseenCount(directory), 0),
@@ -95,22 +114,31 @@ export function ProjectMenu(props: { project: LocalProject; ctx: ProjectSidebarC
           <DropdownMenu.Item onSelect={revealInExplorer}>
             <DropdownMenu.ItemLabel>{language.t("sidebar.project.openInExplorer")}</DropdownMenu.ItemLabel>
           </DropdownMenu.Item>
-          <DropdownMenu.Item
-            data-action="project-workspaces-toggle"
-            data-project={base64Encode(project.worktree)}
-            disabled={project.vcs !== "git" && !ctx.workspacesEnabled(project)}
-            onSelect={() => ctx.toggleProjectWorkspaces(project)}
+          <Show
+            when={project.vcs === "git"}
+            fallback={
+              <DropdownMenu.Item
+                data-action="project-git-init"
+                disabled={gitBusy()}
+                onSelect={() => void initGit()}
+              >
+                <DropdownMenu.ItemLabel>{language.t("git.init.action")}</DropdownMenu.ItemLabel>
+              </DropdownMenu.Item>
+            }
           >
-            <DropdownMenu.ItemLabel>
-              {ctx.workspacesEnabled(project)
-                ? language.t("sidebar.workspaces.disable")
-                : language.t("sidebar.workspaces.enable")}
-            </DropdownMenu.ItemLabel>
-          </DropdownMenu.Item>
-          <Show when={ctx.workspacesEnabled(project)}>
-            <DropdownMenu.Item onSelect={() => ctx.createWorkspace(project)}>
-              <DropdownMenu.ItemLabel>{language.t("workspace.new")}</DropdownMenu.ItemLabel>
+            <DropdownMenu.Item
+              data-action="project-workspaces-toggle"
+              data-project={base64Encode(project.worktree)}
+              onSelect={() => ctx.toggleProjectWorkspaces(project)}
+            >
+              <DropdownMenu.ItemLabel>
+                {ctx.workspacesEnabled(project)
+                  ? language.t("sidebar.workspaces.disable")
+                  : language.t("sidebar.workspaces.enable")}
+              </DropdownMenu.ItemLabel>
             </DropdownMenu.Item>
+          </Show>
+          <Show when={ctx.workspacesEnabled(project)}>
             <For each={ctx.workspaceIds(project)}>
               {(directory) => {
                 const [child] = globalSync.child(directory, { bootstrap: false })

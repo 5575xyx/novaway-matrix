@@ -137,7 +137,7 @@ test("migrateLayoutStore v7 删除 per-session viewMode、previewWidth 与 todoC
 
   expect(out.sessionView["dir1/s1"]).toEqual({ scroll: {} })
   expect(out.sessionView["dir1/s2"]).toEqual({ scroll: {} })
-  expect(out.sidebar).toEqual({ opened: true, width: 344, defaultCollapsedV1: true })
+  expect(out.sidebar).toEqual({ opened: true, width: 344, defaultCollapsedV1: true, workspacesDefault: true })
 })
 
 test("migrateLayoutStore v7 无 sessionView 时不抛错", () => {
@@ -530,10 +530,18 @@ describe("migrateLayoutStore sidePane", () => {
   })
 
   test("leaves stores without a sidePane key untouched", () => {
-    const sidebar = { opened: true, width: 344, defaultCollapsedV1: true }
+    const sidebar = { opened: true, width: 344, defaultCollapsedV1: true, workspacesDefault: true }
     const out = migrateLayoutStore({ sidebar }) as Record<string, unknown>
     expect(out.sidebar).toBe(sidebar)
     expect(out.sidePane).toBeUndefined()
+  })
+
+  test("migrates the legacy workspacesDefault=false to true", () => {
+    const out = migrateLayoutStore({
+      sidebar: { opened: true, width: 344, defaultCollapsedV1: true, workspacesDefault: false, workspaces: { "/a": false } },
+    }) as { sidebar: Record<string, unknown> }
+    expect(out.sidebar.workspacesDefault).toBe(true)
+    expect(out.sidebar.workspaces).toEqual({ "/a": false })
   })
 })
 

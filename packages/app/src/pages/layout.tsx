@@ -2970,9 +2970,6 @@ export default function Layout(props: ParentProps) {
   // 侧栏总占位 = 图标条 + 展开时的面板宽度；收起后只剩图标条。
   const sidebarVisible = () => layout.sidebar.expanded() && !layout.chatFocus()
   const side = createMemo(() => RAIL_WIDTH + (sidebarVisible() ? panel() : 0))
-  const committedSide = createMemo(
-    () => RAIL_WIDTH + (sidebarVisible() ? Math.max(264, layout.sidebar.committedWidth()) : 0),
-  )
   const sidebarMaxWidth = () => (typeof window === "undefined" ? 1000 : Math.floor(window.innerWidth * 0.5))
 
   // The active workspace gets the foreground lane. Desktop can open the inbox
@@ -3193,7 +3190,6 @@ export default function Layout(props: ParentProps) {
     workspaceExpanded: (directory, local) => store.workspaceExpanded[directory] ?? local,
     setWorkspaceExpanded: (directory, value) => setStore("workspaceExpanded", directory, value),
     isBusy,
-    createWorkspace,
     openWorkspace,
     showRenameWorkspaceDialog: (directory, projectId) =>
       dialog.show(() => <DialogRenameWorkspace directory={directory} projectId={projectId} />),
@@ -4693,8 +4689,9 @@ export default function Layout(props: ParentProps) {
       )
         continue
       // 运营工作台已迁到右侧面板，避免同一能力出现两个入口。
-      if (contribution.pluginID === "com.novaway.operations-suite" && contribution.localName === "operations-workbench")
-        continue
+      // 内置插件注册的 pluginID 是清单里的 name（"operations-suite"），市场安装版可能是
+      // "com.novaway.operations-suite"，这里按 surface id 判断，两种来源都隐藏。
+      if (contribution.localName === "operations-workbench") continue
       if (!contribution.title) continue
       const action = parsePluginSurfaceAction(contribution.action)
       if (!action) continue
@@ -4894,10 +4891,7 @@ export default function Layout(props: ParentProps) {
                     aria-hidden={!sidebarVisible()}
                     inert={!sidebarVisible()}
                   >
-                    <div
-                      class="h-full contain-strict"
-                      style={{ width: state.sizing ? `${sidebarMaxWidth()}px` : "100%" }}
-                    >
+                    <div class="h-full w-full contain-strict">
                       {sidebarContent()}
                     </div>
                   </div>
@@ -4975,7 +4969,7 @@ export default function Layout(props: ParentProps) {
               style={{
                 // 侧栏现在是 flush 的（左/上/下贴边，见上面 nav 的注释），4px 间隙由会话侧自己的
                 // `p-1` 提供，所以这里不能再加一次 4，否则间隙变成 8px。
-                left: desktopSidebar() && showSidebar() ? `${state.sizing ? committedSide() : side()}px` : "0px",
+                left: desktopSidebar() && showSidebar() ? `${side()}px` : "0px",
                 "transition-duration": state.sizing ? "0s" : "var(--transition-panel-ms, 320ms)",
                 "transition-timing-function": "var(--transition-panel-ease, cubic-bezier(0.22, 1, 0.36, 1))",
               }}

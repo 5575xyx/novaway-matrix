@@ -42,17 +42,6 @@ main[data-sidebar-resizing] #side-pane {
   &:has(> [data-component="resize-handle"]:is([data-dragging], :focus-visible)) {
     transition-duration: 0s !important;
   }
-  &:has(> [data-component="resize-handle"][data-dragging]) {
-    position: absolute;
-    inset-block: 0;
-    right: 0;
-    z-index: 20;
-    > :not([data-component="resize-handle"]) {
-      width: var(--side-pane-drag-width);
-      min-width: var(--side-pane-drag-width);
-      max-width: none;
-    }
-  }
   [data-component="side-pane-file-tree"]:has([data-component="resize-handle"][data-dragging]) {
     transition-duration: 0s !important;
   }

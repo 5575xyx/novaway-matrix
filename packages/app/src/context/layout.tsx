@@ -319,14 +319,19 @@ export function migrateLayoutStore(value: unknown) {
   const sidebar = value.sidebar
   const migratedSidebar = (() => {
     if (!isRecord(sidebar)) return sidebar
-    const base =
-      typeof sidebar.workspaces === "boolean"
-        ? {
-            ...sidebar,
-            workspaces: {},
-            workspacesDefault: sidebar.workspaces,
-          }
-        : sidebar
+    const base = (() => {
+      const normalized =
+        typeof sidebar.workspaces === "boolean"
+          ? {
+              ...sidebar,
+              workspaces: {},
+              workspacesDefault: sidebar.workspaces,
+            }
+          : sidebar
+      // 默认开启工作树列表：旧版本持久化的默认值 false 不是用户主动关闭，
+      // 统一迁移为 true；用户按项目显式关闭的状态仍保存在 workspaces 映射里。
+      return normalized.workspacesDefault === true ? normalized : { ...normalized, workspacesDefault: true }
+    })()
     if (base.defaultCollapsedV1 === true) return base
     return {
       ...base,
@@ -837,7 +842,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           expanded: true,
           width: DEFAULT_SIDEBAR_WIDTH,
           workspaces: {} as Record<string, boolean>,
-          workspacesDefault: false,
+          workspacesDefault: true,
           defaultCollapsedV1: true,
         },
         terminal: {
