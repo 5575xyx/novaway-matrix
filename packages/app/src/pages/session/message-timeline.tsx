@@ -109,6 +109,7 @@ import {
   TurnFold,
   TimelineRow,
   TimelineRowMap,
+  reuseTimelineRows,
 } from "./message-timeline.data"
 import {
   resolveTimelineViewportAnchor,
@@ -116,7 +117,7 @@ import {
   type TimelineViewportAnchor,
 } from "./message-timeline.viewport"
 import { createTurnTime } from "./message-timeline.timing"
-import { createRowIndex, findTimelinePart, reuseKeyedRows } from "./message-timeline.reuse"
+import { createRowIndex, findTimelinePart } from "./message-timeline.reuse"
 import { collectEvidenceImages, isVerificationTool } from "./message-timeline.evidence"
 import type { WorkingActivity } from "./working-status"
 import { useWorkingPhrase } from "./use-working-phrase"
@@ -308,43 +309,6 @@ function writeTimelineCache(id: string, keys: readonly string[], handle: Virtual
   timelineCache.delete(id)
   timelineCache.set(id, { keys: keys.slice(), cache: handle.cache })
   while (timelineCache.size > timelineCacheLimit) timelineCache.delete(timelineCache.keys().next().value!)
-}
-
-function sameStableTimelineRow(a: TimelineRow.TimelineRow, b: TimelineRow.TimelineRow) {
-  if (a._tag !== b._tag) return false
-  switch (a._tag) {
-    case "BottomSpacer":
-      return true
-    case "CommentStrip":
-      return a.previousUserMessage === (b as typeof a).previousUserMessage
-    case "UserMessage":
-      return a.anchor === (b as typeof a).anchor && a.previousUserMessage === (b as typeof a).previousUserMessage
-    case "TurnDivider":
-      return a.label === (b as typeof a).label
-    case "AssistantPart": {
-      const next = b as typeof a
-      return (
-        a.group.key === next.group.key &&
-        a.previousAssistantPart === next.previousAssistantPart &&
-        a.lastAssistantPart === next.lastAssistantPart
-      )
-    }
-    case "TurnActions": {
-      const next = b as typeof a
-      return a.copyText === next.copyText && a.createdAt === next.createdAt
-    }
-    default:
-      return false
-  }
-}
-
-function reuseTimelineRows(previous: TimelineRow.TimelineRow[] | undefined, rows: TimelineRow.TimelineRow[]) {
-  return reuseKeyedRows(
-    previous,
-    rows,
-    TimelineRow.key,
-    (existing, row) => sameStableTimelineRow(existing, row) || TimelineRow.equals(existing, row),
-  )
 }
 
 const taskDescription = (part: PartType, sessionID: string) => {

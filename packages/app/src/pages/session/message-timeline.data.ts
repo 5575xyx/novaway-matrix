@@ -2,8 +2,9 @@ import { classifyError, verificationResult, type ErrorKind } from "./session-err
 import { workingActivity, type WorkingActivity } from "./working-status"
 import { parseCommentNote, readCommentMetadata, type PromptComment } from "@/utils/comment-note"
 import { AssistantMessage, Part, SessionStatus, SnapshotFileDiff, UserMessage } from "@novaway/sdk/v2"
-import { groupParts, PartGroup, renderable } from "@novaway/ui/message-part"
+import { groupParts, PartGroup, renderable, sameGroup } from "@novaway/ui/message-part"
 import { Data, Equal } from "effect"
+import { reuseKeyedRows } from "./message-timeline.reuse"
 import { uniqueSummaryDiffs } from "./message-timeline.summary-diffs"
 import { projectCitationText } from "./preview-card-extract"
 import type { EvidenceImage } from "./message-timeline.evidence"
@@ -300,6 +301,46 @@ export namespace TimelineRow {
   export function equals(a: TimelineRow, b: TimelineRow) {
     return Equal.equals(a, b)
   }
+}
+
+function sameStableTimelineRow(a: TimelineRow.TimelineRow, b: TimelineRow.TimelineRow) {
+  if (a._tag !== b._tag) return false
+  switch (a._tag) {
+    case "BottomSpacer":
+      return true
+    case "CommentStrip":
+      return a.previousUserMessage === (b as typeof a).previousUserMessage
+    case "UserMessage":
+      return a.anchor === (b as typeof a).anchor && a.previousUserMessage === (b as typeof a).previousUserMessage
+    case "TurnDivider":
+      return a.label === (b as typeof a).label
+    case "AssistantPart": {
+      const next = b as typeof a
+      return (
+        a.previousAssistantPart === next.previousAssistantPart &&
+        a.lastAssistantPart === next.lastAssistantPart &&
+        sameGroup(a.group, next.group)
+      )
+    }
+    case "TurnActions": {
+      const next = b as typeof a
+      return a.copyText === next.copyText && a.createdAt === next.createdAt
+    }
+    default:
+      return false
+  }
+}
+
+export function reuseTimelineRows(
+  previous: TimelineRow.TimelineRow[] | undefined,
+  rows: TimelineRow.TimelineRow[],
+) {
+  return reuseKeyedRows(
+    previous,
+    rows,
+    TimelineRow.key,
+    (existing, row) => sameStableTimelineRow(existing, row) || TimelineRow.equals(existing, row),
+  )
 }
 
 export namespace Timeline {

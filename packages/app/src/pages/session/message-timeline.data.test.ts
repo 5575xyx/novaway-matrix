@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { AssistantMessage, Part, UserMessage } from "@novaway/sdk/v2"
-import { turnOwners, Timeline, TodoGrouping, TurnFold, TimelineRow, type SummaryDiff } from "./message-timeline.data"
+import { turnOwners, Timeline, TodoGrouping, TurnFold, TimelineRow, reuseTimelineRows, type SummaryDiff } from "./message-timeline.data"
 
 type TimelineRowByTag<T extends TimelineRow.TimelineRow["_tag"]> = Extract<TimelineRow.TimelineRow, { _tag: T }>
 
@@ -791,5 +791,76 @@ describe("Timeline.constructMessageRows turn actions", () => {
       false,
     )
     expect(rows.some((row) => row._tag === "TurnActions")).toBe(false)
+  })
+})
+
+describe("reuseTimelineRows", () => {
+  const toolPart = (id: string): Part =>
+    ({
+      id,
+      messageID: "msg_assistant",
+      sessionID: "ses_test",
+      type: "tool",
+      tool: "read",
+      callID: `call_${id}`,
+      state: {
+        status: "completed",
+        input: {},
+        output: "",
+        title: "",
+        metadata: {},
+        time: { start: 1, end: 2 },
+      },
+    }) as Part
+
+  const reasoningPart = (id: string): Part =>
+    ({
+      id,
+      messageID: "msg_assistant",
+      sessionID: "ses_test",
+      type: "reasoning",
+      text: id,
+      time: { start: 1 },
+    }) as Part
+
+  const build = (parts: Part[]) =>
+    Timeline.constructMessageRows(
+      user,
+      (messageID) => (messageID === "msg_assistant" ? parts : []),
+      [assistant],
+      0,
+      true,
+      "busy",
+      true,
+    )
+
+  test("rebuilds an assistant part row when a grouped part is appended", () => {
+    const previous = build([toolPart("prt_1")])
+    const next = build([toolPart("prt_1"), toolPart("prt_2")])
+    const reused = reuseTimelineRows(previous, next)
+    const row = reused.find((item) => item._tag === "AssistantPart")
+    expect(row?._tag).toBe("AssistantPart")
+    if (row?._tag !== "AssistantPart") return
+    expect(row.group.type).toBe("context")
+    if (row.group.type !== "context") return
+    expect(row.group.refs.map((ref) => ref.partID)).toEqual(["prt_1", "prt_2"])
+  })
+
+  test("keeps reusing an assistant part row while its grouped refs are unchanged", () => {
+    const previous = build([toolPart("prt_1")])
+    const next = build([toolPart("prt_1")])
+    expect(reuseTimelineRows(previous, next)).toBe(previous)
+  })
+
+  test("rebuilds an assistant part row when a reasoning part is appended", () => {
+    const previous = build([reasoningPart("prt_r1")])
+    const next = build([reasoningPart("prt_r1"), reasoningPart("prt_r2")])
+    const reused = reuseTimelineRows(previous, next)
+    const row = reused.find((item) => item._tag === "AssistantPart")
+    expect(row?._tag).toBe("AssistantPart")
+    if (row?._tag !== "AssistantPart") return
+    expect(row.group.type).toBe("reasoning")
+    if (row.group.type !== "reasoning") return
+    expect(row.group.refs.map((ref) => ref.partID)).toEqual(["prt_r1", "prt_r2"])
   })
 })
