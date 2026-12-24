@@ -149,7 +149,7 @@ export const ThinkingEffortSlider: Component<{
             max={stops().length - 1}
             step={1}
             value={index()}
-            aria-label={props.label ?? "思考强度"}
+            aria-label={props.label ?? "推理强度"}
             aria-valuetext={variantLabel(current())}
             onInput={(event) => pick(stops()[Number(event.currentTarget.value)] ?? "default")}
             onPointerMove={trackHover}

@@ -1662,7 +1662,7 @@ export const dict = {
   "command.agent.cycle.reverse": "反向切换智能体",
   "command.agent.cycle.reverse.description": "切换到上一个智能体",
 
-  "command.model.variant.cycle": "切换思考强度",
+  "command.model.variant.cycle": "切换推理强度",
   "command.model.variant.cycle.description": "切换到下一个强度等级",
 
   "command.prompt.mode.shell": "Shell",
@@ -4538,7 +4538,7 @@ export const dict = {
   "session.working.parsing.alt3": "把需求掰开揉碎…",
   "session.working.parsing.alt4": "弄清任务边界…",
   "session.working.parsing.alt5": "对一对目标…",
-  "session.working.thinking": "深入思考中…",
+  "session.working.thinking": "深入推理中…",
   "session.working.thinking.alt1": "反复推敲中…",
   "session.working.thinking.alt2": "默默盘算下一步…",
   "session.working.thinking.alt3": "琢磨其中门道…",

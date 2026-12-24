@@ -49,7 +49,7 @@ export const ThinkingEffortPopover: Component<{
       when={stops().length > 1}
       fallback={
         <Show when={model().current()}>
-          <Tooltip value="当前模型不支持多档思考强度调节" placement="top" gutter={6}>
+          <Tooltip value="当前模型不支持多档推理强度调节" placement="top" gutter={6}>
             <span class="inline-flex">
               <Button
                 variant="ghost"
@@ -58,7 +58,7 @@ export const ThinkingEffortPopover: Component<{
                 class={`gap-1 opacity-60 ${props.triggerClass ?? ""}`}
                 style={props.triggerStyle}
                 data-action="prompt-thinking"
-                aria-label="当前模型不支持多档思考强度调节"
+                aria-label="当前模型不支持多档推理强度调节"
               >
                 <ThinkingEffortIcon ratio={0} class="shrink-0" />
                 <span class="text-13-medium">默认</span>
@@ -95,7 +95,7 @@ export const ThinkingEffortPopover: Component<{
           <div class="flex items-center justify-between gap-2">
             <span class="flex items-center gap-1.5">
               <ThinkingEffortIcon ratio={ratio()} class="shrink-0" />
-              <span class="text-12-regular text-foreground-subtle">思考强度</span>
+              <span class="text-12-regular text-foreground-subtle">推理强度</span>
               <span class="text-12-medium" style={tone()}>
                 {variantLabel(current())}
               </span>
@@ -108,7 +108,7 @@ export const ThinkingEffortPopover: Component<{
             variants={stops()}
             value={current()}
             onChange={(value) => model().variant.set(value)}
-            label="思考强度"
+            label="推理强度"
           />
         </div>
       </Popover>
