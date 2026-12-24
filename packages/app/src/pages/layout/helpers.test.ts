@@ -15,6 +15,7 @@ import {
   errorMessage,
   hasProjectPermissions,
   latestRootSession,
+  recentRootSessions,
   sortedRootSessionsFrom,
 } from "./helpers"
 import { pathKey } from "@/utils/path-key"
@@ -105,7 +106,7 @@ describe("layout deep links", () => {
 })
 
 describe("layout workspace helpers", () => {
-  test("keeps isolated and legacy chats in recent tasks without mixing in workspace sessions", () => {
+  test("keeps isolated and legacy chats in the inbox without mixing in workspace sessions", () => {
     const chat = session({
       id: "chat",
       directory: "/data/global-chat/sessions/abc",
@@ -125,6 +126,23 @@ describe("layout workspace helpers", () => {
     const workspace = sortedRootSessionsFrom([{ path: { directory: "/workspace" }, session: rows }], 100)
     expect(inbox.map((row) => row.id).sort()).toEqual(["chat", "legacy"])
     expect(workspace.map((row) => row.id)).toEqual(["project"])
+  })
+
+  test("recent sessions combine workspaces and inbox by last use without changing the source lists", () => {
+    const project = session({ id: "a", directory: "/project", time: { created: 1, updated: 2 } })
+    const sandbox = session({ id: "b", directory: "/sandbox", time: { created: 2, updated: 30 } })
+    const chat = session({ id: "c", directory: "/private", projectID: "global-chat", time: { created: 3, updated: 20 } })
+    const rows = [project, { ...project, id: "child", parentID: "a" }, sandbox]
+    const stores = [
+      { path: { directory: "/project" }, session: rows },
+      { path: { directory: "/sandbox" }, session: [sandbox, sandbox] },
+      { globalChat: true as const, session: [chat, { ...chat, id: "old", time: { ...chat.time, archived: 4 } }] },
+    ]
+    expect(recentRootSessions(stores, new Map()).map((row) => row.id)).toEqual(["b", "c", "a"])
+    const visits = new Map([["a", 40], ["b", 5], ["old", 60], ["child", 70], ["deleted", 80]])
+    expect(recentRootSessions(stores, visits).map((row) => row.id)).toEqual(["a", "b", "c"])
+    expect(rows.map((row) => row.id)).toEqual(["a", "child", "b"])
+    expect(project.time.updated).toBe(2)
   })
 
   test("normalizes trailing slash in workspace key", () => {

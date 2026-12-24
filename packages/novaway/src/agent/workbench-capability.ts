@@ -3,6 +3,11 @@ import type { Info } from "./agent"
 import { deriveSubagentSessionPermission } from "./subagent-permissions"
 import { Permission } from "../permission"
 
+/** Legacy clients send build/plan for Creova. Explicitly configured agents keep their own identity. */
+export function isCreova(name: string, configured?: Record<string, unknown>) {
+  return name === "creova" || ((name === "build" || name === "plan") && !configured?.[name])
+}
+
 const label = (value: unknown, max = 100) => {
   if (typeof value !== "string") return
   const text = value.trim().replace(/\s+/g, " ")
@@ -92,44 +97,55 @@ export function missingRequirement(agent: Info, capability: BusinessCapability, 
   )
   const tools = [...(capability.tools ?? []), ...(capability.skills?.length ? ["skill"] : [])]
   const disabled = Permission.disabled([...tools, "read", "edit"], rules)
-  const missingTool = tools.find(
-    (tool) =>
-      (resources.tools && !resources.tools.has(tool)) ||
-      resources.overrides?.[tool] === false ||
-      tool === "review_document" ||
-      resources.primaryOnly?.includes(tool) ||
-      filePermissions.get(tool)?.some((permission) => disabled.has(permission)) ||
+  for (const tool of tools) {
+    if (resources.overrides?.[tool] === false) return "工具 " + tool + " 已在设置中关闭"
+    if (tool === "review_document" || resources.primaryOnly?.includes(tool)) return "工具 " + tool + " 仅限主会话使用"
+    if (resources.tools && !resources.tools.has(tool)) return "工具 " + tool + " 未加载"
+    if (
       (agent.tools?.length && !agent.tools.includes("*") && !agent.tools.includes(tool)) ||
-      agent.disallowedTools?.includes(tool) ||
-      disabled.has(tool),
-  )
-  if (missingTool) return "工具 " + missingTool
-  const missingSkill = capability.skills?.find(
-    (skill) =>
-      (resources.skills && !resources.skills.has(skill)) ||
-      Permission.evaluate("skill", skill, rules).action === "deny",
-  )
-  if (missingSkill) return "技能 " + missingSkill
+      agent.disallowedTools?.includes(tool)
+    )
+      return "执行者未开放工具 " + tool
+    const denied = filePermissions.get(tool)?.find((permission) => disabled.has(permission))
+    if (denied) return "工具 " + tool + " 缺少文件" + (denied === "edit" ? "写入" : "读取") + "权限"
+    if (disabled.has(tool)) return "工具 " + tool + " 未获授权"
+  }
+  for (const skill of capability.skills ?? []) {
+    if (resources.skills && !resources.skills.has(skill)) return "技能 " + skill + " 未加载"
+    if (Permission.evaluate("skill", skill, rules).action === "deny") return "技能 " + skill + " 未获授权"
+  }
 }
 
-/** Shared by the task description and deferred Agent search. */
-export function workbenchDispatchTargets(
+type DispatchTarget = { agent: Info; capability?: BusinessCapability }
+type Unavailable = { agent: Info; capability: BusinessCapability; reason: string }
+
+/** Keep denied and hidden agents out of both the dispatch list and the diagnostic messages. */
+export function workbenchDispatchCatalog(
   agents: readonly Info[],
   caller: string,
   rules: Permission.Ruleset,
   resources: DispatchResources = {},
 ) {
-  return agents.flatMap((agent) => {
+  const targets: DispatchTarget[] = []
+  const unavailable: Unavailable[] = []
+  for (const agent of agents) {
     if (agent.hidden || agent.name === caller || Permission.evaluate("task", agent.name, rules).action === "deny")
-      return []
+      continue
     const capability = workbenchCapability(agent)
-    if (!capability && (agent.mode === "primary" || agent.options.businessCapability !== undefined)) return []
-    if (capability && missingRequirement(agent, capability, resources)) return []
-    return [{ agent, capability }]
-  })
+    if (!capability && (agent.mode === "primary" || agent.options.businessCapability !== undefined)) continue
+    const reason = capability && missingRequirement(agent, capability, resources)
+    if (capability && reason) {
+      unavailable.push({ agent, capability, reason })
+      continue
+    }
+    targets.push({ agent, capability })
+  }
+  return { targets, unavailable }
 }
 
-type DispatchTarget = ReturnType<typeof workbenchDispatchTargets>[number]
+export function workbenchDispatchTargets(...args: Parameters<typeof workbenchDispatchCatalog>) {
+  return workbenchDispatchCatalog(...args).targets
+}
 
 export function describeDispatchTarget(item: DispatchTarget) {
   const agent = item.agent
@@ -147,13 +163,24 @@ export function describeDispatchTarget(item: DispatchTarget) {
   return "- " + agent.name + ": " + details.filter(Boolean).join(" · ")
 }
 
-export function searchDispatchTargets(targets: DispatchTarget[], lookup: string) {
-  const query = lookup.trim().toLowerCase()
+export function searchDispatchTargets<T extends DispatchTarget>(targets: readonly T[], lookup: string) {
+  const normalize = (value: string) => value.normalize("NFKC").toLowerCase().trim()
+  const query = normalize(lookup)
+  if (!query) return []
+  const words = new Set(query.match(/[a-z0-9]+/g))
   const rank = (item: DispatchTarget) => {
-    if (item.agent.name.toLowerCase() === query) return 3
+    if (normalize(item.agent.name) === query) return 4
     const cap = item.capability
     const keywords = [cap?.name, cap?.id, ...(cap?.keywords ?? []), ...(cap?.outputs ?? [])]
-    if (keywords.some((term) => term?.toLowerCase() === query)) return 2
+    const tokens = keywords.filter((term): term is string => !!term).map(normalize)
+    if (tokens.includes(query)) return 3
+    // Recognize formats in a natural request without matching "Word" in "password".
+    if (
+      tokens.some(
+        (token) => token.length >= 2 && (/^[a-z0-9]+$/.test(token) ? words.has(token) : query.includes(token)),
+      )
+    )
+      return 2
     const terms = [
       ...keywords,
       item.agent.name,
@@ -165,7 +192,7 @@ export function searchDispatchTargets(targets: DispatchTarget[], lookup: string)
       ...(cap?.skills ?? []),
       ...(cap?.sideEffects ?? []),
     ]
-    return terms.some((term) => term?.toLowerCase().includes(query)) ? 1 : 0
+    return terms.some((term) => term && normalize(term).includes(query)) ? 1 : 0
   }
   return targets
     .map((item) => ({ item, score: rank(item) }))

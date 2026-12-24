@@ -17,6 +17,7 @@ import { useLanguage } from "@/context/language"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { DialogDeleteSession } from "@/pages/layout/dialog-delete-session"
 import { formatRelativeTime } from "@/utils/relative-time"
+import { syncTaskWindows } from "@/pages/layout/task-window-sync"
 import { Portal } from "solid-js/web"
 
 export type TaskStatus = "running" | "waiting" | "failed" | "idle"
@@ -35,6 +36,8 @@ export type TaskRowProps = {
   deletions?: Accessor<number>
   waitingBadge?: Accessor<boolean>
   selected?: Accessor<boolean>
+  reveal?: boolean
+  workspace?: string
   modeColor?: Accessor<string | undefined>
   onClick: () => void
   /** 重命名：写回后调用方负责刷新本地 store。 */
@@ -82,7 +85,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
   let row!: HTMLDivElement
   createEffect(() => {
     const id = props.sessionID
-    if (!selected() || !id) return
+    if (props.reveal === false || !selected() || !id) return
     const scroll = row.closest<HTMLElement>('[data-slot="sidebar-task-scroll"]')
     if (!scroll || revealed.get(scroll) === id) return
     const frame = requestAnimationFrame(() => {
@@ -91,7 +94,10 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
       const bounds = scroll.getBoundingClientRect()
       const item = row.getBoundingClientRect()
       const delta = item.top < bounds.top ? item.top - bounds.top : Math.max(0, item.bottom - bounds.bottom)
-      if (delta) scroll.scrollTop += delta
+      if (delta) {
+        scroll.scrollTop += delta
+        syncTaskWindows(scroll)
+      }
     })
     onCleanup(() => cancelAnimationFrame(frame))
   })
@@ -196,6 +202,10 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
         // 放在行上判断而不是给 Trigger 加 onClick：Kobalte 的 Trigger 自己要用
         // click/pointerdown 开菜单，覆盖它的处理器会让菜单根本打不开。
         if ((event.target as Element | null)?.closest("[data-row-action]")) return
+        // A recent shortcut and the project row may represent the same conversation.
+        // Keep the clicked copy in view instead of jumping to the other section.
+        const scroll = row.closest<HTMLElement>('[data-slot="sidebar-task-scroll"]')
+        if (scroll && props.sessionID) revealed.set(scroll, props.sessionID)
         props.onClick()
       }}
     >
@@ -280,6 +290,7 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
               data-slot="task-title"
               aria-current={selected() ? "page" : undefined}
               title={props.preview ? undefined : props.title()}
+              aria-label={props.workspace ? props.title() : undefined}
               onMouseEnter={inspect}
               onMouseLeave={dismiss}
               onFocus={(event) => event.currentTarget.matches(":focus-visible") && inspect()}
@@ -287,7 +298,12 @@ export const TaskRow = (props: TaskRowProps): JSX.Element => {
               onPointerDown={dismiss}
               class="text-start text-ui-caption text-foreground truncate flex-1 min-w-0"
             >
-              {props.title()}
+              <Show when={props.workspace} fallback={props.title()}>
+                <span class="block truncate">{props.title()}</span>
+                <span data-slot="task-workspace" title={props.directory} class="block truncate text-foreground-subtle">
+                  {props.workspace}
+                </span>
+              </Show>
             </button>
             <Show when={preview()}>
               {(position) => (

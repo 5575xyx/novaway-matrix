@@ -1523,7 +1523,10 @@ dialog[data-nested-dialog] {
 [data-wb="subforms"] > [data-row-hover] > .grid > :last-child {
   justify-content: flex-start;
 }
-[data-wb="subforms"] > [data-row-hover] > .grid > :last-child > :not([data-component="switch"]) {
+/* Only field controls fill the row. A trailing :not(...) also tests every
+   node inserted into an unrelated editor or virtualized conversation. */
+[data-wb="subforms"] > [data-row-hover] > .grid > :last-child
+  > :is([data-component="input"], [data-component="select"]) {
   width: 100%;
 }
 [data-wb="settings-group"] [data-row-hover]:has([data-voice-model][aria-pressed="true"]) {

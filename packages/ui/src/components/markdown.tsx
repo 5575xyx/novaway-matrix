@@ -15,7 +15,7 @@ import { plainHistoryHTML, plainStreamingRender, stream } from "./markdown-strea
 import { dirPath, filePath, fileReferences, urlPattern } from "./markdown-file-path"
 import { fileIconArtwork } from "./file-icon"
 
-type MarkdownPaint = { html: string; head?: string; tail?: string }
+type MarkdownPaint = { html: string; head?: string; tail?: string; prose?: boolean }
 const emptyPaint: MarkdownPaint = { html: "" }
 
 const cache = createMarkdownCache()
@@ -712,7 +712,7 @@ export function Markdown(
         cancelStreamParse()
         // Avoid two DOM passes and a row-height correction on first scroll into view.
         const prose = !marked.custom && plainHistoryHTML(src.text)
-        if (prose) return { html: prose }
+        if (prose) return { html: prose, prose: true }
         // A virtualized history row can paint cached HTML synchronously, without
         // first laying out a plain-text placeholder at a different height.
         const hash = checksum(src.text)
@@ -785,10 +785,14 @@ export function Markdown(
     if (!container) return
     if (isServer) return
 
-    if (!content) {
+    // plainHistoryHTML produces only escaped text in paragraphs. A newly
+    // mounted row needs neither a diff nor code, media or link handlers.
+    // Later rich content still goes through the regular decoration path.
+    if (!content || paint.prose) {
       paragraphHead = undefined
       previousCodeTail = undefined
-      container.innerHTML = ""
+      container.innerHTML = content
+      if (content.includes(".")) markProseFileIcons(container)
       previousPlainParagraphCount = 0
       previousPlainPrefix = ""
       previousPlainTail = ""

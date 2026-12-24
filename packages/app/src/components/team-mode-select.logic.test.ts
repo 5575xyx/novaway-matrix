@@ -3,6 +3,17 @@ import { TeamSelection } from "@/context/team-selection"
 import { assertSessionUpdateSucceeded, teamModeCurrentSelection, teamModeDefault } from "./team-mode-select.logic"
 
 describe("team mode persistence", () => {
+  test("switching away from a pending employee clears the previous selection", () => {
+    const directory = "/repo/pending-employee"
+    for (const mode of ["selected", "auto", "off"] as const) {
+      TeamSelection.setPending(directory, { mode: "selected", employeeID: "researcher", teamIDs: [] })
+      const teamIDs = mode === "selected" ? ["research"] : []
+      TeamSelection.setPending(directory, { mode, teamIDs })
+      expect(TeamSelection.pending(directory)).toEqual({ mode, teamIDs })
+    }
+    TeamSelection.clearPending(directory)
+  })
+
   test("defaults new sessions to on-demand collaboration only when orchestration is enabled", () => {
     expect(teamModeDefault(true)).toBe("auto")
     expect(teamModeDefault(false)).toBe("off")

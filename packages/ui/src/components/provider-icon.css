@@ -3,3 +3,10 @@
   width: 16px;
   height: 16px;
 }
+
+/* A frequently recycled chat avatar needs just this glyph. An external SVG
+   <use> can make Chromium process the whole provider sprite for each row. */
+[data-component="nova-avatar"] {
+  background-color: currentColor;
+  mask: url("../assets/icons/provider/nova.svg") center / contain no-repeat;
+}

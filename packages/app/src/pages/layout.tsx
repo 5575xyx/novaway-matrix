@@ -121,7 +121,8 @@ import {
 } from "./layout/sidebar-tasks"
 import { SidebarContent } from "./layout/sidebar-shell"
 import { SidebarRail, SidebarRailButton, type SidebarRailItem } from "./layout/sidebar-rail"
-import { GlobalChatTasks } from "./layout/global-chat-tasks"
+import { RecentSessions } from "./layout/global-chat-tasks"
+import { sessionIDFromRoutePath } from "./layout/session-route"
 
 const ResourceMonitorButton = lazy(() =>
   import("@/components/resource-monitor-button").then((module) => ({ default: module.ResourceMonitorButton })),
@@ -296,6 +297,7 @@ export default function Layout(props: ParentProps) {
     Persist.global("layout.page", ["layout.page.v2"]),
     createStore({
       lastProjectSession: {} as { [directory: string]: { directory: string; id: string; at: number } },
+      recentVisits: {} as Record<string, { id: string; at: number }[]>,
       activeWorkspace: undefined as string | undefined,
       workspaceOrder: {} as Record<string, string[]>,
       workspaceName: {} as Record<string, string>,
@@ -735,32 +737,20 @@ export default function Layout(props: ParentProps) {
   // 已下载都由桌面端主进程驱动，切页面不会重置成"空闲"。
   configureUpdate({ platform, t: language.t })
 
-  const updateButtonLabel = () => {
-    const state = updateState
-    switch (state.stage) {
-      case "checking":
-        return language.t("update.checking")
-      case "downloading":
-        return `${state.percent}%`
-      case "available":
-      case "downloaded":
-        return state.version ? `${language.t("update.ready.label")} ${state.version}` : language.t("update.ready.label")
-      default:
-        return language.t("update.ready.label")
-    }
-  }
-
   const updateButtonTooltip = () => {
     const state = updateState
+    const prefix = state.version ? `${state.version} · ` : ""
     switch (state.stage) {
       case "checking":
-        return language.t("update.checking.tooltip")
+        return prefix + language.t("update.checking.tooltip")
       case "downloading":
-        return language.t("update.downloading.tooltip", { percent: state.percent })
+        return prefix + language.t("update.downloading.tooltip", { percent: state.percent })
       case "available":
-        return language.t("update.available.tooltip")
+        return prefix + language.t("update.available.tooltip")
       case "downloaded":
-        return language.t("update.ready.tooltip")
+        return prefix + language.t("update.ready.tooltip")
+      case "error":
+        return prefix + language.t("update.retry.tooltip")
       default:
         return language.t("update.ready.label")
     }
@@ -768,27 +758,18 @@ export default function Layout(props: ParentProps) {
 
   const updateButtonVisible = () => {
     const state = updateState
-    // 下载完成 → 一律显示（自动检查也一样，和改造前一致）。
-    if (state.stage === "downloaded") return true
-    // 检查中 / 有新版本 / 下载中只在「用户自己点的检查」时显示；
-    // 启动或定时触发的自动检查保持静默，查到就自己下，下完按钮才出现。
-    if (!state.manual) return false
-    return state.stage === "checking" || state.stage === "available" || state.stage === "downloading"
+    if (state.stage === "checking") return state.manual || !!state.version
+    if (state.stage === "error") return !!state.version
+    return state.stage === "available" || state.stage === "downloading" || state.stage === "downloaded"
   }
 
   const updateButtonBusy = () => updateState.stage === "checking" || updateState.stage === "downloading"
-
-  // 图标文字色随背景等级匹配：下载中使用 strong surface，其余成功状态使用 base surface。
-  const updateIconColor = () => {
-    if (updateState.stage === "checking") return "var(--foreground-subtle)"
-    if (updateState.stage === "downloading") return "var(--text-on-success-strong)"
-    return "var(--text-on-success-base)"
-  }
 
   // 点按钮先看「这次更新改了什么」：manual 路径在「有新版本」时点开是下载，
   // 自动路径在「已下载」时点开是安装。两者都先弹更新说明。
   const onUpdateButtonClick = () => {
     const stage = updateState.stage
+    if (stage === "error") return void checkForUpdate({ manual: true })
     if (stage !== "available" && stage !== "downloaded") return
     const action = stage === "available" ? "download" : "install"
     const title = updateState.version
@@ -2982,6 +2963,22 @@ export default function Layout(props: ParentProps) {
   // The active workspace gets the foreground lane. Desktop can open the inbox
   // independently; the Web sidebar still verifies its first workspace alongside it.
   const sessionDirectory = () => (isGlobalChatRoute() ? "global-chat" : currentDir())
+  const visitScope = () => (server.isLocal() ? "local" : server.key)
+  const recentVisits = createMemo(() =>
+    new Map((store.recentVisits[visitScope()] ?? []).map((item) => [item.id, item.at])),
+  )
+  createEffect(
+    on(
+      () => pageReady() && sessionIDFromRoutePath(location.pathname),
+      (id) => {
+        if (!id) return
+        setStore("recentVisits", visitScope(), (items = []) => [
+          { id, at: Date.now() },
+          ...items.filter((item) => item.id !== id).slice(0, 99),
+        ])
+      },
+    ),
+  )
   const foregroundDirectories = createMemo(
     () => {
       const active = sessionDirectory()
@@ -2991,10 +2988,16 @@ export default function Layout(props: ParentProps) {
           : platform.platform === "desktop"
             ? undefined
             : layout.projects.list()[0]?.worktree
-      return [...new Set([active, root].filter((dir): dir is string => !!dir).map(pathKey))]
+      const directories = new Map<string, string>()
+      for (const directory of [active, root]) {
+        if (!directory) continue
+        const key = pathKey(directory)
+        if (!directories.has(key)) directories.set(key, directory)
+      }
+      return [...directories.values()]
     },
     [],
-    { equals: (a, b) => a.length === b.length && a.every((dir, index) => dir === b[index]) },
+    { equals: (a, b) => a.length === b.length && a.every((dir, index) => pathKey(dir) === pathKey(b[index])) },
   )
   createEffect(
     on(foregroundDirectories, (dirs) => {
@@ -3041,38 +3044,37 @@ export default function Layout(props: ParentProps) {
     globalSync.background.setOpen(ready && interactionIdle())
   })
 
-  const pendingSidebarLists = new Set<string>()
+  // Keep the sidebar subscribed to every open directory independently of the current route.
+  const sidebarStores = createMemo(() => {
+    const directories = new Map<string, string>()
+    for (const directory of [
+      "global-chat",
+      ...layout.projects.list().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]),
+    ]) {
+      if (!directory) continue
+      const key = pathKey(directory)
+      if (!directories.has(key)) directories.set(key, directory)
+    }
+    return [...directories].map(([key, directory]) => ({
+      key,
+      directory,
+      child: globalSync.child(directory, { bootstrap: false })[0],
+    }))
+  })
   createEffect(() => {
-    const projects = layout.projects.list()
-    const foreground = new Set(foregroundDirectories())
-    const directories = new Set(
-      [
-        ...visibleSessionDirs(),
-        "global-chat",
-        ...projects.flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])]),
-      ]
-        .filter(Boolean)
-        .map(pathKey),
-    )
-    for (const directory of directories) {
-      if (foreground.has(directory) || pendingSidebarLists.has(directory)) continue
-      const [child] = globalSync.child(directory, { bootstrap: false })
-      if (child.sessionList === "error") continue
-      pendingSidebarLists.add(directory)
-      void globalSync
-        .warmResource(
-          `sidebar:${directory}`,
-          `会话列表：${getFilename(directory)}`,
-          async () => {
-            await globalSync.project.loadSessions(directory)
-            if (child.sessionList === "error") throw new Error("Session list unavailable")
-          },
-          1,
-        )
-        .then((success) => {
-          if (success)
-            return globalSync.background.run(() => globalSync.project.loadActivity(directory), 2).catch(() => undefined)
-        })
+    const foreground = new Set<string>(foregroundDirectories().map(pathKey))
+    for (const { key, directory, child } of sidebarStores()) {
+      if (foreground.has(key) || child.sessionList !== "idle") continue
+      void globalSync.warmResource(
+        `sidebar:${key}`,
+        `会话列表：${directory === "global-chat" ? "全局会话" : getFilename(directory)}`,
+        async () => {
+          await globalSync.project.loadSessions(directory)
+          if (child.sessionList === "error") throw new Error("Session list unavailable")
+          void globalSync.background.run(() => globalSync.project.loadActivity(directory), 2).catch(() => undefined)
+        },
+        1,
+      )
     }
   })
 
@@ -3688,20 +3690,20 @@ export default function Layout(props: ParentProps) {
     })
     // 桌面端 macOS 的红绿灯压在这一带左上角，需要让出安全区。
     const isMacDesktop = createMemo(() => platform.platform === "desktop" && platform.os === "macos")
+    const resources = createMemo(() => globalSync.resourceStatus)
+    const canRetry = () => resources().failed.length > 0
     const resourceLoadingTooltip = createMemo(() => {
-      const status = globalSync.resourceStatus
-      if (!status.loading && !status.failed.length) return "资源加载完成"
-      const progress = status.total > 0 ? `已完成 ${status.completed}/${status.total}` : "正在准备资源"
-      const active = status.active.length > 0 ? `\n正在加载：${status.active.join("、")}` : ""
-      const failed = status.failed.length
-        ? `
-加载失败：${status.failed.join("、")}`
-        : ""
-      const queued = status.queued
-        ? `
-待加载：${status.queued} 项`
-        : ""
-      return `${progress}${active}${queued}${failed}`
+      const status = resources()
+      if (!status.loading && !canRetry()) return "资源加载完成"
+      return [
+        status.total ? `已完成 ${status.completed}/${status.total}` : "正在准备资源",
+        status.active.length && `正在加载：${status.active.join("、")}`,
+        status.queued && `待加载：${status.queued} 项`,
+        ...status.failed.map((item) => `加载失败：${item}`),
+        canRetry() && "点击重新加载失败项",
+      ]
+        .filter(Boolean)
+        .join("\n")
     })
 
     return (
@@ -3748,73 +3750,59 @@ export default function Layout(props: ParentProps) {
           <span data-component="active-workbench" class="creova-wordmark shrink-0 px-1.5">
             Creova
           </span>
-          {/* 更新入口：紧挨着 logo 所在的那条图标栏。
-              检查中 → 灰色"检查中"；查到新版本 → 绿色"更新 vX"（点一下开始下载）；
-              下载中 → 绿色进度条 + 百分比（进度由主进程推，切页面继续走）；
-              下完 → 绿色"更新 vX"（点一下安装并重启）。
-              状态放在应用级 store 里（context/update.ts），所以从设置页发起检查、
-              然后切回会话页，看到的还是"检查中"，不会重置。
-              顶带是窗口拖拽区，但 index.css 已把其中的 button 统一设成 no-drag。 */}
           <Show when={updateButtonVisible()}>
             <Tooltip value={updateButtonTooltip()} placement="bottom">
               <button
                 type="button"
                 data-component="update-ready-button"
                 data-stage={updateState.stage}
-                class="relative flex h-7 shrink-0 items-center gap-1.5 overflow-hidden rounded-full px-2 text-12-medium shadow-[0_1px_2px_color-mix(in_srgb,var(--text-strong)_18%,transparent)] transition-[filter,color,background-color] hover:brightness-110 disabled:opacity-70"
-                classList={{
-                  // 下载中/可下载/已下载用绿色实心；检查中用中性色，避免"有新版本"的误读。
-                  "bg-[var(--surface-success-base)] text-[var(--text-on-success-base)]":
-                    updateState.stage === "available" || updateState.stage === "downloaded",
-                  "border border-border bg-surface text-foreground-subtle": updateState.stage === "checking",
-                  "bg-[var(--surface-success-strong)] text-[var(--text-on-success-strong)]":
-                    updateState.stage === "downloading",
-                }}
+                class="relative flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--surface-success-base)] text-[var(--text-on-success-base)] hover:brightness-110"
                 aria-label={updateButtonTooltip()}
-                disabled={updateButtonBusy()}
+                aria-disabled={updateButtonBusy()}
                 onClick={onUpdateButtonClick}
               >
-                {/* 下载进度：一条从左侧填充的浅色层，百分比文本叠在上面。 */}
                 <Show when={updateState.stage === "downloading"}>
                   <span
                     class="pointer-events-none absolute inset-y-0 left-0 bg-[color-mix(in_srgb,currentColor_22%,transparent)] transition-[width] duration-300"
                     style={{ width: `${updateState.percent}%` }}
                   />
                 </Show>
-                {/* 检查中给一个转圈，避免"点了没反应"的观感。 */}
                 <Show
-                  when={updateState.stage === "checking"}
-                  fallback={<Icon name="download" size="small" style={updateIconColor()} />}
+                  when={updateState.stage === "checking" && !updateState.version}
+                  fallback={<Icon name="download" size="small" style={{ color: "var(--text-on-success-base)" }} />}
                 >
-                  <span
-                    class="size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
-                    style={{ color: "var(--foreground-subtle)" }}
-                  />
+                  <Icon name="lu-loader" size="small" class="animate-spin" />
                 </Show>
-                <span class="relative whitespace-nowrap">{updateButtonLabel()}</span>
               </button>
             </Tooltip>
           </Show>
-          <Tooltip value={resourceLoadingTooltip()} placement="bottom">
-            <span
+          <Tooltip value={resourceLoadingTooltip()} placement="bottom" contentStyle={{ "white-space": "pre-line" }}>
+            <button
+              type="button"
               data-component="global-resource-load-indicator"
+              data-state={canRetry() ? "failed" : resources().loading ? "loading" : "ready"}
               class="flex size-7 shrink-0 items-center justify-center rounded-md text-icon-interactive-base transition-colors hover:bg-hover"
               aria-label={resourceLoadingTooltip()}
               aria-live="polite"
+              aria-disabled={!canRetry()}
+              onClick={() => canRetry() && globalSync.retryFailedResources()}
             >
               <Show
-                when={globalSync.resourceStatus.loading}
+                when={canRetry()}
                 fallback={
-                  globalSync.resourceStatus.failed.length ? (
-                    <Icon name="lu-x" size="small" class="text-icon-critical-base" aria-hidden="true" />
-                  ) : (
-                    <Icon name="check" size="small" class="text-icon-success-base" aria-hidden="true" />
-                  )
+                  <Show when={resources().loading} fallback={<Icon name="check" size="small" class="text-icon-success-base" />}>
+                    <Icon name="lu-loader" size="small" class="animate-spin" />
+                  </Show>
                 }
               >
-                <Icon name="lu-loader" size="small" class="animate-spin" aria-hidden="true" />
+                <span data-slot="failure">
+                  <Icon name="lu-x" size="small" class="text-icon-critical-base" />
+                </span>
+                <span data-slot="retry">
+                  <Icon name="refresh" size="small" class="text-icon-interactive-base" />
+                </span>
               </Show>
-            </span>
+            </button>
           </Tooltip>
           {/* 设置 → 通用 → 高级 → 导航控件控制 Creova 右侧的前进和后退按钮。 */}
           <Show when={settings.general.showNavigation()}>
@@ -4282,8 +4270,7 @@ export default function Layout(props: ParentProps) {
               </div>
             </Show>
 
-            {/* 工作区任务与「最近任务」共用同一个滚动容器：最近任务跟在已打开工作区
-                的任务下面随列表滚动，而不是钉在底部另起一块。 */}
+            {/* 工作区与最近会话共用滚动容器。 */}
             <div
               data-slot="sidebar-task-scroll"
               onKeyDown={(event) => {
@@ -4419,10 +4406,8 @@ export default function Layout(props: ParentProps) {
                   </div>
                 </Show>
               </Show>
-              {/* 无工作区会话跟在已打开工作区的任务下面，随列表一起滚动 ——
-                  固定在底部会让人以为它是独立面板，和工作区分组脱节。 */}
               <div class="mt-1 pb-2">
-                <GlobalChatTasks />
+                <RecentSessions stores={sidebarStores()} visits={recentVisits()} confirmArchive={confirmArchive} />
               </div>
             </div>
             <div

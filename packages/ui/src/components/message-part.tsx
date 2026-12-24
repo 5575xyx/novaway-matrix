@@ -2060,24 +2060,17 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
         </div>
         <Show when={showCopy()}>
           <div data-slot="text-part-copy-wrapper" data-interrupted={interrupted() ? "" : undefined}>
-            <Tooltip
-              value={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
-              placement="top"
-              gutter={4}
-            >
-              <IconButton
-                icon={copied() ? "check" : "copy"}
-                size="normal"
-                variant="ghost"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleCopy}
-                aria-label={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
-              />
-            </Tooltip>
-            <Tooltip value={i18n.t("ui.message.readResponse")} placement="top" gutter={4}>
-              <IconButton icon="expand" size="normal" variant="ghost" aria-label={i18n.t("ui.message.readResponse")}
-                onClick={() => setReader({ text: text() })} />
-            </Tooltip>
+            <MessageAction
+              icon={copied() ? "check" : "copy"}
+              label={copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
+              onClick={handleCopy}
+              copied={copied()}
+            />
+            <MessageAction
+              icon="expand"
+              label={i18n.t("ui.message.readResponse")}
+              onClick={() => setReader({ text: text() })}
+            />
             <Show when={meta()}>
               <span data-slot="text-part-meta" class="text-12-regular text-foreground-subtle cursor-default">
                 {meta()}

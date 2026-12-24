@@ -78,6 +78,23 @@ describe("session.listGlobal", () => {
   )
 
   it.instance(
+    "matches the directory filter across path separator styles",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const alternate = test.directory.replace(/[\\/]+/g, "/")
+        const session = yield* withSession({ title: "alternate-separators" })
+
+        const ids = (yield* Effect.sync(() =>
+          [...SessionNs.listGlobal({ directory: alternate, limit: 200 })],
+        )).map((item) => item.id)
+        if (process.platform === "win32") expect(alternate).not.toBe(test.directory)
+        expect(ids).toContain(session.id)
+      }),
+    { git: true },
+  )
+
+  it.instance(
     "supports cursor pagination",
     () =>
       Effect.gen(function* () {

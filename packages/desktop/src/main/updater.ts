@@ -78,6 +78,8 @@ export function setUpdateStatusPublisher(next: (status: UpdateStatus) => void) {
 }
 
 function emit(next: UpdateStatus) {
+  // 新窗口只拿到最新的一条快照，再次检查或下载失败时也要带上已发现的版本。
+  if (next.stage === "checking" || next.stage === "error") next.version = availableVersion ?? downloadedVersion
   status = { ...next, origin, notes: releaseNotes } as UpdateStatus
   logger.log("update status", status)
   publish(status)
@@ -338,7 +340,7 @@ export async function checkUpdate(options?: { manual?: boolean }): Promise<Updat
  * 定时轮询以前只检查不下载，只有启动那次会下 —— 用户要是几周不重启，
  * 安装包永远备不好，更新按钮也一直不出现，只能碰运气看到一条 toast。
  * 现在两条自动路径一致：检查结果立刻返回，下载在后台继续，
- * 进度照旧走 onUpdateStatus 推给渲染层，下完按钮才出现。
+ * 发现版本和后续进度都走 onUpdateStatus 推给渲染层。
  *
  * 手动检查（设置页 / 菜单）不走这里：那条路径要停在 `available`，
  * 等用户自己点「下载」。

@@ -37,4 +37,39 @@ describe("createChildStoreManager", () => {
 
     expect(manager.children[directory]).toBeDefined()
   })
+
+  test("keeps an idle directory store when it is re-pinned before eviction runs", async () => {
+    const owner = createRoot((dispose) => {
+      const current = getOwner()
+      dispose()
+      return current
+    })
+    if (!owner) throw new Error("owner required")
+
+    const manager = createChildStoreManager({
+      owner,
+      isBooting: () => false,
+      isLoadingSessions: () => false,
+      onBootstrap() {},
+      onDispose() {},
+      translate: (key) => key,
+      queryOptions: {} as any,
+      global: { provider: null! },
+    })
+
+    const directory = "/idle"
+    const realNow = Date.now
+    manager.children[directory] = child()
+    try {
+      Date.now = () => realNow() - 2 * 60 * 60 * 1000
+      manager.pin(directory)
+      manager.unpin(directory)
+      manager.pin(directory)
+    } finally {
+      Date.now = realNow
+    }
+    await Promise.resolve()
+    expect(manager.children[directory]).toBeDefined()
+    manager.unpin(directory)
+  })
 })

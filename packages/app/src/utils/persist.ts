@@ -1,8 +1,8 @@
 import { Platform, usePlatform } from "@/context/platform"
 import { makePersisted, type AsyncStorage, type SyncStorage } from "@solid-primitives/storage"
 import { checksum } from "@novaway/core/util/encode"
-import { createResource, type Accessor } from "solid-js"
-import type { SetStoreFunction, Store } from "solid-js/store"
+import { createResource, untrack, type Accessor } from "solid-js"
+import { unwrap, type SetStoreFunction, type Store } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 
 type InitType = Promise<string> | string | null
@@ -387,7 +387,7 @@ export function persisted<T>(
   const platform = usePlatform()
   const config: PersistTarget = typeof target === "string" ? { key: target } : target
 
-  const defaults = snapshot(store[0])
+  const defaults = untrack(() => snapshot(unwrap(store[0])))
   const isDesktop = platform.platform === "desktop" && !!platform.storage
 
   const currentStorage = (() => {
@@ -436,7 +436,14 @@ export function persisted<T>(
     return api
   })()
 
-  const [state, setState, init] = makePersisted(store, { name: config.key, storage })
+  const [state, setState, init] = makePersisted(store, {
+    name: config.key,
+    storage,
+    // Serialize the backing object directly. Walking the proxy on each tab
+    // switch allocates descriptors for every saved session and scroll offset.
+    // Keep getters untracked so a writer doesn't subscribe to other fields.
+    serialize: (data) => untrack(() => JSON.stringify(unwrap(data))),
+  })
 
   const isAsync = init instanceof Promise
   const [ready] = createResource(

@@ -122,7 +122,7 @@ import { collectEvidenceImages, isVerificationTool } from "./message-timeline.ev
 import type { WorkingActivity } from "./working-status"
 import { useWorkingPhrase } from "./use-working-phrase"
 import { turnOwners, type EvidenceImage, type PreviewTarget } from "./message-timeline.data"
-import { ProviderAvatar } from "@/components/provider-avatar"
+import { useBuiltinIcon } from "@/components/provider-avatar"
 import { MessageCommentCard } from "./message-comment-card"
 import { canRenderOfficeArtifact, extractOfficeArtifact, visibleOfficeMessage } from "./office-artifact"
 
@@ -1030,6 +1030,7 @@ export function MessageTimeline(props: {
   const layout = useLayout()
   const file = useFile()
   const platform = usePlatform()
+  const appIcon = useBuiltinIcon()
   const devServers = useDevServers()
 
   let virtualizer: VirtualizerHandle | undefined
@@ -1874,10 +1875,10 @@ export function MessageTimeline(props: {
   const nudgeViewport = () => {
     const root = listRoot
     if (disposed || !root?.isConnected || recoveryTimer !== undefined || recoveryFrame !== undefined) return
-    if (props.hasScrollGesture()) return deferRecovery()
-    if (root.clientHeight === 0) return
     // 最后一行是底部留白，只有它时没有需要恢复的消息。
     if (virtualFallback() || timelineRowKeys().length <= 1) return
+    if (props.hasScrollGesture()) return deferRecovery()
+    if (root.clientHeight === 0) return
     if (hasVisibleRow()) {
       recoverAttempts = 0
       return
@@ -1990,18 +1991,31 @@ export function MessageTimeline(props: {
     ),
   )
 
+  // 文件切换不改变聊天列宽。用虚拟列表已有的测量值保留阅读位置，
+  // 等连续切换结束再检查可见行，避免每次挂载编辑器都强制同步布局。
+  createEffect(
+    on(previewPath, (path) => {
+      if (!path) {
+        previewAnchor = undefined
+        return
+      }
+      if (virtualizer && !props.hasScrollGesture() && !props.shouldAnchorBottom()) {
+        previewAnchor = captureViewportAnchor(virtualizer) ?? readingAnchor
+      }
+      const timer = setTimeout(recoverViewport, 120)
+      onCleanup(() => clearTimeout(timer))
+    }),
+  )
+
+  // 宿主变化的恢复检查独立于文件路径，快速切换文件不会取消面板过渡后的校正。
   createEffect(
     on(
-      () => [layout.sidePane.opened(), layout.sidePane.activeTab(), previewPath()] as const,
-      ([opened, host, path], previous) => {
+      [layout.sidePane.opened, layout.sidePane.activeTab],
+      () => {
         const handle = virtualizer
-        const paneChanged = !previous || opened !== previous[0] || host !== previous[1]
-        // 文件读取可能很慢：单独保存预览前的阅读位置，不为此逐帧扫描时间线。
-        if (!path) previewAnchor = undefined
         if (handle && !props.hasScrollGesture() && !props.shouldAnchorBottom() && hasVisibleRow()) {
           const anchor = captureViewportAnchor(handle)
-          if (path) previewAnchor = anchor
-          if (paneChanged && anchor) {
+          if (anchor) {
             widthAnchor = anchor
             widthAnchorFrames = 60
             widthAnchorTicks = 0
@@ -2009,11 +2023,10 @@ export function MessageTimeline(props: {
           }
         }
         recoverViewport()
-        const timers = [120, 400, 1100].map((delay) => setTimeout(recoverViewport, delay))
-        if (paneChanged) {
-          // 宽度变化可能改变所有行高；仅在用户仍跟随对话时重新锚定底部。
-          timers.push(setTimeout(scheduleMeasuredBottomAnchor, 400))
-        }
+        const timers = [400, 1100].map((delay) => setTimeout(recoverViewport, delay))
+        if (!previewPath()) timers.push(setTimeout(recoverViewport, 120))
+        // 宽度变化可能改变所有行高；仅在用户仍跟随对话时重新锚定底部。
+        timers.push(setTimeout(scheduleMeasuredBottomAnchor, 400))
         onCleanup(() => timers.forEach(clearTimeout))
       },
     ),
@@ -2673,7 +2686,9 @@ export function MessageTimeline(props: {
                       产生多少次思考、工具调用或重试，这一轮始终只有这一份头部。 */}
                   <div data-component="assistant-message-header" class="flex min-w-0 items-center gap-2">
                     <div data-slot="turn-avatar" aria-hidden="true">
-                      <ProviderAvatar id="builtin" class="size-4 rounded" />
+                      <Show when={appIcon()} fallback={<span data-component="nova-avatar" class="size-4 rounded" />}>
+                        {(src) => <img src={src()} alt="" class="size-4 rounded object-contain" draggable={false} />}
+                      </Show>
                     </div>
                     <Show when={assistantHeaderTime()}>
                       <time

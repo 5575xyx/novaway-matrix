@@ -9,6 +9,7 @@ import { ProviderError } from "@/provider/error"
 import { ProviderTransform } from "@/provider/transform"
 import { Config } from "@/config/config"
 import type { Agent } from "@/agent/agent"
+import { isCreova } from "@/agent/workbench-capability"
 import type { MessageV2 } from "./message-v2"
 import { Plugin } from "@/plugin"
 import * as PluginRuntimeService from "@/plugin/runtime/tag"
@@ -270,10 +271,8 @@ const live: Layer.Layer<
       })
       const restrictedShell = restrictions.map((item) => item.name)
       const allowedTests = restrictions.flatMap((item) => item.commands.map((cmd) => `${item.name}: ${cmd}`))
-      const legacyCreovaAlias =
-        (input.agent.name === "build" || input.agent.name === "plan") && !cfg.agent?.[input.agent.name]
       const workspacePrimary = input.scope !== "global" && input.agent.mode !== "subagent" && !input.small
-      const creova = workspacePrimary && !input.parentSessionID && (input.agent.name === "creova" || legacyCreovaAlias)
+      const creova = workspacePrimary && !input.parentSessionID && isCreova(input.agent.name, cfg.agent)
       const teamEnabled =
         workspacePrimary &&
         !input.parentSessionID &&

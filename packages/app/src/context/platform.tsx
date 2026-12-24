@@ -47,12 +47,12 @@ export type AppAppearanceState = {
  */
 export type UpdateStatus = (
   | { stage: "idle" }
-  | { stage: "checking" }
+  | { stage: "checking"; version?: string }
   | { stage: "available"; version: string }
   | { stage: "downloading"; version: string; percent: number; transferred: number; total: number }
   | { stage: "downloaded"; version: string }
   | { stage: "up-to-date" }
-  | { stage: "error"; message?: string }
+  | { stage: "error"; message?: string; version?: string }
 ) & {
   /** 谁触发的：auto = 启动/定时检查，manual = 用户点「检查更新」。 */
   origin?: "auto" | "manual"

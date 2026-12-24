@@ -17,7 +17,7 @@ import { batch } from "solid-js"
 import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import type { State, VcsCache } from "./types"
 import { captureSessionStatusSnapshot } from "./session-status-snapshot"
-import { cmp, normalizeAgentList, normalizeProviderList } from "./utils"
+import { cmp, normalizeAgentList, normalizeProviderList, projectProviderOverride } from "./utils"
 import { formatServerError } from "@/utils/server-errors"
 import { QueryClient, queryOptions } from "@tanstack/solid-query"
 import { loadLspQuery, loadMcpQuery } from "../global-sync"
@@ -87,17 +87,18 @@ export async function bootstrapGlobal(input: {
   setGlobalStore: SetStoreFunction<GlobalStore>
   queryClient: QueryClient
 }) {
-  const critical = [
-    () => input.queryClient.fetchQuery(loadGlobalConfigQuery(input.globalSDK)),
-    () => input.queryClient.fetchQuery(loadPathQuery(null, input.globalSDK)),
-    () =>
+  const critical = {
+    全局配置: () => input.queryClient.fetchQuery(loadGlobalConfigQuery(input.globalSDK)),
+    路径: () => input.queryClient.fetchQuery(loadPathQuery(null, input.globalSDK)),
+    项目列表: () =>
       input.queryClient
         .fetchQuery(loadProjectsQuery(input.globalSDK))
         // 按 id 复用已有对象：整体替换数组会让侧栏的项目分组连同任务列表全部重建
         // （每次设置自动保存都会触发一次 bootstrap，表现为任务列表持续闪烁）。
         .then((data) => input.setGlobalStore("project", reconcile(data, { key: "id" }))),
-  ]
-  return (await runAll(critical)).every((result) => result.status === "fulfilled")
+  }
+  const results = await runAll(Object.values(critical))
+  return Object.keys(critical).filter((_, index) => results[index].status === "rejected")
 }
 
 function groupBySession<T extends { id: string; sessionID: string }>(input: T[]) {
@@ -187,6 +188,13 @@ export const loadPluginContributionsQuery = (directory: string, sdk: NovawayClie
     queryFn: () => retry(() => sdk.plugin.contributions().then((x) => x.data ?? [])),
   })
 
+function interruptedRequest(error: unknown) {
+  const cause = error instanceof Error ? error.cause : undefined
+  return !!cause && typeof cause === "object" && "status" in cause && cause.status === 499
+}
+
+const retryRead = (error: unknown) => interruptedRequest(error) || isTransientError(error)
+
 export function loadOptionalCommands(sdk: NovawayClient) {
   const list = async () => {
     const response = await sdk.command.list(undefined, requestDeadline())
@@ -195,11 +203,7 @@ export function loadOptionalCommands(sdk: NovawayClient) {
   }
   return retry(list, {
     attempts: 2,
-    retryIf: (error) => {
-      const cause = error instanceof Error ? error.cause : undefined
-      if (cause && typeof cause === "object" && "status" in cause && cause.status === 499) return true
-      return isTransientError(error)
-    },
+    retryIf: retryRead,
   }).catch((error: unknown) => {
     console.warn("Failed to load workspace slash commands", error)
     return undefined
@@ -210,20 +214,10 @@ export const loadProvidersQuery = (directory: string | null, sdk: NovawayClient)
   queryOptions({
     queryKey: [directory, "providers"],
     queryFn: () =>
-      retry(() => sdk.provider.list(undefined, requestDeadline(45_000)).then((x) => normalizeProviderList(x.data!))),
+      retry(() => sdk.provider.list(undefined, requestDeadline(45_000)).then((x) => normalizeProviderList(x.data!)), {
+        retryIf: retryRead,
+      }),
   })
-
-/**
- * 供应商目录是全局的（models.dev + 本机 auth），只有项目配置显式改了供应商相关
- * 字段时才需要按目录再拉一次。没有覆盖就不拉 —— 那份列表带全部模型元数据，
- * 一次好几 MB，每个项目各拉一遍是切项目卡顿的主要来源之一。
- */
-export function projectProviderOverride(config: Config | undefined) {
-  if (!config) return false
-  return (
-    config.provider !== undefined || config.enabled_providers !== undefined || config.disabled_providers !== undefined
-  )
-}
 
 export const loadAgentsQuery = (directory: string | null, sdk: NovawayClient) =>
   queryOptions({
@@ -239,6 +233,7 @@ export const loadPathQuery = (directory: string | null, sdk: NovawayClient) =>
 
 export async function bootstrapDirectory(input: {
   directory: string
+  retryOnly?: string[]
   sdk: NovawayClient
   store: Store<State>
   setStore: SetStoreFunction<State>
@@ -249,6 +244,7 @@ export async function bootstrapDirectory(input: {
   translate: (key: string, vars?: Record<string, string | number>) => string
   global: {
     config: Config
+    loadConfig: () => Promise<Config>
     project: Project[]
   }
   queryClient: QueryClient
@@ -264,38 +260,47 @@ export async function bootstrapDirectory(input: {
   return (async () => {
     // 会话列表是首页首屏数据，必须在任何后台资源之前启动。即使后续的
     // agents/MCP/LSP/插件请求很慢，左侧会话仍应先进入 child store。
-    const sessionLoad = Promise.resolve().then(() => input.loadSessions(input.directory))
+    const shouldLoad = (name: string) => !input.retryOnly || input.retryOnly.includes(name)
+    const sessionLoad = Promise.resolve().then(() =>
+      shouldLoad("会话列表") ? input.loadSessions(input.directory) : undefined,
+    )
 
-    const slow = [
-      () =>
+    let configStep = "工作区配置"
+    const slow = {
+      智能体: () =>
         input.queryClient
           .ensureQueryData(loadAgentsQuery(input.directory, input.sdk))
           .then((data) => input.setStore("agent", data)),
-      () =>
+      插件: () =>
         input.queryClient
           .ensureQueryData(loadPluginContributionsQuery(input.directory, input.sdk))
           .then((data) => input.setStore("plugin_contributions", data)),
-      () =>
-        retry(() => input.sdk.config.get()).then((x) => {
-          const config = x.data ?? {}
-          input.setStore("config", reconcile(config, { merge: false }))
-          if (!projectProviderOverride(config)) {
-            if (input.store.provider_project) input.setStore("provider_project", undefined)
-            return Promise.resolve()
-          }
-          return input.queryClient
-            .fetchQuery(loadProvidersQuery(input.directory, input.sdk))
-            .then((data) => input.setStore("provider_project", data))
-        }),
-      () => input.loadActivity(input.directory),
-      !seededProject &&
-        (() => retry(() => input.sdk.project.current()).then((x) => input.setStore("project", x.data!.id))),
-      () =>
+      工作区配置: async () => {
+        const result = await retry(() => input.sdk.config.get(), { retryIf: retryRead })
+        const config = result.data ?? {}
+        input.setStore("config", reconcile(config, { merge: false }))
+        // The global config may still be loading when the workspace first opens.
+        const global = await input.global.loadConfig().catch(() => input.global.config)
+        if (!projectProviderOverride(config, global)) {
+          if (input.store.provider_project) input.setStore("provider_project", undefined)
+          return
+        }
+        configStep = "项目模型目录"
+        const data = await input.queryClient.fetchQuery(loadProvidersQuery(input.directory, input.sdk))
+        input.setStore("provider_project", data)
+      },
+      会话状态与权限: () => input.loadActivity(input.directory),
+      ...(seededProject
+        ? {}
+        : {
+            项目信息: () => retry(() => input.sdk.project.current()).then((x) => input.setStore("project", x.data!.id)),
+          }),
+      工作区路径: () =>
         input.queryClient.ensureQueryData(loadPathQuery(input.directory, input.sdk)).then((data) => {
           const next = projectID(data.directory ?? input.directory, input.global.project)
           if (next) input.setStore("project", next)
         }),
-      () =>
+      版本控制: () =>
         retry(() =>
           input.sdk.vcs.get().then((x) => {
             const next = x.data ?? input.store.vcs
@@ -303,7 +308,7 @@ export async function bootstrapDirectory(input: {
             if (next) input.vcsCache.setStore("value", next)
           }),
         ),
-      () =>
+      待确认问题: () =>
         retry(() =>
           input.sdk.question.list().then((x) => {
             const ids = (x.data ?? []).map((question) => question?.sessionID).filter((id): id is string => !!id)
@@ -328,12 +333,21 @@ export async function bootstrapDirectory(input: {
             )
           }),
         ),
-      () => input.queryClient.fetchQuery(loadMcpQuery(input.directory, input.sdk)),
-      () => input.queryClient.fetchQuery(loadLspQuery(input.directory, input.sdk)),
-    ].filter(Boolean) as (() => Promise<any>)[]
+      "MCP 服务": () => input.queryClient.fetchQuery(loadMcpQuery(input.directory, input.sdk)),
+      语言服务: () => input.queryClient.fetchQuery(loadLspQuery(input.directory, input.sdk)),
+    }
 
+    const tasks = Object.entries(slow).filter(
+      ([name]) => shouldLoad(name) || (name === "工作区配置" && shouldLoad("项目模型目录")),
+    )
     const [slowResults, sessionResult] = await Promise.all([
-      runAll(slow.map((task) => () => input.background(task, 0))),
+      runAll(
+        tasks.map(
+          ([, task]) =>
+            () =>
+              input.background(task, 0),
+        ),
+      ),
       sessionLoad.then<PromiseSettledResult<unknown>, PromiseSettledResult<unknown>>(
         () => ({ status: "fulfilled", value: undefined }),
         (reason) => ({ status: "rejected", reason }),
@@ -347,11 +361,18 @@ export async function bootstrapDirectory(input: {
       showToast({
         variant: "error",
         title: input.translate("toast.project.reloadFailed.title", { project }),
-        description: formatServerError(slowErrs[0], input.translate),
+        description: interruptedRequest(slowErrs[0])
+          ? "加载请求被中断（499），自动重试后仍未完成。可点击左上角重新加载。"
+          : formatServerError(slowErrs[0], input.translate),
       })
     }
 
     if (loading) input.setStore("status", "complete")
-    return input.store.sessionList !== "error" && slowErrs.length === 0
+    const failed = tasks.flatMap(([name], index) => {
+      if (slowResults[index].status !== "rejected") return []
+      return [name === "工作区配置" ? configStep : name]
+    })
+    if (input.store.sessionList === "error" || sessionResult.status === "rejected") failed.unshift("会话列表")
+    return failed
   })()
 }

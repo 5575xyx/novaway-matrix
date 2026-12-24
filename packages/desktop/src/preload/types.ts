@@ -26,19 +26,19 @@ export type OfficeApp = { id: string; name: string; extensions: string[]; icon?:
  * `available` 在检查完成时立刻发出，不等下载 —— 否则用户点「检查更新」后
  * 要等安装包下完才有任何反馈。
  *
- * `origin` 区分「谁触发的」：启动/定时检查（auto）只在下完后才让更新按钮出现，
+ * `origin` 区分「谁触发的」：启动/定时检查（auto）发现新版本后显示更新按钮，
  * 用户手动点「检查更新」（manual）则从「检查中」开始就显示在侧栏。
  * `notes` 是本次更新的说明，来自打包时写入 latest.yml 的 releaseNotes
  * （见 packages/desktop/release-notes.md）。
  */
 export type UpdateStatus = (
   | { stage: "idle" }
-  | { stage: "checking" }
+  | { stage: "checking"; version?: string }
   | { stage: "available"; version: string }
   | { stage: "downloading"; version: string; percent: number; transferred: number; total: number }
   | { stage: "downloaded"; version: string }
   | { stage: "up-to-date" }
-  | { stage: "error"; message?: string }
+  | { stage: "error"; message?: string; version?: string }
 ) & { origin?: "auto" | "manual"; notes?: string }
 
 export type LinuxDisplayBackend = "wayland" | "auto"

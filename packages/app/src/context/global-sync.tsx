@@ -40,7 +40,6 @@ import {
   loadProjectsQuery,
   loadProvidersQuery,
   loadSessionActivity,
-  projectProviderOverride,
 } from "./global-sync/bootstrap"
 import { createChildStoreManager } from "./global-sync/child-store"
 import { applyDirectoryEvent, applyGlobalEvent, cleanupDroppedSessionCaches } from "./global-sync/event-reducer"
@@ -57,7 +56,7 @@ import type { ProjectMeta } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
-import { cmp, directoryKey, type DirectoryKey } from "./global-sync/utils"
+import { cmp, directoryKey, projectProviderOverride, type DirectoryKey } from "./global-sync/utils"
 import { PathKey } from "@/utils/path-key"
 import { sessionLibraryOf } from "@/utils/server-health"
 
@@ -125,37 +124,39 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   const SESSION_REFRESH_TTL = 15_000
   const background = createBackgroundQueue({ concurrency: 2, schedule: scheduleIdle })
   onCleanup(background.dispose)
-  const resourceLoads = new Map<string, { label: string; queued: boolean }>()
+  type Resource = { label: string; retry: (details: string[]) => void }
+  const resourceLoads = new Map<string, Resource & { queued: boolean }>()
   const resourceCompleted = new Set<string>()
-  const resourceFailed = new Map<string, string>()
+  const resourceFailed = new Map<string, Resource & { details: string[] }>()
   const warmups = new Map<string, Promise<unknown>>()
   const [resourceRevision, bumpResourceRevision] = createSignal(0)
   const [failedStartupMessage, setFailedStartupMessage] = createSignal<string>()
   const [visibleSessionView, setVisibleSessionView] = createSignal<string>()
   const sessionViewKey = (directory: string, id?: string) => JSON.stringify([directoryKey(directory), id ?? ""])
 
-  const beginResourceLoad = (key: string, label: string, queued = false) => {
-    resourceLoads.set(key, { label, queued })
+  const beginResourceLoad = (key: string, label: string, retry: Resource["retry"], queued = false) => {
+    resourceLoads.set(key, { label, retry, queued })
     resourceCompleted.delete(key)
     resourceFailed.delete(key)
     bumpResourceRevision((revision) => revision + 1)
   }
 
-  const finishResourceLoad = (key: string, success = true) => {
-    const label = resourceLoads.get(key)
-    if (!label) return
+  const finishResourceLoad = (key: string, success: boolean, details: string[] = []) => {
+    const resource = resourceLoads.get(key)
+    if (!resource) return
     resourceLoads.delete(key)
     if (success) resourceCompleted.add(key)
-    else resourceFailed.set(key, label.label)
+    else resourceFailed.set(key, { ...resource, details })
     bumpResourceRevision((revision) => revision + 1)
   }
 
   function warmResource(key: string, label: string, task: () => Promise<unknown>, priority?: number) {
     const pending = warmups.get(key)
     if (pending) return pending
+    const retry = () => void warmResource(key, label, task, priority)
     const request = background
       .run(async () => {
-        beginResourceLoad(key, label)
+        beginResourceLoad(key, label, retry)
         try {
           await task()
           return true
@@ -170,7 +171,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
         return success
       })
     warmups.set(key, request)
-    beginResourceLoad(key, label, true)
+    beginResourceLoad(key, label, retry, true)
     return request
   }
   const sdkFor = (directory: string) => {
@@ -190,8 +191,13 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   const [configQuery, providerQuery, pathQuery] = useQueries(() => ({
     queries: [
       queryOptionsApi.globalConfig(),
-      // The active workspace releases this fetch only once first-screen data is available.
-      { ...queryOptionsApi.providers(null), enabled: false },
+      // Defer the first load to warmResource. Once loaded, refresh the shared
+      // catalog when settings or catalog.updated invalidate the query.
+      {
+        ...queryOptionsApi.providers(null),
+        enabled: (query: { state: { data: unknown } }) => query.state.data !== undefined,
+        staleTime: 30_000,
+      },
       queryOptionsApi.path(null),
     ],
   }))
@@ -248,10 +254,10 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   const bootstrap = useQuery(() => ({
     queryKey: ["bootstrap"],
     queryFn: async () => {
-      beginResourceLoad("global:critical", "首页核心资源")
-      let success = false
+      beginResourceLoad("global:critical", "首页核心资源", () => void bootstrap.refetch())
+      let failed: string[] | undefined
       try {
-        success = await bootstrapGlobal({
+        failed = await bootstrapGlobal({
           globalSDK: globalSDK.client,
           setGlobalStore: setBootStore,
           queryClient,
@@ -260,7 +266,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       } finally {
         // Layout opens the queue after the foreground list and messages settle.
         // An unconditional open here races that gate and the input idle guard.
-        finishResourceLoad("global:critical", success)
+        finishResourceLoad("global:critical", failed?.length === 0, failed)
       }
       bootedAt = Date.now()
       return bootedAt
@@ -338,10 +344,11 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       activityLoaded.delete(key)
       commandLoads.delete(key)
       sdkCache.delete(key)
-      const resourceKey = `directory:${key}`
-      const completed = resourceCompleted.delete(resourceKey)
-      const failed = resourceFailed.delete(resourceKey)
-      if (completed || failed) bumpResourceRevision((revision) => revision + 1)
+      for (const resourceKey of [`directory:${key}`, `sidebar:${key}`]) {
+        const completed = resourceCompleted.delete(resourceKey)
+        const failed = resourceFailed.delete(resourceKey)
+        if (completed || failed) bumpResourceRevision((revision) => revision + 1)
+      }
       clearSessionPrefetchDirectory(key)
     },
     translate: language.t,
@@ -358,7 +365,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   async function refreshProjectProviders(directory: string) {
     const key = directoryKey(directory)
     const [store, setStore] = children.peek(directory, { bootstrap: false })
-    if (!projectProviderOverride(store.config)) return
+    if (!projectProviderOverride(store.config, globalStore.config)) return
     const data = await queryClient.fetchQuery(queryOptionsApi.providers(key)).catch(() => undefined)
     if (!data) return
     setStore("provider_project", data)
@@ -367,7 +374,19 @@ function createGlobalSync(sessionCacheIdentity?: string) {
   function applySessionList(directory: string, rows: Session[], total: number, loadedLimit: number) {
     const [store, setStore] = children.ensureChild(directory)
     const sessions = trimSessions(rows, { limit: store.limit, permission: store.permission })
-    sessionMeta.set(directoryKey(directory), { limit: loadedLimit, loadedAt: Date.now() })
+    const key = directoryKey(directory)
+    sessionMeta.set(key, { limit: loadedLimit, loadedAt: Date.now() })
+    // Opening a workspace can repair a failed sidebar preload without a manual retry.
+    for (const resourceKey of [`sidebar:${key}`, `directory:${key}`]) {
+      const failure = resourceFailed.get(resourceKey)
+      if (!failure || (resourceKey.startsWith("directory:") && !failure.details.includes("会话列表"))) continue
+      failure.details = failure.details.filter((name) => name !== "会话列表")
+      if (!failure.details.length) {
+        resourceFailed.delete(resourceKey)
+        resourceCompleted.add(resourceKey)
+      }
+      bumpResourceRevision((revision) => revision + 1)
+    }
     batch(() => {
       setStore("sessionList", "ready")
       setStore("sessionListAvailable", true)
@@ -602,7 +621,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       )
   }
 
-  async function bootstrapInstance(directory: string) {
+  async function bootstrapInstance(directory: string, retryOnly?: string[]) {
     const key = directoryKey(directory)
     if (!key) return
     const pending = booting.get(key)
@@ -614,8 +633,9 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       key === "global-chat"
         ? "全局会话资源"
         : `工作区：${directory.split(/[\\/]/).filter(Boolean).pop() ?? "当前项目"}`,
+      (details) => void bootstrapInstance(directory, details.length ? details : undefined),
     )
-    let success = false
+    let failed: string[] | undefined
     const promise = Promise.resolve()
       .then(async () => {
         const child = children.ensureChild(directory)
@@ -626,14 +646,17 @@ function createGlobalSync(sessionCacheIdentity?: string) {
           // The first screen opens the background queue. Do not gate that screen
           // on agent/activity warmup queued behind it.
           if (child[0].status === "loading") child[1]("status", "partial")
-          await loadSessions(directory)
-          success =
-            (await background.run(async () => {
-              const data = await queryClient.ensureQueryData(loadAgentsQuery(directory, sdk))
-              child[1]("agent", data)
-              await loadActivity(directory)
-              return true
-            }, 0)) === true && child[0].sessionList !== "error"
+          if (!retryOnly || retryOnly.includes("会话列表")) await loadSessions(directory)
+          const failures = child[0].sessionList === "error" ? ["会话列表"] : []
+          await background.run(async () => {
+            const results = await Promise.allSettled([
+              queryClient.ensureQueryData(loadAgentsQuery(directory, sdk)).then((data) => child[1]("agent", data)),
+              loadActivity(directory),
+            ])
+            if (results[0].status === "rejected") failures.push("智能体")
+            if (results[1].status === "rejected") failures.push("会话状态")
+          }, 0)
+          failed = failures
           child[1]("status", "complete")
           return
         }
@@ -641,8 +664,10 @@ function createGlobalSync(sessionCacheIdentity?: string) {
         const refreshCommands = child[0].status === "complete"
         const ready = bootstrapDirectory({
           directory,
+          retryOnly,
           global: {
             config: globalStore.config,
+            loadConfig: () => queryClient.fetchQuery({ ...queryOptionsApi.globalConfig(), staleTime: Infinity }),
             project: globalStore.project,
           },
           sdk,
@@ -655,17 +680,19 @@ function createGlobalSync(sessionCacheIdentity?: string) {
           translate: language.t,
           queryClient,
         })
-        void background.run(
-          () => (children.children[key] === child ? ensureCommands(directory, refreshCommands) : undefined),
-          1,
-        )
-        success = await ready
+        if (!retryOnly) {
+          void background.run(
+            () => (children.children[key] === child ? ensureCommands(directory, refreshCommands) : undefined),
+            1,
+          )
+        }
+        failed = await ready
       })
       .catch((error) => {
         console.warn("Failed to refresh workspace", directory, error)
       })
       .finally(() => {
-        finishResourceLoad(`directory:${key}`, success)
+        finishResourceLoad(`directory:${key}`, failed?.length === 0, failed)
         booting.delete(key)
         children.unpin(key)
       })
@@ -847,8 +874,7 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       void queryClient.invalidateQueries({ queryKey: ["config"] })
       // Invalidate all provider queries so newly configured custom providers
       // appear immediately in the available provider list across all directories.
-      queryClient.invalidateQueries({ queryKey: [null, "providers"] })
-      queryClient.invalidateQueries({
+      void queryClient.invalidateQueries({
         predicate: (query) => query.queryKey[1] === "providers",
       })
       // 服务端写配置后会销毁全部实例并广播 global.disposed；那条事件到达时
@@ -882,6 +908,12 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       return () => setVisibleSessionView((visible) => (visible === key ? undefined : visible))
     },
     loadProviders,
+    retryFailedResources() {
+      const failures = [...resourceFailed.values()]
+      batch(() => {
+        for (const item of failures) item.retry(item.details)
+      })
+    },
     get resourceStatus() {
       resourceRevision()
       const active = [...resourceLoads.values()].filter((item) => !item.queued).map((item) => item.label)
@@ -889,7 +921,9 @@ function createGlobalSync(sessionCacheIdentity?: string) {
       return {
         loading: !globalStore.ready || resourceLoads.size > 0,
         queued,
-        failed: [...resourceFailed.values()],
+        failed: [...resourceFailed.values()].map((item) =>
+          item.details.length ? `${item.label}（${item.details.join("、")}）` : item.label,
+        ),
         active,
         completed: resourceCompleted.size,
         total: resourceLoads.size + resourceCompleted.size + resourceFailed.size,

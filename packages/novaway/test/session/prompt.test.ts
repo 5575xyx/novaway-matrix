@@ -2384,14 +2384,23 @@ marketplace.instance(
         permission: [{ permission: "skill", pattern: "office-suite_office-copilot", action: "deny" }],
       })
       const agent = "office-suite_document"
+      yield* llm.tool("tool_search", { query: "agent:请整理成一份可编辑的 ＤＯＣＸ" })
       yield* llm.tool("tool_search", { query: "agent:" + agent })
       yield* llm.tool("task", { description: "生成文档", prompt: "整理草稿", subagent_type: agent, background: false })
       yield* llm.text("当前会话未授权办公技能。")
       yield* prompt.prompt({ sessionID: denied.id, model: ref, parts: [{ type: "text", text: "写一份 Word 草稿。" }] })
       const parts = (yield* sessions.messages({ sessionID: denied.id })).flatMap((msg) => msg.parts)
-      expect(parts.find((part) => part.type === "tool" && part.tool === "tool_search")).toMatchObject({
-        state: { status: "completed", metadata: { matches: [] } },
-      })
+      const searches = parts.filter((part) => part.type === "tool" && part.tool === "tool_search")
+      expect(searches).toHaveLength(2)
+      for (const search of searches) {
+        expect(search).toMatchObject({
+          state: {
+            status: "completed",
+            metadata: { matches: [], total: 0 },
+            output: expect.stringContaining("技能 office-suite_office-copilot 未获授权"),
+          },
+        })
+      }
       expect(parts.find((part) => part.type === "tool" && part.tool === "task")).toMatchObject({
         state: { status: "error", error: expect.stringContaining("技能 office-suite_office-copilot") },
       })
@@ -2446,9 +2455,10 @@ marketplace.instance(
         sessionID: chat.id,
         permission: [{ permission: "task", pattern: officeCoordinator, action: "deny" }],
       })
-      for (const name of [command, "office-inline"]) {
+      for (const [name, agent] of [[command, "creova"], [command, "build"], ["office-inline", "plan"]] as const) {
         yield* llm.text("此会话未授权调用办公助手。")
-        yield* prompt.command({ ...input, command: name })
+        const result = yield* prompt.command({ ...input, command: name, agent })
+        expect(result.info).toMatchObject({ sessionID: chat.id, agent: "creova" })
         expect(yield* sessions.children(chat.id)).toHaveLength(1)
         const task = (yield* sessions.messages({ sessionID: chat.id }))
           .flatMap((msg) => msg.parts)

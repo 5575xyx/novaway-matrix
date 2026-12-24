@@ -39,7 +39,8 @@ export const TeamSelection = {
     setStore("pending", directory, {
       mode: value.mode,
       teamIDs: [...value.teamIDs],
-      ...(value.employeeID ? { employeeID: value.employeeID } : {}),
+      // Solid 合并已有对象，省略字段会保留上一次选中的员工。
+      employeeID: value.employeeID,
     })
   },
   trackSessionUpdate(directory: string, sessionID: string, update: Promise<boolean>) {

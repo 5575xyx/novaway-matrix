@@ -96,6 +96,26 @@ describe("session.list", () => {
   )
 
   it.instance(
+    "matches the directory filter across path separator styles",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const directory = path.join(test.directory, "packages", "novaway")
+        const alternate = directory.replace(/[\\/]+/g, "/")
+        yield* Effect.promise(() => mkdir(directory, { recursive: true }))
+
+        const current = yield* withSession({ title: "current" }).pipe(provideInstance(directory))
+
+        const ids = (yield* SessionNs.Service.use((session) =>
+          session.list({ directory: alternate }),
+        )).map((session) => session.id)
+        if (process.platform === "win32") expect(alternate).not.toBe(directory)
+        expect(ids).toContain(current.id)
+      }),
+    { git: true },
+  )
+
+  it.instance(
     "filters by path and ignores directory when path is provided",
     () =>
       Effect.gen(function* () {

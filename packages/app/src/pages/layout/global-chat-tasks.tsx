@@ -8,29 +8,38 @@ import { TaskBucketHeader } from "./sidebar-tasks"
 import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
+import { useNotification } from "@/context/notification"
+import { usePermission } from "@/context/permission"
+import { base64Encode } from "@novaway/core/util/encode"
+import { getFilename } from "@novaway/core/util/path"
 import type { Session } from "@novaway/sdk/v2/client"
-import { sortedRootSessionsFrom } from "./helpers"
+import { recentRootSessions, requestCloseFramePages, sessionStatusOf } from "./helpers"
 import { displaySessionTitle } from "@/utils/session-title"
 
-/** Workspace-free conversations use the normal task-row visual language, but
- * remain under their dedicated global-chat route instead of a project slug. */
-export function GlobalChatTasks() {
+export function RecentSessions(props: {
+  stores: { directory: string; child: { session: Session[] } }[]
+  visits: ReadonlyMap<string, number>
+  confirmArchive: (session: Session) => void
+}) {
   const globalSync = useGlobalSync()
   const layout = useLayout()
   const language = useLanguage()
+  const notification = useNotification()
+  const permission = usePermission()
   const navigate = useNavigate()
   const params = useParams()
-  const directory = "global-chat"
-  const [store, setStore] = globalSync.child(directory, { bootstrap: false })
-
-  const sessions = createMemo(() =>
-    sortedRootSessionsFrom(
-      [{ globalChat: true, session: store.session }],
-      Date.now(),
-      layout.pinned.sessions(),
-      layout.taskList.sortBy(),
+  const [limit, setLimit] = createSignal(10)
+  const recent = createMemo(() =>
+    recentRootSessions(
+      props.stores.map(({ directory, child }) =>
+        directory === "global-chat"
+          ? { globalChat: true, session: child.session }
+          : { path: { directory }, session: child.session },
+      ),
+      props.visits,
     ),
   )
+  const sessions = createMemo(() => recent().slice(0, limit()))
   const [collapsed, setCollapsed] = createSignal(new Set<string>())
   const customGroups = createMemo(() => {
     if (layout.taskList.groupBy() !== "custom") return []
@@ -50,27 +59,30 @@ export function GlobalChatTasks() {
     return groups
   })
 
-  const removeSession = (session: Session) => {
-    setStore(
-      "session",
-      produce((draft) => {
-        const index = draft.findIndex((item) => item.id === session.id)
-        if (index >= 0) draft.splice(index, 1)
-      }),
-    )
-  }
-
-  const archiveSession = async (session: Session) => {
-    await globalSync.sdkForDirectory(directory).session.update({
-      sessionID: session.id,
-      time: { archived: Date.now() },
-    })
-    removeSession(session)
-    if (params.id === session.id) navigate("/global-chat/session")
-  }
-
   const renderTask = (session: Session) => {
+    const global = session.projectID === "global-chat" || session.scope === "global"
+    const directory = global ? "global-chat" : session.directory
+    const [store, setStore] = globalSync.child(directory, { bootstrap: false })
+    const removeSession = () => {
+      setStore(
+        "session",
+        produce((draft) => {
+          const index = draft.findIndex((item) => item.id === session.id)
+          if (index >= 0) draft.splice(index, 1)
+        }),
+      )
+    }
+    const archiveSession = async () => {
+      if (!global) return props.confirmArchive(session)
+      await globalSync.sdkForDirectory(directory).session.update({
+        sessionID: session.id,
+        time: { archived: Date.now() },
+      })
+      removeSession()
+      if (params.id === session.id) navigate("/global-chat/session")
+    }
     const status = () => {
+      if (!global) return sessionStatusOf(globalSync, permission, notification, session)
       const type = store.session_status[session.id]?.type ?? "idle"
       if (type === "busy") return "running"
       if (type === "retry") return "failed"
@@ -80,7 +92,9 @@ export function GlobalChatTasks() {
       <TaskRow
         title={() => displaySessionTitle(session.title, language.t("workspace.header.untitled"))}
         status={status}
-        updated={() => session.time?.updated}
+        updated={() => Math.max(props.visits.get(session.id) ?? 0, session.time.updated ?? session.time.created)}
+        workspace={global ? language.t("sidebar.globalChat.title") : getFilename(directory)}
+        reveal={global}
         selected={() => params.id === session.id}
         sessionID={session.id}
         directory={directory}
@@ -99,8 +113,8 @@ export function GlobalChatTasks() {
             }),
           )
         }}
-        onArchive={() => void archiveSession(session)}
-        onDelete={() => removeSession(session)}
+        onArchive={() => void archiveSession()}
+        onDelete={removeSession}
         group={
           layout.taskList.groupBy() === "custom"
             ? {
@@ -110,7 +124,12 @@ export function GlobalChatTasks() {
               }
             : undefined
         }
-        onClick={() => navigate(`/global-chat/session/${session.id}`)}
+        onClick={() => {
+          notification.session.markViewed(session.id)
+          requestCloseFramePages()
+          const slug = global ? "global-chat" : base64Encode(directory)
+          navigate(`/${slug}/session/${session.id}`)
+        }}
       />
     )
   }
@@ -124,7 +143,7 @@ export function GlobalChatTasks() {
           type="button"
           class="flex min-w-0 flex-1 items-center gap-1.5 text-left"
           aria-expanded={recentExpanded()}
-          aria-label={language.t("sidebar.globalChat.title")}
+          aria-label={language.t("sidebar.project.recentSessions")}
           onClick={() => setRecentExpanded((value) => !value)}
         >
           <Icon
@@ -133,7 +152,7 @@ export function GlobalChatTasks() {
             class="shrink-0 text-foreground-subtlest"
           />
           <span class="min-w-0 truncate text-ui-caption font-medium text-foreground">
-            {language.t("sidebar.globalChat.title")}
+            {language.t("sidebar.project.recentSessions")}
           </span>
         </button>
         <IconButton
@@ -176,6 +195,15 @@ export function GlobalChatTasks() {
                 )
               }}
             </For>
+          </Show>
+          <Show when={recent().length > limit()}>
+            <button
+              type="button"
+              class="self-start px-2 py-1 text-ui-caption text-foreground-subtle hover:text-foreground"
+              onClick={() => setLimit((value) => value + 10)}
+            >
+              {language.t("common.loadMore")}
+            </button>
           </Show>
         </div>
       </Show>

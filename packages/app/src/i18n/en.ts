@@ -1051,6 +1051,7 @@ export const dict = {
   "team.mode.auto": "Delegate when needed",
   "team.mode.autoDescription":
     "Let the main assistant handle simple work and use employees or teams when collaboration helps.",
+  "team.mode.defaultTag": "Default",
   "team.mode.selected": "Specific team",
   "team.mode.selectedCount": "{{count}} teams",
   "team.mode.search": "Search teams…",
@@ -1306,7 +1307,7 @@ export const dict = {
   "settings.mcp.catalog.deepwiki": "Ask questions about any public GitHub repository.",
   "sidebar.section.projects": "Projects",
   "sidebar.section.pinned": "Pinned",
-  "sidebar.section.recent": "Recent",
+  "sidebar.section.recent": "Project sessions",
   "chat.empty.greeting.morningEarly": "Morning, ready when you are",
   "chat.empty.greeting.morning": "Morning, how can I help?",
   "chat.empty.greeting.noon": "Noon break?",
@@ -2515,6 +2516,7 @@ export const dict = {
   "update.checking.tooltip": "Checking for updates in the background…",
   "update.downloading.tooltip": "Downloading the update ({{percent}}%) — continues if you switch pages",
   "update.available.tooltip": "New version available — click to download",
+  "update.retry.tooltip": "Update failed. Click to check again",
   "update.notes.title": "Update to {{version}}",
   "update.notes.titleFallback": "Update details",
   "update.notes.subtitle": "What changed in this release.",
@@ -3844,7 +3846,7 @@ export const dict = {
   "sidebar.library.branch.description":
     'This dev build runs on branch "{{channel}}" and keeps its own database (novaway-<channel>.db). Sessions created on other branches are still saved, just in their own file — switch back to that branch to see them.',
   "sidebar.empty.description": "Open a project to get started",
-  "sidebar.globalChat.title": "Recent tasks",
+  "sidebar.globalChat.title": "No workspace",
   "sidebar.workspaces.title": "Workspaces",
 
   "debugBar.ariaLabel": "Development performance diagnostics",

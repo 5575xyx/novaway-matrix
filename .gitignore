@@ -115,6 +115,7 @@ packages/novaway/.tmp-*
 packages/sdk/js/.tmp-*
 packages/ui/.tmp-*
 packages/app/playwright.wbverify.temp.ts
+packages/app/repro-*.tmp.*
 packages/novaway/vite-e2e.log
 
 # 本地 E2E 日志与临时 fixture

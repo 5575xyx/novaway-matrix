@@ -1,7 +1,7 @@
 import { createSimpleContext } from "@novaway/ui/context"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { type Accessor, createEffect, createMemo, onCleanup, onMount } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, unwrap } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
@@ -95,6 +95,39 @@ export type CommandCatalogItem = {
   keybind?: KeybindConfig
   slash?: string
   hidden?: boolean
+}
+
+type CommandCatalog = Record<string, CommandCatalogItem>
+
+// Switching tabs changes command availability and closures. Only persistent
+// metadata belongs in the shortcut catalog, which also retains inactive commands.
+export function commandCatalogPatch(catalog: CommandCatalog, options: readonly CommandOption[]) {
+  const patch: CommandCatalog = {}
+  for (const option of options) {
+    if (option.hidden || !option.title) continue
+    const id = actionId(option.id)
+    const saved = catalog[id]
+    if (
+      saved?.title === option.title &&
+      saved.description === option.description &&
+      saved.category === option.category &&
+      saved.keybind === option.keybind &&
+      saved.slash === option.slash &&
+      !saved.hidden
+    ) {
+      // The last visible registration wins even for a suggested alias.
+      if (Object.hasOwn(patch, id)) delete patch[id]
+      continue
+    }
+    patch[id] = {
+      title: option.title,
+      description: option.description,
+      category: option.category,
+      keybind: option.keybind,
+      slash: option.slash,
+    }
+  }
+  return Object.keys(patch).length ? patch : undefined
 }
 
 export type CommandRegistration = {
@@ -241,7 +274,6 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
     })
     const warnedDuplicates = new Set<string>()
 
-    type CommandCatalog = Record<string, CommandCatalogItem>
     // v2：目录不再收录隐藏命令。旧存档里残留的「Open Project {number}」等条目
     // 在快捷键设置里显示成未设置的空行，换 key 让它们彻底消失。
     const [catalog, setCatalog, _, catalogReady] = persisted(
@@ -279,25 +311,8 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
 
     createEffect(() => {
       if (!catalogReady()) return
-
-      setCatalog(
-        registered().reduce((acc, opt) => {
-          const id = actionId(opt.id)
-          // 隐藏命令（「打开项目 1..9」这类只靠快捷键触发的）不进目录：
-          // 目录是持久化的，写进去之后即使命令下线也会一直留在快捷键设置里，
-          // 表现就是一页「未设置」和重复条目。
-          if (opt.hidden) return acc
-          if (opt.title)
-            acc[id] = {
-              title: opt.title,
-              description: opt.description,
-              category: opt.category,
-              keybind: opt.keybind,
-              slash: opt.slash,
-            }
-          return acc
-        }, {} as CommandCatalog),
-      )
+      const patch = commandCatalogPatch(unwrap(catalog), registered())
+      if (patch) setCatalog(patch)
     })
 
     const catalogOptions = createMemo(() => Object.entries(catalog).map(([id, meta]) => ({ id, ...meta })))

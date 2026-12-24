@@ -1,4 +1,5 @@
-import type { Agent, Project, ProviderListResponse } from "@novaway/sdk/v2/client"
+import type { Agent, Config, Project, ProviderListResponse } from "@novaway/sdk/v2/client"
+import { isDeepEqual } from "remeda"
 export { pathKey as directoryKey, type PathKey as DirectoryKey } from "@/utils/path-key"
 
 export const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
@@ -35,6 +36,15 @@ class ProviderCatalog implements ProviderListResponse {
       return { ...provider, models: Object.fromEntries(available) }
     })
   }
+}
+
+// /config contains the merged configuration, including inherited providers.
+export function projectProviderOverride(config: Config, global: Config) {
+  return (
+    !isDeepEqual(config.enabled_providers, global.enabled_providers) ||
+    !isDeepEqual(config.disabled_providers, global.disabled_providers) ||
+    !isDeepEqual(config.provider ?? {}, global.provider ?? {})
+  )
 }
 
 export function normalizeProviderList(input: ProviderListResponse): ProviderListResponse {

@@ -58,11 +58,24 @@ export function createChildStoreManager(input: {
   const ownerPins = new WeakMap<object, Set<string>>()
   const disposers = new Map<string, () => void>()
   let lastEvictionScan = -Infinity
+  let evictionScheduled = false
+
+  // Eviction runs after the current synchronous work settles. Reactive memos release their
+  // owner pins before re-running and restore them inside the same computation; evicting in
+  // between would dispose a directory that is still being rendered and blank its sidebar.
+  const scheduleEviction = () => {
+    if (evictionScheduled) return
+    evictionScheduled = true
+    queueMicrotask(() => {
+      evictionScheduled = false
+      runEviction()
+    })
+  }
 
   const markKey = (key: DirectoryKey) => {
     if (!key) return
     lifecycle.set(key, { lastAccessAt: Date.now() })
-    runEviction(key)
+    scheduleEviction()
   }
 
   const mark = (directory: string) => {
@@ -86,7 +99,7 @@ export function createChildStoreManager(input: {
       return
     }
     pins.delete(key)
-    runEviction()
+    scheduleEviction()
   }
 
   const pinned = (directory: string) => (pins.get(directoryKey(directory)) ?? 0) > 0

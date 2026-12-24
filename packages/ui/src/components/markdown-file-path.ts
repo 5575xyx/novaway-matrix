@@ -114,7 +114,9 @@ export function dirPath(text: string) {
 
 // Plain prose is more ambiguous than inline code: only decorate known filename types.
 export function fileReferences(text: string) {
-  if (!text.includes(".")) return []
+  // Sentence-ending periods are common in prose. Only split it into tokens
+  // if at least one possible file extension is present (see filePath).
+  if (!/\.[A-Za-z0-9]/.test(text)) return []
   const tokens = text.matchAll(/[^\s`"'\u201c\u201d\u2018\u2019()[\]{}<>,\uff0c\u3002\uff01\uff1f\uff1b\uff1a\u3001]+/gu)
   return Array.from(tokens).flatMap((match) => {
     const token = match[0]

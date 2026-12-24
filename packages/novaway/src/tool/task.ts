@@ -321,8 +321,7 @@ export const TaskTool = Tool.define(
           caller,
           session: parentSession.permission,
         })
-        if (missing)
-          return yield* Effect.fail(new Error(capability.name + "暂不可用，所需" + missing + " 缺失、已停用或未授权。"))
+        if (missing) return yield* Effect.fail(new Error(capability.name + "暂不可用，" + missing + "。"))
       }
       if (capability || !ctx.extra?.bypassAgentCheck) {
         const target = forkMode ? params.subagent_type : next.name

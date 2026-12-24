@@ -825,6 +825,90 @@ test("isolated Electron window renders all three columns and restores a file", a
   }
 })
 
+test("cached workspace editors switch without rewriting the command catalog", async ({ baseURL }, info) => {
+  const app = await launchRenderer(info.outputPath("renderer-editor-switch.cjs"))
+  try {
+    const page = await app.firstWindow()
+    // Exercise the cost of persisting a nearly full layout on every file switch.
+    const tabs = Array.from({ length: 15 }, (_, i) => `file://packages/app/src/pages/session/session-file-${i}.tsx`)
+    const scroll = Object.fromEntries(tabs.map((tab, i) => [tab, { x: i, y: 300 * i }]))
+    const keys = Array.from({ length: 48 }, (_, i) => `${slug}/ses_archive_${i}`)
+    const archived = {
+      sessionTabs: Object.fromEntries(keys.map((key) => [key, { all: tabs, active: tabs[0] }])),
+      sessionView: Object.fromEntries(keys.map((key) => [key, { scroll }])),
+    }
+    await page.addInitScript((layout) => {
+      localStorage.setItem("novaway.global.dat:layout", layout)
+    }, JSON.stringify(archived))
+    const names = ["a.txt", "b.txt", "c.txt"]
+    const files = Object.fromEntries(names.map((name) => [name, async () => "Contents of " + name]))
+    await openFixture(page, true, undefined, messages, files, false, undefined, { origin: baseURL, extraTasks: 500 })
+    const panel = page.locator("#side-pane")
+    await panel.locator('[data-component="side-pane-launcher-workspace-tree"]').click()
+    for (const name of names) {
+      await panel.getByRole("treeitem", { name, exact: true }).click()
+      await expect(panel.locator(".cm-content:visible")).toHaveText("Contents of " + name)
+    }
+    // Measure synchronous activation and the following frame in the renderer.
+    // Playwright's actionability and hit testing run outside this sample.
+    const sample = await panel.evaluate(async (el, names) => {
+      const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
+      await document.fonts.ready
+      for (let i = 0; i < 12; i++) await frame()
+      const buttons = names.map((name) => el.querySelector<HTMLButtonElement>('[role="treeitem"][aria-label="' + name + '"]')!)
+      const editors = new Set<Element>()
+      const writes: Record<string, number> = {}
+      const setItem = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        writes[key] = (writes[key] ?? 0) + 1
+        return setItem.call(this, key, value)
+      }
+      const durations: number[] = []
+      const frames: number[] = []
+      const failures: number[] = []
+      try {
+        for (let i = 0; i < 30; i++) {
+          const index = i % names.length
+          const start = await frame()
+          const click = performance.now()
+          buttons[index]!.click()
+          durations.push(performance.now() - click)
+          frames.push((await frame()) - start)
+          const editor = el.querySelector(".cm-content")
+          if (editor) editors.add(editor)
+          if (editor?.textContent !== "Contents of " + names[index] || buttons[index]?.ariaSelected !== "true") failures.push(i)
+        }
+      } finally {
+        Storage.prototype.setItem = setItem
+      }
+      const stats = (times: number[]) => {
+        const sorted = times.toSorted((a, b) => a - b)
+        return { median: sorted[14], p95: sorted[28], max: sorted.at(-1), over50: times.filter((ms) => ms > 50).length }
+      }
+      return {
+        activation: stats(durations),
+        frames: stats(frames),
+        editors: editors.size,
+        failures,
+        catalogWrites: writes["novaway.global.dat:command.catalog.v2"] ?? 0,
+        layoutWrites: writes["novaway.global.dat:layout"] ?? 0,
+      }
+    }, names)
+    console.info("editor-switch", JSON.stringify(sample))
+    expect(sample.failures).toEqual([])
+    expect(sample.editors).toBe(3)
+    expect(sample.catalogWrites).toBe(0)
+    expect(sample.layoutWrites).toBe(30)
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("novaway.global.dat:layout")!))
+    expect(saved).toMatchObject(archived)
+    expect(saved.sessionTabs[`${slug}/${sessionID}`].active).toBe("file://c.txt")
+    await expect(panel.getByRole("treeitem", { name: names[2], exact: true })).toHaveAttribute("tabindex", "0")
+    await expect(panel.getByRole("treeitem", { name: names[0], exact: true })).toHaveAttribute("tabindex", "-1")
+  } finally {
+    await app.close()
+  }
+})
+
 test("Electron typing and divider latency during streaming", async ({ baseURL }, info) => {
   const app = await launchRenderer(info.outputPath("renderer-interactions.cjs"))
   try {
@@ -1148,59 +1232,77 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
     if (process.env.NOVAWAY_SOAK_TRACE === "1") await windows[0]!.trace(true)
     const probes = await Promise.all(
       windows.map((w) =>
-        w.page.evaluateHandle(() => {
-          const frames: number[] = []
+        w.page.evaluateHandle((targetFps) => {
+          const gaps: number[] = []
+          const wall: number[] = []
           const stalls: { at: number; ms: number; heapMiB?: number; kind: string }[] = []
-          const scrollActivity: number[] = []
-          const deltaActivity: number[] = []
+          const events = new AbortController()
+          let lastScroll = -Infinity
+          let lastDelta = -Infinity
+          let deltaCount = 0
           window.addEventListener("fixture-delta", () => {
-            deltaActivity.push(performance.now())
-          })
-          const tasks: number[] = []
+            lastDelta = performance.now()
+            deltaCount++
+          }, { signal: events.signal })
+          const tasks: PerformanceEntry[] = []
           const viewport = document.querySelector('[data-component="message-timeline"] .scroll-view__viewport')
           const memory = performance as Performance & { memory?: { usedJSHeapSize: number } }
-          viewport?.addEventListener("scroll", () => scrollActivity.push(performance.now()), { passive: true })
-          const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => e.duration)))
+          viewport?.addEventListener("scroll", () => { lastScroll = performance.now() }, { passive: true, signal: events.signal })
+          const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries()))
           observer.observe({ type: "longtask" })
+          let previous = 0
+          let previousCall = 0
           const tick = (now: number) => {
-            frames.push(now)
+            const called = performance.now()
+            const ms = now - previous
+            if (previous) {
+              gaps.push(ms)
+              wall.push(called - previousCall)
+            }
+            // A delta arrives every 100 ms. A 120 ms lookback would label
+            // almost every stall as streaming, including scroll-only frames.
+            if (previous && ms > 40) {
+              const activity = [lastScroll >= previous && "scroll", lastDelta >= previous && "delta"]
+              stalls.push({
+                at: Math.round(performance.timeOrigin + previous),
+                ms: Math.round(ms),
+                heapMiB: memory.memory && Math.round(memory.memory.usedJSHeapSize / 1048576),
+                kind: activity.filter(Boolean).join("+") || "idle",
+              })
+            }
+            previous = now
+            previousCall = called
             frame = requestAnimationFrame(tick)
           }
           let frame = requestAnimationFrame(tick)
           return () => {
             cancelAnimationFrame(frame)
+            events.abort()
+            tasks.push(...observer.takeRecords())
             observer.disconnect()
-            const gaps = frames.slice(1).map((now, index) => now - frames[index]!)
             gaps.sort((a, b) => a - b)
-            const heapMiB = memory.memory && Math.round(memory.memory.usedJSHeapSize / 1048576)
-            for (let index = 0; index < frames.length - 1 && stalls.length < 50; index++) {
-              const ms = frames[index + 1]! - frames[index]!
-              if (ms <= 40) continue
-              const endedAt = frames[index + 1]!
-              const recentDelta = deltaActivity.findLast((at) => at <= endedAt)
-              const recentScroll = scrollActivity.findLast((at) => at <= endedAt)
-              stalls.push({
-                at: Math.round(performance.timeOrigin + frames[index]!),
-                ms: Math.round(ms),
-                heapMiB,
-                kind: recentDelta !== undefined && endedAt - recentDelta < 120 ? "delta" : recentScroll !== undefined && endedAt - recentScroll < 120 ? "scroll" : "idle",
-              })
-            }
+            wall.sort((a, b) => a - b)
+            const longest = tasks.sort((a, b) => b.duration - a.duration)[0]
             return {
               frames: gaps.length,
               fps: (1000 * gaps.length) / gaps.reduce((sum, ms) => sum + ms, 0),
               median: gaps[Math.floor(gaps.length / 2)],
-              stalls,
+              stalls: stalls.sort((a, b) => b.ms - a.ms).slice(0, 20),
+              overBudget: gaps.filter((n) => n > 1500 / targetFps).length,
               p95: gaps[Math.floor(gaps.length * 0.95)],
+              p99: gaps[Math.floor(gaps.length * 0.99)],
+              wallP95: wall[Math.floor(wall.length * 0.95)],
+              wallMax: wall.at(-1),
               max: gaps.at(-1),
               over50: gaps.filter((n) => n > 50).length,
               over34: gaps.filter((n) => n > 34).length,
-              deltaCount: deltaActivity.length,
+              deltaCount,
               longTasks: tasks.length,
-              longestTask: Math.max(0, ...tasks),
+              longestTask: longest?.duration ?? 0,
+              longestTaskAt: longest && Math.round(performance.timeOrigin + longest.startTime),
             }
           }
-        }),
+        }, electronFps),
       ),
     )
     const start = Date.now()

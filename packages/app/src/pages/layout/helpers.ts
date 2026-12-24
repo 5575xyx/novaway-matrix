@@ -116,6 +116,18 @@ export const roots = (store: SessionStore) => {
 
 export const sortedRootSessions = (store: SessionStore, now: number) => roots(store).sort(sortSessions(now))
 
+// Reading a conversation is a local visit. It must not change its server-side modification time.
+export function recentRootSessions(stores: SessionStore[], visits: ReadonlyMap<string, number>) {
+  const unique = new Map<string, Session>()
+  for (const store of stores) {
+    for (const row of roots(store)) {
+      if (!unique.has(row.id)) unique.set(row.id, row)
+    }
+  }
+  const activity = (row: Session) => Math.max(visits.get(row.id) ?? 0, row.time.updated ?? row.time.created)
+  return [...unique.values()].sort((a, b) => activity(b) - activity(a) || a.id.localeCompare(b.id))
+}
+
 /**
  * 合并多个 store 的根会话并排序。
  *

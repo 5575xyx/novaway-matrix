@@ -155,7 +155,7 @@ import {
   canUseTask,
   describeDispatchTarget,
   searchDispatchTargets,
-  workbenchDispatchTargets,
+  workbenchDispatchCatalog,
 } from "../agent/workbench-capability"
 import { Git } from "@/git"
 import { Evolution } from "@/evolution/service"
@@ -1191,14 +1191,19 @@ export const layer: Layer.Layer<
                   }
                 const caller = yield* agents.get(ctx.agent)
                 const session = yield* sessions.get(ctx.sessionID).pipe(Effect.option)
-                const targets =
-                  caller && Option.isSome(session) ? yield* dispatchTargets(caller, session.value.permission ?? []) : []
-                const hits = searchDispatchTargets(targets, lookup)
+                const catalog =
+                  caller && Option.isSome(session)
+                    ? yield* dispatchCatalog(caller, session.value.permission ?? [])
+                    : { targets: [], unavailable: [] }
+                const hits = searchDispatchTargets(catalog.targets, lookup)
                 const top = hits.slice(0, limit)
+                const reasons = searchDispatchTargets(catalog.unavailable, lookup)
+                  .slice(0, Math.min(3, limit))
+                  .map((item) => item.capability.name + "暂不可用，" + item.reason + "。")
                 return {
                   title: `${top.length} agents`,
                   output:
-                    top.map(describeDispatchTarget).join(NL) ||
+                    [...top.map(describeDispatchTarget), ...reasons].join(NL) ||
                     "No matching agents. 当前项目没有匹配且可派发的能力。可换用任务关键词或文件格式查询，并检查扩展启用状态、工具、技能和会话授权。",
                   metadata: { matches: top.map((item) => item.agent.name), total: hits.length },
                 }
@@ -1297,14 +1302,14 @@ export const layer: Layer.Layer<
       ].join("\n")
     })
 
-    const dispatchTargets = Effect.fn("ToolRegistry.dispatchTargets")(function* (
+    const dispatchCatalog = Effect.fn("ToolRegistry.dispatchCatalog")(function* (
       agent: Agent.Info,
       session: Permission.Ruleset,
     ) {
       const cfg = yield* config.get()
-      if (!canUseTask(agent, cfg.tools)) return []
+      if (!canUseTask(agent, cfg.tools)) return { targets: [], unavailable: [] }
       const items = yield* agents.list()
-      return workbenchDispatchTargets(items, agent.name, Permission.merge(agent.permission, session), {
+      return workbenchDispatchCatalog(items, agent.name, Permission.merge(agent.permission, session), {
         tools: new Set(yield* ids()),
         skills: new Set((yield* skill.all()).map((item) => item.name)),
         overrides: cfg.tools,
@@ -1319,8 +1324,9 @@ export const layer: Layer.Layer<
       compact: boolean,
       sessionRules: Permission.Ruleset,
     ) {
-      const list = (yield* dispatchTargets(agent, sessionRules))
-        .toSorted((a, b) => Number(!!b.capability) - Number(!!a.capability) || a.agent.name.localeCompare(b.agent.name))
+      const list = (yield* dispatchCatalog(agent, sessionRules)).targets.toSorted(
+        (a, b) => Number(!!b.capability) - Number(!!a.capability) || a.agent.name.localeCompare(b.agent.name),
+      )
       const description = list.map(describeDispatchTarget).join(NL)
       if (!compact || description.length <= 8000)
         return ["Available agent types and the tools they have access to:", description].join("\n")

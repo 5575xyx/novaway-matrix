@@ -26,12 +26,7 @@ export type UpdateSnapshot = {
   error?: string
   /** 正在检查（手动或定时轮询）。 */
   checking: boolean
-  /**
-   * 这一次是用户手动触发的吗。
-   *
-   * 自动检查（启动 / 定时轮询）保持"静默"：查到就由主进程自己下载，按钮等下载完成
-   * 才出现。手动检查才把「检查中 → 有新版本 → 下载中」全程显示在侧栏。
-   */
+  /** 手动检查在发现版本之前也显示检查进度。 */
   manual: boolean
   /** 本次更新的说明（打包时写进 latest.yml 的 releaseNotes）。 */
   notes?: string
@@ -112,16 +107,24 @@ function clearAvailableTimer() {
 
 function apply(status: UpdateStatus) {
   const manual = status.origin === "manual" ? true : status.origin === "auto" ? false : updateState.manual
-  const notes = status.notes ?? updateState.notes
-  const base = { manual, notes }
+  const version = "version" in status ? status.version : undefined
+  const notes = status.notes ?? (version && version !== updateState.version ? undefined : updateState.notes)
+  const base = { manual, notes, error: undefined }
   switch (status.stage) {
     case "idle":
+    case "up-to-date":
       clearAvailableTimer()
-      setState({ ...base, stage: "idle", percent: 0, checking: false, error: undefined })
+      setState({ ...base, stage: status.stage, version: undefined, notes: undefined, percent: 0, checking: false })
       return
     case "checking":
       clearAvailableTimer()
-      setState({ ...base, stage: "checking", checking: true, percent: 0, error: undefined })
+      setState({
+        ...base,
+        stage: "checking",
+        version: status.version ?? updateState.version,
+        checking: true,
+        percent: 0,
+      })
       return
     case "available":
       setState({ ...base, stage: "available", version: status.version, checking: false, percent: 0 })
@@ -153,13 +156,15 @@ function apply(status: UpdateStatus) {
       )
       return
     }
-    case "up-to-date":
-      clearAvailableTimer()
-      setState({ ...base, stage: "up-to-date", checking: false, percent: 0 })
-      return
     case "error":
       clearAvailableTimer()
-      setState({ ...base, stage: "error", checking: false, error: status.message })
+      setState({
+        ...base,
+        stage: "error",
+        version: status.version ?? updateState.version,
+        checking: false,
+        error: status.message,
+      })
       return
   }
 }
@@ -170,11 +175,17 @@ export function configureUpdate(input: { platform: Platform; t: Translate }) {
   translate = input.t
   if (subscribed) return
   subscribed = true
-  currentPlatform.onUpdateStatus?.(apply)
+  let received = false
+  currentPlatform.onUpdateStatus?.((status) => {
+    received = true
+    apply(status)
+  })
   // 窗口重载 / 首次挂载：拉一次主进程当前状态，避免错过之前的推送。
   void currentPlatform
     .updateStatus?.()
-    .then(apply)
+    .then((status) => {
+      if (!received && updateState.stage === "idle") apply(status)
+    })
     .catch(() => {})
 }
 
@@ -192,9 +203,13 @@ export async function checkForUpdate(options?: { manual?: boolean }) {
   const platform = currentPlatform
   if (!platform?.checkUpdate) return
   const manual = options?.manual ?? false
-  setState({ stage: "checking", checking: true, percent: 0, error: undefined, manual })
+  if (updateState.checking || updateState.stage === "downloading") return
+  apply({ stage: "checking", origin: manual ? "manual" : "auto" })
   try {
     const result = await platform.checkUpdate({ manual })
+    // 主进程可能已经推送了更新的状态，返回值只用来补足尚未收到的结果。
+    if (!updateState.checking) return
+    if (result.failed) return apply({ stage: "error" })
     if (!result.updateAvailable) {
       apply({ stage: "up-to-date" })
       return
@@ -203,11 +218,9 @@ export async function checkForUpdate(options?: { manual?: boolean }) {
       apply({ stage: "downloaded", version: result.version ?? "" })
       return
     }
-    // 检查期间后台可能已经开下了（自动检查查到就下）。这时别再写回「有新版本」，
-    // 否则进度条会闪回一个"待下载"的状态。
-    if (updateState.stage === "downloading") return
     apply({ stage: "available", version: result.version ?? "" })
   } catch (error) {
+    if (!updateState.checking) return
     apply({ stage: "error", message: error instanceof Error ? error.message : String(error) })
   }
 }

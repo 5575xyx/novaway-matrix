@@ -1481,10 +1481,17 @@ test("assistant code wraps independently and copies the original source", async 
   await page.keyboard.press("Escape")
   await expect(reader).toHaveCount(0)
   await expect(viewCode).toBeFocused()
-  await page.getByRole("button", { name: "Read response" }).last().click({ timeout: 5000 })
+  const replyActions = page.locator('[data-slot="text-part-copy-wrapper"]').last()
+  const copyResponse = replyActions.getByRole("button", { name: "Copy response" })
+  await copyResponse.press("Enter")
+  await expect(replyActions.getByRole("button", { name: "Copied" })).toHaveAttribute("data-icon", "check")
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("fixture-copy"))).toBe(text)
+  const readResponse = replyActions.getByRole("button", { name: "Read response" })
+  await readResponse.press("Space")
   await expect(reader.locator("table")).toBeVisible()
   await reader.getByRole("button", { name: "Close", exact: true }).click()
   await expect(reader).toHaveCount(0)
+  await expect(readResponse).toBeFocused()
   await reply.screenshot({ path: test.info().outputPath("reply.png"), animations: "disabled" })
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => {

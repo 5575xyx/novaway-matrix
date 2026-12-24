@@ -3,6 +3,32 @@ import { ProviderIcon } from "@novaway/ui/provider-icon"
 import { usePlatform } from "@/context/platform"
 import { providerIconId } from "@/utils/provider-icon"
 
+// A timeline owns one appearance subscription, regardless of how many rows
+// enter or leave its viewport. Settings can switch the same view between providers.
+export function useBuiltinIcon(enabled = () => true) {
+  const platform = usePlatform()
+  const [icon, setIcon] = createSignal<string>()
+  createEffect(() => {
+    if (platform.platform !== "desktop" || !enabled()) {
+      setIcon(undefined)
+      return
+    }
+    let stale = false
+    const dispose = platform.onAppAppearanceChange?.((appearance) => {
+      stale = true
+      setIcon(appearance.iconData)
+    })
+    void platform.getAppAppearance?.().then((appearance) => {
+      if (!stale) setIcon(appearance.iconData)
+    }).catch(() => undefined)
+    onCleanup(() => {
+      stale = true
+      dispose?.()
+    })
+  })
+  return icon
+}
+
 /**
  * 供应商图标。
  *
@@ -16,27 +42,7 @@ export const ProviderAvatar: Component<{
   brand?: boolean
   class?: string
 }> = (props) => {
-  const platform = usePlatform()
-  const [iconData, setIconData] = createSignal<string>()
-
-  // 详情页头部是复用同一实例、靠响应式 props 切换供应商的，
-  // 所以这里必须跟随 props.id 变化重新订阅，不能只在挂载时判断一次。
-  createEffect(() => {
-    if (props.id !== "builtin" || platform.platform !== "desktop") {
-      setIconData(undefined)
-      return
-    }
-
-    let cancelled = false
-    void platform.getAppAppearance?.().then((appearance) => {
-      if (!cancelled) setIconData(appearance.iconData)
-    })
-    const dispose = platform.onAppAppearanceChange?.((appearance) => setIconData(appearance.iconData))
-    onCleanup(() => {
-      cancelled = true
-      dispose?.()
-    })
-  })
+  const iconData = useBuiltinIcon(() => props.id === "builtin")
 
   return (
     <Show

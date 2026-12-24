@@ -544,6 +544,12 @@ test("员工/团队选择器：从输入框工具栏打开并选择员工", asyn
       contentType: "application/json",
       body: JSON.stringify([
         { id: "employee-research", name: "研究员工", role: "风险研究员", available: true, autoEligible: true },
+        ...Array.from({ length: 33 }, (_, index) => ({
+          id: "employee-" + index,
+          name: "审查员 " + index,
+          role: "质量审查",
+          available: true,
+        })),
       ]),
     })
   })
@@ -555,15 +561,40 @@ test("员工/团队选择器：从输入框工具栏打开并选择员工", asyn
 
   const menu = page.locator('[data-component="dropdown-menu-content"]')
   const search = menu.getByRole("textbox", { name: /搜索员工或团队|Search employees or teams/ })
+  const lens = menu.locator('label [data-slot="icon-svg"]')
+  await expect(lens).toHaveCSS("width", "16px")
+  await expect(lens).toHaveCSS("height", "16px")
+  await expect(menu.locator('[data-selected="true"] .team-mode-check')).toBeVisible()
+  const team = menu.getByRole("menuitem", { name: /研究团队/ })
+  await expect(team).not.toBeInViewport()
+  await team.scrollIntoViewIfNeeded()
+  await expect(team).toBeInViewport()
+  await expect(search).toBeInViewport()
+  await search.click()
+  const searchTop = await search.evaluate((input) => input.getBoundingClientRect().top)
   await search.fill("不存在的执行者")
   await expect(menu.getByRole("status")).toContainText(/没有匹配的员工或团队|No employees or teams match/)
   await search.fill("研究")
   await expect(menu.getByRole("menuitem", { name: /研究员工/ })).toBeVisible()
-  await expect(menu.getByRole("menuitem", { name: /研究团队/ })).toBeVisible()
+  await expect(team).toBeVisible()
+  await expect.poll(() => search.evaluate((input) => input.getBoundingClientRect().top)).toBeCloseTo(searchTop, 0)
   await menu.getByRole("menuitem", { name: /研究员工/ }).click()
   await expect(menu).toBeHidden()
   await ensureMenu(page)
   await expect(selector.locator('[data-slot="team-mode-label"]')).toHaveText("研究员工")
+
+  // The flyout covers its trigger on narrow screens. Releasing the opening click must not pick another employee.
+  await page.keyboard.press("Escape")
+  await page.setViewportSize({ width: 420, height: 620 })
+  await ensureMenu(page)
+  await selectMenuItem(page, selector)
+  await search.fill("研究")
+  await expect(menu.locator('[data-selected="true"]')).toContainText("研究员工")
+  await expect(team).toBeInViewport()
+  await team.click()
+  await expect(menu).toBeHidden()
+  await ensureMenu(page)
+  await expect(selector.locator('[data-slot="team-mode-label"]')).toHaveText("研究团队")
 })
 
 test("员工/团队选择器：没有可用执行者时仍可切回仅主助手", async ({ page }) => {
@@ -587,7 +618,7 @@ test("员工/团队选择器：没有可用执行者时仍可切回仅主助手"
   await selectMenuItem(page, selector)
   const menu = page.locator('[data-component="dropdown-menu-content"]')
   await expect(menu.getByRole("status")).toContainText(/暂时没有可用员工或团队|No employees or teams are available/)
-  const off = menu.getByRole("menuitem").first()
+  const off = menu.getByRole("menuitem", { name: /主助手直接处理|Main assistant handles it/ })
   await expect(off).toBeVisible()
   await expect(async () => {
     if (!(await off.isVisible())) await selectMenuItem(page, selector)

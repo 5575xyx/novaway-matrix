@@ -37,6 +37,32 @@ it.live("InstanceState caches values per directory", () =>
   }),
 )
 
+it.live("a cancelled first request does not leave subsequent requests permanently interrupted", () =>
+  Effect.gen(function* () {
+    const dir = yield* tmpdirScoped()
+    const started = yield* Deferred.make<void>()
+    let attempts = 0
+    const state = yield* InstanceState.make(() =>
+      Effect.gen(function* () {
+        if (++attempts === 1) {
+          yield* Deferred.succeed(started, undefined)
+          return yield* Effect.never
+        }
+        return { ready: true }
+      }),
+    )
+
+    const first = yield* access(state, dir).pipe(Effect.forkScoped)
+    yield* Deferred.await(started)
+    yield* Fiber.interrupt(first)
+    const retry = yield* access(state, dir).pipe(Effect.exit)
+    expect(Exit.isSuccess(retry)).toBe(true)
+    const cached = yield* access(state, dir)
+    expect(cached.ready).toBe(true)
+    expect(attempts).toBe(2)
+  }),
+)
+
 it.live("InstanceState isolates directories", () =>
   Effect.gen(function* () {
     const one = yield* tmpdirScoped()

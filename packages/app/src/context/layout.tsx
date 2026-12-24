@@ -584,6 +584,17 @@ export function applyToolPanes(state: SidePaneState, toolPanes: PaneLayout): Sid
 }
 
 export function reduceSidePane(state: SidePaneState, action: SidePaneAction): SidePaneState {
+  // Switching files in the focused preview should only change the session tab.
+  // A split may still need to transfer focus to another group.
+  if (
+    (action.type === "setActive" || (action.type === "add" && !action.group)) &&
+    state.opened &&
+    !state.secondary &&
+    state.activeTab === action.tab &&
+    state.tabs.includes(action.tab) &&
+    (!state.toolPanes || state.toolPanes.groups[state.toolPanes.focused]?.active === action.tab)
+  )
+    return state
   if (!state.toolPanes) return reduceLegacySidePane(state, action)
   const panes = sidePaneTools(state)
   if (action.type === "closeSecondary" && !state.secondary) {
@@ -1703,9 +1714,11 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       mobileSidebar: {
         opened: createMemo(() => store.mobileSidebar?.opened ?? false),
         show() {
+          if (store.mobileSidebar?.opened) return
           setStore("mobileSidebar", "opened", true)
         },
         hide() {
+          if (!store.mobileSidebar?.opened) return
           setStore("mobileSidebar", "opened", false)
         },
         toggle() {
@@ -1925,6 +1938,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           setActive(tab: string | undefined) {
             const session = key()
             const next = tab ? normalize(tab) : tab
+            if (store.sessionTabs[session]?.active === next) return
             if (!store.sessionTabs[session]) {
               setStore("sessionTabs", session, { all: [], active: next })
             } else {
@@ -1942,7 +1956,9 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           },
           async open(tab: string) {
             const session = key()
-            const next = nextSessionTabsForOpen(store.sessionTabs[session], normalize(tab))
+            const current = store.sessionTabs[session]
+            const next = nextSessionTabsForOpen(current, normalize(tab))
+            if (current?.active === next.active && current?.all === next.all) return
             setStore("sessionTabs", session, next)
           },
           close(tab: string) {

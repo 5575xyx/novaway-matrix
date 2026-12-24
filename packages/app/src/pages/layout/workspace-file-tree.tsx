@@ -1,4 +1,4 @@
-import { batch, For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { batch, For, Show, createEffect, createMemo, createSelector, createSignal, onCleanup, untrack } from "solid-js"
 import { Virtualizer } from "virtua/solid"
 import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon } from "@novaway/ui/icon"
@@ -87,6 +87,7 @@ export function WorkspaceFileTree(props: {
   const [searchFailed, setSearchFailed] = createSignal(false)
   const [changedOnly, setChangedOnly] = createSignal(false)
   const [selectedPath, setSelectedPath] = createSignal<string>()
+  const isSelected = createSelector(selectedPath)
   const [pendingRevealPath, setPendingRevealPath] = createSignal<string>()
   const rowElements = new Map<number, HTMLElement>()
   const normalizedPaths = new WeakMap<WorkspaceEntry, string>()
@@ -776,8 +777,8 @@ export function WorkspaceFileTree(props: {
             ref={(element) => setRowElement(element)}
             style={{ "padding-left": `${8 + p.depth * 12}px` }}
             role="treeitem"
-            aria-selected={selectedPath() === p.entry.path}
-            tabIndex={p.sticky ? -1 : selectedPath() === p.entry.path || (!selectedPath() && p.index === 0) ? 0 : -1}
+            aria-selected={isSelected(p.entry.path)}
+            tabIndex={p.sticky ? -1 : isSelected(p.entry.path) || (p.index === 0 && isSelected(undefined)) ? 0 : -1}
             aria-expanded={p.entry.type === "dir" ? isOpen() : undefined}
             aria-level={p.depth + 1}
             aria-label={[p.entry.name, statusDescription()].filter(Boolean).join(", ")}

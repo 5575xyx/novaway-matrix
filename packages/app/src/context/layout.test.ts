@@ -16,6 +16,19 @@ import {
 
 type MigratedSidePane = SidePaneState & { width: number }
 
+test("opening a file in the active pane keeps layout identity and honors split focus", () => {
+  const single = { ...DEFAULT_SIDE_PANE_STATE, tabs: ["preview", "browser"], activeTab: "preview" }
+  const split = applyToolPanes(single, splitToolPane(sidePaneTools(single), "browser", "primary", "right"))
+  const focused = reduceSidePane(split, { type: "add", tab: "preview" })
+  expect(focused.toolPanes?.focused).toBe("primary")
+  for (const state of [single, focused]) {
+    expect(reduceSidePane(state, { type: "add", tab: "preview" })).toBe(state)
+    expect(reduceSidePane(state, { type: "setActive", tab: "preview" })).toBe(state)
+    expect(reduceSidePane({ ...state, opened: false }, { type: "add", tab: "preview" }).opened).toBe(true)
+    expect(reduceSidePane(state, { type: "add", tab: "browser" }).activeTab).toBe("browser")
+  }
+})
+
 test("workspace tools restore only from the matching server and worktree", () => {
   const base = { ...DEFAULT_SIDE_PANE_STATE, width: 400, widthCustom: false, treeWidth: 220 }
   const legacy = { ...base, tabs: ["preview"], activeTab: "preview" }

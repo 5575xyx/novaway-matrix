@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test"
 import {
   canUseTask,
   describeDispatchTarget,
+  isCreova,
   searchDispatchTargets,
+  workbenchDispatchCatalog,
   workbenchDispatchTargets,
 } from "./workbench-capability"
 
@@ -14,6 +16,15 @@ const agent = (name: string, mode: "primary" | "subagent" | "all", options: Reco
 })
 
 describe("workbenchDispatchTargets", () => {
+  test("preserves explicitly configured primary agents and maps only old defaults to Creova", () => {
+    for (const name of ["build", "plan"]) {
+      expect(isCreova(name)).toBe(true)
+      expect(isCreova(name, { [name]: { mode: "primary" } })).toBe(false)
+    }
+    expect(isCreova("creova")).toBe(true)
+    expect(isCreova("office-suite_coordinator")).toBe(false)
+  })
+
   const businessCapability = {
     group: "office",
     id: "spreadsheet",
@@ -26,6 +37,45 @@ describe("workbenchDispatchTargets", () => {
     sideEffects: ["新建项目文件"],
   }
   const sheet = agent("office-suite_spreadsheet", "subagent", { businessCapability })
+
+  test("matches phrases and full-width formats without matching embedded English words", () => {
+    const document = agent("office-suite_document", "subagent", {
+      businessCapability: {
+        ...businessCapability,
+        id: "document",
+        name: "Word",
+        keywords: ["文档"],
+        outputs: ["DOCX"],
+      },
+    })
+    const targets = workbenchDispatchTargets([sheet, document], "creova", [])
+    for (const query of ["汇总到Ｅｘｃｅｌ", "分别核对季度对账材料", "请生成报告.xlsx"]) {
+      expect(searchDispatchTargets(targets, query).map((item) => item.agent.name)).toEqual([sheet.name])
+    }
+    expect(searchDispatchTargets(targets, "Word 文档、Excel 对账")).toHaveLength(2)
+    expect(searchDispatchTargets(targets, "password reset")).toEqual([])
+    expect(searchDispatchTargets(targets, "   ")).toEqual([])
+  })
+
+  test("explains unavailable requirements without exposing hidden or denied agents", () => {
+    const denied = { ...sheet, name: "denied" }
+    const hidden = { ...sheet, name: "hidden", hidden: true }
+    const rules = [{ permission: "task", pattern: "denied", action: "deny" as const }]
+    for (const [resources, reason] of [
+      [{ overrides: { office_document_create: false } }, "工具 office_document_create 已在设置中关闭"],
+      [{ tools: new Set<string>() }, "工具 office_document_create 未加载"],
+      [{ skills: new Set<string>() }, "技能 office-suite_office-copilot 未加载"],
+      [{ primaryOnly: ["office_document_create"] }, "工具 office_document_create 仅限主会话使用"],
+      [
+        { session: [{ permission: "edit", pattern: "*", action: "deny" as const }] },
+        "工具 office_document_create 缺少文件写入权限",
+      ],
+    ] satisfies [Parameters<typeof workbenchDispatchCatalog>[3], string][]) {
+      const catalog = workbenchDispatchCatalog([sheet, hidden, denied], "creova", rules, resources)
+      expect(catalog.targets).toEqual([])
+      expect(catalog.unavailable).toMatchObject([{ agent: { name: sheet.name }, reason }])
+    }
+  })
 
   test("discovers a specialist by its keywords, format and resources independently of any surface", () => {
     const targets = workbenchDispatchTargets(

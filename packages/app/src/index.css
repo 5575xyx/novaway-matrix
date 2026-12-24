@@ -393,88 +393,38 @@
   color: var(--foreground) !important;
 }
 
-[data-slot="session-turn-assistant-content"] [data-slot="accordion-trigger"]:hover,
-[data-slot="session-turn-assistant-content"] [data-slot="accordion-trigger"]:focus-visible,
-[data-slot="side-pane-assistant"] [data-slot="accordion-trigger"]:hover,
-[data-slot="side-pane-assistant"] [data-slot="accordion-trigger"]:focus-visible {
-  background: transparent !important;
-  color: var(--foreground) !important;
-}
+/* 悬停/键盘聚焦只加深标题和操作图标。收窄末尾的通配选择器，
+   避免编辑器和虚拟列表挂载时为每个新节点检查整条祖先链。 */
+:is([data-slot="session-turn-assistant-content"], [data-slot="side-pane-assistant"]) {
+  [data-slot="accordion-trigger"]:is(:hover, :focus-visible),
+  [data-slot="collapsible-trigger"]:is(:hover, :focus-visible),
+  [data-component="context-tool-group-trigger"]:hover {
+    background: transparent !important;
+    color: var(--foreground) !important;
+  }
 
-[data-slot="session-turn-assistant-content"] [data-slot="accordion-trigger"]:hover *,
-[data-slot="session-turn-assistant-content"] [data-slot="accordion-trigger"]:focus-visible *,
-[data-slot="side-pane-assistant"] [data-slot="accordion-trigger"]:hover *,
-[data-slot="side-pane-assistant"] [data-slot="accordion-trigger"]:focus-visible * {
-  color: var(--foreground) !important;
-}
+  [data-slot="accordion-trigger"]:is(:hover, :focus-visible) :where([data-slot], [data-component], span) {
+    color: var(--foreground) !important;
+  }
 
-/* 所有可展开的思考 / 工具 / 上下文卡片统一用「字体和图标变深」反馈，
-   不改变卡片背景，避免悬停时整块区域突然变色。 */
-[data-slot="session-turn-assistant-content"] [data-slot="collapsible-trigger"]:hover,
-[data-slot="session-turn-assistant-content"] [data-slot="collapsible-trigger"]:focus-visible,
-[data-slot="side-pane-assistant"] [data-slot="collapsible-trigger"]:hover,
-[data-slot="side-pane-assistant"] [data-slot="collapsible-trigger"]:focus-visible,
-[data-slot="session-turn-assistant-content"] [data-component="context-tool-group-trigger"]:hover,
-[data-slot="side-pane-assistant"] [data-component="context-tool-group-trigger"]:hover {
-  background: transparent !important;
-  color: var(--foreground) !important;
-}
-
-[data-slot="session-turn-assistant-content"] [data-slot="collapsible-trigger"]:hover [data-component="tool-trigger"] *,
-[data-slot="session-turn-assistant-content"]
-  [data-slot="collapsible-trigger"]:focus-visible
-  [data-component="tool-trigger"]
-  *,
-[data-slot="side-pane-assistant"] [data-slot="collapsible-trigger"]:hover [data-component="tool-trigger"] *,
-[data-slot="side-pane-assistant"] [data-slot="collapsible-trigger"]:focus-visible [data-component="tool-trigger"] * {
-  color: var(--foreground) !important;
-}
-
-[data-slot="session-turn-assistant-content"]
-  [data-slot="collapsible-trigger"]:hover
-  :is([data-component="reasoning-part-trigger"], [data-slot="collapsible-arrow"], [data-slot="tool-badge-icon"]),
-[data-slot="session-turn-assistant-content"]
-  [data-slot="collapsible-trigger"]:focus-visible
-  :is([data-component="reasoning-part-trigger"], [data-slot="collapsible-arrow"], [data-slot="tool-badge-icon"]),
-[data-slot="side-pane-assistant"]
-  [data-slot="collapsible-trigger"]:hover
-  :is([data-component="reasoning-part-trigger"], [data-slot="collapsible-arrow"], [data-slot="tool-badge-icon"]),
-[data-slot="side-pane-assistant"]
-  [data-slot="collapsible-trigger"]:focus-visible
-  :is([data-component="reasoning-part-trigger"], [data-slot="collapsible-arrow"], [data-slot="tool-badge-icon"]) {
-  color: var(--foreground) !important;
-}
-
-[data-slot="session-turn-assistant-content"]
-  [data-slot="collapsible-trigger"]:hover
-  [data-component="reasoning-part-trigger"]
-  *,
-[data-slot="session-turn-assistant-content"]
-  [data-slot="collapsible-trigger"]:focus-visible
-  [data-component="reasoning-part-trigger"]
-  *,
-[data-slot="side-pane-assistant"] [data-slot="collapsible-trigger"]:hover [data-component="reasoning-part-trigger"] *,
-[data-slot="side-pane-assistant"]
-  [data-slot="collapsible-trigger"]:focus-visible
-  [data-component="reasoning-part-trigger"]
-  *,
-[data-slot="session-turn-assistant-content"]
-  [data-slot="collapsible-trigger"]:hover
-  [data-component="context-tool-group-trigger"]
-  :not(:where([data-slot="tool-status-icon"], [data-slot="tool-status-icon"] *)),
-[data-slot="session-turn-assistant-content"]
-  [data-slot="collapsible-trigger"]:focus-visible
-  [data-component="context-tool-group-trigger"]
-  :not(:where([data-slot="tool-status-icon"], [data-slot="tool-status-icon"] *)),
-[data-slot="side-pane-assistant"]
-  [data-slot="collapsible-trigger"]:hover
-  [data-component="context-tool-group-trigger"]
-  :not(:where([data-slot="tool-status-icon"], [data-slot="tool-status-icon"] *)),
-[data-slot="side-pane-assistant"]
-  [data-slot="collapsible-trigger"]:focus-visible
-  [data-component="context-tool-group-trigger"]
-  :not(:where([data-slot="tool-status-icon"], [data-slot="tool-status-icon"] *)) {
-  color: var(--foreground) !important;
+  [data-slot="collapsible-trigger"]:is(:hover, :focus-visible) {
+    [data-component="reasoning-part-trigger"],
+    [data-slot="collapsible-arrow"],
+    [data-slot="tool-badge-icon"],
+    :is([data-component="tool-trigger"], [data-component="reasoning-part-trigger"])
+      :where([data-slot], [data-component], span),
+    [data-component="context-tool-group-trigger"]
+      :where(
+        [data-slot="context-tool-group-title"],
+        [data-slot="context-tool-group-label"],
+        [data-slot="context-tool-group-summary"],
+        [data-slot="tool-status-done"],
+        [data-slot="tool-badge-icon"] [data-component="icon"],
+        [data-slot="collapsible-arrow"] [data-component="icon"]
+      ) {
+      color: var(--foreground) !important;
+    }
+  }
 }
 [data-component="turn-fold-trigger"] > span:nth-child(2) {
   font-size: var(--font-size-ui-base);
@@ -766,44 +716,15 @@
 }
 
 .creova-wordmark {
-  position: relative;
-  font: 800 var(--font-size-ui-lg) / 1.4 var(--font-family-sans);
-  font-feature-settings: "cv11";
-  letter-spacing: -0.045em;
-  transform: skewX(-9deg);
+  font: 700 var(--font-size-ui-xl) / 1.2 Georgia, Cambria, "Liberation Serif", serif;
+  letter-spacing: -0.04em;
   color: var(--text-strong);
 }
 
-@media screen and (forced-colors: none) {
-  .creova-wordmark {
-    --creova-blue: #2563eb;
-    --creova-violet: #7743df;
-    background: linear-gradient(
-      105deg,
-      color-mix(in oklab, var(--creova-blue) 40%, var(--text-strong)),
-      var(--creova-blue) 48%,
-      var(--creova-violet) 90%
-    );
-    background-clip: text;
-    color: transparent;
-  }
-
-  [data-color-scheme="dark"] .creova-wordmark {
-    --creova-blue: #86c5ff;
-    --creova-violet: #b59aff;
-  }
-
-  .creova-wordmark::after {
-    content: "";
-    position: absolute;
-    right: 8%;
-    bottom: 0;
-    width: 54%;
-    height: 0.15em;
-    border-radius: 100% 15% 100% 15%;
-    background: linear-gradient(90deg, var(--creova-blue), var(--creova-violet));
-    transform: rotate(-4deg);
-  }
+.creova-wordmark::first-letter {
+  font-size: 1.1em;
+  font-style: italic;
+  letter-spacing: 0;
 }
 
 /* 会话内容区（时间线 / 新建任务空态）入场。
@@ -3411,7 +3332,65 @@
   box-shadow: inset 3px 0 var(--agent-tint);
 }
 
-/* 「+」菜单里悬停弹出的子级浮层（工作区文件 / 插件）。
+/* 输入框「+」菜单和两个独立挂载的子菜单。 */
+[data-component].add-menu-panel {
+  --shadow-md: var(--nw-float);
+  padding: 6px;
+  border-radius: var(--nw-panel-radius);
+  background-color: var(--popover);
+  box-shadow: var(--nw-float);
+
+  .add-menu-scroll {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-hover) transparent;
+  }
+
+  .add-menu-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 32px;
+    padding: 4px 8px;
+    border-radius: var(--nw-control-radius);
+    text-align: left;
+
+    &:hover,
+    &[aria-expanded="true"] {
+      background-color: var(--menu-hover);
+    }
+  }
+
+  [data-slot="dropdown-menu-item"] {
+    padding: 5px 8px;
+    gap: 9px;
+
+    .team-mode-check {
+      color: var(--icon-interactive-base);
+    }
+  }
+
+  :is(.add-menu-row, [data-slot="dropdown-menu-item"])[data-selected="true"] {
+    background-color: color-mix(in srgb, var(--icon-interactive-base) 10%, var(--popover));
+  }
+}
+
+[data-component="dropdown-menu-content"].team-mode-menu {
+  width: min(320px, calc(100vw - 16px));
+  overflow: hidden;
+
+  .team-mode-heading {
+    margin: 4px 6px 0;
+    border-top: 1px solid var(--nw-line);
+    padding: 7px 2px 3px;
+    font-size: var(--font-size-ui-xs);
+    color: var(--foreground-subtle);
+  }
+}
+
+/* 「+」菜单里悬停弹出的子级浮层（工作区文件）。
  * hover-card 默认 max-width 320px、z-index 50，既装不下文件树，也会被
  * z-index 200 的 popover 盖住，所以这里按子菜单放宽并抬到弹窗之上。 */
 [data-component="hover-card-content"].add-menu-flyout {
@@ -3419,8 +3398,6 @@
   max-width: min(380px, calc(100vw - 16px));
   max-height: min(460px, calc(100vh - 24px));
   z-index: 240;
-  border-radius: var(--radius-lg);
-  padding: 6px;
 }
 
 /* Window chrome follows the active theme and mode. */
@@ -5094,9 +5071,6 @@ form[data-dock-surface="shell"] {
     background-color 140ms ease,
     color 140ms ease;
 }
-[data-component="tool-part-wrapper"]:is(:hover, :focus-within) > [data-slot="tool-status-icon"] {
-  color: var(--workspace-ink);
-}
 [data-component="tool-part-wrapper"][data-status="active"] > [data-slot="tool-status-icon"] {
   color: var(--icon-interactive-base);
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--icon-interactive-base) 25%, transparent));
@@ -5827,6 +5801,28 @@ html[data-wallpaper][data-color-scheme="dark"] body::after {
     linear-gradient(180deg, color-mix(in srgb, var(--panel) 52%, transparent), transparent 210px), var(--background);
 }
 
+[data-component="global-resource-load-indicator"] {
+  position: relative;
+  padding: 0;
+}
+
+[data-component="global-resource-load-indicator"][data-state="failed"] {
+  cursor: pointer;
+}
+
+[data-component="global-resource-load-indicator"] > :is([data-slot="failure"], [data-slot="retry"]) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+[data-component="global-resource-load-indicator"]:is(:hover, :focus-visible) [data-slot="failure"],
+[data-component="global-resource-load-indicator"]:not(:hover, :focus-visible) [data-slot="retry"] {
+  visibility: hidden;
+}
+
 [data-component="sidebar-top-band"] {
   height: 46px;
   border-bottom: 1px solid var(--workspace-rule);
@@ -6106,6 +6102,15 @@ html[data-wallpaper][data-color-scheme="dark"] body::after {
 [data-component="task-row"]:has(:focus-visible) {
   outline: 2px solid color-mix(in srgb, var(--workspace-ink) 45%, transparent);
   outline-offset: -2px;
+}
+
+[data-component="sidebar-recent-tasks"] [data-component="task-row"] {
+  min-height: 41px;
+}
+
+[data-slot="task-workspace"] {
+  font-size: 10px;
+  font-weight: 400;
 }
 
 [data-component="task-row"] [data-slot="task-title"] {
@@ -6691,7 +6696,7 @@ form[data-dock-surface="shell"]:focus-within {
     content: none;
   }
   [data-component="tool-part-wrapper"][data-status="done"] {
-    &[data-tool="bash"] :is([data-slot="tool-status-icon"], [data-slot="basic-tool-tool-title"], [data-slot="basic-tool-tool-title"] *) {
+    &[data-tool="bash"] :is([data-slot="basic-tool-tool-title"], [data-slot="basic-tool-tool-title"] span) {
       color: var(--foreground-subtle) !important;
     }
     &:is([data-tool="edit"], [data-tool="write"], [data-tool="apply_patch"]):has([data-slot="message-part-title-filename"]) {

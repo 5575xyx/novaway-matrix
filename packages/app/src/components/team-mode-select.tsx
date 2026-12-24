@@ -16,6 +16,47 @@ import {
 
 type SelectableExpertView = ExpertCardView & { autoEligible?: boolean }
 
+function TeamOption(props: {
+  kind: "auto" | "off" | "expert" | "team"
+  name: string
+  description: string
+  autoEligible?: boolean
+  selected: boolean
+  onSelect: () => void
+}) {
+  const language = useLanguage()
+  return (
+    <DropdownMenu.Item onSelect={props.onSelect} data-selected={props.selected || undefined}>
+      {props.kind === "expert" || props.kind === "team" ? (
+        <ExecutorAvatar kind={props.kind} name={props.name} class="size-6 max-h-6 max-w-6 shrink-0 rounded-md" />
+      ) : (
+        <span class="grid size-6 shrink-0 place-items-center">
+          <Icon name={props.kind === "auto" ? "lu-zap" : "lu-users"} size="small" />
+        </span>
+      )}
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1.5">
+          <span class="truncate text-13-semibold text-foreground" title={props.name}>
+            {props.name}
+          </span>
+          <Show when={props.kind === "auto"}>
+            <span class="shrink-0 text-11-regular text-foreground-subtle">{language.t("team.mode.defaultTag")}</span>
+          </Show>
+        </div>
+        <div class="flex items-center gap-1.5 text-11-regular text-foreground-subtle">
+          <span classList={{ truncate: props.kind === "expert" || props.kind === "team" }}>{props.description}</span>
+          <Show when={props.autoEligible}>
+            <span class="shrink-0">· {language.t("team.mode.autoTag")}</span>
+          </Show>
+        </div>
+      </div>
+      <Show when={props.selected}>
+        <Icon name="check" size="small" class="team-mode-check" />
+      </Show>
+    </DropdownMenu.Item>
+  )
+}
+
 const sameIDs = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",")
 
@@ -235,7 +276,12 @@ export const TeamModeSelect: Component<{
     >
       <div data-component="team-mode-select" class={props.inAddMenu ? "w-full" : "flex items-center gap-1.5"}>
         <DropdownMenu
-          gutter={4}
+          // 按主菜单顶边定位，避免筛选结果变少时搜索框跳到末行按钮旁。
+          getAnchorRect={(trigger) =>
+            props.inAddMenu ? trigger?.closest(".add-menu-panel")?.getBoundingClientRect() : undefined
+          }
+          gutter={props.inAddMenu ? 6 : 4}
+          overlap={props.inAddMenu}
           placement={props.inAddMenu ? "right-start" : "top-end"}
           onOpenChange={(open) => {
             if (!open) return
@@ -247,9 +293,15 @@ export const TeamModeSelect: Component<{
             as="button"
             type="button"
             data-action="prompt-team-mode"
+            onPointerDown={(event) => {
+              // 窄窗口里子菜单会覆盖入口，松开鼠标时不能顺带选中下方的员工。
+              if (props.inAddMenu && event.button === 0 && event.pointerType !== "touch") {
+                event.currentTarget.setPointerCapture(event.pointerId)
+              }
+            }}
             class={
               props.inAddMenu
-                ? "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
+                ? "add-menu-row"
                 : "flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-12-medium transition-colors hover:bg-hover"
             }
             aria-label={`${language.t("team.mode.label")}: ${label()}`}
@@ -275,155 +327,120 @@ export const TeamModeSelect: Component<{
                 </>
               }
             >
-              <span class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-[6px] bg-surface text-interactive-base">
+              <span class="grid size-5 shrink-0 place-items-center">
                 <Icon name="lu-users" size="small" />
               </span>
               <span class="min-w-0 flex-1">
                 <span class="block text-13-medium text-foreground">{language.t("team.run.tool.title")}</span>
-                <span data-slot="team-mode-label" class="mt-0.5 block truncate text-11-regular text-foreground-subtle">
+                <span data-slot="team-mode-label" class="block truncate text-11-regular text-foreground-subtle">
                   {label()}
                 </span>
               </span>
-              <Icon name="chevron-right" size="small" class="mt-1 shrink-0 text-foreground-subtlest" />
+              <Icon name="chevron-right" size="small" />
             </Show>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content
-              ref={props.contentRef}
-              style={{ "min-width": "288px", "max-height": "min(480px, 70vh)", overflow: "auto" }}
-            >
-              <div class="px-2 pb-1.5">
+            <DropdownMenu.Content ref={props.contentRef} class="add-menu-panel team-mode-menu">
+              <label class="mx-0.5 mt-0.5 mb-1 flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-weak-base bg-surface px-2 focus-within:border-border-focus">
+                <Icon name="magnifying-glass" size="small" />
                 <input
                   value={query()}
                   placeholder={language.t("team.mode.searchExpert")}
                   aria-label={language.t("team.mode.searchExpert")}
-                  class="h-8 w-full rounded-md border border-border bg-background px-2 text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest focus:border-border-focus"
+                  class="h-full min-w-0 flex-1 bg-transparent text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest"
                   onInput={(event) => setQuery(event.currentTarget.value)}
                   onKeyDown={(event) => event.stopPropagation()}
                 />
-              </div>
-              <Show when={!catalogLoading() && !catalogFailed() && teams().length === 0 && employees().length === 0}>
-                <div
-                  role="status"
-                  class="mx-2 mb-1 rounded-md bg-surface px-2 py-1.5 text-11-regular leading-4 text-foreground-subtle"
-                >
-                  {language.t("team.mode.emptyCatalog")}
-                </div>
-              </Show>
-              <Show when={catalogFailed()}>
-                <div
-                  role="alert"
-                  class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-md bg-critical/5 px-2 py-1.5"
-                >
-                  <span class="text-11-regular text-critical-base">{language.t("team.mode.catalogLoadFailed")}</span>
-                  <button
-                    type="button"
-                    class="shrink-0 text-11-medium text-foreground underline underline-offset-2"
-                    disabled={catalogLoading()}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      void loadExecutors()
-                    }}
+              </label>
+              <div class="add-menu-scroll min-h-0 max-h-[min(420px,64vh)]">
+                <Show when={catalogLoading() && teams().length === 0 && employees().length === 0}>
+                  <div class="px-2 py-3 text-center text-11-regular text-foreground-subtlest">
+                    {language.t("common.loading")}
+                  </div>
+                </Show>
+                <Show when={!catalogLoading() && !catalogFailed() && teams().length === 0 && employees().length === 0}>
+                  <div
+                    role="status"
+                    class="mx-1 rounded-lg border border-border bg-surface px-3 py-2.5 text-11-regular leading-4 text-foreground-subtle"
                   >
-                    {language.t(catalogLoading() ? "workbench.loading" : "team.mode.catalogRetry")}
-                  </button>
-                </div>
-              </Show>
-              <DropdownMenu.Item onSelect={() => apply(TEAM_MODE_OFF)}>
-                <div class="flex w-full items-start gap-2.5">
-                  <Icon name="lu-users" size="small" class="mt-0.5 shrink-0 text-foreground-subtle" />
-                  <div class="flex min-w-0 flex-1 flex-col">
-                    <span class="text-13-medium text-foreground">{language.t("team.mode.off")}</span>
-                    <span class="text-11-regular leading-4 text-foreground-subtle">
-                      {language.t("team.mode.offDescription")}
-                    </span>
+                    {language.t("team.mode.emptyCatalog")}
                   </div>
-                  <Show when={current().mode === "off"}>
-                    <Icon name="check" size="small" class="mt-0.5 shrink-0 text-foreground" />
-                  </Show>
-                </div>
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => apply({ mode: "auto", teamIDs: [] })}>
-                <div class="flex w-full items-start gap-2.5">
-                  <Icon name="lu-zap" size="small" class="mt-0.5 shrink-0 text-icon-interactive-base" />
-                  <div class="flex min-w-0 flex-1 flex-col">
-                    <span class="text-13-medium text-foreground">{language.t("team.mode.auto")}</span>
-                    <span class="text-11-regular leading-4 text-foreground-subtle">
-                      {language.t("team.mode.autoDescription")}
-                    </span>
+                </Show>
+                <Show when={catalogFailed()}>
+                  <div
+                    role="alert"
+                    class="mx-1 flex items-center justify-between gap-2 rounded-lg bg-critical/5 px-2.5 py-2"
+                  >
+                    <span class="text-11-regular text-critical-base">{language.t("team.mode.catalogLoadFailed")}</span>
+                    <button
+                      type="button"
+                      class="shrink-0 text-11-medium text-foreground underline underline-offset-2"
+                      disabled={catalogLoading()}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        void loadExecutors()
+                      }}
+                    >
+                      {language.t(catalogLoading() ? "workbench.loading" : "team.mode.catalogRetry")}
+                    </button>
                   </div>
-                  <Show when={current().mode === "auto"}>
-                    <Icon name="check" size="small" class="mt-0.5 shrink-0 text-foreground" />
-                  </Show>
-                </div>
-              </DropdownMenu.Item>
-              <Show when={filteredEmployees().length > 0}>
-                <div class="px-2 pt-1.5 pb-1 text-11-regular leading-4 text-foreground-subtlest">
-                  {language.t("team.mode.experts")}
-                </div>
-                <For each={filteredEmployees()}>
-                  {(employee) => (
-                    <DropdownMenu.Item onSelect={() => selectEmployee(employee)}>
-                      <div class="flex w-full items-start gap-2.5">
-                        <ExecutorAvatar kind="expert" name={employee.name} class="mt-0.5 size-6 shrink-0 rounded-md" />
-                        <div class="flex min-w-0 flex-1 flex-col">
-                          <span class="flex min-w-0 items-center gap-1.5">
-                            <span class="truncate text-13-medium text-foreground">{employee.name}</span>
-                            <Show when={employee.autoEligible}>
-                              <span class="shrink-0 rounded bg-surface px-1 py-px text-10-medium text-foreground-subtlest">
-                                {language.t("team.mode.autoTag")}
-                              </span>
-                            </Show>
-                          </span>
-                          <span class="truncate text-11-regular leading-4 text-foreground-subtle">
-                            {employee.role ?? language.t("team.mode.expert")}
-                          </span>
-                        </div>
-                        <Show when={current().employeeID === employee.id}>
-                          <Icon name="check" size="small" class="mt-0.5 shrink-0" />
-                        </Show>
-                      </div>
-                    </DropdownMenu.Item>
-                  )}
-                </For>
-              </Show>
-              <Show when={filteredTeams().length > 0}>
-                <div class="px-2 pt-1.5 pb-1 text-11-regular leading-4 text-foreground-subtlest">
-                  {language.t("team.mode.selectedHint")}
-                </div>
-              </Show>
-              <For each={filteredTeams()}>
-                {(team) => (
-                  <DropdownMenu.Item onSelect={() => toggleTeam(team)}>
-                    <div class="flex w-full items-start gap-2.5">
-                      <ExecutorAvatar kind="team" name={team.name} class="mt-0.5 size-6 shrink-0 rounded-md" />
-                      <div class="flex min-w-0 flex-1 flex-col">
-                        <span class="flex items-center gap-1.5 truncate text-13-medium text-foreground">
-                          {team.name}
-                          <Show when={team.autoEligible}>
-                            <span class="rounded bg-surface px-1 py-px text-10-medium text-foreground-subtlest">
-                              {language.t("team.mode.autoTag")}
-                            </span>
-                          </Show>
-                        </span>
-                        <span class="truncate text-11-regular leading-4 text-foreground-subtle">
-                          {language.t("team.memberCount", { count: team.memberCount })}
-                        </span>
-                      </div>
-                      <Show when={current().teamIDs.includes(team.id)}>
-                        <Icon name="check" size="small" class="mt-0.5 shrink-0" />
-                      </Show>
-                    </div>
-                  </DropdownMenu.Item>
-                )}
-              </For>
-              <Show
-                when={query().trim().length > 0 && filteredTeams().length === 0 && filteredEmployees().length === 0}
-              >
-                <div role="status" class="px-2 py-2 text-11-regular text-foreground-subtle">
-                  {language.t("team.mode.noSearchResults")}
-                </div>
-              </Show>
+                </Show>
+                <TeamOption
+                  kind="auto"
+                  name={language.t("team.mode.auto")}
+                  description={language.t("team.mode.autoDescription")}
+                  selected={current().mode === "auto"}
+                  onSelect={() => apply({ mode: "auto", teamIDs: [] })}
+                />
+                <TeamOption
+                  kind="off"
+                  name={language.t("team.mode.off")}
+                  description={language.t("team.mode.offDescription")}
+                  selected={current().mode === "off"}
+                  onSelect={() => apply(TEAM_MODE_OFF)}
+                />
+                <Show when={filteredEmployees().length > 0}>
+                  <div class="team-mode-heading">
+                    {language.t("team.mode.experts")} {filteredEmployees().length}
+                  </div>
+                  <For each={filteredEmployees()}>
+                    {(employee) => (
+                      <TeamOption
+                        kind="expert"
+                        name={employee.name}
+                        description={employee.role ?? language.t("team.mode.expert")}
+                        autoEligible={employee.autoEligible}
+                        selected={current().employeeID === employee.id}
+                        onSelect={() => selectEmployee(employee)}
+                      />
+                    )}
+                  </For>
+                </Show>
+                <Show when={filteredTeams().length > 0}>
+                  <div class="team-mode-heading">
+                    {language.t("team.mode.teams")} {filteredTeams().length}
+                  </div>
+                  <For each={filteredTeams()}>
+                    {(team) => (
+                      <TeamOption
+                        kind="team"
+                        name={team.name}
+                        description={language.t("team.memberCount", { count: team.memberCount })}
+                        autoEligible={team.autoEligible}
+                        selected={current().teamIDs.includes(team.id)}
+                        onSelect={() => toggleTeam(team)}
+                      />
+                    )}
+                  </For>
+                </Show>
+                <Show
+                  when={query().trim().length > 0 && filteredTeams().length === 0 && filteredEmployees().length === 0}
+                >
+                  <div role="status" class="px-2 py-3 text-center text-11-regular text-foreground-subtlest">
+                    {language.t("team.mode.noSearchResults")}
+                  </div>
+                </Show>
+              </div>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu>

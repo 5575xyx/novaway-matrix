@@ -819,7 +819,10 @@ const rawLayer: Layer.Layer<
         experimentalWorkspaces: flags.experimentalWorkspaces,
         ...input,
         // The inbox alias routes the request. Its rows use private directories.
-        directory: ctx.scope === "global" && input?.directory === "global-chat" ? undefined : input?.directory,
+        directory:
+          ctx.scope === "global" && input?.directory === "global-chat"
+            ? undefined
+            : normalizeDirectory(input?.directory),
         privateChatDirectory: ctx.scope !== "global" && ctx.project.id === ProjectID.chat ? ctx.directory : undefined,
       }
       if (ctx.scope === "global" && input?.scope === undefined) {
@@ -1354,6 +1357,13 @@ const cancelBackgroundJobs = Effect.fn("Session.cancelBackgroundJobs")(function*
   )
 })
 
+function normalizeDirectory(directory: string | undefined) {
+  if (!directory || !path.isAbsolute(directory)) return directory
+  // Windows callers may send forward slashes (pathKey) while rows store the
+  // canonical backslash path, so normalize both sides to the same form.
+  return AppFileSystem.normalizePath(directory)
+}
+
 function* listByProject(
   input: ListInput & {
     projectID: ProjectID
@@ -1428,7 +1438,7 @@ export function* listGlobal(input?: {
     conditions.push(eq(SessionTable.scope, input.scope))
   }
   if (input?.directory) {
-    conditions.push(eq(SessionTable.directory, input.directory))
+    conditions.push(eq(SessionTable.directory, normalizeDirectory(input.directory)!))
   }
   if (input?.roots) {
     conditions.push(isNull(SessionTable.parent_id))

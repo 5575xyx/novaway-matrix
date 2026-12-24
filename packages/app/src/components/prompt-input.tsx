@@ -221,71 +221,38 @@ function AddMenuItem(props: {
   description?: string
   hint?: string
   active?: boolean
-  tone?: "success"
+  submenu?: boolean
   onSelect: () => void
 }) {
   return (
     <button
       type="button"
       data-action={props.action}
-      class="flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover"
-      classList={{ "bg-surface-success-weak/70": props.tone === "success" && props.active }}
+      class="add-menu-row"
+      data-selected={props.active || undefined}
       onClick={() => props.onSelect()}
     >
-      <span
-        class="mt-0.5 grid size-6 shrink-0 place-items-center rounded-[6px] bg-surface text-13-medium text-interactive-base"
-        classList={{
-          "bg-surface-success-weak text-success-base": props.tone === "success",
-        }}
-      >
-        <Show
-          when={props.glyph}
-          fallback={
-            <Icon
-              name={props.icon ?? "plus-small"}
-              size="small"
-              class={props.tone === "success" ? "text-success-base" : undefined}
-            />
-          }
-        >
+      <span class="grid size-5 shrink-0 place-items-center text-13-medium text-foreground-subtle">
+        <Show when={props.glyph} fallback={<Icon name={props.icon ?? "plus-small"} size="small" />}>
           {props.glyph}
         </Show>
       </span>
       <span class="min-w-0 flex-1">
-        <span
-          class="block text-13-medium text-foreground"
-          classList={{ "text-success-base": props.tone === "success" }}
-        >
-          {props.title}
-        </span>
+        <span class="block text-13-medium text-foreground">{props.title}</span>
         <Show when={props.description}>
-          <span
-            class="mt-0.5 block text-11-regular text-foreground-subtle"
-            classList={{ "text-success-base/75": props.tone === "success" }}
-          >
-            {props.description}
-          </span>
+          <span class="block text-11-regular text-foreground-subtle">{props.description}</span>
         </Show>
       </span>
-      <Show
-        when={props.active}
-        fallback={
-          <Show when={props.hint}>
-            <span
-              class="mt-0.5 max-w-28 shrink-0 truncate text-right text-11-regular text-foreground-subtlest"
-              title={props.hint}
-            >
-              {props.hint}
-            </span>
-          </Show>
-        }
-      >
-        <Icon
-          name="check"
-          size="small"
-          class="mt-0.5 shrink-0 text-icon-interactive-base"
-          classList={{ "text-success-base": props.tone === "success" }}
-        />
+      <Show when={props.hint}>
+        <span class="max-w-28 shrink-0 truncate text-11-regular text-foreground-subtlest" title={props.hint}>
+          {props.hint}
+        </span>
+      </Show>
+      <Show when={props.submenu}>
+        <Icon name="chevron-right" size="small" />
+      </Show>
+      <Show when={props.active}>
+        <Icon name="check" size="small" class="text-icon-interactive-base" />
       </Show>
     </button>
   )
@@ -293,8 +260,7 @@ function AddMenuItem(props: {
 
 function AddMenuGroup(props: { label: string; children?: JSX.Element }) {
   return (
-    <div class="flex flex-col gap-0.5">
-      <span class="px-2 pt-1 pb-0.5 text-11-regular text-foreground-subtlest">{props.label}</span>
+    <div role="group" aria-label={props.label} class="mt-1 flex flex-col border-t border-border-weak-base pt-1">
       {props.children}
     </div>
   )
@@ -4565,10 +4531,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       } as Record<string, unknown>
                     }
                     trigger={<Icon name="plus" class="size-4.5" />}
-                    class="w-64"
+                    class="add-menu-panel w-64"
                   >
                     <div
-                      class="relative flex flex-col gap-1.5 overflow-y-auto"
+                      class="add-menu-scroll relative flex flex-col [&>*]:shrink-0"
                       style={{ "max-height": menuHeight() + "px" }}
                     >
                       <AddMenuItem
@@ -4602,7 +4568,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           }}
                         />
                       </Show>
-                      <span class="px-1 pb-1 text-11-regular text-foreground-subtle">添加到本轮</span>
                       <AddMenuGroup label="加内容">
                         <AddMenuItem
                           action="prompt-materials"
@@ -4631,20 +4596,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         />
                         <HoverCard
                           placement="right-start"
-                          gutter={8}
+                          gutter={12}
                           openDelay={120}
                           closeDelay={180}
                           open={addSubmenu() === "workspace"}
                           onOpenChange={(open) => (open ? openSubmenu("workspace") : closeSubmenu("workspace"))}
                           contentRef={(el) => (flyouts.workspace = el)}
-                          class="add-menu-flyout"
+                          class="add-menu-panel add-menu-flyout"
                           trigger={
                             <AddMenuItem
                               action="prompt-open-file"
                               icon="tree-structure"
                               title="工作区文件"
                               description="在项目里挑一个文件带进这一轮"
-                              hint="▸"
+                              submenu
                               onSelect={() => openSubmenu("workspace")}
                             />
                           }
@@ -4667,7 +4632,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                 class="min-w-0 flex-1 bg-transparent text-12-regular text-foreground outline-none placeholder:text-foreground-subtlest"
                               />
                             </div>
-                            <div class="max-h-[320px] min-h-[120px] overflow-y-auto p-1">
+                            <div class="add-menu-scroll max-h-[320px] min-h-[120px] p-1">
                               <Show
                                 when={workspaceQuery().trim()}
                                 fallback={
@@ -4754,7 +4719,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           title={language.t("prompt.goal.menuTitle" as never)}
                           description={language.t("prompt.goal.menuDescription" as never)}
                           active={prompt.goal.state.goalMode}
-                          tone="success"
                           onSelect={() => {
                             closeAddMenu()
                             openGoalMode()

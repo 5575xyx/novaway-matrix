@@ -9,7 +9,7 @@ import * as Session from "./session"
 import { Todo } from "./todo"
 import { SessionTurn } from "./turn"
 import { Agent } from "../agent/agent"
-import { workbenchCapability } from "../agent/workbench-capability"
+import { isCreova, workbenchCapability } from "../agent/workbench-capability"
 import { Provider } from "@/provider/provider"
 import { ModelID, ProviderID } from "../provider/schema"
 import {
@@ -8002,7 +8002,7 @@ ${text}
         !!cmd.agent &&
         !currentSession.parentID &&
         (agent.options.businessCapability !== undefined || !!workbenchCapability(agent)) &&
-        (input.agent ? (yield* agents.get(input.agent))?.name : yield* agents.defaultAgent()) === Agent.DEFAULT_AGENT
+        isCreova(input.agent ?? (yield* agents.defaultAgent()), (yield* config.get()).agent)
       const isSubtask = businessCommand || (cmd.subtask ?? agent.mode === "subagent")
       const parts = isSubtask
         ? [
@@ -8018,7 +8018,11 @@ ${text}
           ]
         : [...(yield* resolvePromptParts(template)), ...(input.parts ?? [])]
 
-      const userAgent = isSubtask ? (input.agent ?? (yield* agents.defaultInfo()).name) : agent.name
+      const userAgent = businessCommand
+        ? Agent.DEFAULT_AGENT
+        : isSubtask
+          ? (input.agent ?? (yield* agents.defaultAgent()))
+          : agent.name
       const userModel = isSubtask
         ? input.model
           ? Provider.parseModel(input.model)

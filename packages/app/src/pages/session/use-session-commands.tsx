@@ -1,4 +1,5 @@
 import { useNavigate } from "@solidjs/router"
+import { createMemo } from "solid-js"
 import { useCommand, type CommandOption } from "@/context/command"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { previewSelectedLines } from "@novaway/ui/pierre/selection-bridge"
@@ -82,6 +83,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (active !== "preview") return active
     return activeFileTab()
   }
+  // The command list only depends on availability. Resolve the actual tab
+  // when invoked so switching between two files keeps the shortcuts current.
+  const canSplit = createMemo(() => !!splitTarget())
+  const canClose = createMemo(() => !!closableTab())
 
   const messages = () => {
     const id = params.id
@@ -89,11 +94,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     return sync.data.message[id] ?? []
   }
   const userMessages = () => messages().filter((m) => m.role === "user") as UserMessage[]
-  const visibleUserMessages = () => {
+  const hasVisibleUserMessage = createMemo(() => {
     const revert = info()?.revert?.messageID
-    if (!revert) return userMessages()
-    return userMessages().filter((m) => m.id < revert)
-  }
+    return messages().some((m) => m.role === "user" && (!revert || m.id < revert))
+  })
 
   const selectionPreview = (path: string, selection: FileSelection) => {
     const content = file.get(path)?.content?.content
@@ -106,13 +110,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     prompt.context.add({ type: "file", path, selection, preview })
   }
 
-  const canAddSelectionContext = () => {
+  const canAddSelectionContext = createMemo(() => {
     const tab = activeFileTab()
     if (!tab) return false
     const path = file.pathFromTab(tab)
     if (!path) return false
     return file.selectedLines(path) != null
-  }
+  })
 
   const navigateMessageByOffset = actions.navigateMessageByOffset
   const setActiveMessage = actions.setActiveMessage
@@ -412,7 +416,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.undo"),
       description: language.t("command.session.undo.description"),
       slash: "undo",
-      disabled: !params.id || visibleUserMessages().length === 0,
+      disabled: !params.id || !hasVisibleUserMessage(),
       onSelect: undo,
     }),
     sessionCommand({
@@ -428,7 +432,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.revertTo"),
       description: language.t("command.session.revertTo.description"),
       slash: "revert",
-      disabled: !params.id || visibleUserMessages().length === 0,
+      disabled: !params.id || !hasVisibleUserMessage(),
       onSelect: revertTo,
     }),
     sessionCommand({
@@ -436,7 +440,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.compact"),
       description: language.t("command.session.compact.description"),
       slash: "compact",
-      disabled: !params.id || visibleUserMessages().length === 0,
+      disabled: !params.id || !hasVisibleUserMessage(),
       onSelect: (_source, args) => compact(args),
     }),
     sessionCommand({
@@ -444,7 +448,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.fork"),
       description: language.t("command.session.fork.description"),
       slash: "fork",
-      disabled: !params.id || visibleUserMessages().length === 0,
+      disabled: !params.id || !hasVisibleUserMessage(),
       onSelect: fork,
     }),
   ]
@@ -489,7 +493,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       id: "tab.close",
       title: language.t("command.tab.close"),
       keybind: "mod+w",
-      disabled: !closableTab(),
+      disabled: !canClose(),
       onSelect: closeTab,
     }),
   ]
@@ -548,7 +552,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       id: "sidePane.split.right",
       title: language.t("sidePane.tab.openRight"),
       keybind: "mod+alt+arrowright",
-      disabled: !splitTarget(),
+      disabled: !canSplit(),
       onSelect: () => {
         const id = splitTarget()
         if (id) layout.sidePane.openSecondary(id, "right")
@@ -559,7 +563,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("sidePane.tab.openBelow"),
       // mod+alt+↓ 已经是「下一个项目」，这里加一层 shift，避免抢走既有快捷键。
       keybind: "mod+shift+alt+arrowdown",
-      disabled: !splitTarget(),
+      disabled: !canSplit(),
       onSelect: () => {
         const id = splitTarget()
         if (id) layout.sidePane.openSecondary(id, "below")

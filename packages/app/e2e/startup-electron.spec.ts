@@ -1,5 +1,5 @@
 import { _electron, expect, test } from "@playwright/test"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer, type ServerResponse } from "node:http"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -25,6 +25,7 @@ const session = (id: string, directory: string, title: string, parentID?: string
 })
 const primaryRow = session(primary, active, "Foreground conversation")
 const secondaryRow = session(secondary, other, "Other workspace conversation")
+const chat = { ...session("ses_inbox", "/private/chat", "Workspace-free conversation"), projectID: "global-chat" }
 const childRow = session("ses_startup_child", active, "Previously saved child task", primary)
 const staleChild = session("ses_startup_stale_child", active, "Child archived during the request", primary)
 const livePrimary = { ...primaryRow, title: "Live foreground conversation" }
@@ -57,8 +58,15 @@ test("desktop prioritizes the foreground task and keeps the large sidebar root-o
   const messages = barrier()
   const children = barrier()
   const legacyExpansion = barrier()
+  const mcpRetry = barrier()
+  const inherited = { provider: { local: { name: "Local" } }, disabled_providers: ["disabled"] }
+  let overrideActive = false
+  let interruptActive = true
+  let failMcp = true
   let events: ServerResponse | undefined
   const calls: { path: string; directory: string; before: string | null; limit: number; roots: boolean }[] = []
+  const providerCalls = (directory: string) =>
+    calls.filter((call) => call.path === "/provider" && call.directory === directory)
   const backend = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost")
     const directory = url.searchParams.get("directory") ?? String(req.headers["x-novaway-directory"] ?? "")
@@ -90,6 +98,7 @@ test("desktop prioritizes the foreground task and keeps the large sidebar root-o
     if (path === "/project/current") return json(workspace(directory || active))
     if (path === "/path") return json({ home: "/", config: "/", state: "/", worktree: directory || active, directory })
     if (path === "/session") {
+      if (directory === "global-chat") return json([chat])
       if (directory === other) {
         await otherList.wait
         return json([secondaryRow])
@@ -108,6 +117,8 @@ test("desktop prioritizes the foreground task and keeps the large sidebar root-o
     if (path === `/session/${offscreenRow.id}/children`) return json([offscreenChild])
     if (path === `/session/${primary}`) return json(primaryRow)
     if (path === `/session/${secondary}`) return json(secondaryRow)
+    if (path === "/session/ses_inbox") return json(chat)
+    if (path === "/session/ses_inbox/message") return json([message(chat.id, 3, "Inbox message")])
     if (path === `/session/${primary}/message`) {
       if (before === "older") return json([message(primary, 1, "Older page still available")])
       await messages.wait
@@ -116,8 +127,25 @@ test("desktop prioritizes the foreground task and keeps the large sidebar root-o
     }
     if (path === `/session/${secondary}/message`) return json([message(secondary, 2, "Second workspace message")])
     if (path === "/git") return json({ message: "Not a git repository" }, 404)
-    if (path === "/provider") return json({ all: [], connected: [], default: {} })
-    if (["/config", "/global/config", "/mcp", "/session/status"].includes(path)) return json({})
+    if (path === "/global/config") return json(inherited)
+    if (path === "/config") {
+      if (directory === other || (directory === active && overrideActive)) {
+        return json({ ...inherited, enabled_providers: ["local"] })
+      }
+      return json({ ...inherited, experimental: {} })
+    }
+    if (path === "/provider") {
+      if ((directory === active && interruptActive) || (directory === other && providerCalls(other).length === 1)) {
+        res.writeHead(499).end()
+        return
+      }
+      return json({ all: [], connected: [], default: {} })
+    }
+    if (path === "/mcp" && directory === active) {
+      if (failMcp) return json({ message: "Service unavailable" }, 503)
+      await mcpRetry.wait
+    }
+    if (["/mcp", "/session/status"].includes(path)) return json({})
     if (path === "/api/fs/find") return json({ data: [] })
     if (path.endsWith("/team")) return json({ members: [], tasks: [] })
     return json([])
@@ -186,16 +214,48 @@ test("desktop prioritizes the foreground task and keeps the large sidebar root-o
       events?.write(`data: ${JSON.stringify(event)}\n\n`)
     }
     // Receiving a live child update must not turn the root-only sidebar into a tree.
-    await expect(sidebar.getByText(livePrimary.title, { exact: true })).toBeVisible()
+    const projects = sidebar.locator('[data-component="sidebar-project-group"]')
+    await expect(projects.getByText(livePrimary.title, { exact: true })).toBeVisible()
     children.release()
     await expect(sidebar.getByText(childRow.title, { exact: true })).toHaveCount(0)
     await expect(sidebar.getByText(staleChild.title, { exact: true })).toHaveCount(0)
+
+    // The fixture's initial appearance is empty. A newly virtualized row must
+    // inherit the live icon without asking the main process for it again.
+    const avatars = page.locator('[data-slot="turn-avatar"]')
+    const builtin = avatars.locator('[data-component="nova-avatar"]').first()
+    await expect(builtin).toBeVisible()
+    await expect(builtin).not.toHaveCSS("mask-image", "none")
+    const iconData = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7" fill="red"/></svg>')
+    const appearance = await app.evaluateHandle(({ BrowserWindow, ipcMain }) => {
+      const contents = BrowserWindow.getAllWindows()[0]!.webContents
+      let requests = 0
+      ipcMain.removeHandler("app-appearance:get")
+      ipcMain.handle("app-appearance:get", () => {
+        requests++
+        return {}
+      })
+      return {
+        change: (iconData?: string) => contents.send("app-appearance-change", { iconData }),
+        requests: () => requests,
+      }
+    })
+    await appearance.evaluate((appearance, icon) => appearance.change(icon), iconData)
+    await expect(avatars.locator("img").first()).toHaveAttribute("src", iconData)
 
     // The cursor should still load older data through the real timeline, not a startup cache.
     await page.locator(".session-timeline-scroll").hover()
     await page.mouse.wheel(0, -100_000)
     await expect.poll(() => firstMessageCalls().filter((call) => call.before === "older")).toHaveLength(1)
     await expect(page.getByText("Older page still available", { exact: true })).toBeAttached()
+    const older = page.locator('[data-timeline-row="UserMessage"]').filter({ hasText: "Older page still available" })
+    await expect(older.locator('[data-slot="turn-avatar"] img')).toHaveAttribute("src", iconData)
+    await expect(avatars.locator('[data-component="nova-avatar"]')).toHaveCount(0)
+    expect(await appearance.evaluate((appearance) => appearance.requests())).toBe(0)
+    await appearance.evaluate((appearance) => appearance.change())
+    await expect(avatars.locator("img")).toHaveCount(0)
+    await expect(builtin).toBeVisible()
+    await appearance.dispose()
 
     otherList.release()
     const scroll = sidebar.locator('[data-slot="sidebar-task-scroll"]').first()
@@ -203,11 +263,14 @@ test("desktop prioritizes the foreground task and keeps the large sidebar root-o
     await expect(sidebar.getByText(offscreenRow.title, { exact: true })).toBeAttached()
     await expect(sidebar.getByText(offscreenChild.title, { exact: true })).toHaveCount(0)
     expect(childCalls()).toHaveLength(0)
-    await sidebar.getByText(secondaryRow.title, { exact: true }).click()
+    await projects.getByText(secondaryRow.title, { exact: true }).click()
     await expect(page.getByText("Second workspace message", { exact: true })).toBeVisible()
+    await expect.poll(() => providerCalls(other).length, { timeout: 12_000 }).toBe(2)
+    expect(providerCalls(active)).toHaveLength(0)
+    expect(providerCalls("")).toHaveLength(1)
     // Selecting the second project scrolls past the virtualized first project.
     await scroll.evaluate((el) => el.scrollTo({ top: 0, behavior: "instant" }))
-    await sidebar.getByText(livePrimary.title, { exact: true }).click()
+    await projects.getByText(livePrimary.title, { exact: true }).click()
     await expect(page.getByText("Recent turn 32", { exact: true })).toBeVisible()
     await expect(page.getByText("Second workspace message", { exact: true })).toHaveCount(0)
     expect(calls.filter((call) => call.path === `/session/${secondary}/message`)).toMatchObject([{ directory: other }])
@@ -245,7 +308,141 @@ test("desktop prioritizes the foreground task and keeps the large sidebar root-o
     emit("message.updated", { info: { ...info, finish: "stop", time: { ...info.time, completed: Date.now() } } })
     emit("session.status", { sessionID: primary, status: { type: "idle" } })
     await expect(reply).toBeVisible()
+
+    const recent = sidebar.locator('[data-component="sidebar-recent-tasks"]')
+    await expect(recent.getByRole("button", { name: /最近会话|Recent sessions/ })).toBeVisible()
+    for (const row of [livePrimary, secondaryRow, chat]) {
+      await expect(recent.getByText(row.title, { exact: true })).toHaveCount(1)
+    }
+    const probe = await scroll.evaluateHandle((el) => {
+      const frames = { total: 0, blank: 0, stopped: false }
+      const sample = () => {
+        if (frames.stopped) return
+        frames.total++
+        const bounds = el.getBoundingClientRect()
+        const missing = Array.from(el.querySelectorAll('[data-slot="task-block"][data-placeholder]')).some((block) => {
+          const rect = block.getBoundingClientRect()
+          return rect.bottom > bounds.top + 1 && rect.top < bounds.bottom - 1
+        })
+        if (
+          !el.isConnected ||
+          missing ||
+          el.querySelector(".nw-loading-lines") ||
+          el.querySelectorAll('[data-component="sidebar-project-group"] [data-component="task-tree"]').length !== 2 ||
+          !el.querySelector('[data-global-chat-section] [data-session-id="ses_inbox"]')
+        ) frames.blank++
+        requestAnimationFrame(sample)
+      }
+      sample()
+      return frames
+    })
+    for (const item of [chat, secondaryRow, livePrimary, chat]) {
+      await recent.getByText(item.title, { exact: true }).click()
+      await expect(recent.locator('[data-component="task-row"]').first()).toHaveAttribute("data-session-id", item.id)
+      await expect(recent).toBeInViewport()
+      if (item === chat) await expect(page.getByText("Inbox message", { exact: true })).toBeVisible()
+    }
+    await projects.locator('[data-slot="sidebar-project-open"]').first().click()
+    await expect(projects.locator('[data-session-id="ses_startup_primary"]')).toHaveAttribute("aria-current", "true")
+    await expect(page.getByText("Recent turn 32", { exact: true })).toBeVisible()
+    const result = await probe.evaluate((frames) => {
+      frames.stopped = true
+      return frames
+    })
+    console.log("Sidebar frame sample", result)
+    expect(result.total).toBeGreaterThan(1)
+    expect(result.blank).toBe(0)
+    await recent.getByRole("button", { name: /加载更多|Load more/ }).click()
+    await expect(recent.locator('[data-component="task-row"]')).toHaveCount(20)
+
+    const header = sidebar.locator('[data-component="sidebar-top-band"]')
+    const resource = header.locator('[data-component="global-resource-load-indicator"]')
+    const update = header.locator('[data-component="update-ready-button"]')
+    const desktop = app
+    const publish = (status: Record<string, unknown>) =>
+      desktop.evaluate(({ BrowserWindow }, data) => {
+        BrowserWindow.getAllWindows()[0].webContents.send("update-status", { origin: "auto", ...data })
+      }, status)
+    await expect(resource).toHaveAttribute("aria-label", /startup-active.*MCP/, { timeout: 15_000 })
+    await expect(resource.locator('[data-slot="failure"]')).toBeVisible()
+    await expect(resource.locator('[data-slot="retry"]')).toBeHidden()
+    await expect(update).toHaveCount(0)
+    const version = "9.8.7"
+    await publish({ stage: "available", version })
+    await expect(update).toHaveAttribute("data-stage", "available")
+    await expect(update).toBeVisible()
+    await header.screenshot({ path: test.info().outputPath("update-available.png") })
+    await publish({ stage: "downloading", version, percent: 37, transferred: 37, total: 100 })
+    await expect(update).toHaveAttribute("aria-label", /9\.8\.7.*37%/)
+    const requests = () => calls.filter((call) => call.path === "/mcp" && call.directory === active).length
+    const initial = requests()
+    const lists = activeLists().length
+    const lspCalls = () => calls.filter((call) => call.path === "/lsp" && call.directory === active).length
+    const lsp = lspCalls()
+    const center = (slot: "failure" | "retry") =>
+      resource.evaluate((button, name) => {
+        const bounds = button.getBoundingClientRect()
+        const icon = button.querySelector(`[data-slot="${name}"] svg`)!.getBoundingClientRect()
+        return [
+          icon.x + icon.width / 2 - bounds.x - bounds.width / 2,
+          icon.y + icon.height / 2 - bounds.y - bounds.height / 2,
+        ]
+      }, slot)
+    expect(await center("failure")).toEqual([0, 0])
+    await resource.hover()
+    await expect(resource.locator('[data-slot="failure"]')).toBeHidden()
+    const tooltip = page.locator('[data-component="tooltip"]').filter({ hasText: "点击重新加载失败项" })
+    await expect(tooltip).toBeInViewport()
+    await expect(tooltip).toHaveCSS("opacity", "1")
+    await expect(resource.locator('[data-slot="retry"] svg')).toBeVisible()
+    expect(await center("retry")).toEqual([0, 0])
+    expect(requests()).toBe(initial)
+    const preview = await desktop.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      const shot = await win.webContents.capturePage({ x: 0, y: 0, width: 430, height: 165 })
+      return shot.toPNG().toString("base64")
+    })
+    await writeFile(test.info().outputPath("resource-retry.png"), Buffer.from(preview, "base64"))
+    await expect(resource.locator('[data-slot="retry"] svg')).toBeVisible()
+    failMcp = false
+    await resource.click()
+    await expect(resource).toHaveAttribute("data-state", "loading")
+    await expect.poll(requests).toBe(initial + 1)
+    await expect(update).toBeVisible()
+    mcpRetry.release()
+    await expect(resource).toHaveAttribute("data-state", "ready")
+    expect(lspCalls()).toBe(lsp)
+    expect(providerCalls(active)).toHaveLength(0)
+    expect(activeLists()).toHaveLength(lists)
+    for (const stage of ["checking", "error", "downloaded"]) {
+      await publish(stage === "downloaded" ? { stage, version } : { stage })
+      await expect(update).toHaveAttribute("data-stage", stage)
+      await expect(update).toHaveAttribute("aria-label", /9\.8\.7/)
+      await expect(update).toBeVisible()
+    }
+    await expect(page.getByText("Recent turn 32", { exact: true })).toBeVisible()
+    await header.screenshot({ path: test.info().outputPath("update-ready.png") })
+    await publish({ stage: "up-to-date" })
+    await expect(update).toHaveCount(0)
+    await publish({ stage: "error" })
+    await expect(update).toHaveCount(0)
+
+    // A real override must still report a persistent interruption and recover on manual retry.
+    emit("catalog.updated", {})
+    await expect.poll(() => providerCalls("").length).toBe(2)
+    expect(providerCalls(active)).toHaveLength(0)
+    overrideActive = true
+    emit("server.instance.disposed", { directory: active })
+    await expect(resource).toHaveAttribute("aria-label", /startup-active.*项目模型目录/, { timeout: 12_000 })
+    expect(providerCalls(active)).toHaveLength(3)
+    await expect(page.getByText(/加载请求被中断（499）/).first()).toBeVisible()
+    interruptActive = false
+    await resource.click()
+    await expect(resource).toHaveAttribute("data-state", "ready")
+    expect(providerCalls(active)).toHaveLength(4)
+    await expect(page.getByText("Recent turn 32", { exact: true })).toBeVisible()
   } finally {
+    mcpRetry.release()
     messages.release()
     otherList.release()
     children.release()

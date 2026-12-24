@@ -19,6 +19,7 @@ import { displaySessionTitle } from "@/utils/session-title"
 import { pathKey } from "@/utils/path-key"
 import { decode64 } from "@/utils/base64"
 import { roots, sessionStatusOf, sortedRootSessionsFrom, withinRecency, requestCloseFramePages } from "./helpers"
+import { registerTaskBlock } from "./task-window-sync"
 import { TaskRow } from "@/components/session/task-row"
 import { DialogDeleteSession } from "@/pages/layout/dialog-delete-session"
 
@@ -197,9 +198,6 @@ export function focusAdjacentTask(scroll: HTMLElement, target: Element, directio
 
 // The project groups share one scrollport. Keep the block's space while its rows are offscreen.
 function TaskWindow(props: { rows: Session[]; active?: string; children: (row: Session) => JSX.Element }) {
-  const updates = new WeakMap<Element, (visible: boolean) => void>()
-  let observer: IntersectionObserver | undefined
-  onCleanup(() => observer?.disconnect())
   const positions = createMemo(() => {
     const map = new Map<string, number>()
     if (props.rows.length > 48) props.rows.forEach((row, i) => map.set(row.id, Math.floor(i / 12)))
@@ -217,10 +215,7 @@ function TaskWindow(props: { rows: Session[]; active?: string; children: (row: S
     })
   })
   return (
-    <Show
-      when={props.rows.length > 48 && typeof IntersectionObserver !== "undefined"}
-      fallback={<For each={props.rows}>{props.children}</For>}
-    >
+    <Show when={props.rows.length > 48} fallback={<For each={props.rows}>{props.children}</For>}>
       <Index each={blocks()}>
         {(rows, index) => {
           let block!: HTMLDivElement
@@ -230,17 +225,9 @@ function TaskWindow(props: { rows: Session[]; active?: string; children: (row: S
           const mounted = () => visible() || focused() || dragging() || activeBlock() === index
           onMount(() => {
             mountForFocus.set(block, setFocused)
-            updates.set(block, setVisible)
-            observer ??= new IntersectionObserver(
-              (entries) => {
-                for (const entry of entries) updates.get(entry.target)?.(entry.isIntersecting)
-              },
-              { root: block.closest('[data-slot="sidebar-task-scroll"]'), rootMargin: "240px 0px" },
-            )
-            observer.observe(block)
+            const unregister = registerTaskBlock(block, setVisible)
             onCleanup(() => {
-              observer?.unobserve(block)
-              updates.delete(block)
+              unregister()
               mountForFocus.delete(block)
             })
           })

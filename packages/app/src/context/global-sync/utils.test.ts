@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Agent, Model, ProviderListResponse } from "@novaway/sdk/v2/client"
 import { createStore } from "solid-js/store"
-import { directoryKey, normalizeAgentList, normalizeProviderList } from "./utils"
+import { directoryKey, normalizeAgentList, normalizeProviderList, projectProviderOverride } from "./utils"
 
 const agent = (name = "build") =>
   ({
@@ -32,6 +32,27 @@ describe("normalizeAgentList", () => {
   test("drops invalid payloads", () => {
     expect(normalizeAgentList({ name: "AbortError" })).toEqual([])
     expect(normalizeAgentList([{ name: "build" }, agent("docs")])).toEqual([agent("docs")])
+  })
+})
+
+describe("projectProviderOverride", () => {
+  const global = { provider: { local: { name: "Local", options: { timeout: 1000 } } }, disabled_providers: ["a"] }
+
+  test("shares an inherited catalog despite unrelated local changes or different object order", () => {
+    const config = createStore({
+      model: "local/example",
+      provider: { local: { options: { timeout: 1000 }, name: "Local" } },
+      disabled_providers: ["a"],
+    })[0]
+    expect(projectProviderOverride(config, global)).toBe(false)
+    expect(projectProviderOverride({ provider: {} }, {})).toBe(false)
+  })
+
+  test("keeps project provider settings and allow/deny lists isolated", () => {
+    expect(projectProviderOverride({ ...global, enabled_providers: [] }, global)).toBe(true)
+    expect(projectProviderOverride({ ...global, disabled_providers: [] }, global)).toBe(true)
+    const provider = { local: { name: "Local", options: { timeout: 2000 } } }
+    expect(projectProviderOverride({ ...global, provider }, global)).toBe(true)
   })
 })
 
