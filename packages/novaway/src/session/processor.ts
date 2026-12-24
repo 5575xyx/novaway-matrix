@@ -32,9 +32,16 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 const DOOM_LOOP_THRESHOLD = 3
 /** Stop the turn after this many permission/question rejections in one turn. */
 const MAX_CONSECUTIVE_DENIALS = 3
+/** 同一条助手消息里连续出现这么多无效工具调用时停止，避免模型反复空转。 */
+const MAX_CONSECUTIVE_INVALID_TOOLS = 3
 const log = Log.create({ service: "session.processor" })
 
+export type StopReason = "denial" | "error" | "invalid_tools"
 export type Result = "compact" | "stop" | "continue"
+export type ProcessResult = {
+  result: Result
+  stopReason?: StopReason
+}
 
 export type Event = LLM.Event
 
@@ -54,7 +61,7 @@ export interface Handle {
       attachments?: MessageV2.FilePart[]
     },
   ) => Effect.Effect<void>
-  readonly process: (streamInput: LLM.StreamInput) => Effect.Effect<Result>
+  readonly process: (streamInput: LLM.StreamInput) => Effect.Effect<ProcessResult>
 }
 
 type Input = {
@@ -81,6 +88,8 @@ interface ProcessorContext extends Input {
   shouldBreak: boolean
   /** Rejections observed in this turn. */
   denials: number
+  /** 同一步内连续无效工具调用数；成功工具结果会清零。 */
+  invalidTools: number
   snapshot: string | undefined
   blocked: boolean
   needsCompaction: boolean
@@ -133,6 +142,7 @@ export const layer = Layer.effect(
         toolcalls: {},
         shouldBreak: false,
         denials: 0,
+        invalidTools: 0,
         snapshot: initialSnapshot,
         blocked: false,
         needsCompaction: false,
@@ -496,6 +506,10 @@ export const layer = Layer.effect(
                 timestamp: DateTime.makeUnsafe(Date.now()),
               })
             }
+            if (toolCall?.part.tool === "invalid") ctx.invalidTools += 1
+            else {
+              ctx.invalidTools = 0
+            }
             yield* completeToolCall(value.toolCallId, output)
             return
           }
@@ -517,6 +531,7 @@ export const layer = Layer.effect(
                 timestamp: DateTime.makeUnsafe(Date.now()),
               })
             }
+            if (value.dynamic) ctx.invalidTools += 1
             yield* failToolCall(value.toolCallId, value.error)
             return
           }
@@ -814,7 +829,7 @@ export const layer = Layer.effect(
 
             yield* stream.pipe(
               Stream.tap((event) => handleEvent(event)),
-              Stream.takeUntil(() => ctx.needsCompaction),
+              Stream.takeUntil(() => ctx.needsCompaction || ctx.invalidTools >= MAX_CONSECUTIVE_INVALID_TOOLS),
               Stream.runDrain,
             )
           }).pipe(
@@ -866,9 +881,16 @@ export const layer = Layer.effect(
             Effect.ensuring(cleanup()),
           )
 
-          if (ctx.needsCompaction) return "compact"
-          if (ctx.blocked || ctx.assistantMessage.error) return "stop"
-          return "continue"
+          const outcome: ProcessResult = ctx.needsCompaction
+            ? { result: "compact" }
+            : ctx.invalidTools >= MAX_CONSECUTIVE_INVALID_TOOLS
+              ? { result: "stop", stopReason: "invalid_tools" }
+              : ctx.blocked
+                ? { result: "stop", stopReason: "denial" }
+                : ctx.assistantMessage.error
+                  ? { result: "stop", stopReason: "error" }
+                  : { result: "continue" }
+          return outcome
         })
       })
 

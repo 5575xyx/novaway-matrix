@@ -70,8 +70,8 @@ export const dict: Record<string, string> = {
 
   "ui.sessionTurn.status.delegating": "Delegating work",
   "ui.sessionTurn.status.planning": "Planning next steps",
-  "ui.sessionTurn.status.gatheringContext": "Exploring",
-  "ui.sessionTurn.status.gatheredContext": "Explored",
+  "ui.sessionTurn.status.gatheringContext": "Running commands",
+  "ui.sessionTurn.status.gatheredContext": "Ran commands",
   "ui.sessionTurn.status.searchingCodebase": "Searching the codebase",
   "ui.sessionTurn.status.searchingWeb": "Searching the web",
   "ui.sessionTurn.status.makingEdits": "Making edits",
@@ -247,4 +247,6 @@ export const dict: Record<string, string> = {
   "ui.question.multiHint": "Select all answers that apply",
   "ui.question.singleHint": "Select one answer",
   "ui.question.custom.placeholder": "Type your answer...",
+  "ui.messagePart.context.command.one": "{{count}} command",
+  "ui.messagePart.context.command.other": "{{count}} commands",
 }

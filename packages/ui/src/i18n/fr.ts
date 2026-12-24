@@ -46,8 +46,8 @@ export const dict = {
 
   "ui.sessionTurn.status.delegating": "Délégation du travail",
   "ui.sessionTurn.status.planning": "Planification des prochaines étapes",
-  "ui.sessionTurn.status.gatheringContext": "Exploration",
-  "ui.sessionTurn.status.gatheredContext": "Exploré",
+  "ui.sessionTurn.status.gatheringContext": "Running commands",
+  "ui.sessionTurn.status.gatheredContext": "Ran commands",
   "ui.sessionTurn.status.searchingCodebase": "Recherche dans la base de code",
   "ui.sessionTurn.status.searchingWeb": "Recherche sur le web",
   "ui.sessionTurn.status.makingEdits": "Application des modifications",
@@ -152,4 +152,6 @@ export const dict = {
   "ui.basicTool.called": "Appelé `{{tool}}`",
   "ui.message.duration.seconds": "{{count}}s",
   "ui.message.duration.minutesSeconds": "{{minutes}}m {{seconds}}s",
+  "ui.messagePart.context.command.one": "{{count}} command",
+  "ui.messagePart.context.command.other": "{{count}} commands",
 }

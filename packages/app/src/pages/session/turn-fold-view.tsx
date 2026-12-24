@@ -34,6 +34,7 @@ export function TurnFoldView(props: {
         aria-expanded={props.open}
         aria-controls={detailID}
         data-working={props.working ? "true" : undefined}
+        data-failed={props.failure ? "true" : undefined}
         onClick={() => props.onToggle?.()}
       >
         <span class="grid size-4 shrink-0 place-items-center text-foreground-subtle">

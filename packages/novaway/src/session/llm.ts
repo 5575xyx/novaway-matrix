@@ -244,6 +244,17 @@ const live: Layer.Layer<
       // Build guidance from the exact tool map sent to the provider, after
       // per-message switches and effective session/agent permissions.
       const tools = resolveTools(input)
+      if (!input.verification) {
+        tools.invalid = tool({
+          description: "Internal fallback for an invalid tool call.",
+          inputSchema: jsonSchema({ type: "object", properties: {}, additionalProperties: false }),
+          execute: async () => ({
+            title: "Invalid Tool",
+            output: "Use a listed tool with valid arguments, or reply without a tool call.",
+            metadata: {},
+          }),
+        })
+      }
       if (input.verification && input.toolChoice !== "none") {
         tools.invalid = tool({
           description: "Internal fallback for an invalid tool call.",
@@ -691,14 +702,14 @@ const live: Layer.Layer<
               toolName: lower,
             }
           }
-          return {
-            ...failed.toolCall,
-            input: JSON.stringify({
-              tool: failed.toolCall.toolName,
-              error: failed.error.message,
-            }),
-            toolName: "invalid",
+          if (Object.hasOwn(sortedTools, "invalid")) {
+            return {
+              ...failed.toolCall,
+              input: "{}",
+              toolName: "invalid",
+            }
           }
+          return null
         },
         temperature: params.temperature,
         topP: params.topP,

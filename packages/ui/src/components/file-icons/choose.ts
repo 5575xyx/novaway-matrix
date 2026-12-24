@@ -280,6 +280,8 @@ const ICON_MAPS: IconMaps = {
     doc: "Word",
     docx: "Word",
     docm: "Word",
+    eml: "Email",
+    msg: "Email",
     ppt: "Powerpoint",
     pptx: "Powerpoint",
     pptm: "Powerpoint",

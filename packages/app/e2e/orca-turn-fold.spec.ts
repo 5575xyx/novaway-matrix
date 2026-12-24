@@ -45,8 +45,8 @@ test.describe("Orca 风格聊天运行组", () => {
     await expect(detail).toHaveAttribute("aria-hidden", "false")
     await expect(group.locator(".turn-fold-fixture-row")).toHaveCount(2)
     const rail = group.locator('[data-component="turn-fold-rows"]')
-    const railStyle = await rail.evaluate((element) => getComputedStyle(element).borderLeftWidth)
-    expect(railStyle).toBe("1px")
+    const railImage = await rail.evaluate((element) => getComputedStyle(element).backgroundImage)
+    expect(railImage).toContain("linear-gradient")
   })
 
   test("窄屏不产生横向溢出，运行组明细仍可展开", async ({ page }) => {

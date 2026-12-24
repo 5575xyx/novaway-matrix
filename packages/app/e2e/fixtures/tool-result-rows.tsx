@@ -106,7 +106,7 @@ function Fixture() {
                 <For each={rows}>
                   {(row) => (
                     <div data-timeline-row="AssistantPart">
-                      <div data-slot="session-turn-assistant-content" data-testid={row.id}>
+                      <div data-slot="session-turn-assistant-content" data-content-kind="tool" data-testid={row.id}>
                         <Part part={row} message={message} />
                       </div>
                     </div>

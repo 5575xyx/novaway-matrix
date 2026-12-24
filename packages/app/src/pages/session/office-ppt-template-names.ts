@@ -71,6 +71,6 @@ export const officePptTemplateNames: Record<OfficePptTemplateID, string> = {
 
 export function officePptTemplateName(value: OfficePptTemplateID | "auto" | { name: string }) {
   if (typeof value === "object") return value.name
-  if (value === "auto") return "自动匹配"
-  return officePptTemplateNames[value] ?? "自动匹配"
+  if (value === "auto") return "PPT制作"
+  return officePptTemplateNames[value] ?? "PPT制作"
 }

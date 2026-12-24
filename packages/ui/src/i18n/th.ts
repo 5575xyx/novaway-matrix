@@ -47,8 +47,8 @@ export const dict = {
 
   "ui.sessionTurn.status.delegating": "มอบหมายงาน",
   "ui.sessionTurn.status.planning": "วางแผนขั้นตอนถัดไป",
-  "ui.sessionTurn.status.gatheringContext": "กำลังสำรวจ",
-  "ui.sessionTurn.status.gatheredContext": "สำรวจแล้ว",
+  "ui.sessionTurn.status.gatheringContext": "Running commands",
+  "ui.sessionTurn.status.gatheredContext": "Ran commands",
   "ui.sessionTurn.status.searchingCodebase": "กำลังค้นหาโค้ดเบส",
   "ui.sessionTurn.status.searchingWeb": "กำลังค้นหาบนเว็บ",
   "ui.sessionTurn.status.makingEdits": "กำลังแก้ไข",
@@ -153,4 +153,6 @@ export const dict = {
   "ui.basicTool.called": "เรียกใช้ `{{tool}}`",
   "ui.message.duration.seconds": "{{count}}วิ",
   "ui.message.duration.minutesSeconds": "{{minutes}}นาที {{seconds}}วิ",
+  "ui.messagePart.context.command.one": "{{count}} command",
+  "ui.messagePart.context.command.other": "{{count}} commands",
 }

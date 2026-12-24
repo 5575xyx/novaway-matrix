@@ -2,6 +2,7 @@ import { createMemo, For, Show } from "solid-js"
 import { Dialog } from "@novaway/ui/dialog"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { Icon } from "@novaway/ui/icon"
+import { officePptTemplateAccent } from "@/pages/session/office-ppt-template-colors"
 import { officePptTemplates } from "@/pages/session/office-ppt-template-catalog"
 import type { OfficePptTemplateChoice, OfficePptTemplateID } from "@/pages/session/office-export"
 import { OfficePptTemplatePreview } from "./office-ppt-template-preview"
@@ -25,11 +26,12 @@ export function OfficePptTemplateGallery(props: {
   onUpload?: () => void
 }) {
   const dialog = useDialog()
-  // 按来源分组：真实 PPTX 母版 / Presenton 开源模板 / Reveal 主题，没标来源的归到「内置风格」。
+  // 按来源分组：真实 PPTX 母版 / Presenton 开源模板 / Reveal 主题。旧内置样式没有独立预览，不再展示。
   const groups = createMemo(() => {
     const buckets = new Map<string, typeof officePptTemplates>()
     for (const template of officePptTemplates) {
-      const key = template.source ?? "内置风格"
+      if (!template.source) continue
+      const key = template.source
       const list = buckets.get(key) ?? []
       list.push(template)
       buckets.set(key, list)
@@ -37,7 +39,8 @@ export function OfficePptTemplateGallery(props: {
     return [...buckets.entries()]
   })
 
-  const selectedID = () => (typeof props.current === "object" ? undefined : (props.current as string))
+  const customTemplate = createMemo(() => (typeof props.current === "object" ? props.current : undefined))
+  const selectedID = () => (customTemplate() ? undefined : (props.current as string))
 
   return (
     <Dialog title="选择 PPT 模板" class="mx-auto w-full max-w-[1120px]">
@@ -51,9 +54,9 @@ export function OfficePptTemplateGallery(props: {
             onClick={() => props.onSelect("auto")}
           />
           <SpecialCard
-            active={typeof props.current === "object"}
-            title="AI 自定义"
-            description="描述想要的风格，现场生成配色"
+            active={!!customTemplate()}
+            title={customTemplate()?.name ?? "AI 自定义"}
+            description={customTemplate() ? "当前已生成，点击后可继续调整" : "描述想要的风格，现场生成配色"}
             icon="lu-square-pen"
             onClick={props.onCustom}
           />
@@ -94,6 +97,44 @@ export function OfficePptTemplateGallery(props: {
             </div>
           )}
         </For>
+
+        <Show when={customTemplate()}>
+          <div class="mb-6" data-component="office-ppt-custom-template-card">
+            <div class="mb-2 flex items-baseline gap-2">
+              <span class="text-12-medium text-foreground">自定义模板</span>
+              <span class="text-11-regular text-foreground-subtlest">1 个</span>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div class="group overflow-hidden rounded-xl border border-foreground/40 transition-colors hover:bg-hover">
+                <button type="button" class="block w-full text-left" onClick={props.onCustom}>
+                  <span class="relative block aspect-video w-full overflow-hidden bg-surface">
+                    <span
+                      class="absolute inset-3 rounded-lg border"
+                      style={{
+                        "background-color": `#${customTemplate()!.visual.pageBg}`,
+                        "border-color": `#${customTemplate()!.visual.accent}`,
+                      }}
+                    />
+                    <span
+                      class="absolute inset-x-6 top-8 h-2 rounded"
+                      style={{ "background-color": `#${customTemplate()!.visual.accent}` }}
+                    />
+                    <span
+                      class="absolute inset-x-6 top-12 h-1.5 rounded"
+                      style={{ "background-color": `#${customTemplate()!.visual.accent2}` }}
+                    />
+                  </span>
+                  <span class="block px-2.5 py-2">
+                    <span class="block truncate text-12-medium text-foreground">{customTemplate()!.name}</span>
+                    <span class="mt-0.5 line-clamp-2 block text-10-regular leading-4 text-foreground-subtle">
+                      {customTemplate()!.description}
+                    </span>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </Show>
       </div>
     </Dialog>
   )

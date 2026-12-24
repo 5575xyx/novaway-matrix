@@ -46,7 +46,7 @@ function Fold(props: { label: string; rows: string[]; testID: string }) {
 
 function Fixture() {
   return (
-    <main data-component="orca-turn-fold-fixture" class="mx-auto flex w-full max-w-[760px] flex-col gap-2 p-5">
+    <main data-app-mode="forge" data-component="orca-turn-fold-fixture" class="mx-auto flex w-full max-w-[760px] flex-col gap-2 p-5">
       <Fold testID="completed" label="已运行 2 条命令 和 已编辑 1 个文件" rows={completedRows} />
       <div data-component="turn-divider" class="turn-fold-fixture-divider">
         已中断

@@ -1037,6 +1037,35 @@ workflow.instance(
 )
 
 workflow.instance(
+  "consecutive invalid tool calls stop the turn",
+  () =>
+    Effect.gen(function* () {
+      const server = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Invalid tool calls", permissionMode: "bypassPermissions" })
+      yield* server.llm.tool("does-not-exist", { value: "one" })
+      yield* server.llm.tool("does-not-exist", { value: "two" })
+      yield* server.llm.tool("does-not-exist", { value: "three" })
+      yield* user(session.id, "Use the invalid tool three times")
+      yield* prompt.loop({ sessionID: session.id })
+
+      const hits = yield* server.llm.hits
+      const calls = yield* server.llm.calls
+      const invalid = (yield* sessions.messages({ sessionID: session.id })).flatMap((msg) =>
+        msg.parts.filter((part): part is MessageV2.ToolPart => part.type === "tool" && part.tool === "invalid"),
+      )
+
+      expect(calls).toBe(1)
+      expect(hits).toHaveLength(1)
+      expect(invalid).toHaveLength(3)
+      expect(invalid.every((part) => part.state.status === "completed")).toBe(true)
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
   "automatic compaction retains the repeated failure guard and permits corrected arguments",
   () =>
     Effect.gen(function* () {

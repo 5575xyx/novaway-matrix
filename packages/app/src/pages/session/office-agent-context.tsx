@@ -62,6 +62,7 @@ export const { use: useOfficeAgent, provider: OfficeAgentProvider } = createSimp
         quickMode: false,
         launchConfig: searchLaunchConfig,
         pptTemplate: (searchPptTemplate ?? "auto") as OfficePptTemplateID | "auto" | "custom",
+        pptTemplateDismissed: false,
         customPptTemplate: undefined as OfficePptCustomTemplate | undefined,
         pptAnimationEnabled: false,
         pptNarrationEnabled: false,
@@ -100,6 +101,7 @@ export const { use: useOfficeAgent, provider: OfficeAgentProvider } = createSimp
       activeAction: () => officeActionByID(activeID()),
       quickMode: () => store.quickMode,
       pptTemplate,
+      pptTemplateChipVisible: () => !store.pptTemplateDismissed && (pptTemplate() !== "auto" || activeID() === "ppt"),
       launchConfig,
       selectedLaunchConfig: () => store.launchConfig,
       pptAnimationEnabled,
@@ -110,6 +112,7 @@ export const { use: useOfficeAgent, provider: OfficeAgentProvider } = createSimp
       },
       select(id: HomeActionId) {
         touched = true
+        if (id === "ppt") setStore("pptTemplateDismissed", false)
         setStore("active", id)
       },
       selectQuickMode(value: boolean) {
@@ -117,12 +120,18 @@ export const { use: useOfficeAgent, provider: OfficeAgentProvider } = createSimp
       },
       selectPptTemplate(template: OfficePptTemplateChoice) {
         touched = true
+        setStore("pptTemplateDismissed", false)
         if (typeof template === "object") {
           setStore("customPptTemplate", template)
           setStore("pptTemplate", "custom")
           return
         }
         setStore("pptTemplate", template)
+      },
+      dismissPptTemplate() {
+        touched = true
+        setStore("pptTemplate", "auto")
+        setStore("pptTemplateDismissed", true)
       },
       setPptAnimationEnabled(value: boolean) {
         touched = true

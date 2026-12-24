@@ -227,6 +227,13 @@ export const SettingsGeneral: Component = () => {
       reset: () => settings.general.setShowDatabase(settings.defaults.general.showDatabase),
     },
     {
+      id: "showReasoningSummaries",
+      label: () => language.t("settings.general.row.reasoningSummaries.title"),
+      read: () => settings.general.showReasoningSummaries(),
+      initial: settings.defaults.general.showReasoningSummaries,
+      reset: () => settings.general.setShowReasoningSummaries(settings.defaults.general.showReasoningSummaries),
+    },
+    {
       id: "liveFileFollow",
       label: () => language.t("settings.general.row.liveFileFollow.title"),
       read: () => settings.general.liveFileFollow(),
@@ -573,6 +580,18 @@ export const SettingsGeneral: Component = () => {
             <Switch
               checked={settings.general.showDatabase()}
               onChange={(checked) => settings.general.setShowDatabase(checked)}
+            />
+          </div>
+        </SettingsRow>
+
+        <SettingsRow
+          title={language.t("settings.general.row.reasoningSummaries.title")}
+          description={language.t("settings.general.row.reasoningSummaries.description")}
+        >
+          <div data-action="settings-reasoning-summaries">
+            <Switch
+              checked={settings.general.showReasoningSummaries()}
+              onChange={(checked) => settings.general.setShowReasoningSummaries(checked)}
             />
           </div>
         </SettingsRow>

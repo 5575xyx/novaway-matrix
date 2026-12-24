@@ -666,7 +666,7 @@ function taskSession(
     .sort((a, b) => (b.time.created ?? 0) - (a.time.created ?? 0))[0]?.id
 }
 
-const CONTEXT_GROUP_TOOLS = new Set(["read", "glob", "grep", "list"])
+const CONTEXT_GROUP_TOOLS = new Set(["read", "glob", "grep", "list", "bash", "powershell"])
 // todowrite 曾在这里被隐藏;现在聊天区按待办清单分组,待办创建/更新的工具卡
 // 是分组锚点(与原型一致),不再隐藏。todoedit 一直都可见。
 const HIDDEN_TOOLS = new Set<string>([])
@@ -1043,7 +1043,8 @@ function contextToolSummary(parts: ToolPart[]) {
   const read = parts.filter((part) => part.tool === "read").length
   const search = parts.filter((part) => part.tool === "glob" || part.tool === "grep").length
   const list = parts.filter((part) => part.tool === "list").length
-  return { read, search, list }
+  const commands = parts.filter((part) => part.tool === "bash" || part.tool === "powershell").length
+  return { read, search, list, commands }
 }
 
 function ExaOutput(props: { output?: string }) {
@@ -1282,6 +1283,12 @@ export function ContextToolGroup(props: { parts: ToolPart[]; busy?: boolean }) {
                     count: summary().list,
                     one: i18n.t("ui.messagePart.context.list.one"),
                     other: i18n.t("ui.messagePart.context.list.other"),
+                  },
+                  {
+                    key: "commands",
+                    count: summary().commands,
+                    one: i18n.t("ui.messagePart.context.command.one"),
+                    other: i18n.t("ui.messagePart.context.command.other"),
                   },
                 ]}
                 fallback=""
@@ -1726,6 +1733,17 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
 
   const render = createMemo(() => ToolRegistry.render(part().tool) ?? GenericTool)
 
+  const singleFilePatch = createMemo(
+    () => part().tool === "apply_patch" && patchFiles(partMetadata().files).length === 1,
+  )
+  const hasFilename = createMemo(() => {
+    const tool = part().tool
+    if (tool === "apply_patch") return singleFilePatch()
+    if (tool !== "edit" && tool !== "write") return false
+    const path = filePathOf(partMetadata(), input(), toolTitle())
+    return !!path && !!getFilename(path)
+  })
+
   // 图片归属见 ./tool-attachments：截图类工具走轮尾「验证结果」，其余留在本行。
   const attachments = createMemo<ToolAttachment[]>(() => toolImageAttachments(part().tool, part().state))
 
@@ -1753,6 +1771,8 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
         data-tool={part().tool}
         data-status={toolStatus().tone}
         data-timeline-part-id={part().id}
+        data-single-file={singleFilePatch() ? "true" : undefined}
+        data-has-filename={hasFilename() ? "true" : undefined}
       >
         <span data-slot="tool-status-icon" data-tone={toolStatus().tone} aria-hidden="true">
           <Icon
@@ -3231,7 +3251,7 @@ ToolRegistry.register({
                 return (
                   <div data-slot="question-answer-item">
                     <div data-slot="question-text">{q.question}</div>
-                    <div data-slot="answer-text">
+                    <div data-slot="answer-text" data-has-icon={answer().length ? "true" : undefined}>
                       <Show when={answer().length} fallback={i18n.t("ui.question.answer.none")}>
                         <Icon name="lu-check" size="small" aria-hidden="true" />
                         <span>{answer().join(", ")}</span>

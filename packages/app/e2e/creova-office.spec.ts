@@ -284,12 +284,13 @@ test("a late command response cannot replace the refreshed plugin commands", asy
 
 test("the project draft offers Office starters and lets the user preview a template", async ({ page }) => {
   await page.goto(workspace)
-  const template = page.locator(templateAction)
   await page.getByRole("button", { name: "演示模板", exact: true }).click()
-  await page.getByRole("button", { name: /管理层决策汇报/ }).click()
-  await expect(page.locator(input)).toContainText("制作可编辑 PPT")
-  await page.locator(addAction).click()
-  await template.click()
+  const strip = page.locator('[data-component="office-ppt-template-strip"]')
+  await expect(strip.locator("img").first()).toBeVisible()
+  await strip.getByRole("button", { name: "Swiss Grid 瑞士网格", exact: true }).click()
+  const chip = page.locator('[data-component="prompt-office-ppt-template-chip"]')
+  await expect(chip).toContainText("Swiss Grid 瑞士网格")
+  await chip.click()
   const picker = page.getByRole("dialog").last()
   const card = picker
     .getByText("Swiss Grid 瑞士网格", { exact: true })

@@ -6817,7 +6817,7 @@ ${text}
           })
           if (verifying) {
             const hasToolCall = MessageV2.parts(handle.message.id).some((part) => part.type === "tool")
-            if (isLastStep || result !== "continue" || !hasToolCall) return "break" as const
+            if (isLastStep || result.result !== "continue" || !hasToolCall) return "break" as const
           }
 
           if (structured !== undefined) {
@@ -6839,7 +6839,14 @@ ${text}
             }
           }
 
-          if (result === "stop") {
+          if (result.result === "stop") {
+            if (result.stopReason === "invalid_tools") {
+              yield* blockDelivery(
+                workflowTurnID,
+                handle.message,
+                "连续 3 次工具调用无效，任务已停止。请检查请求和工具参数，再重新发起或继续。",
+              )
+            }
             const assistantMsg = yield* sessions
               .findMessage(sessionID, (message) => message.info.id === handle.message.id)
               .pipe(Effect.orDie)
@@ -6855,7 +6862,7 @@ ${text}
             }).pipe(Effect.ignore)
             return "break" as const
           }
-          if (result === "compact") {
+          if (result.result === "compact") {
             yield* compaction.create({
               sessionID,
               agent: lastUser.agent,

@@ -45,8 +45,8 @@ export const dict = {
 
   "ui.sessionTurn.status.delegating": "作業を委任中",
   "ui.sessionTurn.status.planning": "次のステップを計画中",
-  "ui.sessionTurn.status.gatheringContext": "探索中",
-  "ui.sessionTurn.status.gatheredContext": "探索済み",
+  "ui.sessionTurn.status.gatheringContext": "Running commands",
+  "ui.sessionTurn.status.gatheredContext": "Ran commands",
   "ui.sessionTurn.status.searchingCodebase": "コードベースを検索中",
   "ui.sessionTurn.status.searchingWeb": "ウェブを検索中",
   "ui.sessionTurn.status.makingEdits": "編集を実行中",
@@ -151,4 +151,6 @@ export const dict = {
   "ui.basicTool.called": "`{{tool}}` を呼び出しました",
   "ui.message.duration.seconds": "{{count}}秒",
   "ui.message.duration.minutesSeconds": "{{minutes}}分 {{seconds}}秒",
+  "ui.messagePart.context.command.one": "{{count}} command",
+  "ui.messagePart.context.command.other": "{{count}} commands",
 }

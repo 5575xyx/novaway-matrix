@@ -56,8 +56,8 @@ export const dict = {
 
   "ui.sessionTurn.status.delegating": "正在委派工作",
   "ui.sessionTurn.status.planning": "正在規劃下一步",
-  "ui.sessionTurn.status.gatheringContext": "正在探索",
-  "ui.sessionTurn.status.gatheredContext": "已探索",
+  "ui.sessionTurn.status.gatheringContext": "正在執行命令",
+  "ui.sessionTurn.status.gatheredContext": "已執行命令",
   "ui.sessionTurn.status.searchingCodebase": "正在搜尋程式碼庫",
   "ui.sessionTurn.status.searchingWeb": "正在搜尋網頁",
   "ui.sessionTurn.status.makingEdits": "正在修改",
@@ -162,4 +162,6 @@ export const dict = {
   "ui.basicTool.called": "呼叫了 `{{tool}}`",
   "ui.message.duration.seconds": "{{count}}秒",
   "ui.message.duration.minutesSeconds": "{{minutes}}分 {{seconds}}秒",
+  "ui.messagePart.context.command.one": "{{count}} 條命令",
+  "ui.messagePart.context.command.other": "{{count}} 條命令",
 } satisfies Partial<Record<Keys, string>>

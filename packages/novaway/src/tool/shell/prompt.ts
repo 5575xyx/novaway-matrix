@@ -18,6 +18,7 @@ export type Limits = {
   maxLines: number
   maxBytes: number
   timeoutMs: number
+  quickTimeoutMs: number
   maxTimeoutMs: number
 }
 
@@ -130,7 +131,8 @@ function bashCommandSection(chain: string, limits: Limits) {
 
 Usage notes:
   - The command argument is required.
-  - You can specify an optional timeout in milliseconds. If not specified, commands will time out after ${limits.timeoutMs}ms (${Math.round(limits.timeoutMs / 60000)} minutes). Requested timeouts are capped at ${limits.maxTimeoutMs}ms (${Math.round(limits.maxTimeoutMs / 60000)} minutes); pass a larger timeout for commands that are expected to take longer.
+  - You can specify an optional timeout in milliseconds. If not specified, read-only checks (git status/diff/log, rg/grep, ls/cat) time out after ${limits.quickTimeoutMs}ms; other commands time out after ${limits.timeoutMs}ms. Requested timeouts are capped at ${limits.maxTimeoutMs}ms; pass a larger timeout for commands that are expected to take longer.
+  - A clearly read-only check that is still running shortly after start may automatically return as a background job, so do not wait synchronously on uncertain commands.
   - It is very helpful if you write a clear, concise description of what this command does in 5-10 words.
   - If the output exceeds ${limits.maxLines} lines or ${limits.maxBytes} bytes, it will be truncated and the full output will be written to a file. You can use Read with offset/limit to read specific sections or Grep to search the full content. Do NOT use \`head\`, \`tail\`, or other truncation commands to limit output; the full output will already be captured to a file for more precise searching.
 
@@ -183,7 +185,7 @@ Before executing the command, please follow these steps:
 
 Usage notes:
   - The command argument is required.
-  - You can specify an optional timeout in milliseconds. If not specified, commands will time out after ${limits.timeoutMs}ms (${Math.round(limits.timeoutMs / 60000)} minutes). Requested timeouts are capped at ${limits.maxTimeoutMs}ms (${Math.round(limits.maxTimeoutMs / 60000)} minutes); pass a larger timeout for commands that are expected to take longer.
+  - You can specify an optional timeout in milliseconds. If not specified, read-only checks (git status/diff/log, rg/grep, ls/cat) time out after ${limits.quickTimeoutMs}ms; other commands time out after ${limits.timeoutMs}ms. Requested timeouts are capped at ${limits.maxTimeoutMs}ms; pass a larger timeout for commands that are expected to take longer.
   - It is very helpful if you write a clear, concise description of what this command does in 5-10 words.
   - If the output exceeds ${limits.maxLines} lines or ${limits.maxBytes} bytes, it will be truncated and the full output will be written to a file. You can use Read with offset/limit to read specific sections or Grep to search the full content. Do NOT use \`Select-Object -First\`, \`Select-Object -Last\`, or other truncation commands to limit output; the full output will already be captured to a file for more precise searching.
 
@@ -240,7 +242,7 @@ Before executing the command, please follow these steps:
 
 Usage notes:
   - The command argument is required.
-  - You can specify an optional timeout in milliseconds. If not specified, commands will time out after ${limits.timeoutMs}ms (${Math.round(limits.timeoutMs / 60000)} minutes). Requested timeouts are capped at ${limits.maxTimeoutMs}ms (${Math.round(limits.maxTimeoutMs / 60000)} minutes); pass a larger timeout for commands that are expected to take longer.
+  - You can specify an optional timeout in milliseconds. If not specified, read-only checks (git status/diff/log, rg/grep, ls/cat) time out after ${limits.quickTimeoutMs}ms; other commands time out after ${limits.timeoutMs}ms. Requested timeouts are capped at ${limits.maxTimeoutMs}ms; pass a larger timeout for commands that are expected to take longer.
   - It is very helpful if you write a clear, concise description of what this command does in 5-10 words.
   - If the output exceeds ${limits.maxLines} lines or ${limits.maxBytes} bytes, it will be truncated and the full output will be written to a file. You can use Read with offset/limit to read specific sections or Grep to search the full content. Do NOT use \`more\` or other pagination commands to limit output; the full output will already be captured to a file for more precise searching.
 

@@ -113,7 +113,6 @@ import {
 import {
   resolveTimelineViewportAnchor,
   timelineRecoveryWindow,
-  timelineScrollTrail,
   type TimelineViewportAnchor,
 } from "./message-timeline.viewport"
 import { createTurnTime } from "./message-timeline.timing"
@@ -1633,6 +1632,17 @@ export function MessageTimeline(props: {
     return result
   })
   const mountedRows = new Set<string>()
+  const recentRows = new Map<string, number>()
+  const recentRowLimit = 160
+  let recentRowSequence = 0
+  const rememberRow = (key: string, touch = true) => {
+    if (!touch && recentRows.has(key)) return
+    recentRows.delete(key)
+    recentRows.set(key, ++recentRowSequence)
+    if (recentRows.size <= recentRowLimit) return
+    const oldest = recentRows.keys().next().value
+    if (oldest !== undefined) recentRows.delete(oldest)
+  }
   const [scrollTrail, setScrollTrail] = createSignal<string[]>([], { equals: sameKeys })
   const liveRows = createMemo(() => {
     const id = activeMessageID()
@@ -2064,6 +2074,12 @@ export function MessageTimeline(props: {
     onCleanup(() => root.removeEventListener("wheel", wheel))
   })
 
+  const retainScrollRows = () => {
+    if (!virtualizer || virtualFallback()) return
+    for (const key of mountedRows) rememberRow(key, false)
+    setScrollTrail([...recentRows.keys()])
+  }
+
   const handleListWheel = (root: HTMLDivElement, event: WheelEvent) => {
     const delta = normalizeWheelDelta({
       deltaY: event.deltaY,
@@ -2071,6 +2087,9 @@ export function MessageTimeline(props: {
       rootHeight: event.deltaMode === 2 ? root.clientHeight : 0,
     })
     if (!delta) return
+    if (delta < 0 || scrollTrail().length > 0 || !props.shouldAnchorBottom()) {
+      retainScrollRows()
+    }
     markBoundaryGesture({ root, target: event.target, delta, onMarkScrollGesture: props.onMarkScrollGesture })
   }
 
@@ -2087,6 +2106,9 @@ export function MessageTimeline(props: {
     const delta = prev - next
     if (!delta) return
 
+    if (delta < 0 || scrollTrail().length > 0 || !props.shouldAnchorBottom()) {
+      retainScrollRows()
+    }
     markBoundaryGesture({
       root: event.currentTarget,
       target: event.target,
@@ -2108,8 +2130,50 @@ export function MessageTimeline(props: {
   // gesture. Only an active reply needs to defer Markdown while reading.
   const [readingHistory, setReadingHistory] = createSignal(false)
   const deferStreaming = createMemo(() => readingHistory() && working() && !props.shouldAnchorBottom())
+  const pausedAnimations = new Set<Animation>()
+  const pauseAnimation = (animation: Animation) => {
+    if (animation.playState !== "running" || animation.effect?.getComputedTiming().iterations !== Infinity) return
+    animation.pause()
+    pausedAnimations.add(animation)
+  }
+  const resumePausedAnimations = (doc: Document) => {
+    if (pausedAnimations.size === 0) return
+    const active = new Set(doc.getAnimations())
+    for (const animation of pausedAnimations) {
+      if (!active.has(animation)) continue
+      if (animation.playState === "paused") animation.play()
+    }
+    pausedAnimations.clear()
+  }
+  createEffect(() => {
+    const active = readingHistory()
+    const doc = scrollRoot()?.ownerDocument
+    if (!doc) return
+    if (active) {
+      for (const animation of doc.getAnimations()) pauseAnimation(animation)
+      const onAnimationStart = (event: AnimationEvent) => {
+        if (event.target instanceof Element) {
+          for (const animation of event.target.getAnimations()) pauseAnimation(animation)
+        }
+      }
+      doc.addEventListener("animationstart", onAnimationStart, true)
+      onCleanup(() => {
+        doc.removeEventListener("animationstart", onAnimationStart, true)
+        resumePausedAnimations(doc)
+      })
+      return
+    }
+    resumePausedAnimations(doc)
+  })
   let readingTimer: ReturnType<typeof setTimeout> | undefined
+  let retentionTimer: ReturnType<typeof setTimeout> | undefined
   const readingIdleMs = 250
+  const retentionIdleMs = 1200
+  const releaseScrollRows = () => {
+    retentionTimer = undefined
+    recentRows.clear()
+    setScrollTrail([])
+  }
   const finishReading = () => {
     const remaining = readingIdleMs - (performance.now() - lastReadingScroll)
     if (remaining > 0) {
@@ -2117,17 +2181,22 @@ export function MessageTimeline(props: {
       return
     }
     readingTimer = undefined
-    setScrollTrail([])
     setReadingHistory(false)
+    if (listRoot) props.onScheduleScrollState(listRoot)
+    clearTimeout(retentionTimer)
+    retentionTimer = setTimeout(releaseScrollRows, retentionIdleMs)
   }
   let lastReadingScroll = 0
   createEffect(
     on(sessionKey, () => {
+      recentRows.clear()
       setScrollTrail([])
       setReadingHistory(false)
       onCleanup(() => {
         clearTimeout(readingTimer)
+        clearTimeout(retentionTimer)
         readingTimer = undefined
+        retentionTimer = undefined
       })
     }),
   )
@@ -2143,25 +2212,25 @@ export function MessageTimeline(props: {
     fallbackFrame = undefined
     widthAnchor = undefined
     previewAnchor = undefined
+    clearTimeout(retentionTimer)
+    retentionTimer = undefined
     if (virtualizer) readingAnchor = captureViewportAnchor(virtualizer)
     props.onUserScroll()
     props.onAutoScrollHandleScroll(offset)
     measuredBottomAnchored = props.shouldAnchorBottom()
+    if (!measuredBottomAnchored) setReadingHistory(true)
     if (!measuredBottomAnchored) {
-      if (virtualizer && !virtualFallback()) {
-        const first = virtualizer.findItemIndex(offset + 1)
-        const last = virtualizer.findItemIndex(offset + virtualizer.viewportSize)
-        setScrollTrail(timelineScrollTrail(timelineRowKeys(), mountedRows, first, last))
-      }
+      retainScrollRows()
+    }
+    if (!measuredBottomAnchored || scrollTrail().length > 0) {
       lastReadingScroll = performance.now()
       if (!readingTimer) {
-        setReadingHistory(true)
         readingTimer = setTimeout(finishReading, readingIdleMs)
       }
     }
     props.onMarkScrollGesture(root)
     props.onHistoryScroll(offset)
-    props.onScheduleScrollState(root)
+    if (measuredBottomAnchored) props.onScheduleScrollState(root)
   }
 
   // 聊天列宽变化后的滚动补偿:开/关右侧面板、居中模式切换都会改列宽,行高随之重排。
@@ -2462,6 +2531,32 @@ export function MessageTimeline(props: {
     layout.sidePane.add(isOfficePreviewPath(normalized) ? "office" : "preview")
   }
 
+  const assistantPartContentKind = (row: TimelineRowMap["AssistantPart"]) => {
+    if (row.group.type === "context") return "context"
+    if (row.group.type === "reasoning") return "reasoning"
+    return getMsgPart(row.group.ref.messageID, row.group.ref.partID)?.type ?? "other"
+  }
+
+  const assistantPartStepLook = (row: TimelineRowMap["AssistantPart"]) => {
+    if (row.group.type === "context") {
+      const failed = row.group.refs.some((ref) => {
+        const part = getMsgPart(ref.messageID, ref.partID)
+        return part?.type === "tool" && part.state.status === "error"
+      })
+      return failed ? "error" : undefined
+    }
+    if (row.group.type === "reasoning") return "reasoning"
+    const part = getMsgPart(row.group.ref.messageID, row.group.ref.partID)
+    if (part?.type === "text") return "text"
+    if (part?.type === "tool" && part.state.status === "error") return "error"
+  }
+
+  const foldStepLook = (row: TimelineRow.TimelineRow) => {
+    if (row._tag === "Thinking") return "reasoning"
+    if (row._tag !== "AssistantPart") return
+    return assistantPartStepLook(row)
+  }
+
   const renderAssistantPartGroup = (row: Accessor<TimelineRowMap["AssistantPart"]>) => {
     if (untrack(row).group.type === "context") {
       const parts = createMemo(() => {
@@ -2669,11 +2764,20 @@ export function MessageTimeline(props: {
         const assistantHeaderTime = createMemo(() =>
           formatMessageTimeLabel(created(), language.intl(), language.t("session.turn.actions.yesterday")),
         )
+        const hasText = createMemo(() =>
+          getMsgParts(userMessageRow().userMessageID).some(
+            (part) => part.type === "text" && !part.synthetic && !!part.text,
+          ),
+        )
         return (
           <TimelineRowFrame row={userMessageRow}>
             <Show when={message()}>
               {(message) => (
-                <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
+                <div
+                  data-slot="session-turn-message-container"
+                  data-user-message-text={hasText() ? "true" : undefined}
+                  class="w-full px-4 md:px-5"
+                >
                   <div data-slot="session-turn-message-content" aria-live="off">
                     <Message
                       message={message()}
@@ -2723,11 +2827,7 @@ export function MessageTimeline(props: {
       }
       case "AssistantPart": {
         const assistantPartRow = row as Accessor<TimelineRowByTag<"AssistantPart">>
-        const assistantPartKind = createMemo(() => {
-          const group = assistantPartRow().group
-          if (group.type !== "part") return group.type
-          return getMsgPart(group.ref.messageID, group.ref.partID)?.type ?? "part"
-        })
+        const assistantPartKind = createMemo(() => assistantPartContentKind(assistantPartRow()))
         return (
           <TimelineRowFrame row={assistantPartRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
@@ -2740,6 +2840,7 @@ export function MessageTimeline(props: {
                 <div class="min-w-0 flex-1">
                   <div
                     data-slot="session-turn-assistant-content"
+                    data-content-kind={assistantPartKind()}
                     aria-hidden={workingTurn(assistantPartRow().userMessageID)}
                     class="min-w-0"
                   >
@@ -2895,6 +2996,7 @@ export function MessageTimeline(props: {
 
   function TimelineRowView(props: { rowKey: string }) {
     const key = props.rowKey
+    rememberRow(key)
     mountedRows.add(key)
     onCleanup(() => mountedRows.delete(key))
     return <Show when={timelineRowByKey(props.rowKey)}>{(item) => <TimelineRowDispatch row={item} />}</Show>
@@ -3362,7 +3464,12 @@ export function MessageTimeline(props: {
       <div data-component="turn-fold-rows" data-variant={completed() ? "history" : undefined} data-tool-density="compact">
         <Index each={props.row().rows}>
           {(row) => (
-            <div data-slot="fold-step" data-step-kind={row()._tag} class="min-w-0 w-full">
+            <div
+              data-slot="fold-step"
+              data-step-kind={row()._tag}
+              data-step-look={foldStepLook(row())}
+              class="min-w-0 w-full"
+            >
               <TimelineRowDispatch row={row} />
             </div>
           )}

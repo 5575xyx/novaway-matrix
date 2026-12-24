@@ -3,8 +3,9 @@ import { expect, test, type Locator } from "@playwright/test"
 const statusIcon = '[data-slot="tool-status-icon"] use'
 const trigger = '[data-slot="collapsible-trigger"]'
 
-async function expectStatus(row: Locator, tone: "success" | "critical") {
+async function expectStatus(row: Locator, tone: "success" | "critical", expected?: RegExp) {
   const icon = row.locator(statusIcon)
+  const href = expected ?? (tone === "success" ? /-lu-check$/ : /-lu-x$/)
   const themedColor = await row.evaluate((element, tone) => {
     const sample = document.createElement("span")
     sample.style.color = `var(--icon-${tone}-base)`
@@ -13,7 +14,7 @@ async function expectStatus(row: Locator, tone: "success" | "critical") {
     sample.remove()
     return color
   }, tone)
-  await expect(icon).toHaveAttribute("href", tone === "success" ? /-lu-check$/ : /-lu-x$/)
+  await expect(icon).toHaveAttribute("href", href)
   await expect(icon).toHaveCSS("color", themedColor)
 }
 
@@ -22,17 +23,18 @@ for (const scheme of ["light", "dark"] as const) {
     await page.goto("/e2e/fixtures/tool-result-rows.html")
     await page.getByRole("button", { name: new RegExp(`^${scheme}$`, "i") }).click()
     await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme)
-    for (const [id, tone] of [
+    for (const [id, tone, icon] of [
       ["edit", "success"],
-      ["bash", "success"],
+      // bash 行用终端字形代替对勾，语义颜色（成功绿）仍然保留。
+      ["bash", "success", /-terminal$/],
       ["write", "critical"],
       ["apply_patch", "critical"],
       ["context", "success"],
     ] as const) {
       const row = page.getByTestId(id)
-      await expectStatus(row, tone)
+      await expectStatus(row, tone, icon)
       await row.locator(trigger).hover()
-      await expectStatus(row, tone)
+      await expectStatus(row, tone, icon)
     }
   })
 }

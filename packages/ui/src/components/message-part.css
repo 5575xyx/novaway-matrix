@@ -372,7 +372,7 @@
       color: var(--foreground-subtlest);
     }
 
-    p:has(strong) {
+    p[data-has-strong] {
       margin-top: 24px;
       margin-bottom: 0;
 

@@ -100,6 +100,7 @@ packages/desktop/.artifacts/
 packages/app/e2e/.artifacts/
 packages/app/test-results*/
 packages/app/e2e/test-results*/
+packages/app/e2e/.perf-probe-data/
 packages/app/e2e/window3301-results/
 /.novaway/browser/
 /packages/novaway/pip/cache/

@@ -76,6 +76,11 @@ const SidePaneSessionPanel = lazy(() =>
 const SidePaneBackgroundOutput = lazy(() =>
   import("@/pages/session/side-pane-background").then((module) => ({ default: module.SidePaneBackgroundOutput })),
 )
+const OperationsWorkbenchPanel = lazy(() =>
+  import("@/pages/pulse/operations-workbench-panel").then((module) => ({
+    default: module.OperationsWorkbenchPanel,
+  })),
+)
 const TerminalPanel = lazy(() =>
   import("@/pages/session/terminal-panel").then((module) => ({ default: module.TerminalPanel })),
 )
@@ -105,13 +110,21 @@ const sidePaneTabs: Array<{
   { id: "review", icon: "review", labelKey: "sidePane.tab.review" },
   { id: "super-agent", icon: "task", labelKey: "sidePane.tab.superAgent" },
   { id: "android-emulator", icon: "smartphone", labelKey: "sidePane.tab.androidEmulator" },
+  { id: "operations-workbench", icon: "browser", labelKey: "sidePane.tab.operationsWorkbench" },
 ]
 
 // Office is a file host, not a separate creation tool. Super-Agent stays available for existing
 // tabs, but is not offered as a launcher entry.
 const launcherTabs = sidePaneTabs.filter((item) => item.id !== "office" && item.id !== "super-agent")
 const sidePaneTabMeta = (tab: string) => sidePaneTabs.find((item) => item.id === tab) ?? sidePaneTabs[0]
-const workspaceOnlyTabs = new Set<SidePaneTab>(["preview", "office", "terminal", "review", "super-agent"])
+const workspaceOnlyTabs = new Set<SidePaneTab>([
+  "preview",
+  "office",
+  "terminal",
+  "review",
+  "super-agent",
+  "operations-workbench",
+])
 
 /**
  * 动态标签（会话）的图标与标题。
@@ -179,7 +192,12 @@ export function SessionSidePanel(props: {
   // The host records a task's parent and directory before the worker starts.
   // Follow only descendants in this workspace, including the coordinator's own workers.
   const taskParents = new Map<string, string | null>()
-  createEffect(on(() => sdk.directory, () => taskParents.clear()))
+  createEffect(
+    on(
+      () => sdk.directory,
+      () => taskParents.clear(),
+    ),
+  )
   const belongsToOfficePanel = (sessionID: string) => {
     const owner = panelOwner()
     if (!owner) return false
@@ -197,10 +215,12 @@ export function SessionSidePanel(props: {
     }
     return false
   }
-  onCleanup(sdk.event.on("agent.started", (event) => {
-    const data = event.properties
-    taskParents.set(data.sessionID, data.worktree ? null : data.parentSessionID)
-  }))
+  onCleanup(
+    sdk.event.on("agent.started", (event) => {
+      const data = event.properties
+      taskParents.set(data.sessionID, data.worktree ? null : data.parentSessionID)
+    }),
+  )
   const [androidEmulatorReady, setAndroidEmulatorReady] = createSignal(false)
   const [androidEmulatorStatusLoaded, setAndroidEmulatorStatusLoaded] = createSignal(false)
   const updateAndroidEmulatorReadiness = (status: AndroidEmulatorStatusSnapshot) => {
@@ -333,10 +353,7 @@ export function SessionSidePanel(props: {
   }
 
   const followOffice = () =>
-    props.workspaceAvailable &&
-    !!panelOwner() &&
-    !layout.chatFocus() &&
-    settings.general.liveFileFollow()
+    props.workspaceAvailable && !!panelOwner() && !layout.chatFocus() && settings.general.liveFileFollow()
   const revealOffice = () => {
     if (liveFollowState().hijacked) return false
     setLiveFollowState(beginFollow(liveFollowState(), layout.sidePane.opened()))
@@ -509,7 +526,9 @@ export function SessionSidePanel(props: {
       () => openedTabs().length,
       (count, previous) => {
         const generation = ++fileHostCleanupGeneration
-        onCleanup(() => { fileHostCleanupGeneration++ })
+        onCleanup(() => {
+          fileHostCleanupGeneration++
+        })
         queueMicrotask(() => {
           if (generation !== fileHostCleanupGeneration || openedTabs().length !== count) return
           const active = layout.sidePane.activeTab()
@@ -822,6 +841,7 @@ export function SessionSidePanel(props: {
       )
     if (id === "review") return props.reviewPanel()
     if (id === "super-agent") return <SuperAgentPanel />
+    if (id === "operations-workbench") return <OperationsWorkbenchPanel />
     if (id === "android-emulator")
       return (
         <Suspense fallback={paneLoading()}>
@@ -1250,7 +1270,7 @@ export function SessionSidePanel(props: {
                 {(activity) => <OfficeDraft activity={activity()} />}
               </Show>
               <Show when={activeFile()} keyed fallback={id === "office" && officeActivity() ? null : emptyPane()}>
-                {(tab) => id === "preview" ? editors()[0] : renderPane(tab)}
+                {(tab) => (id === "preview" ? editors()[0] : renderPane(tab))}
               </Show>
             </div>
           </div>
@@ -1280,6 +1300,7 @@ export function SessionSidePanel(props: {
         "border-width": open() ? undefined : "0px",
         "transition-duration": "var(--transition-panel-ms, 320ms)",
         "transition-timing-function": "var(--transition-panel-ease, cubic-bezier(0.22, 1, 0.36, 1))",
+        "--side-pane-drag-width": `${layout.sidePane.maxWidth()}px`,
       }}
       data-component="side-pane-frame"
       data-open={open() ? "true" : "false"}
@@ -1399,7 +1420,9 @@ export function SessionSidePanel(props: {
                         onPreview={(ratio) =>
                           setResize(
                             "tools",
-                            ratio === undefined ? undefined : { type: "resize", path: divider().path, ratio: 1 - ratio },
+                            ratio === undefined
+                              ? undefined
+                              : { type: "resize", path: divider().path, ratio: 1 - ratio },
                           )
                         }
                         onRatio={(ratio) =>

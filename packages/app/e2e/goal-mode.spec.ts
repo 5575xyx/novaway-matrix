@@ -283,7 +283,7 @@ test("slash categories open submenus without inserting a command until selection
         { name: "pdf-tools", source: "skill", description: "Read PDF files" },
         { name: "slides", source: "skill", description: "Create a presentation" },
         { name: "docs.lookup", source: "mcp", description: "Search documentation" },
-        { name: "translate", source: "command", agent: "writer", description: "Translate with writer" },
+        { name: "translate", source: "command", description: "Translate text" },
       ].map((item) => ({ ...item, template: "", hints: [] })),
     }),
   )
@@ -296,9 +296,9 @@ test("slash categories open submenus without inserting a command until selection
   await editor.pressSequentially("/")
   await expect(row("category.skill")).toContainText("技能2")
   await expect(row("category.mcp")).toContainText("MCP")
-  await expect(row("category.agent")).toContainText("Agent")
+  await expect(row("category.agent")).toHaveCount(0)
   await expect(row("custom.review")).toContainText("审查代码改动")
-  await expect(menu.locator('[data-slash-id^="custom."]')).toHaveCount(1)
+  await expect(menu.locator('[data-slash-id^="custom."]')).toHaveCount(2)
   await menu.screenshot({ path: testInfo.outputPath("slash-root.png") })
   await row("category.skill").click()
   await expect(editor).toHaveText("/")
@@ -309,9 +309,11 @@ test("slash categories open submenus without inserting a command until selection
   await expect(row("custom.docs.lookup")).toContainText("Search documentation")
   await expect(row("custom.pdf-tools")).toHaveCount(0)
   await menu.locator('[data-action="slash-back"]').click()
-  await row("category.agent").click()
-  await expect(row("custom.translate")).toContainText("Translate with writer")
+  await expect(row("custom.translate")).toContainText("翻译改动内容")
   await editor.press("Escape")
+  await editor.press("ControlOrMeta+a")
+  await editor.press("Delete")
+  await editor.pressSequentially("/")
   await expect(row("category.skill")).toBeVisible()
   await row("category.skill").hover()
   await editor.press("ArrowRight")
@@ -513,7 +515,11 @@ test("目标模式：可以从加号菜单开启并显示配置入口", async ({
   await openGoalMenu(page)
   await enableGoal(page)
 
-  await expect(page.locator('[data-action="prompt-goal-config"]')).toBeVisible()
+  const config = page.locator('[data-action="prompt-goal-config"]')
+  await expect(config).toBeVisible()
+  const configColor = (await config.evaluate((element) => getComputedStyle(element).color)).match(/\d+/g)!.map(Number)
+  expect(configColor[1]).toBeGreaterThan(configColor[0])
+  expect(configColor[1]).toBeGreaterThan(configColor[2])
   await expect(page.locator('[data-action="prompt-add"]')).toBeVisible()
 
   await page.getByRole("button", { name: /移除目标模式|Remove goal mode/ }).click()
@@ -1062,4 +1068,214 @@ test("清除浏览器本地状态后仍从服务端恢复活跃 durable Goal", a
   expect(goalTransitions).toEqual([])
   await page.reload()
   await expect(page.locator('[data-component="prompt-goal-running"]')).toHaveCount(0)
+})
+
+test("PPT 制作：菜单直接激活模板胶囊，输入框上方可改选和移除", async ({ page }) => {
+  test.setTimeout(240_000)
+  await registerWorkspace(page)
+  // Creova 会话需要默认代理 creova 加上一个办公代理，+ 菜单才会出现「PPT制作」。
+  await page.route(/\/(agent|app\/agents)(\?|$)/, (route) =>
+    route.fulfill({
+      json: [
+        {
+          name: "build",
+          mode: "primary",
+          model: { providerID: "test", modelID: "test" },
+          permission: [],
+          options: {},
+        },
+        {
+          name: "creova",
+          mode: "primary",
+          model: { providerID: "test", modelID: "test" },
+          permission: [],
+          options: {},
+        },
+        {
+          name: "creova-office",
+          mode: "primary",
+          model: { providerID: "test", modelID: "test" },
+          permission: [],
+          options: { modeGroup: "office", officeCoordinator: true, defaultSkill: "office" },
+        },
+      ],
+    }),
+  )
+  await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 15_000 }).catch(() => {})
+  const prompt = page.locator('[data-component="prompt-input"]')
+  await expect(prompt).toBeVisible({ timeout: 150_000 })
+  await expect(page.getByRole("button", { name: "Goal fixture", exact: true })).toBeVisible({ timeout: 30000 })
+  await page.locator('[data-action="prompt-add"]').click()
+  const item = page.locator('[data-action="prompt-office-ppt-template"]').last()
+  await expect(item).toBeVisible({ timeout: 15_000 })
+  await expect(item).toContainText("PPT制作")
+  await item.click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  const chip = page.locator('[data-component="prompt-office-ppt-template-chip"]')
+  await expect(chip).toBeVisible()
+  await expect(chip).toContainText("PPT制作")
+  await expect(chip).toHaveAttribute("data-ppt-accent", "#C43E1C")
+  await expect(chip).toHaveCSS("color", "rgb(196, 62, 28)")
+  const chipBox = await chip.boundingBox()
+  const promptBox = await prompt.boundingBox()
+  expect(chipBox).not.toBeNull()
+  expect(promptBox).not.toBeNull()
+  expect(chipBox!.y + chipBox!.height).toBeLessThanOrEqual(promptBox!.y)
+  // 胶囊点击后才打开画廊，选好后仍停留在输入框上方。
+  await chip.click()
+  await page.getByRole("dialog").last().getByText("Swiss Grid 瑞士网格", { exact: true }).click()
+  await expect(chip).toContainText("Swiss Grid 瑞士网格")
+  await expect(chip).toHaveAttribute("data-ppt-accent", "#E44226")
+  await expect(chip).toHaveCSS("color", "rgb(228, 66, 38)")
+  // 点胶囊重新打开画廊，Esc 关闭时保持原选择。
+  await chip.click()
+  await expect(page.getByRole("dialog").last()).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(chip).toContainText("Swiss Grid 瑞士网格")
+  // 悬停后叉掉，回到 PPT 制作入口。
+  await chip.hover()
+  await chip.getByRole("button", { name: /移除 PPT 模板|Remove PPT template/ }).click()
+  await expect(chip).toHaveCount(0)
+  await page.locator('[data-action="prompt-add"]').click()
+  await expect(item).toContainText("PPT制作")
+})
+
+test.describe("办公首页模板与示例图标", () => {
+  test.use({ locale: "zh-CN" })
+
+  test("演示模板横滑选择真实预览模板，常用示例显示对应文件类型图标", async ({ page }) => {
+    test.setTimeout(240_000)
+    await registerWorkspace(page)
+    await page.route(/\/(agent|app\/agents)(\?|$)/, (route) =>
+      route.fulfill({
+        json: [
+          {
+            name: "build",
+            mode: "primary",
+            model: { providerID: "test", modelID: "test" },
+            permission: [],
+            options: {},
+          },
+          {
+            name: "creova",
+            mode: "primary",
+            model: { providerID: "test", modelID: "test" },
+            permission: [],
+            options: {},
+          },
+          {
+            name: "creova-office",
+            mode: "primary",
+            model: { providerID: "test", modelID: "test" },
+            permission: [],
+            options: {
+              modeGroup: "office",
+              officeCoordinator: true,
+              defaultSkill: "office",
+              officeStarters: [
+                {
+                  group: "演示模板",
+                  scene: "ppt",
+                  title: "管理层决策汇报",
+                  detail: "PPT · 决策简报",
+                  prompt: "使用管理层决策汇报模板制作可编辑 PPT。",
+                },
+                {
+                  group: "常用",
+                  scene: "document",
+                  title: "合同修订对照",
+                  detail: "Word · 条款差异",
+                  prompt: "生成供法务复核的 Word 对照稿。",
+                },
+                {
+                  group: "常用",
+                  scene: "data",
+                  title: "明细对账",
+                  detail: "Excel · 差异清单",
+                  prompt: "在 Excel 中输出明细、差异和汇总。",
+                },
+                {
+                  group: "常用",
+                  scene: "ppt",
+                  title: "月度经营汇报",
+                  detail: "PPT · 可编辑图表",
+                  prompt: "生成可编辑 PPTX，标注图表的数据来源。",
+                },
+                {
+                  group: "常用",
+                  scene: "knowledge",
+                  title: "多份资料归纳",
+                  detail: "PDF · 来源索引",
+                  prompt: "生成可追溯的摘要与 FAQ。",
+                },
+                {
+                  group: "常用",
+                  scene: "communication",
+                  title: "客户沟通",
+                  detail: "邮件 · 回复草稿",
+                  prompt: "起草一封可直接审阅的回复。",
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    )
+    await page.goto(`/${workspaceRootSlug()}/session`, { waitUntil: "commit", timeout: 15_000 }).catch(() => {})
+    const prompt = page.locator('[data-component="prompt-input"]')
+    await expect(prompt).toBeVisible({ timeout: 150_000 })
+
+    // 「演示模板」展示内置真实模板的预览，而不是插件清单里的占位文案。
+    const strip = page.locator('[data-component="office-ppt-template-strip"]')
+    await expect(strip).toBeVisible({ timeout: 30_000 })
+    const stripBox = await strip.boundingBox()
+    const promptBox = await prompt.boundingBox()
+    expect(stripBox).not.toBeNull()
+    expect(promptBox).not.toBeNull()
+    expect(stripBox!.y + stripBox!.height).toBeLessThan(promptBox!.y)
+    expect(await strip.locator('[data-component="office-ppt-template"]').count()).toBeGreaterThanOrEqual(20)
+    await expect(strip.getByRole("button", { name: "管理层决策汇报" })).toHaveCount(0)
+    await expect(strip.getByRole("button", { name: "Swiss Grid 瑞士网格", exact: true })).toBeVisible()
+    await expect(strip.locator("img").first()).toHaveAttribute(
+      "src",
+      /\/assets\/office-ppt-templates\/.+\/preview\/cover\.jpg$/,
+    )
+    expect(await strip.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+
+    // 从首页点真实模板：直接选中该模板并触发输入框上的模板胶囊。
+    const swiss = strip.locator('[data-ppt-template="pptx-swiss-grid"]')
+    await swiss.click()
+    await expect(swiss).toHaveAttribute("aria-pressed", "true")
+    const chip = page.locator('[data-component="prompt-office-ppt-template-chip"]')
+    await expect(chip).toBeVisible()
+    await expect(chip).toContainText("Swiss Grid 瑞士网格")
+    const chipBox = await chip.boundingBox()
+    expect(chipBox).not.toBeNull()
+    expect(chipBox!.y + chipBox!.height).toBeLessThanOrEqual(promptBox!.y)
+
+    // 「常用」里的不同文档用应用已有的文件类型图标，而不是统一的场景线框图标。
+    await page.getByRole("button", { name: "常用", exact: true }).click()
+    const expectStarterIcon = async (title: string, type: string, fill: string) => {
+      const card = page.locator('[data-component="office-starter"]').filter({ hasText: title })
+      await expect(card).toHaveAttribute("data-document-type", type)
+      await expect.poll(() => card.locator('[data-component="file-icon"]').innerHTML()).toContain(fill)
+    }
+    await expectStarterIcon("合同修订对照", "word", "#185ABD")
+    await expectStarterIcon("明细对账", "excel", "#107C41")
+    await expectStarterIcon("月度经营汇报", "ppt", "#C43E1C")
+    await expectStarterIcon("多份资料归纳", "pdf", "#D65532")
+    await expectStarterIcon("客户沟通", "mail", "#42a5f5")
+
+    // 场景卡片填入提示词后，其他场景和快捷入口仍保留，方便误点时改选。
+    const picker = page.locator('[data-component="office-home-picker"]')
+    await picker.getByRole("button", { name: /合同修订对照/ }).click()
+    await expect(prompt).toContainText("生成供法务复核的 Word 对照稿。")
+    await expect(picker).toBeVisible()
+    await expect(page.getByText("更多办公示例", { exact: true })).toHaveCount(0)
+    await expect(page.locator('[data-component="draft-shortcuts"]')).toBeVisible()
+    await picker.getByRole("button", { name: /明细对账/ }).click()
+    await expect(prompt).toContainText("在 Excel 中输出明细、差异和汇总。")
+    await page.getByRole("button", { name: "演示模板", exact: true }).click()
+    await expect(strip).toBeVisible()
+  })
 })

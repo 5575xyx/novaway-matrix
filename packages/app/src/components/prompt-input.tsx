@@ -115,6 +115,7 @@ import { useQueries } from "@tanstack/solid-query"
 import { agentDisplayName } from "@/utils/agent"
 import { pathKey } from "@/utils/path-key"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
+import { officePptTemplateAccent } from "@/pages/session/office-ppt-template-colors"
 import { officePptTemplateName } from "@/pages/session/office-ppt-template-names"
 import { ProjectSwitcherChip } from "@/components/project-switcher"
 import { useGlobalSDK } from "@/context/global-sdk"
@@ -584,6 +585,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // 目标模式计时使用这一枚时钟；普通工作状态统一由聊天区域底部显示。
   const [goalClock, setGoalClock] = createSignal<{ ms: number; at: number; until?: number; running: boolean }>()
   const [goalElapsed, setGoalElapsed] = createSignal("")
+  const goalElapsedMs = createMemo(() => {
+    const elapsed = goalElapsed()
+    if (!elapsed) return undefined
+    const [minutes, seconds] = elapsed.split(":").map(Number)
+    if (!Number.isFinite(minutes) || !Number.isFinite(seconds)) return undefined
+    return (minutes * 60 + seconds) * 1000
+  })
   const [goalConfigOpen, setGoalConfigOpen] = createSignal(false)
   const [goalBudgetOpen, setGoalBudgetOpen] = createSignal(false)
   const [goalBudgetIndex, setGoalBudgetIndex] = createSignal(0)
@@ -1966,7 +1974,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         title: cmd.name,
         description: cmd.description,
         type: "custom",
-        group: cmd.source === "skill" || cmd.source === "mcp" ? cmd.source : cmd.agent ? "agent" : undefined,
+        group: cmd.source === "skill" || cmd.source === "mcp" ? cmd.source : undefined,
       }),
     )
 
@@ -3045,6 +3053,50 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         commandKeybind={command.keybind}
         t={(key) => language.t(key as Parameters<typeof language.t>[0])}
       />
+      <Show when={officeViaCreova() && office.pptTemplateChipVisible()}>
+        <div data-component="prompt-office-ppt-template-bar" class="flex min-w-0 items-center px-1 pb-2">
+          <div
+            role="button"
+            tabIndex={0}
+            data-component="prompt-office-ppt-template-chip"
+            data-action="prompt-office-ppt-template-chip"
+            data-ppt-accent={officePptTemplateAccent(office.pptTemplate())}
+            aria-label={language.t("prompt.pptTemplate.chipLabel" as never)}
+            title={officePptTemplateName(office.pptTemplate())}
+            class="group/ppt flex h-8 min-w-0 max-w-[240px] shrink-0 cursor-pointer items-center gap-1.5 appearance-none rounded-[8px] border px-2.5 text-12-medium transition-colors"
+            style={{
+              color: officePptTemplateAccent(office.pptTemplate()),
+              "border-color": `color-mix(in srgb, ${officePptTemplateAccent(office.pptTemplate())} 34%, var(--border-weak-base))`,
+              "background-color": `color-mix(in srgb, ${officePptTemplateAccent(office.pptTemplate())} 9%, var(--surface-base))`,
+            }}
+            onClick={openPptTemplateGallery}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" && event.key !== " ") return
+              if (event.target !== event.currentTarget) return
+              event.preventDefault()
+              openPptTemplateGallery()
+            }}
+          >
+            <Icon name="layout-bottom" size="small" class="shrink-0" />
+            <span class="max-w-[160px] truncate">{officePptTemplateName(office.pptTemplate())}</span>
+            <span class="relative flex size-4 shrink-0 items-center justify-center">
+              <Icon name="chevron-down" size="small" class="transition-opacity group-hover/ppt:opacity-0" />
+              <button
+                type="button"
+                aria-label={language.t("prompt.pptTemplate.remove" as never)}
+                class="absolute inset-0 flex size-4 items-center justify-center rounded opacity-0 transition-opacity group-hover/ppt:opacity-100 hover:text-critical-base focus-visible:opacity-100 focus-visible:outline-none"
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  office.dismissPptTemplate()
+                }}
+              >
+                <Icon name="close-small" size="small" />
+              </button>
+            </span>
+          </div>
+        </div>
+      </Show>
       <DockShellForm
         onSubmit={handleSubmit}
         data-working={working() ? "true" : "false"}
@@ -3154,10 +3206,23 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <span data-component="goal-usage">
                           {" · "}
                           {usage().tokens.toLocaleString()} tokens
+                          <Show when={usage().turns !== undefined}>
+                            {" · "}
+                            {usage().turns} 轮
+                          </Show>
                           <Show when={usage().maxTokens !== undefined}>
                             {" · "}
                             {language.t("prompt.goal.remaining" as never, {
                               count: Math.max(0, (usage().maxTokens ?? 0) - usage().tokens).toLocaleString(),
+                            })}
+                          </Show>
+                          <Show when={usage().maxActiveMs !== undefined}>
+                            {" · "}
+                            {language.t("prompt.goal.budget.time" as never, {
+                              count: Math.max(
+                                0,
+                                Math.round(((usage().maxActiveMs ?? 0) - (goalElapsedMs() ?? 0)) / 1000),
+                              ),
                             })}
                           </Show>
                         </span>
@@ -3999,7 +4064,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         "aria-label": language.t("prompt.goal.label" as never),
                         "aria-expanded": goalConfigOpen(),
                         class:
-                          "group/goal flex h-8 shrink-0 items-center gap-1.5 appearance-none px-2.5 text-12-medium text-success-base transition-opacity hover:opacity-80",
+                          "group/goal flex h-8 shrink-0 items-center gap-1.5 appearance-none px-2.5 text-12-medium text-icon-success-base transition-opacity hover:opacity-80",
                         onKeyDown: (event: KeyboardEvent) => {
                           if (event.key !== "Enter" && event.key !== " ") return
                           if (event.target !== event.currentTarget) return
@@ -4010,13 +4075,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     }
                     trigger={
                       <>
-                        <Icon name="target" size="small" class="shrink-0 text-success-base" />
+                        <Icon name="target" size="small" class="shrink-0 text-icon-success-base" />
                         <span>{language.t("prompt.goal.label" as never)}</span>
                         <span class="relative flex size-4 shrink-0 items-center justify-center">
                           <Icon
                             name="chevron-down"
                             size="small"
-                            class="transition-opacity text-success-base group-hover/goal:opacity-0"
+                            class="transition-opacity text-icon-success-base group-hover/goal:opacity-0"
                           />
                           <button
                             type="button"
@@ -4041,7 +4106,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             <Icon
                               name="close-small"
                               size="small"
-                              class="text-success-base group-hover/goal:text-critical-base"
+                              class="text-icon-success-base group-hover/goal:text-critical-base"
                             />
                           </button>
                         </span>
@@ -4064,17 +4129,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
                               prompt.goal.state.longTaskEnabled
                                 ? "text-foreground-subtle"
-                                : "bg-surface-success-weak text-success-base"
+                                : "bg-surface-success-weak text-icon-success-base"
                             }`}
                             data-action="prompt-goal-normal"
                             onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: false })}
                           >
-                            <Icon name="target" size="small" class="shrink-0 text-success-base" />
+                            <Icon name="target" size="small" class="shrink-0 text-icon-success-base" />
                             <span class="min-w-0 flex-1 text-12-medium">
                               {language.t("prompt.goal.normal" as never)}
                             </span>
                             <Show when={!prompt.goal.state.longTaskEnabled}>
-                              <Icon name="check" size="small" class="text-success-base" />
+                              <Icon name="check" size="small" class="text-icon-success-base" />
                             </Show>
                           </button>
                         }
@@ -4093,7 +4158,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                   type="button"
                                   class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover ${
                                     prompt.goal.state.goalMaxIterations === value
-                                      ? "bg-surface-success-weak text-success-base"
+                                      ? "bg-surface-success-weak text-icon-success-base"
                                       : "text-foreground"
                                   }`}
                                   onClick={(event) => {
@@ -4126,7 +4191,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             type="button"
                             class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
                               prompt.goal.state.longTaskEnabled
-                                ? "bg-surface-success-weak text-success-base"
+                                ? "bg-surface-success-weak text-icon-success-base"
                                 : "text-foreground-subtle"
                             }`}
                             data-action="prompt-goal-long-task"
@@ -4254,7 +4319,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                                         aria-selected={prompt.goal.state.longTaskToolBudget === value}
                                         class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none ${
                                           prompt.goal.state.longTaskToolBudget === value
-                                            ? "bg-surface-success-weak text-success-base"
+                                            ? "bg-surface-success-weak text-icon-success-base"
                                             : "text-foreground"
                                         }`}
                                         onFocus={() => setGoalBudgetIndex(index())}
@@ -4560,11 +4625,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-office-ppt-template"
                           icon="layout-bottom"
-                          title="选择 PPT 模板"
+                          title="PPT制作"
                           description={officePptTemplateName(office.pptTemplate())}
                           onSelect={() => {
                             closeAddMenu()
-                            openPptTemplateGallery()
+                            office.select("ppt")
                           }}
                         />
                       </Show>

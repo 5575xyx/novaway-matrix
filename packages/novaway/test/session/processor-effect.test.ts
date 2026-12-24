@@ -245,7 +245,7 @@ it.live("session.processor effect tests capture llm input cleanly", () =>
         const parts = MessageV2.parts(msg.id)
         const calls = yield* llm.calls
 
-        expect(value).toBe("continue")
+        expect(value.result).toBe("continue")
         expect(calls).toBe(1)
         expect(parts.some((part) => part.type === "text" && part.text === "hello")).toBe(true)
       }),
@@ -373,7 +373,7 @@ it.live("session.processor effect tests stop after token overflow requests compa
 
         const parts = MessageV2.parts(msg.id)
 
-        expect(value).toBe("compact")
+        expect(value.result).toBe("compact")
         expect(parts.some((part) => part.type === "text" && part.text === "after")).toBe(true)
         expect(parts.some((part) => part.type === "step-finish")).toBe(true)
       }),
@@ -420,7 +420,7 @@ it.live("session.processor effect tests capture reasoning from http mock", () =>
         const reasoning = parts.find((part): part is MessageV2.ReasoningPart => part.type === "reasoning")
         const text = parts.find((part): part is MessageV2.TextPart => part.type === "text")
 
-        expect(value).toBe("continue")
+        expect(value.result).toBe("continue")
         expect(yield* llm.calls).toBe(1)
         expect(reasoning?.text).toBe("think")
         expect(text?.text).toBe("done")
@@ -488,7 +488,7 @@ it.live("session.processor effect tests merge interleaved reasoning fragments in
         const parts = MessageV2.parts(msg.id)
         const reasoning = parts.filter((part): part is MessageV2.ReasoningPart => part.type === "reasoning")
 
-        expect(value).toBe("continue")
+        expect(value.result).toBe("continue")
         expect(reasoning).toHaveLength(1)
         expect(reasoning[0]?.text).toBe("thinking!")
         expect(reasoning[0]?.time.end).toBeDefined()
@@ -535,7 +535,7 @@ it.live("session.processor effect tests reset reasoning state across retries", (
         const parts = MessageV2.parts(msg.id)
         const reasoning = parts.filter((part): part is MessageV2.ReasoningPart => part.type === "reasoning")
 
-        expect(value).toBe("continue")
+        expect(value.result).toBe("continue")
         expect(yield* llm.calls).toBe(2)
         expect(reasoning.some((part) => part.text === "two")).toBe(true)
         expect(reasoning.some((part) => part.text === "onetwo")).toBe(false)
@@ -579,7 +579,7 @@ it.live("session.processor effect tests do not retry unknown json errors", () =>
           tools: {},
         })
 
-        expect(value).toBe("stop")
+        expect(value.result).toBe("stop")
         expect(yield* llm.calls).toBe(1)
         expect(handle.message.error?.name).toBe("APIError")
       }),
@@ -625,7 +625,7 @@ it.live("session.processor effect tests retry recognized structured json errors"
 
         const parts = MessageV2.parts(msg.id)
 
-        expect(value).toBe("continue")
+        expect(value.result).toBe("continue")
         expect(yield* llm.calls).toBe(2)
         expect(parts.some((part) => part.type === "text" && part.text === "after")).toBe(true)
         expect(handle.message.error).toBeUndefined()
@@ -678,7 +678,7 @@ it.live("session.processor effect tests publish retry status updates", () =>
 
         off()
 
-        expect(value).toBe("continue")
+        expect(value.result).toBe("continue")
         expect(yield* llm.calls).toBe(2)
         expect(states).toStrictEqual([1])
       }),
@@ -721,7 +721,7 @@ it.live("session.processor effect tests compact on structured context overflow",
           tools: {},
         })
 
-        expect(value).toBe("compact")
+        expect(value.result).toBe("compact")
         expect(yield* llm.calls).toBe(1)
         expect(handle.message.error).toBeUndefined()
       }),

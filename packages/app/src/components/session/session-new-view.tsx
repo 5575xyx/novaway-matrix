@@ -1,5 +1,6 @@
 import { useDialog } from "@novaway/ui/context/dialog"
 import { Dialog } from "@novaway/ui/dialog"
+import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon } from "@novaway/ui/icon"
 import { A } from "@solidjs/router"
 import { base64Encode } from "@novaway/core/util/encode"
@@ -21,11 +22,12 @@ import { usePrompt } from "@/context/prompt"
 import { PromptInput } from "@/components/prompt-input"
 import { createPromptVeil, PromptInputLoading } from "@/components/prompt-input/loading"
 import { DraftEmptyState } from "@/components/session/draft-empty-state"
-import { OfficeSuggestedPrompts } from "@/components/office-suggested-prompts"
 import { useLocal } from "@/context/local"
 import { DEFAULT_AGENT } from "@/context/agent-permission"
 import { installedOfficeAgent } from "@/pages/session/office-agent-installed"
 import { zenActions } from "@/pages/home/zen-office"
+import { officeStarterIcon } from "@/pages/home/office-starter-icons"
+import { officePptTemplates } from "@/pages/session/office-ppt-template-catalog"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
 import { useSettings } from "@/context/settings"
 import { formatRelativeTime } from "./relative-time"
@@ -225,9 +227,11 @@ export function NewSessionView(props: NewSessionViewProps) {
   const veiling = createPromptVeil(() => prompt.ready()())
 
   const isOffice = createMemo(() => local.agent.current()?.options?.modeGroup === "office")
-  const officeAgent = createMemo(() => installedOfficeAgent(local.agent.list(), office.activeID(), local.agent.current()?.name))
-  const showOfficeStarters = () => sdk.directory !== "global-chat" && !!officeAgent() &&
-    (isOffice() || local.agent.current()?.name === DEFAULT_AGENT)
+  const officeAgent = createMemo(() =>
+    installedOfficeAgent(local.agent.list(), office.activeID(), local.agent.current()?.name),
+  )
+  const showOfficeStarters = () =>
+    sdk.directory !== "global-chat" && !!officeAgent() && (isOffice() || local.agent.current()?.name === DEFAULT_AGENT)
   const [officeMenu, setOfficeMenu] = createStore({ group: "" })
   const starters = createMemo(() => {
     if (!showOfficeStarters() || !language.locale().startsWith("zh")) return []
@@ -255,19 +259,17 @@ export function NewSessionView(props: NewSessionViewProps) {
       return [{ action, group: item.group, title: item.title, text: item.prompt, detail }]
     })
   })
-  const groups = createMemo(() => [...new Set(starters().map((item) => item.group))])
+  // 演示模板用应用内置的真实 PPT 模板（带预览图），不再沿用插件清单里那两条占位文案。
+  const pptTemplates = createMemo(() => {
+    if (!showOfficeStarters() || !language.locale().startsWith("zh")) return []
+    return officePptTemplates.filter((item) => item.source === "Pptx" || item.source === "Presenton")
+  })
+  const sceneStarters = createMemo(() => starters().filter((item) => item.group !== "演示模板"))
+  const groups = createMemo(() => {
+    const scenes = [...new Set(sceneStarters().map((item) => item.group))]
+    return pptTemplates().length > 0 ? ["演示模板", ...scenes] : scenes
+  })
   const activeGroup = createMemo(() => (groups().includes(officeMenu.group) ? officeMenu.group : groups()[0]))
-
-  const ExtraOfficePrompts = () => (
-    <OfficeSuggestedPrompts
-      class="mt-1 px-1"
-      onSelect={(item) => {
-        // 场景跟着提示词走，否则办公上下文还是上一次选的场景。
-        if (item.scene && item.scene !== office.activeID()) office.select(item.scene)
-        prompt.set([{ type: "text", content: item.prompt, start: 0, end: item.prompt.length }], item.prompt.length)
-      }}
-    />
-  )
 
   return (
     <div class={ROOT_CLASS}>
@@ -297,8 +299,129 @@ export function NewSessionView(props: NewSessionViewProps) {
             )}
           </Show>
 
-          {/* Prompt input for new session */}
           <div class="relative z-10 w-full pointer-events-auto flex flex-col gap-3">
+            <Show when={showOfficeStarters() && settings.office.showSuggestions() && prompt.ready()()}>
+              <Show when={groups().length > 0}>
+                <div data-component="office-home-picker" class="flex flex-col gap-2">
+                  <div class="flex flex-wrap items-center gap-1" role="group" aria-label="办公场景">
+                    <For each={groups()}>
+                      {(group) => (
+                        <button
+                          type="button"
+                          aria-pressed={activeGroup() === group}
+                          class="rounded-full px-3 py-1.5 text-12-medium text-text-weak hover:bg-surface-base-hover aria-pressed:bg-surface-base aria-pressed:text-text-strong"
+                          onClick={() => setOfficeMenu("group", group)}
+                        >
+                          {group}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                  <Show
+                    when={activeGroup() === "演示模板"}
+                    fallback={
+                      <div
+                        data-component="office-starters"
+                        class="grid gap-2 text-left"
+                        style={{ "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 208px), 1fr))" }}
+                      >
+                        <For each={sceneStarters().filter((item) => item.group === activeGroup())}>
+                          {(item) => {
+                            const icon = () => officeStarterIcon(item.action.id, item.detail)
+                            return (
+                              <button
+                                type="button"
+                                data-component="office-starter"
+                                data-document-type={icon().kind}
+                                title={item.text}
+                                class="flex min-w-0 items-center gap-3 rounded-xl border border-border-weak-base bg-surface-base px-3 py-2.5 text-left transition-colors hover:bg-surface-base-hover focus-visible:outline-2"
+                                onClick={() => {
+                                  if (office.activeID() !== item.action.id) office.select(item.action.id)
+                                  prompt.set(
+                                    [{ type: "text", content: item.text, start: 0, end: item.text.length }],
+                                    item.text.length,
+                                  )
+                                }}
+                              >
+                                <FileIcon
+                                  node={{ path: icon().path, type: "file" }}
+                                  class="size-8 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span class="flex min-w-0 flex-col gap-0.5">
+                                  <span class="truncate text-14-medium text-text-strong">{item.title}</span>
+                                  <span class="truncate text-12-regular text-text-weak">{item.detail}</span>
+                                </span>
+                              </button>
+                            )
+                          }}
+                        </For>
+                      </div>
+                    }
+                  >
+                    <div
+                      data-component="office-ppt-template-strip"
+                      class="flex w-full min-w-0 snap-x snap-mandatory gap-2 overflow-x-auto pb-1 text-left [scrollbar-width:thin]"
+                    >
+                      <For each={pptTemplates()}>
+                        {(template) => {
+                          const selected = () => office.pptTemplate() === template.id
+                          return (
+                            <button
+                              type="button"
+                              data-component="office-ppt-template"
+                              data-ppt-template={template.id}
+                              aria-pressed={selected()}
+                              title={`${template.name} · ${template.description}`}
+                              class="group relative w-[152px] shrink-0 snap-start overflow-hidden rounded-lg border bg-surface-base text-left transition-colors hover:bg-surface-base-hover focus-visible:outline-2"
+                              classList={{
+                                "border-foreground/40": selected(),
+                                "border-border-weak-base": !selected(),
+                              }}
+                              onClick={() => {
+                                office.select("ppt")
+                                office.selectPptTemplate(template.id)
+                              }}
+                            >
+                              <span class="relative block aspect-video w-full overflow-hidden bg-surface-base">
+                                <Show
+                                  when={template.preview}
+                                  fallback={
+                                    <span class="grid h-full w-full place-items-center text-11-regular text-text-weak">
+                                      版式示意
+                                    </span>
+                                  }
+                                >
+                                  {(preview) => (
+                                    <img
+                                      src={preview()}
+                                      alt=""
+                                      loading="lazy"
+                                      draggable={false}
+                                      class="h-full w-full object-cover"
+                                    />
+                                  )}
+                                </Show>
+                                <Show when={selected()}>
+                                  <span class="absolute right-1 top-1 grid size-4 place-items-center rounded-full bg-surface-success-base text-text-on-success-base shadow">
+                                    <Icon name="check-small" size="small" />
+                                  </span>
+                                </Show>
+                              </span>
+                              <span class="block truncate px-2 py-1.5 text-11-medium text-text-strong">
+                                {template.name}
+                              </span>
+                            </button>
+                          )
+                        }}
+                      </For>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+            </Show>
+
+            {/* Prompt input for new session */}
             <div class="relative w-full">
               <PromptInput
                 ref={props.inputRef}
@@ -312,70 +435,7 @@ export function NewSessionView(props: NewSessionViewProps) {
                 <PromptInputLoading fading={prompt.ready()()} />
               </Show>
             </div>
-            <Show when={showOfficeStarters() && settings.office.showSuggestions() && !prompt.dirty() && prompt.ready()()}>
-              <Show when={starters().length > 0}>
-                <div class="flex flex-wrap items-center gap-1" role="group" aria-label="办公场景">
-                  <For each={groups()}>
-                    {(group) => (
-                      <button
-                        type="button"
-                        aria-pressed={activeGroup() === group}
-                        class="rounded-full px-3 py-1.5 text-12-medium text-text-weak hover:bg-surface-base-hover aria-pressed:bg-surface-base aria-pressed:text-text-strong"
-                        onClick={() => setOfficeMenu("group", group)}
-                      >
-                        {group}
-                      </button>
-                    )}
-                  </For>
-                </div>
-                <div
-                  data-component="office-starters"
-                  class="grid gap-2 text-left"
-                  style={{ "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 208px), 1fr))" }}
-                >
-                  <For each={starters().filter((item) => item.group === activeGroup())}>
-                    {(item) => (
-                      <button
-                        type="button"
-                        title={item.text}
-                        class="flex min-w-0 items-center gap-3 rounded-xl border border-border-weak-base bg-surface-base px-3 py-2.5 text-left transition-colors hover:bg-surface-base-hover focus-visible:outline-2"
-                        onClick={() => {
-                          if (prompt.dirty()) return
-                          if (office.activeID() !== item.action.id) office.select(item.action.id)
-                          prompt.set(
-                            [{ type: "text", content: item.text, start: 0, end: item.text.length }],
-                            item.text.length,
-                          )
-                        }}
-                      >
-                        <span
-                          class="grid size-8 shrink-0 place-items-center rounded-lg"
-                          style={{
-                            color: "var(--app-mode-zen)",
-                            background: "color-mix(in srgb, var(--app-mode-zen) 12%, transparent)",
-                          }}
-                        >
-                          <Icon name={item.action.icon} size="normal" />
-                        </span>
-                        <span class="flex min-w-0 flex-col gap-0.5">
-                          <span class="truncate text-14-medium text-text-strong">{item.title}</span>
-                          <span class="truncate text-12-regular text-text-weak">{item.detail}</span>
-                        </span>
-                      </button>
-                    )}
-                  </For>
-                </div>
-              </Show>
-              <Show when={starters().length > 0} fallback={<ExtraOfficePrompts />}>
-                <details class="text-left">
-                  <summary class="cursor-pointer text-12-medium text-text-weak hover:text-text-strong">
-                    更多办公示例
-                  </summary>
-                  <ExtraOfficePrompts />
-                </details>
-              </Show>
-            </Show>
-            <div data-component="draft-extras" inert={prompt.dirty()} classList={{ invisible: prompt.dirty() }}>
+            <div data-component="draft-extras">
               <Show when={!isOffice()}>
                 <div class="flex min-w-0 items-center justify-center gap-1">
                   <div data-component="draft-shortcuts" class="flex flex-wrap justify-center gap-2">
@@ -408,7 +468,7 @@ export function NewSessionView(props: NewSessionViewProps) {
                   </button>
                 </div>
               </Show>
-              <Show when={settings.appearance.showRecent() && recent().length > 0}>
+              <Show when={settings.appearance.showRecent() && recent().length > 0 && !prompt.dirty()}>
                 <section data-component="draft-recent" aria-label={language.t("sidebar.project.recentSessions")}>
                   <h2>{language.t("sidebar.project.recentSessions")}</h2>
                   <div>

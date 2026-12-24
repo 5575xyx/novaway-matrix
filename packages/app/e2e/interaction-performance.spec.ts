@@ -573,7 +573,7 @@ test("tool failures update the badge without opening the active fold in auto mod
   await expect(badge).toContainText("1")
   await expect(fold).toHaveAttribute("aria-expanded", "false")
   await expect(rows).toHaveCount(0)
-  await fold.press("Enter")
+  await fold.click()
   await expect(rows).toBeVisible()
   const mounted = await rows.elementHandle()
   await fail("d")
@@ -758,6 +758,82 @@ test("completed timeline reuses rows during a quick scroll reversal and releases
   } finally {
     await app.close()
   }
+})
+
+test("scrolling history pauses looping activity animations and resumes them on idle", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page, true)
+  const timeline = page.locator('[data-component="message-timeline"]')
+  const viewport = timeline.locator(".scroll-view__viewport").first()
+  await expect(page.getByText("An answer in progress", { exact: true })).toBeVisible({ timeout: 40_000 })
+  const infiniteStates = () =>
+    page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations === Infinity)
+        .map((animation) => animation.playState),
+    )
+  await expect.poll(async () => (await infiniteStates()).filter((state) => state === "running").length).toBeGreaterThan(0)
+  await viewport.hover()
+  await page.mouse.wheel(0, -600)
+  await expect(timeline).toHaveAttribute("data-reading-history", "")
+  await expect
+    .poll(async () => {
+      const states = await infiniteStates()
+      return states.length > 0 && states.every((state) => state === "paused")
+    })
+    .toBe(true)
+  await expect(timeline).not.toHaveAttribute("data-reading-history", "")
+  await expect.poll(async () => (await infiniteStates()).filter((state) => state === "running").length).toBeGreaterThan(0)
+})
+
+test("leaving a session while reading history resumes paused looping animations", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openFixture(page, true)
+  const timeline = page.locator('[data-component="message-timeline"]')
+  const viewport = timeline.locator(".scroll-view__viewport").first()
+  const infiniteStates = () =>
+    page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getComputedTiming().iterations === Infinity)
+        .map((animation) => animation.playState),
+    )
+  await expect(page.getByText("An answer in progress", { exact: true })).toBeVisible({ timeout: 40_000 })
+  await expect.poll(async () => (await infiniteStates()).filter((state) => state === "running").length).toBeGreaterThan(0)
+  await viewport.hover()
+  await page.mouse.wheel(0, -600)
+  const pausedBefore = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const step = () => {
+          const current = document.querySelector('[data-component="message-timeline"]')
+          if (!current?.hasAttribute("data-reading-history")) {
+            requestAnimationFrame(step)
+            return
+          }
+          const paused = document
+            .getAnimations()
+            .filter(
+              (animation) =>
+                animation.effect?.getComputedTiming().iterations === Infinity && animation.playState === "paused",
+            ).length
+          const home = document.querySelector('[aria-label="Open home"], [aria-label="打开首页"]')
+          if (home instanceof HTMLElement) home.click()
+          resolve(paused)
+        }
+        step()
+      }),
+  )
+  expect(pausedBefore).toBeGreaterThan(0)
+  await expect(timeline).toHaveCount(0)
+  const spinner = page.locator('[data-component="task-row"] .animate-spin').first()
+  await expect(spinner).toBeVisible()
+  await expect.poll(async () => spinner.evaluate((el) => el.getAnimations().map((animation) => animation.playState))).toEqual([
+    "running",
+  ])
+  await expect.poll(async () => (await infiniteStates()).filter((state) => state === "paused").length).toBe(0)
+  await expect.poll(async () => (await infiniteStates()).filter((state) => state === "running").length).toBeGreaterThan(0)
 })
 
 async function launchRenderer(entry: string, windows = 1) {
@@ -1580,7 +1656,9 @@ test("only the visible sidebar mounts its tasks; drawer and desktop show only ro
   const desktop = page.locator('[data-component="sidebar-nav-desktop"]')
   const mobile = page.locator('[data-component="sidebar-nav-mobile"]')
   const child = page.locator(taskRow).filter({ hasText: "Child performance task" })
-  await expect(desktop.locator(taskRow)).toBeVisible({ timeout: 40_000 })
+  const desktopProjectRows = desktop.locator('[data-component="task-tree"]').locator(taskRow)
+  const mobileProjectRows = mobile.locator('[data-component="task-tree"]').locator(taskRow)
+  await expect(desktopProjectRows).toBeVisible({ timeout: 40_000 })
   await expect(child).toHaveCount(0)
   await expect(mobile).toHaveCount(0)
   await expect.poll(fixture.archiveCalls, { timeout: 30_000 }).toBe(1)
@@ -1588,20 +1666,20 @@ test("only the visible sidebar mounts its tasks; drawer and desktop show only ro
   await expect(desktop.locator("button[data-row-action][aria-expanded]")).toHaveCount(0)
   await page.setViewportSize({ width: 1100, height: 800 })
   await expect(desktop).toHaveCount(0)
-  await expect(mobile.locator(taskRow)).toHaveCount(0)
+  await expect(mobileProjectRows).toHaveCount(0)
 
   const trigger = page.getByRole("button", { name: /Toggle menu|切换菜单/ }).first()
   await trigger.click()
   await expect(mobile).not.toHaveAttribute("inert", "")
   await expect(mobile).toBeFocused()
-  await expect(mobile.locator(`${taskRow}[data-level="1"]`)).toBeVisible()
+  await expect(mobile.locator(`${taskRow}[data-level="1"]`).first()).toBeVisible()
   await expect(child).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(trigger).toBeFocused()
   await expect(mobile).toHaveAttribute("inert", "")
-  await expect(mobile.locator(taskRow)).toHaveCount(0)
+  await expect(mobileProjectRows).toHaveCount(0)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await expect(desktop.locator(taskRow)).toBeVisible()
+  await expect(desktopProjectRows).toBeVisible()
   await expect(child).toHaveCount(0)
   await expect(mobile).toHaveCount(0)
   expect(fixture.archiveCalls()).toBe(1)
@@ -1614,12 +1692,12 @@ test("only the visible sidebar mounts its tasks; drawer and desktop show only ro
   const today = desktop.getByRole("button", { name: /^(Today|今天)$/ })
   await expect(today).toHaveAttribute("aria-expanded", "true")
   await expect(today).toHaveText(/(Today|今天)\s*1/)
-  await expect(desktop.locator(taskRow)).toHaveCount(1)
+  await expect(desktopProjectRows).toHaveCount(1)
   await expect(child).toHaveCount(0)
   await today.click()
-  await expect(desktop.locator(taskRow)).toHaveCount(0)
+  await expect(desktopProjectRows).toHaveCount(0)
   await today.click()
-  await expect(desktop.locator(taskRow)).toBeVisible()
+  await expect(desktopProjectRows).toBeVisible()
   await expect(child).toHaveCount(0)
 })
 
@@ -1727,7 +1805,7 @@ test("streaming follows new content, quiet tool work stays idle, and scrolling u
   await expect(page.getByText("First streamed block paragraph 9.", { exact: true })).toBeInViewport()
   await expect.poll(bottomGap).toBeLessThanOrEqual(4)
 
-  await expect(page.locator(`${taskRow} [data-task-status="running"]`)).toHaveCount(1)
+  await expect(page.locator(`[data-component="task-tree"] ${taskRow} [data-task-status="running"]`)).toHaveCount(1)
   const idle = await viewport.evaluate(async (el) => {
     const sample = (frames: number) =>
       new Promise<number[]>((resolve) => {
@@ -2174,7 +2252,7 @@ test("completing a turn does not rescan old artifacts or clone the composer DOM 
   })
   await openFixture(page, true)
   await expect(page.getByText("An answer in progress", { exact: true })).toBeVisible({ timeout: 40_000 })
-  await expect(page.locator(`${taskRow} [data-task-status="running"]`)).toHaveCount(1)
+  await expect(page.locator(`[data-component="task-tree"] ${taskRow} [data-task-status="running"]`)).toHaveCount(1)
   const initialScans = await page.locator("html").getAttribute("data-history-preview-scans")
   // Only running background jobs qualify for URL previews. Ordinary history must skip scanning.
   expect(Number(initialScans)).toBe(0)

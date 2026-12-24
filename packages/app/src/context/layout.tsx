@@ -261,7 +261,15 @@ export const SIDE_PANE_TREE_MAX_WIDTH = 480
 export const DEFAULT_SIDE_PANE_TREE_WIDTH = 260
 
 // 网页预览（浏览器）、工作区文件与 Office 文件是并列的内置标签。
-export const SIDE_PANE_TABS = ["preview", "office", "browser", "terminal", "review", "super-agent"] as const
+export const SIDE_PANE_TABS = [
+  "preview",
+  "office",
+  "browser",
+  "terminal",
+  "review",
+  "super-agent",
+  "operations-workbench",
+] as const
 
 /**
  * Side Pane 的动态标签：一个标签对应一个**会话**（`background` 例外——它对应
@@ -891,6 +899,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
     // Keep pointer movement out of the persisted workspace snapshot.
     const [preview, setPreview] = createStore<{ sidebar?: number; pane?: number; tree?: number }>({})
     const sidebarWidth = createMemo(() => preview.sidebar ?? store.sidebar.width)
+    const sidebarCommittedWidth = createMemo(() => store.sidebar.width)
     const MAX_SESSION_KEYS = 50
     const PENDING_MESSAGE_TTL_MS = 2 * 60 * 1000
     const usage = {
@@ -1341,6 +1350,7 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           setStore("sidebar", "expanded", (x) => !(x ?? true))
         },
         width: sidebarWidth,
+        committedWidth: sidebarCommittedWidth,
         previewWidth: (width?: number) => setPreview("sidebar", width),
         resize(width: number) {
           setStore("sidebar", "width", width)
@@ -1454,12 +1464,21 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
             setPanelGeneration((value) => value + 1)
             // Focus changes between visible chats should preserve the workspace tool split.
             const pane = readSidePane()
-            const cleared = { ...DEFAULT_SIDE_PANE_STATE, opened: false, secondary: undefined, focusedGroup: "primary" as const, toolPanes: undefined }
+            const cleared = {
+              ...DEFAULT_SIDE_PANE_STATE,
+              opened: false,
+              secondary: undefined,
+              focusedGroup: "primary" as const,
+              toolPanes: undefined,
+            }
             const next = keepTools
-              ? pane.tabs.reduce<SidePaneState>((state, tab) =>
-                  tab === "office" || (tab === "preview" && !pane.tree)
-                    ? reduceSidePane(state, { type: "remove", tab })
-                    : state, pane)
+              ? pane.tabs.reduce<SidePaneState>(
+                  (state, tab) =>
+                    tab === "office" || (tab === "preview" && !pane.tree)
+                      ? reduceSidePane(state, { type: "remove", tab })
+                      : state,
+                  pane,
+                )
               : cleared
             if (next !== pane) writeSidePane(next)
             for (const key of keys) {
@@ -1535,7 +1554,10 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
           const ideal = Math.round(width * (width < 1200 ? 0.5 : 0.45))
           if (width < 1280 || store.sidebar.expanded === false) return Math.max(320, ideal)
           // Leave room for the visible sidebar, frame gutters and a readable conversation.
-          return Math.max(320, Math.min(ideal, width - Math.max(DEFAULT_SIDEBAR_WIDTH, sidebarWidth()) - 64 - 440))
+          return Math.max(
+            320,
+            Math.min(ideal, width - Math.max(DEFAULT_SIDEBAR_WIDTH, sidebarCommittedWidth()) - 64 - 440),
+          )
         }),
         open() {
           setChatFocus(false)
@@ -1974,10 +1996,12 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
 
             const position = current.all.indexOf(tab)
             if (position >= 0 && tab.startsWith("file://")) {
-              setClosedFiles((list) => [
-                { session, tab, index: position },
-                ...list.filter((item) => item.session !== session || item.tab !== tab),
-              ].slice(0, 40))
+              setClosedFiles((list) =>
+                [
+                  { session, tab, index: position },
+                  ...list.filter((item) => item.session !== session || item.tab !== tab),
+                ].slice(0, 40),
+              )
             }
             const all = current.all.filter((x) => x !== tab)
             if (current.active !== tab) {

@@ -723,7 +723,12 @@ export const layer = Layer.effect(
         compacting.prompt ?? buildPrompt({ previousSummary, context, instructions: compactionPart?.instructions })
       let head = smPlan ? smPlan.head : selected.head
       let tailStartID = smPlan?.tail ?? selected.tail_start_id
-      let result: "continue" | "stop" | "compact" = smPlan ? "continue" : "compact"
+      let result: {
+        result: "continue" | "stop" | "compact"
+        stopReason?: SessionProcessor.StopReason
+      } = smPlan
+        ? { result: "continue" }
+        : { result: "compact" }
       let summaryMessage: MessageV2.Assistant | undefined
       let failedMessage: MessageV2.Assistant | undefined
 
@@ -847,7 +852,7 @@ export const layer = Layer.effect(
           model,
         })
 
-        if (result !== "compact") {
+        if (result.result !== "compact") {
           summaryMessage = msg
           break
         }
@@ -872,7 +877,7 @@ export const layer = Layer.effect(
         head = next
       }
 
-      if (!summaryMessage || result === "compact") {
+      if (!summaryMessage || result.result === "compact") {
         if (failedMessage?.error) {
           yield* bus.publish(Session.Event.Error, { sessionID: input.sessionID, error: failedMessage.error })
         }
@@ -929,7 +934,7 @@ export const layer = Layer.effect(
       //   压缩后 ≈ 压缩前 - 被摘要掉的历史 + 摘要本身
       // 仍然超限就停止自动继续，并把原因报给用户；runLoop 里还有连续次数熔断兜底。
       let canAutoContinue = true
-      if (result === "continue" && input.auto) {
+      if (result.result === "continue" && input.auto) {
         const lastAssistant = [...history]
           .reverse()
           .find(
@@ -965,7 +970,7 @@ export const layer = Layer.effect(
         }
       }
 
-      if (canAutoContinue && result === "continue" && input.auto) {
+      if (canAutoContinue && result.result === "continue" && input.auto) {
         if (replay) {
           const original = replay.info
           const replayMsg = yield* session.updateMessage({
@@ -1030,7 +1035,7 @@ export const layer = Layer.effect(
         }
       }
       if (summaryMessage.error) return "stop"
-      if (result === "continue") {
+      if (result.result === "continue") {
         const summary = summaryText(
           (yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie)).find(
             (item) => item.info.id === summaryMessage.id,
@@ -1052,7 +1057,7 @@ export const layer = Layer.effect(
           yield* hooks.trigger({ event: "PostCompact", sessionID: input.sessionID }).pipe(Effect.ignore)
         }
       }
-      return canAutoContinue ? result : "stop"
+      return canAutoContinue ? result.result : "stop"
     })
 
     const create = Effect.fn("SessionCompaction.create")(function* (input: {

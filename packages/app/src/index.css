@@ -172,13 +172,13 @@
 }
 
 /* 工具调用 / 变更摘要：更紧凑的小卡片（原型：8px 圆角、6/10 内边距、12px 字号）。 */
-[data-slot="session-turn-assistant-content"]:has([data-component="tool-part-wrapper"]),
+[data-slot="session-turn-assistant-content"][data-content-kind="tool"],
 [data-component="session-turn-diffs-group"] {
   border-radius: 8px !important;
   padding: 6px 10px !important;
 }
 
-[data-slot="session-turn-assistant-content"]:has([data-component="tool-part-wrapper"])
+[data-slot="session-turn-assistant-content"][data-content-kind="tool"]
   [data-component="tool-trigger"]
   :is([data-slot="basic-tool-tool-title"], [data-slot="basic-tool-tool-subtitle"], [data-slot="basic-tool-tool-arg"]) {
   font-size: var(--font-size-ui-sm);
@@ -592,7 +592,7 @@
 }
 
 [data-component="turn-fold-rows"] > [data-slot="fold-step"] {
-  &:is([data-step-kind="Thinking"], :has([data-component="reasoning-part-trigger"]))::before {
+  &[data-step-look="reasoning"]::before {
     width: 7px;
     height: 7px;
     border-radius: 2px;
@@ -601,14 +601,14 @@
     border-color: color-mix(in srgb, var(--nw-ink) 65%, var(--border));
     box-shadow: 0 0 0 2px var(--panel);
   }
-  &:has([data-slot="text-part-body"])::before {
+  &[data-step-look="text"]::before {
     width: 3px;
     height: 14px;
     border: 0;
     border-radius: 3px;
     box-shadow: none;
   }
-  &:has([data-slot="tool-status-icon"][data-tone="error"])::before {
+  &[data-step-look="error"]::before {
     background: var(--icon-critical-base);
     box-shadow: 0 0 0 2px var(--panel);
   }
@@ -1920,7 +1920,8 @@
   }
 }
 @container turn-prompt (width >= 460px) {
-  [data-timeline-row="UserMessage"]:has([data-slot="user-message-copy-wrapper"])
+  [data-timeline-row="UserMessage"]
+    [data-slot="session-turn-message-container"][data-user-message-text="true"]
     [data-component="assistant-message-header"] {
     margin-top: -24px;
     width: fit-content;
@@ -2024,7 +2025,7 @@
 }
 
 /* 工具小卡:8→10px 圆角。 */
-[data-slot="session-turn-assistant-content"]:has([data-component="tool-part-wrapper"]),
+[data-slot="session-turn-assistant-content"][data-content-kind="tool"],
 [data-component="session-turn-diffs-group"] {
   border-radius: 10px !important;
 }
@@ -2189,13 +2190,11 @@
  * 空间不够时从右侧省略。只有点击展开后，才显示完整的工具结果/详情。
  * 之前这里允许 info-main 换行，像 `max_results=8` 这样的参数就会掉到
  * 第二行，看起来像两条重叠的调用。 */
-[data-slot="session-turn-assistant-content"]:has([data-component="tool-part-wrapper"]),
-[data-slot="session-turn-assistant-content"]:has([data-component="collapsible"].tool-collapsible) {
+[data-slot="session-turn-assistant-content"]:is([data-content-kind="tool"], [data-content-kind="context"]) {
   width: 100% !important;
 }
 
-[data-slot="session-turn-assistant-content"]:has([data-component="tool-part-wrapper"]) [data-component="tool-trigger"],
-[data-slot="session-turn-assistant-content"]:has([data-component="collapsible"].tool-collapsible)
+[data-slot="session-turn-assistant-content"]:is([data-content-kind="tool"], [data-content-kind="context"])
   [data-component="tool-trigger"] {
   width: 100% !important;
   max-width: 100% !important;
@@ -2894,7 +2893,7 @@
 
 /* During gestures, pause only the looping activity indicators. Transitions
    and progress updates must still finish. Hidden details stay quiet too. */
-:is(body[data-resizing], [data-reading-history], [data-component="turn-fold-detail"][aria-hidden="true"]) {
+:is(body[data-resizing], [data-component="turn-fold-detail"][aria-hidden="true"]) {
   & :is(
     [data-slot="icon-svg"].animate-spin,
     [data-component="turn-fold-trigger"][data-working="true"] [data-slot="icon-svg"],
@@ -4523,8 +4522,8 @@ form[data-dock-surface="shell"] {
   overscroll-behavior-inline: contain;
   line-height: 1.65;
 }
-[data-component="text-part"] [data-component="markdown-code"]:has(> [aria-pressed="true"]) > pre :is(code, span),
-[data-component="text-part"] [data-component="markdown-code"]:has(> [aria-pressed="true"]) > pre {
+[data-component="text-part"] [data-component="markdown-code"][data-wrap="true"] > pre :is(code, span),
+[data-component="text-part"] [data-component="markdown-code"][data-wrap="true"] > pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -4554,7 +4553,7 @@ form[data-dock-surface="shell"] {
 [data-component="text-part"] [data-slot="markdown-fold-button"][aria-expanded="false"] svg {
   transform: rotate(180deg);
 }
-[data-component="text-part"] [data-component="markdown-code"]:has(> [aria-expanded="false"]) > pre {
+[data-component="text-part"] [data-component="markdown-code"][data-collapsed="true"] > pre {
   display: none;
 }
 [data-component="text-part"]
@@ -5154,7 +5153,7 @@ form[data-dock-surface="shell"] {
   &[aria-expanded="true"] > span:first-child {
     color: var(--nw-ink);
   }
-  &:has([data-slot="fold-failure"]) > span:first-child {
+  &[data-failed="true"] > span:first-child {
     color: var(--icon-critical-base);
   }
 }
@@ -5267,7 +5266,7 @@ form[data-dock-surface="shell"] {
   [data-tool="question"],
   [data-tool="edit"],
   [data-tool="write"],
-  [data-tool="apply_patch"]:has([data-single-file])
+  [data-tool="apply_patch"][data-single-file="true"]
 ) {
   --tool-start: #2563eb;
   --accent-ink: color-mix(in srgb, var(--tool-start) 60%, var(--foreground));
@@ -5378,7 +5377,7 @@ form[data-dock-surface="shell"] {
     }
   }
 
-  &[data-status="done"]:has([data-slot="message-part-title-filename"]) [data-slot="tool-badge-icon"] {
+  &[data-status="done"][data-has-filename="true"] [data-slot="tool-badge-icon"] {
     display: none;
   }
 
@@ -5473,7 +5472,7 @@ form[data-dock-surface="shell"] {
       color: var(--foreground);
       line-height: 1.65;
     }
-    [data-slot="answer-text"]:has([data-component="icon"]) {
+    [data-slot="answer-text"][data-has-icon="true"] {
       align-self: flex-start;
       display: flex;
       align-items: center;
@@ -6699,7 +6698,7 @@ form[data-dock-surface="shell"]:focus-within {
     &[data-tool="bash"] :is([data-slot="basic-tool-tool-title"], [data-slot="basic-tool-tool-title"] span) {
       color: var(--foreground-subtle) !important;
     }
-    &:is([data-tool="edit"], [data-tool="write"], [data-tool="apply_patch"]):has([data-slot="message-part-title-filename"]) {
+    &:is([data-tool="edit"], [data-tool="write"], [data-tool="apply_patch"])[data-has-filename="true"] {
       [data-slot="tool-badge-icon"] {
         display: inline-grid;
         color: var(--foreground-subtle) !important;
@@ -6755,7 +6754,7 @@ form[data-dock-surface="shell"]:focus-within {
     display: none;
   }
   [data-component="tool-part-wrapper"]:is([data-tool="edit"], [data-tool="write"], [data-tool="apply_patch"], [data-tool="bash"])
-    .tool-collapsible:not(:has(> [aria-expanded="true"])) {
+    .tool-collapsible:not([data-expanded]) {
     border-color: transparent;
     background: transparent;
     box-shadow: none;

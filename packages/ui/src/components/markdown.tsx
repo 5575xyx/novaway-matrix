@@ -354,6 +354,12 @@ function ensureCodeWrapper(block: HTMLPreElement, labels: CopyLabels) {
   const buttons = Array.from(parent.querySelectorAll('[data-slot="markdown-copy-button"]')).filter(
     (el): el is HTMLButtonElement => el instanceof HTMLButtonElement,
   )
+  const wrap = parent.querySelector('[data-slot="markdown-wrap-button"]')
+  if (wrap?.getAttribute("aria-pressed") === "true") parent.setAttribute("data-wrap", "true")
+  else parent.removeAttribute("data-wrap")
+  const fold = parent.querySelector('[data-slot="markdown-fold-button"]')
+  if (fold?.getAttribute("aria-expanded") === "false") parent.setAttribute("data-collapsed", "true")
+  else parent.removeAttribute("data-collapsed")
 
   if (buttons.length === 0) {
     parent.appendChild(createCopyButton(labels))
@@ -396,6 +402,9 @@ function markCodeLinks(codeNodes: NodeListOf<HTMLElement>) {
 function decorate(root: HTMLDivElement, labels: CopyLabels, onFileOpen?: (path: string) => void) {
   for (const block of root.querySelectorAll("pre")) {
     ensureCodeWrapper(block, labels)
+  }
+  for (const strong of root.querySelectorAll("strong")) {
+    strong.closest("p")?.setAttribute("data-has-strong", "")
   }
   const codes = root.querySelectorAll<HTMLElement>(":not(pre) > code")
   markCodeLinks(codes)
@@ -450,11 +459,18 @@ function setupCodeCopy(root: HTMLDivElement, getLabels: () => CopyLabels) {
       fold.setAttribute("aria-expanded", String(expanded))
       fold.title = expanded ? labels.collapseCode : labels.expandCode
       fold.setAttribute("aria-label", fold.title)
+      const block = fold.closest('[data-component="markdown-code"]')
+      if (expanded) block?.removeAttribute("data-collapsed")
+      else block?.setAttribute("data-collapsed", "true")
       return
     }
     const wrap = target.closest('[data-slot="markdown-wrap-button"]')
     if (wrap instanceof HTMLButtonElement) {
-      wrap.setAttribute("aria-pressed", String(wrap.getAttribute("aria-pressed") !== "true"))
+      const wrapped = wrap.getAttribute("aria-pressed") !== "true"
+      wrap.setAttribute("aria-pressed", String(wrapped))
+      const block = wrap.closest('[data-component="markdown-code"]')
+      if (wrapped) block?.setAttribute("data-wrap", "true")
+      else block?.removeAttribute("data-wrap")
       return
     }
     const button = target.closest('[data-slot="markdown-copy-button"]')
@@ -841,6 +857,15 @@ export function Markdown(
     const onFileOpen = local.onFileOpen
     const morphOptions = {
       onBeforeElUpdated: (fromEl: Element, toEl: Element) => {
+        if (
+          fromEl.getAttribute("data-component") === "markdown-code" &&
+          toEl.getAttribute("data-component") === "markdown-code"
+        ) {
+          if (fromEl.getAttribute("data-wrap") === "true") toEl.setAttribute("data-wrap", "true")
+          else toEl.removeAttribute("data-wrap")
+          if (fromEl.getAttribute("data-collapsed") === "true") toEl.setAttribute("data-collapsed", "true")
+          else toEl.removeAttribute("data-collapsed")
+        }
         if (fromEl.matches('[data-slot="markdown-fold-button"][aria-expanded="false"]') &&
             toEl.matches('[data-slot="markdown-fold-button"]')) {
           toEl.setAttribute("aria-expanded", "false")

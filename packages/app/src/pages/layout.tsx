@@ -140,7 +140,9 @@ const ArchiveManagementPage = lazy(() =>
   import("./archive-management").then((module) => ({ default: module.ArchiveManagementPage })),
 )
 
-const MaterialsSpacePage = lazy(() => import("./materials-space").then((module) => ({ default: module.MaterialsSpacePage })))
+const MaterialsSpacePage = lazy(() =>
+  import("./materials-space").then((module) => ({ default: module.MaterialsSpacePage })),
+)
 const SidebarFiles = lazy(() => import("./layout/sidebar-files").then((module) => ({ default: module.SidebarFiles })))
 const ProjectGitInit = lazy(() =>
   import("./layout/sidebar-project-git").then((module) => ({ default: module.ProjectGitInit })),
@@ -446,11 +448,14 @@ export default function Layout(props: ParentProps) {
     onCleanup(() => controller.abort())
     createEffect(() => {
       if (!windowVisible() || due() === Infinity) return
-      const timer = setTimeout(async () => {
-        setDue(Infinity)
-        const result = await check(controller.signal).catch(() => undefined)
-        if (!controller.signal.aborted) setDue(result === "deferred" ? 0 : Date.now() + interval)
-      }, Math.max(0, due() - Date.now()))
+      const timer = setTimeout(
+        async () => {
+          setDue(Infinity)
+          const result = await check(controller.signal).catch(() => undefined)
+          if (!controller.signal.aborted) setDue(result === "deferred" ? 0 : Date.now() + interval)
+        },
+        Math.max(0, due() - Date.now()),
+      )
       onCleanup(() => clearTimeout(timer))
     })
   }
@@ -465,7 +470,6 @@ export default function Layout(props: ParentProps) {
     makeEventListener(window, event, deferWarmupsForInput, { capture: true, passive: true })
   }
   onCleanup(() => clearTimeout(interactionTimer))
-
 
   // 无项目聊天是独立路由（没有 :dir），不能触发「自动打开最近项目」——
   // 否则进去的瞬间会被重定向回项目会话。
@@ -645,12 +649,19 @@ export default function Layout(props: ParentProps) {
     makeEventListener(window, "mouseup", stop)
     makeEventListener(window, "pointercancel", stop)
     makeEventListener(document, "visibilitychange", stop)
-    makeEventListener(window, "keydown", (event) => {
-      if (event.key === "Escape") stop()
-    }, { capture: true })
+    makeEventListener(
+      window,
+      "keydown",
+      (event) => {
+        if (event.key === "Escape") stop()
+      },
+      { capture: true },
+    )
     makeEventListener(window, "blur", stop)
     // 点当前会话时路由不变，靠这个事件主动收起整帧页面。
-    makeEventListener(window, OPEN_MATERIALS_EVENT, (event) => openMaterialsPage((event as CustomEvent<MaterialsTarget>).detail))
+    makeEventListener(window, OPEN_MATERIALS_EVENT, (event) =>
+      openMaterialsPage((event as CustomEvent<MaterialsTarget>).detail),
+    )
     makeEventListener(window, CLOSE_FRAME_PAGES_EVENT, () => closeFramePages())
   })
 
@@ -2209,7 +2220,7 @@ export default function Layout(props: ParentProps) {
   }
 
   function openMaterialsPage(target?: MaterialsTarget) {
-    setState('materialsPage', 'target', target)
+    setState("materialsPage", "target", target)
     closeFramePages("materialsPage")
     setState("materialsPage", "open", true)
   }
@@ -2959,13 +2970,17 @@ export default function Layout(props: ParentProps) {
   // 侧栏总占位 = 图标条 + 展开时的面板宽度；收起后只剩图标条。
   const sidebarVisible = () => layout.sidebar.expanded() && !layout.chatFocus()
   const side = createMemo(() => RAIL_WIDTH + (sidebarVisible() ? panel() : 0))
+  const committedSide = createMemo(
+    () => RAIL_WIDTH + (sidebarVisible() ? Math.max(264, layout.sidebar.committedWidth()) : 0),
+  )
+  const sidebarMaxWidth = () => (typeof window === "undefined" ? 1000 : Math.floor(window.innerWidth * 0.5))
 
   // The active workspace gets the foreground lane. Desktop can open the inbox
   // independently; the Web sidebar still verifies its first workspace alongside it.
   const sessionDirectory = () => (isGlobalChatRoute() ? "global-chat" : currentDir())
   const visitScope = () => (server.isLocal() ? "local" : server.key)
-  const recentVisits = createMemo(() =>
-    new Map((store.recentVisits[visitScope()] ?? []).map((item) => [item.id, item.at])),
+  const recentVisits = createMemo(
+    () => new Map((store.recentVisits[visitScope()] ?? []).map((item) => [item.id, item.at])),
   )
   createEffect(
     on(
@@ -3084,17 +3099,21 @@ export default function Layout(props: ParentProps) {
       if (!directory) return
       scheduleUpdateChecks(
         (signal) =>
-          globalSync.background.run(async () => {
-            if (signal.aborted || currentDir() !== directory) return
-            if (document.hidden) return "deferred"
-            const result = await globalSDK.client.extension.marketplaceCatalog(
-              { directory },
-              { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) },
-            )
-            if (!result.data || signal.aborted || currentDir() !== directory) return
-            const updates = (result.data as unknown as { updates?: Array<{ state?: string }> }).updates ?? []
-            setExtensionUpdateCount(updates.filter((item) => item.state === "outdated").length)
-          }, 3, signal),
+          globalSync.background.run(
+            async () => {
+              if (signal.aborted || currentDir() !== directory) return
+              if (document.hidden) return "deferred"
+              const result = await globalSDK.client.extension.marketplaceCatalog(
+                { directory },
+                { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) },
+              )
+              if (!result.data || signal.aborted || currentDir() !== directory) return
+              const updates = (result.data as unknown as { updates?: Array<{ state?: string }> }).updates ?? []
+              setExtensionUpdateCount(updates.filter((item) => item.state === "outdated").length)
+            },
+            3,
+            signal,
+          ),
         true,
       )
     }),
@@ -3606,7 +3625,10 @@ export default function Layout(props: ParentProps) {
               <Show when={layout.pinned.project(directory)}>
                 <Icon name="pin" size="small" class="shrink-0 text-foreground-subtlest" />
               </Show>
-              <span data-slot="sidebar-project-name" class="text-ui-caption text-foreground font-medium truncate min-w-0">
+              <span
+                data-slot="sidebar-project-name"
+                class="text-ui-caption text-foreground font-medium truncate min-w-0"
+              >
                 {projectName()}
               </span>
               {/* 项目有多少任务：分组头右侧的圆角计数
@@ -3790,7 +3812,10 @@ export default function Layout(props: ParentProps) {
               <Show
                 when={canRetry()}
                 fallback={
-                  <Show when={resources().loading} fallback={<Icon name="check" size="small" class="text-icon-success-base" />}>
+                  <Show
+                    when={resources().loading}
+                    fallback={<Icon name="check" size="small" class="text-icon-success-base" />}
+                  >
                     <Icon name="lu-loader" size="small" class="animate-spin" />
                   </Show>
                 }
@@ -3870,11 +3895,31 @@ export default function Layout(props: ParentProps) {
             </Show>
           </Button>
           <div class="flex flex-col gap-1">
-            <Button variant="ghost" size="large" class="w-full justify-start gap-2 text-foreground" data-action="sidebar-archive-records" onClick={() => { closeTaskBatch(); openArchivePage() }}>
-              <Icon name="archive" size="small" /><span class="truncate">{language.t("sidebar.archiveRecords")}</span>
+            <Button
+              variant="ghost"
+              size="large"
+              class="w-full justify-start gap-2 text-foreground"
+              data-action="sidebar-archive-records"
+              onClick={() => {
+                closeTaskBatch()
+                openArchivePage()
+              }}
+            >
+              <Icon name="archive" size="small" />
+              <span class="truncate">{language.t("sidebar.archiveRecords")}</span>
             </Button>
-            <Button variant="ghost" size="large" class="w-full justify-start gap-2 text-foreground" data-action="sidebar-materials" onClick={() => { closeTaskBatch(); openMaterialsPage() }}>
-              <Icon name="folder" size="small" /><span class="truncate">{language.t("sidebar.materials")}</span>
+            <Button
+              variant="ghost"
+              size="large"
+              class="w-full justify-start gap-2 text-foreground"
+              data-action="sidebar-materials"
+              onClick={() => {
+                closeTaskBatch()
+                openMaterialsPage()
+              }}
+            >
+              <Icon name="folder" size="small" />
+              <span class="truncate">{language.t("sidebar.materials")}</span>
             </Button>
           </div>
           {/* 命令面板开关（设置 → 通用 → 高级 → 命令面板）：关掉后这条入口整条消失。 */}
@@ -4647,6 +4692,9 @@ export default function Layout(props: ParentProps) {
         contribution.status !== "active"
       )
         continue
+      // 运营工作台已迁到右侧面板，避免同一能力出现两个入口。
+      if (contribution.pluginID === "com.novaway.operations-suite" && contribution.localName === "operations-workbench")
+        continue
       if (!contribution.title) continue
       const action = parsePluginSurfaceAction(contribution.action)
       if (!action) continue
@@ -4767,7 +4815,8 @@ export default function Layout(props: ParentProps) {
                   // 侧栏是 flush 的：不设边框与圆角，直接铺在窗口根色上（侧栏
                   // 不作为一个「帧」，4px 外留白只给右侧主工作区）。
                   "absolute inset-y-0 left-0": true,
-                  "z-10": true,
+                  "z-10": !state.sizing,
+                  "z-30": state.sizing,
                   "bg-sidebar overflow-hidden": true,
                 }}
                 style={{
@@ -4845,7 +4894,12 @@ export default function Layout(props: ParentProps) {
                     aria-hidden={!sidebarVisible()}
                     inert={!sidebarVisible()}
                   >
-                    <div class="h-full w-full contain-strict">{sidebarContent()}</div>
+                    <div
+                      class="h-full contain-strict"
+                      style={{ width: state.sizing ? `${sidebarMaxWidth()}px` : "100%" }}
+                    >
+                      {sidebarContent()}
+                    </div>
                   </div>
                 </div>
               </nav>
@@ -4863,7 +4917,7 @@ export default function Layout(props: ParentProps) {
                   direction="horizontal"
                   size={layout.sidebar.width()}
                   min={264}
-                  max={typeof window === "undefined" ? 1000 : window.innerWidth * 0.5}
+                  max={sidebarMaxWidth()}
                   onResize={layout.sidebar.resize}
                   onPreviewSize={layout.sidebar.previewWidth}
                 />
@@ -4921,7 +4975,7 @@ export default function Layout(props: ParentProps) {
               style={{
                 // 侧栏现在是 flush 的（左/上/下贴边，见上面 nav 的注释），4px 间隙由会话侧自己的
                 // `p-1` 提供，所以这里不能再加一次 4，否则间隙变成 8px。
-                left: desktopSidebar() && showSidebar() ? `${side()}px` : "0px",
+                left: desktopSidebar() && showSidebar() ? `${state.sizing ? committedSide() : side()}px` : "0px",
                 "transition-duration": state.sizing ? "0s" : "var(--transition-panel-ms, 320ms)",
                 "transition-timing-function": "var(--transition-panel-ease, cubic-bezier(0.22, 1, 0.36, 1))",
               }}
@@ -4975,139 +5029,156 @@ export default function Layout(props: ParentProps) {
                   "--last-pointer-y": panelOrigin() ? `${panelOrigin()!.y}px` : undefined,
                 }}
               >
-              <Suspense fallback={<FramePageFallback label={language.t("common.loading")} />}>
-                <Show when={settingsTransition.mounted()}>
-                  <section
-                    data-panel-transition
-                    data-state={settingsTransition.closing() ? "closed" : "open"}
-                    class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
-                    aria-label={language.t("command.settings.open")}
-                    aria-hidden={settingsTransition.closing()}
-                    inert={settingsTransition.closing()}
-                  >
-                    {/* 内容面板从会话 Header 下方开始，主 Header 和唯一的窗控始终可见。 */}
-                    <DialogSettings
-                      initialTab={state.settings.initialTab}
-                      directory={state.settings.directory}
-                      onBack={closeSettings}
-                    />
-                  </section>
-                </Show>
-                <Show when={knowledgeTransition.mounted()}>
-                  <section
-                    data-panel-transition
-                    data-state={knowledgeTransition.closing() ? "closed" : "open"}
-                    class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
-                    aria-label={language.t("sidebar.knowledge")}
-                    aria-hidden={knowledgeTransition.closing()}
-                    inert={knowledgeTransition.closing()}
-                  >
-                    <div class="flex-1 min-h-0">
-                      <Show when={params.dir || "global"} keyed>
-                        {(_directory) => <KnowledgePage onBack={closeKnowledgePage} />}
-                      </Show>
-                    </div>
-                  </section>
-                </Show>
-                <Show when={archiveTransition.mounted()}>
-                  <section data-panel-transition data-state={archiveTransition.closing() ? "closed" : "open"} class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background" aria-label={language.t("sidebar.archiveRecords")} aria-hidden={archiveTransition.closing()} inert={archiveTransition.closing()}>
-                    <ArchiveManagementPage
-                      onBack={closeArchivePage}
-                      onRestoreMany={(sessions) => restoreTasks(sessions, true)}
-                      onOpen={(session)=>{closeArchivePage();navigateToSession(session)}}
-                      files={(sessions,back)=>renderMaterials(closeArchivePage,{sessions,back})}
-                    />
-                  </section>
-                </Show>
-                <Show when={materialsTransition.mounted()}>
-                  <section data-panel-transition data-state={materialsTransition.closing() ? "closed" : "open"} class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background" aria-label={language.t("sidebar.materials")} aria-hidden={materialsTransition.closing()} inert={materialsTransition.closing()}>
-                    {renderMaterials(closeMaterialsPage)}
-                  </section>
-                </Show>
-                <Show when={automationTransition.mounted()}>
-                  <section
-                    data-panel-transition
-                    data-state={automationTransition.closing() ? "closed" : "open"}
-                    class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
-                    aria-label={language.t("sidebar.automation")}
-                    aria-hidden={automationTransition.closing()}
-                    inert={automationTransition.closing()}
-                  >
-                    <div class="flex-1 min-h-0">
-                      <AutomationPage onBack={closeAutomationPage} />
-                    </div>
-                  </section>
-                </Show>
-                <Show when={extensionsTransition.mounted()}>
-                  <section
-                    data-panel-transition
-                    data-state={extensionsTransition.closing() ? "closed" : "open"}
-                    class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
-                    aria-label={language.t("sidebar.extensions")}
-                    aria-hidden={extensionsTransition.closing()}
-                    inert={extensionsTransition.closing()}
-                  >
-                    <div class="flex-1 min-h-0">
-                      <ExtensionsPage directory={currentDir()} onBack={closeExtensionsPage} />
-                    </div>
-                  </section>
-                </Show>
-                <Show when={teamTransition.mounted()}>
-                  <section
-                    data-panel-transition
-                    data-state={teamTransition.closing() ? "closed" : "open"}
-                    class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
-                    aria-label={language.t("sidebar.team")}
-                    aria-hidden={teamTransition.closing()}
-                    inert={teamTransition.closing()}
-                  >
-                    <div class="flex-1 min-h-0">
-                      <TeamPage
-                        directory={currentDir()}
-                        onBack={closeTeamPage}
-                        onOpenSession={(sessionID) => {
-                          closeTeamPage()
-                          if (params.dir) navigate(`/${params.dir}/session/${sessionID}`)
-                        }}
+                <Suspense fallback={<FramePageFallback label={language.t("common.loading")} />}>
+                  <Show when={settingsTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={settingsTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("command.settings.open")}
+                      aria-hidden={settingsTransition.closing()}
+                      inert={settingsTransition.closing()}
+                    >
+                      {/* 内容面板从会话 Header 下方开始，主 Header 和唯一的窗控始终可见。 */}
+                      <DialogSettings
+                        initialTab={state.settings.initialTab}
+                        directory={state.settings.directory}
+                        onBack={closeSettings}
                       />
-                    </div>
-                  </section>
-                </Show>
-                <Show when={arenaTransition.mounted()}>
-                  <section
-                    data-panel-transition
-                    data-state={arenaTransition.closing() ? "closed" : "open"}
-                    class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
-                    aria-label={language.t("arena.title")}
-                    aria-hidden={arenaTransition.closing()}
-                    inert={arenaTransition.closing()}
-                  >
-                    <div class="flex-1 min-h-0">
-                      <ArenaPage
-                        directory={currentDir()}
-                        onBack={closeArenaPage}
-                        onSettings={() => openSettings("arena")}
-                        onOpenSession={(sessionID) => {
-                          closeArenaPage()
-                          if (params.dir) navigate(`/${params.dir}/session/${sessionID}`)
+                    </section>
+                  </Show>
+                  <Show when={knowledgeTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={knowledgeTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("sidebar.knowledge")}
+                      aria-hidden={knowledgeTransition.closing()}
+                      inert={knowledgeTransition.closing()}
+                    >
+                      <div class="flex-1 min-h-0">
+                        <Show when={params.dir || "global"} keyed>
+                          {(_directory) => <KnowledgePage onBack={closeKnowledgePage} />}
+                        </Show>
+                      </div>
+                    </section>
+                  </Show>
+                  <Show when={archiveTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={archiveTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("sidebar.archiveRecords")}
+                      aria-hidden={archiveTransition.closing()}
+                      inert={archiveTransition.closing()}
+                    >
+                      <ArchiveManagementPage
+                        onBack={closeArchivePage}
+                        onRestoreMany={(sessions) => restoreTasks(sessions, true)}
+                        onOpen={(session) => {
+                          closeArchivePage()
+                          navigateToSession(session)
                         }}
+                        files={(sessions, back) => renderMaterials(closeArchivePage, { sessions, back })}
                       />
-                    </div>
-                  </section>
-                </Show>
-                <Show when={databaseTransition.mounted()}>
-                  <section
-                    data-panel-transition
-                    data-state={databaseTransition.closing() ? "closed" : "open"}
-                    class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
-                    aria-label={language.t("command.database.open")}
-                    aria-hidden={databaseTransition.closing()}
-                    inert={databaseTransition.closing()}
-                  >
-                    <DatabasePage onBack={closeDatabasePage} />
-                  </section>
-                </Show>
-              </Suspense>
+                    </section>
+                  </Show>
+                  <Show when={materialsTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={materialsTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("sidebar.materials")}
+                      aria-hidden={materialsTransition.closing()}
+                      inert={materialsTransition.closing()}
+                    >
+                      {renderMaterials(closeMaterialsPage)}
+                    </section>
+                  </Show>
+                  <Show when={automationTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={automationTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("sidebar.automation")}
+                      aria-hidden={automationTransition.closing()}
+                      inert={automationTransition.closing()}
+                    >
+                      <div class="flex-1 min-h-0">
+                        <AutomationPage onBack={closeAutomationPage} />
+                      </div>
+                    </section>
+                  </Show>
+                  <Show when={extensionsTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={extensionsTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("sidebar.extensions")}
+                      aria-hidden={extensionsTransition.closing()}
+                      inert={extensionsTransition.closing()}
+                    >
+                      <div class="flex-1 min-h-0">
+                        <ExtensionsPage directory={currentDir()} onBack={closeExtensionsPage} />
+                      </div>
+                    </section>
+                  </Show>
+                  <Show when={teamTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={teamTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("sidebar.team")}
+                      aria-hidden={teamTransition.closing()}
+                      inert={teamTransition.closing()}
+                    >
+                      <div class="flex-1 min-h-0">
+                        <TeamPage
+                          directory={currentDir()}
+                          onBack={closeTeamPage}
+                          onOpenSession={(sessionID) => {
+                            closeTeamPage()
+                            if (params.dir) navigate(`/${params.dir}/session/${sessionID}`)
+                          }}
+                        />
+                      </div>
+                    </section>
+                  </Show>
+                  <Show when={arenaTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={arenaTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("arena.title")}
+                      aria-hidden={arenaTransition.closing()}
+                      inert={arenaTransition.closing()}
+                    >
+                      <div class="flex-1 min-h-0">
+                        <ArenaPage
+                          directory={currentDir()}
+                          onBack={closeArenaPage}
+                          onSettings={() => openSettings("arena")}
+                          onOpenSession={(sessionID) => {
+                            closeArenaPage()
+                            if (params.dir) navigate(`/${params.dir}/session/${sessionID}`)
+                          }}
+                        />
+                      </div>
+                    </section>
+                  </Show>
+                  <Show when={databaseTransition.mounted()}>
+                    <section
+                      data-panel-transition
+                      data-state={databaseTransition.closing() ? "closed" : "open"}
+                      class="absolute left-1 top-12 frame-page-panel z-50 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[var(--workspace-panel-radius)] border border-border bg-background"
+                      aria-label={language.t("command.database.open")}
+                      aria-hidden={databaseTransition.closing()}
+                      inert={databaseTransition.closing()}
+                    >
+                      <DatabasePage onBack={closeDatabasePage} />
+                    </section>
+                  </Show>
+                </Suspense>
               </div>
             </div>
           </div>

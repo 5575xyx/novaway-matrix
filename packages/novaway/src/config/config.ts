@@ -439,6 +439,10 @@ export const Info = Schema.Struct({
         description:
           "默认超时时间（毫秒）。会话里执行的 shell 命令超过这个时间会被终止,避免会话卡在工具调用上。单次调用仍可用 timeout 参数覆盖,上限 30 分钟。",
       }),
+      bash_quick_timeout: Schema.optional(PositiveInt).annotate({
+        description:
+          "只读检查类命令（git status/diff/log、rg/grep、ls/cat 等）的默认超时（毫秒）。默认 60 秒。其他命令仍用 bash_timeout。",
+      }),
       computer_control: Schema.optional(Schema.Boolean).annotate({
         description: "启用电脑控制（桌面自动化：截图 / 鼠标 / 键盘 / 窗口）。默认关闭。",
       }),

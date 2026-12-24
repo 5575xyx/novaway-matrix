@@ -110,21 +110,6 @@ test("Creova keeps legacy projects and conversations across marketplace changes 
     await expect(row(first.id)).toHaveAttribute("aria-current", "true")
     await expect(recent.locator('[data-component="task-row"]').first()).toHaveAttribute("data-session-id", first.id)
     await expect(editor).toHaveText("Draft for Creova")
-    if (process.env.NOVAWAY_OPERATIONS_ARCHIVE) {
-      const operations = (enabled: boolean) => request(other, "/plugin/operations-suite", "PATCH", { enabled, scope: "global" })
-      await operations(true)
-      const launch = page.getByRole("button", { name: "运营工作台", exact: true })
-      await launch.click()
-      const view = page.locator('[data-component="plugin-surface-view"]')
-      await expect(view.locator('[data-component="pulse-chat"]')).toHaveAttribute("data-session-id", first.id)
-      await expect(view.locator('[data-component="prompt-input"]')).toHaveText("Draft for Creova")
-      await expect(sibling).toBeVisible()
-      await view.getByRole("button", { name: /^(返回|Back)$/ }).click()
-      await expect(row(first.id)).toHaveAttribute("aria-current", "true")
-      await operations(false)
-      await expect(launch).toHaveCount(0)
-      await expect(editor).toHaveText("Draft for Creova")
-    }
     await page.screenshot({ path: info.outputPath("creova-projects.png"), animations: "disabled" })
     const header = sidebar.locator('[data-component="sidebar-top-band"]')
     for (const scheme of ["light", "dark"]) {

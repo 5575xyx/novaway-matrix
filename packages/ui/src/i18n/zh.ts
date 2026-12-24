@@ -71,8 +71,8 @@ export const dict = {
 
   "ui.sessionTurn.status.delegating": "正在委派工作",
   "ui.sessionTurn.status.planning": "正在规划下一步",
-  "ui.sessionTurn.status.gatheringContext": "正在工作区搜索",
-  "ui.sessionTurn.status.gatheredContext": "已搜索",
+  "ui.sessionTurn.status.gatheringContext": "正在执行命令",
+  "ui.sessionTurn.status.gatheredContext": "已执行命令",
   "ui.sessionTurn.status.searchingCodebase": "正在搜索代码库",
   "ui.sessionTurn.status.searchingWeb": "正在搜索网页",
   "ui.sessionTurn.status.makingEdits": "正在修改",
@@ -248,4 +248,6 @@ export const dict = {
   "ui.messagePart.reasoning.title": "思考",
   "ui.messagePart.reasoning.streaming": "思考中",
   "ui.messagePart.reasoning.duration": "{{duration}}",
+  "ui.messagePart.context.command.one": "{{count}} 条命令",
+  "ui.messagePart.context.command.other": "{{count}} 条命令",
 } satisfies Partial<Record<Keys, string>>

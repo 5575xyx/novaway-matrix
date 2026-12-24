@@ -5,7 +5,7 @@ import os from "os"
 import path from "path"
 import { Config } from "@/config/config"
 import { Shell } from "../../src/shell/shell"
-import { looksLikeServer, ShellTool } from "../../src/tool/shell"
+import { looksLikeQuickCommand, looksLikeServer, ShellTool } from "../../src/tool/shell"
 import { Filesystem } from "@/util/filesystem"
 import { provideInstance, tmpdirScoped } from "../fixture/fixture"
 import type { Permission } from "../../src/permission"
@@ -31,6 +31,25 @@ const shellLayer = Layer.mergeAll(
   BackgroundJob.defaultLayer,
 )
 const it = testEffect(shellLayer)
+
+describe("shell command classification", () => {
+  test("read-only checks are quick", () => {
+    expect(looksLikeQuickCommand("git status")).toBe(true)
+    expect(looksLikeQuickCommand("git log --oneline -5")).toBe(true)
+    expect(looksLikeQuickCommand("rg -n pattern src")).toBe(true)
+    expect(looksLikeQuickCommand("Get-ChildItem -Force | Select-String pattern")).toBe(true)
+    expect(looksLikeQuickCommand("bun run build && git status")).toBe(false)
+    expect(looksLikeQuickCommand("curl https://example.com | rg version")).toBe(true)
+    expect(looksLikeQuickCommand("rg pattern > results.txt")).toBe(false)
+  })
+})
+
+const slowReadOnlyCheck = () => {
+  const name = sh()
+  if (name === "cmd") return `ping -n 30 127.0.0.1`
+  if (PS.has(name)) return `ping -n 30 127.0.0.1`
+  return `ping -c 30 127.0.0.1`
+}
 type ShellTestServices =
   | (typeof shellLayer extends Layer.Layer<infer ROut, infer _E, infer _RIn> ? ROut : never)
   | Scope.Scope
@@ -102,6 +121,13 @@ const shells = (() => {
 const PS = new Set(["pwsh", "powershell"])
 const ps = shells.filter((item) => PS.has(item.label))
 const cmdShell = shells.find((item) => item.label === "cmd")
+
+const timeoutCommand = () => {
+  const name = sh()
+  if (name === "cmd") return `echo started & timeout /t 60 /nobreak >nul`
+  if (PS.has(name)) return `Write-Output started; Start-Sleep -Seconds 60`
+  return `echo started && sleep 60`
+}
 
 const sh = () => Shell.name(Shell.acceptable())
 const evalarg = (text: string) => (sh() === "cmd" ? quote(text) : squote(text))
@@ -1144,7 +1170,7 @@ describe("tool.shell abort", () => {
         projectRoot,
         Effect.gen(function* () {
           const result = yield* run({
-            command: `echo started && sleep 60`,
+            command: timeoutCommand(),
             description: "Timeout test",
             timeout: 500,
           })
@@ -1163,7 +1189,7 @@ describe("tool.shell abort", () => {
         projectRoot,
         Effect.gen(function* () {
           const result = yield* run({
-            command: `echo started && sleep 60`,
+            command: timeoutCommand(),
             description: "Default timeout test",
           })
           expect(result.output).toContain("started")
@@ -1171,6 +1197,23 @@ describe("tool.shell abort", () => {
         }),
       ).pipe(Effect.provide(RuntimeFlags.layer({ bashDefaultTimeoutMs: 500 }))),
     15_000,
+  )
+
+  it.live(
+    "automatically backgrounds a slow read-only check once",
+    () =>
+      runIn(
+        projectRoot,
+        Effect.gen(function* () {
+          const result = yield* run({
+            command: slowReadOnlyCheck(),
+            description: "Slow read-only check",
+          })
+          expect(result.metadata.autoBackground).toBe(true)
+          expect(result.output).toContain("background: true")
+        }),
+      ),
+    10_000,
   )
 
   if (process.platform !== "win32") {

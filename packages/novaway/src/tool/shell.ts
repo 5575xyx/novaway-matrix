@@ -38,6 +38,12 @@ const MAX_TIMEOUT_MS = 30 * 60 * 1000
 // 后台命令启动后的观察窗口：跑满这个时间还活着才算"started"；
 // 早退/早报错直接把真实输出还给模型，避免它凭一个 job_id 就宣布成功。
 const BACKGROUND_STABILITY_MS = 2_500
+// 只读检查类命令没有理由占用普通命令的 2 分钟预算。
+const QUICK_TIMEOUT_MS = 60_000
+// 低风险检查命令超过这个宽限期后转后台，避免一次误判阻塞整轮对话。
+const AUTO_BACKGROUND_GRACE_MS = 15_000
+// 同一会话反复跑同一命令都超宽限期时，说明它不是“偶尔慢”，不再自动后台化。
+const AUTO_BACKGROUND_LIMIT = 3
 
 /**
  * 明显是"常驻服务"的命令。
@@ -70,6 +76,78 @@ const LONG_LIVED_SERVER = new RegExp(
 
 export function looksLikeServer(command: string) {
   return LONG_LIVED_SERVER.test(command)
+}
+
+const QUICK_COMMANDS = new Set([
+  "cat",
+  "curl",
+  "dir",
+  "du",
+  "df",
+  "fd",
+  "file",
+  "find",
+  "findstr",
+  "git",
+  "get-childitem",
+  "get-content",
+  "get-item",
+  "get-itemproperty",
+  "grep",
+  "head",
+  "hostname",
+  "iwr",
+  "invoke-webrequest",
+  "ls",
+  "ping",
+  "rg",
+  "select-string",
+  "stat",
+  "tail",
+  "test-path",
+  "type",
+  "uname",
+  "wc",
+  "where",
+  "which",
+  "wget",
+  "whoami",
+])
+
+// 这些命令即使以检查工具开头，也常常会跑很久；自动后台化只保留给明确的一次性检查。
+const LONG_RUNNING_COMMAND = new RegExp(
+  [
+    "\\b(?:sleep)\\s+\\d+",
+    "\\b(?:test|tests?|vitest|jest|playwright|pytest|build|lint|check|install|ci|watch|dev)\\b",
+    "\\b(?:npm|pnpm|yarn|bun)\\s+(?:run\\s+)?(?:test|build|lint|check|install|ci|watch|dev)\\b",
+    "\\b(?:dotnet|cargo|go|gradle|mvn|make|cmake)\\b",
+    "\\b(?:docker|podman)\\b",
+    "\\bgit\\s+(?:clone|fetch|pull|push)\\b",
+  ].join("|"),
+  "i",
+)
+
+function commandSegments(command: string) {
+  return command.split(/\|\||&&|[|;\n]/g).map((item) => item.trim()).filter(Boolean)
+}
+
+function leadingCommand(segment: string) {
+  const stripped = segment.replace(/^[&.]\s+/, "").trim()
+  const token = (stripped.split(/\s+/)[0] ?? "").replace(/^["']|["']$/g, "")
+  const file = token.split(/[\\/]/).pop() ?? token
+  return file.toLowerCase().replace(/\.exe$/, "")
+}
+
+export function looksLikeQuickCommand(command: string) {
+  const segments = commandSegments(command)
+  if (segments.length === 0) return false
+  // 重定向会把“只读检查”变成写文件，不能进自动后台化的低风险通道。
+  if (/(?:^|\s)(?:>>|>)\s*/.test(command)) return false
+  return segments.every((item) => QUICK_COMMANDS.has(leadingCommand(item)))
+}
+
+function canAutoBackground(command: string) {
+  return looksLikeQuickCommand(command) && !LONG_RUNNING_COMMAND.test(command)
 }
 
 const CWD = new Set(["cd", "chdir", "popd", "pushd", "push-location", "set-location"])
@@ -436,6 +514,7 @@ const definition = (kind: ShellKind) =>
     const trunc = yield* Truncate.Service
     const plugin = yield* Plugin.Service
     const flags = yield* RuntimeFlags.Service
+    const autoBackgroundCounts = new Map<string, number>()
 
     const cygpath = Effect.fn("ShellTool.cygpath")(function* (shell: string, text: string) {
       const lines = yield* spawner
@@ -726,12 +805,14 @@ const definition = (kind: ShellKind) =>
         const limits = yield* trunc.limits()
         // 配置文件 > 环境变量 > 内置默认值;单次调用仍可用 timeout 参数覆盖。
         const defaultTimeout = cfg.experimental?.bash_timeout ?? flags.bashDefaultTimeoutMs ?? DEFAULT_TIMEOUT_MS
+        const quickTimeout = cfg.experimental?.bash_quick_timeout ?? QUICK_TIMEOUT_MS
         const prompt = ShellPrompt.render(
           name,
           process.platform,
           {
             ...limits,
             timeoutMs: defaultTimeout,
+            quickTimeoutMs: quickTimeout,
             maxTimeoutMs: MAX_TIMEOUT_MS,
           },
           { dedicated: kind === "powershell" },
@@ -754,13 +835,29 @@ const definition = (kind: ShellKind) =>
               // 常驻服务（dev server / 静态服务器）即使模型没写 background 也自动转后台：
               // 前台跑满超时会被杀掉，产物卡片里的链接就变成死链。
               const requestedBackground = params.background ?? false
-              const autoBackground = !requestedBackground && looksLikeServer(params.command)
+              const autoBackgroundCandidate =
+                !requestedBackground &&
+                params.timeout === undefined &&
+                (looksLikeServer(params.command) || canAutoBackground(params.command))
+              const autoBackgroundCount = autoBackgroundCounts.get(params.command) ?? 0
+              const autoBackground =
+                autoBackgroundCandidate &&
+                (looksLikeServer(params.command) || autoBackgroundCount < AUTO_BACKGROUND_LIMIT)
               const isBackground = requestedBackground || autoBackground
 
-              // 后台命令默认给满 30 分钟（用户随时能在面板里停），前台仍用 2 分钟默认值。
+              // 自动后台化不是无限等待：只给短宽限期，命令还活着就立即还给模型一个
+              // job_id，代理可以继续做不依赖它的工作；已到重试上限的命令按普通预算失败。
               const timeout = isBackground
                 ? Math.min(params.timeout ?? MAX_TIMEOUT_MS, MAX_TIMEOUT_MS)
-                : Math.min(params.timeout ?? defaultTimeout, MAX_TIMEOUT_MS)
+                : Math.min(
+                    params.timeout ??
+                      (autoBackground
+                        ? AUTO_BACKGROUND_GRACE_MS
+                        : looksLikeQuickCommand(params.command)
+                          ? quickTimeout
+                          : defaultTimeout),
+                    MAX_TIMEOUT_MS,
+                  )
               const ps = Shell.ps(shell)
               yield* Effect.scoped(
                 Effect.gen(function* () {
@@ -830,6 +927,9 @@ const definition = (kind: ShellKind) =>
                 // 问题退出。给模型一个短的观察窗口，把早退的真实输出直接还给它，
                 // 它才有机会在本轮内修好，而不是回一句"已在后台启动"。
                 const stability = yield* background.wait({ id: info.id, timeout: BACKGROUND_STABILITY_MS })
+                if (autoBackground && stability.timedOut && !looksLikeServer(params.command)) {
+                  autoBackgroundCounts.set(params.command, autoBackgroundCount + 1)
+                }
                 const job = stability.info
                 const exit = typeof job?.metadata?.exit === "number" ? job.metadata.exit : null
                 const failed = job?.status === "error" || (exit !== null && exit !== 0)

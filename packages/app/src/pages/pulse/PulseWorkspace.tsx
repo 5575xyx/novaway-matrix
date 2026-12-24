@@ -6,7 +6,6 @@ import { IconButton } from "@novaway/ui/icon-button"
 import { useLanguage } from "@/context/language"
 import { PlatformAccountsProvider, usePlatformAccounts } from "@/context/platform-accounts"
 import { decode64 } from "@/utils/base64"
-import { PulseChatHost } from "./PulseChatHost"
 import { PulseMain } from "./PulseMain"
 import { PulseSidebar } from "./PulseSidebar"
 import { PublishModal } from "./PublishModal"
@@ -16,10 +15,6 @@ function PulseWorkspaceInner(props: { onBack: () => void }) {
   const dialog = useDialog()
   const platform = usePlatformAccounts()
   const params = useParams()
-
-  const directory = createMemo(() => decode64(params.dir) ?? "")
-  // 对话区默认展开：进运营工作台的第一诉求就是"说一句话让它去干活"。
-  const [chatOpen, setChatOpen] = createSignal(true)
 
   const loadWorkspaceData = async () => {
     await Promise.all([platform.refreshGroups(), platform.refreshAccounts()])
@@ -70,14 +65,6 @@ function PulseWorkspaceInner(props: { onBack: () => void }) {
           <Icon name="paper-plane" size="small" />
           {language.t("pulse.publish.open")}
         </button>
-        <IconButton
-          icon="speech-bubble"
-          variant="ghost"
-          size="small"
-          aria-label={language.t("pulse.chat.toggle")}
-          aria-pressed={chatOpen()}
-          onClick={() => setChatOpen((value) => !value)}
-        />
         <span class="flex-1" aria-hidden="true" />
       </div>
       <Show when={platform.store.error}>
@@ -105,25 +92,6 @@ function PulseWorkspaceInner(props: { onBack: () => void }) {
         <div class="min-w-0 flex-1 overflow-auto">
           <PulseMain />
         </div>
-        <Show when={chatOpen()}>
-          <div
-            data-slot="pulse-chat-column"
-            class="flex w-[440px] min-w-[380px] max-w-[48%] shrink-0 flex-col overflow-hidden border-l border-border bg-background"
-          >
-            {/* 没选项目就没有目录，建不了会话 —— 提示一句，而不是让对话区空转。 */}
-            <Show
-              when={directory()}
-              fallback={
-                <div class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-                  <Icon name="speech-bubble" class="size-6 text-foreground-subtlest" />
-                  <p class="text-ui-caption leading-5 text-foreground-subtle">{language.t("pulse.chat.noDirectory")}</p>
-                </div>
-              }
-            >
-              <PulseChatHost directory={directory()} />
-            </Show>
-          </div>
-        </Show>
       </div>
     </div>
   )

@@ -168,7 +168,7 @@ export function serifStack(style: string | undefined) {
 }
 
 /** 默认值调整的版本号：调了默认值就 +1，存档会在下次启动时一次性跟上。 */
-const CURRENT_DEFAULTS_VERSION = 1
+const CURRENT_DEFAULTS_VERSION = 2
 
 const defaultSettings: Settings = {
   general: {
@@ -179,7 +179,7 @@ const defaultSettings: Settings = {
     showSearch: true,
     showTerminal: true,
     showDatabase: true,
-    showReasoningSummaries: true,
+    showReasoningSummaries: false,
     shellToolPartsExpanded: false,
     editToolPartsExpanded: false,
     showSessionProgressBar: false,

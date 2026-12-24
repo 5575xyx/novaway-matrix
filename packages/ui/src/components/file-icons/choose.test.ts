@@ -15,6 +15,7 @@ test("common formats resolve to real symbols in the shared sprite", async () => 
     xlsm: "Excel",
     pdf: "Pdf",
     docx: "Word",
+    eml: "Email",
     pptx: "Powerpoint",
     md: "Markdown",
     jsonc: "Json",

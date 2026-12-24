@@ -24,9 +24,8 @@ export interface SlashCommand {
 const groups = {
   skill: { title: "技能", icon: "brain" },
   mcp: { title: "MCP", icon: "mcp" },
-  agent: { title: "Agent", icon: "robot" },
 } as const
-const slashGroups = ["skill", "mcp", "agent"] as const
+const slashGroups = ["skill", "mcp"] as const
 
 export type SlashGroup = keyof typeof groups
 export type SlashCategory = {
