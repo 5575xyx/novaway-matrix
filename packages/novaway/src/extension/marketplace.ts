@@ -895,12 +895,17 @@ export async function list(config = Global.Path.config): Promise<Installed[]> {
 }
 
 /** Remove staging trees left behind by a crash without touching active installs or backups. */
-export async function recover(config = Global.Path.config) {
+export async function recoverStaging(config = Global.Path.config) {
   const base = root(config)
   const entries = await fs.readdir(base, { withFileTypes: true }).catch(() => [])
   const staging = entries.filter((entry) => entry.isDirectory() && entry.name.startsWith(".staging-"))
   for (const entry of staging) await removeDirectory(path.join(base, entry.name))
-  return { removedStaging: staging.length, installed: await list(config) }
+  return staging.length
+}
+
+export async function recover(config = Global.Path.config) {
+  const removedStaging = await recoverStaging(config)
+  return { removedStaging, installed: await list(config) }
 }
 
 export async function remove(nameOrRoot: string, config = Global.Path.config) {

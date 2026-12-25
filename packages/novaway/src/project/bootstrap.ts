@@ -71,7 +71,7 @@ export const layer = Layer.effect(
       yield* config.get()
       // A process may leave staging directories or durable operations mid-flight.
       // Recover them before PluginHost discovery so consumers never index partial trees.
-      yield* Effect.promise(() => Marketplace.recover()).pipe(
+      yield* Effect.promise(() => Marketplace.recoverStaging()).pipe(
         Effect.catchCause((cause) => Effect.logWarning("marketplace recovery failed", { cause })),
       )
       yield* Effect.promise(() => MarketplaceOperations.recover()).pipe(

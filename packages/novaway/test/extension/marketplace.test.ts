@@ -18,6 +18,7 @@ import {
   rollback,
   root,
   recover,
+  recoverStaging,
   validateArtifactUrl,
   unwrap,
   verify,
@@ -389,6 +390,24 @@ describe("extension marketplace", () => {
       ),
     ).toBe(false)
     expect(result.installed.map((item) => item.name)).toEqual(["keep"])
+  })
+  test("staging recovery only removes abandoned staging trees without listing installs", async () => {
+    const config = await tmp()
+    const marketplace = root(config)
+    await fs.mkdir(path.join(marketplace, ".staging-crashed"), { recursive: true })
+    const keep = path.join(marketplace, "keep")
+    await fs.mkdir(keep, { recursive: true })
+    await fs.writeFile(path.join(keep, RECORD_FILE), JSON.stringify({ name: "keep", kind: "zip", source: "legacy", installedAt: 1 }))
+    await fs.writeFile(path.join(keep, "asset.txt"), "keep")
+
+    expect(await recoverStaging(config)).toBe(1)
+    expect(
+      await fs.access(path.join(marketplace, ".staging-crashed")).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false)
+    expect(await fs.readFile(path.join(keep, "asset.txt"), "utf8")).toBe("keep")
   })
   test("rollback rejects missing and escaping backup paths", async () => {
     const config = await tmp()
