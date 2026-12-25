@@ -335,7 +335,7 @@ export function MaterialsSpacePage(props: {
     setView("returnTop", listTop)
     refreshLibrary()
   }
-  const inspect = async (asset: MaterialsAsset, local: boolean, mode: "open" | "preview" = "open") => {
+  const inspect = async (asset: MaterialsAsset, local: boolean, mode: "open" | "preview" | "edit" = "open") => {
     if (view.busy) return
     listTop = library.scrollTop
     setView("busy", asset.id)
@@ -360,7 +360,12 @@ export function MaterialsSpacePage(props: {
     if (!blob || typeof blob === "string")
       return showToast({ variant: "error", title: language.t("sidebar.materialsAttachFailed") })
     mark(asset.id, local)
-    if (copy && mode === "open" && /\.(docx|pptx|xlsx)$/i.test(copy.name) && !archive) {
+    if (
+      copy &&
+      !archive &&
+      /\.(docx|pptx|xlsx)$/i.test(copy.name) &&
+      (mode === "edit" || (mode === "open" && copy.id.startsWith("local:office:")))
+    ) {
       setOffice({ copy, blob })
       return
     }
@@ -938,6 +943,17 @@ export function MaterialsSpacePage(props: {
             </button>
             <details
               class="lib-create"
+              onToggle={(e) => {
+                const node = e.currentTarget
+                const trigger = node.querySelector("summary")?.getBoundingClientRect()
+                const menu = node.querySelector(":scope > div")?.getBoundingClientRect()
+                const panel = node.closest(".frame-page-panel")?.getBoundingClientRect()
+                if (!node.open || !trigger || !menu || !panel) {
+                  node.removeAttribute("data-align")
+                  return
+                }
+                node.setAttribute("data-align", trigger.left + menu.width <= panel.right ? "start" : "end")
+              }}
               onFocusOut={(e) => {
                 if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))
                   e.currentTarget.open = false
@@ -1645,7 +1661,7 @@ export function MaterialsSpacePage(props: {
                   ? () => {
                       if (!item.local) return void createLocal(item.asset.name, { blob: item.blob })
                       setPreview(undefined)
-                      void inspect(item.asset, true)
+                      void inspect(item.asset, true, "edit")
                     }
                   : undefined
               }

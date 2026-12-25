@@ -585,6 +585,10 @@ button:is(:hover, :focus-visible) .lib-cover > div {
   border-radius: 14px;
   box-shadow: 0 6px 24px #0002;
 }
+.lib-create[data-align="start"] > div {
+  left: 0;
+  right: auto;
+}
 .lib-create section + section {
   margin-top: 4px;
   border-top: 1px solid var(--border);
