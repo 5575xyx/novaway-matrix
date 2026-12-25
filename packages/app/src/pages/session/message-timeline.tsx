@@ -1612,16 +1612,19 @@ export function MessageTimeline(props: {
     queueMicrotask(flushScrollTrail)
   }
   const rememberRow = (key: string, touch = true) => {
-    if (!touch && recentRows.has(key)) return
+    const existing = recentRows.has(key)
+    if (!touch && existing) return
     recentRows.delete(key)
     recentRows.set(key, ++recentRowSequence)
-    markScrollTrailDirty()
-    if (recentRows.size <= recentRowLimit) return
-    const oldest = recentRows.keys().next().value
-    if (oldest !== undefined) {
-      recentRows.delete(oldest)
-      markScrollTrailDirty()
+    let changed = !existing
+    if (recentRows.size > recentRowLimit) {
+      const oldest = recentRows.keys().next().value
+      if (oldest !== undefined) {
+        recentRows.delete(oldest)
+        changed = true
+      }
     }
+    if (changed) markScrollTrailDirty()
   }
   const liveRows = createMemo(() => {
     const id = activeMessageID()
