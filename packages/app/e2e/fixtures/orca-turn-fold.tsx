@@ -82,6 +82,10 @@ function Fixture() {
         failure={state() === "error" ? "命令返回错误" : undefined}
       />
       <Fold testID="completed" label="已运行 2 条命令 和 已编辑 1 个文件" rows={completedRows} />
+      <Fold testID="mixed" label="已完成部分操作" rows={completedRows} failure="失败 1 次" completed />
+      <Fold testID="all-failed" label="操作失败" rows={interruptedRows} failure="失败 1 次" completed />
+      <Fold testID="all-succeeded" label="操作完成" rows={completedRows} completed />
+      <Fold testID="active-with-failure" label="仍在执行" rows={interruptedRows} working failure="失败 1 次" />
       <div data-component="turn-divider" class="turn-fold-fixture-divider">
         已中断
       </div>

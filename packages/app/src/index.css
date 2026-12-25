@@ -3334,6 +3334,34 @@
   }
 }
 
+[data-component="hover-card-content"].team-mode-menu [data-slot="hover-card-body"] {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  flex-direction: column;
+}
+
+[data-component="hover-card-content"].team-mode-menu {
+  display: flex;
+  box-sizing: border-box;
+  height: min(460px, calc(100vh - 24px));
+  flex-direction: column;
+}
+
+.team-mode-flyout-body {
+  display: flex;
+  min-height: 0;
+  height: 100%;
+  flex-direction: column;
+
+  > .add-menu-scroll {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
+}
+
 /* 「+」菜单里悬停弹出的子级浮层（工作区文件）。
  * hover-card 默认 max-width 320px、z-index 50，既装不下文件树，也会被
  * z-index 200 的 popover 盖住，所以这里按子菜单放宽并抬到弹窗之上。 */
@@ -5083,11 +5111,9 @@ form[data-dock-surface="shell"] {
 }
 [data-component="turn-fold-trigger"] [data-slot="fold-failure"] {
   flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 6px;
   font-size: 12px;
-  color: var(--text-critical-base);
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--foreground-subtle);
+  font-variant-numeric: tabular-nums;
 }
 [data-component="turn-fold-trigger"] [data-slot="fold-duration"] {
   margin-inline-start: auto;
@@ -6671,11 +6697,6 @@ form[data-dock-surface="shell"]:focus-within {
     text-decoration: underline dotted var(--workspace-rule);
     text-underline-offset: 3px;
   }
-}
-
-[data-timeline-row="TurnFold"] [data-component="turn-fold-trigger"] [data-slot="fold-failure"] {
-  border: 1px solid color-mix(in srgb, var(--icon-critical-base) 14%, transparent);
-  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {

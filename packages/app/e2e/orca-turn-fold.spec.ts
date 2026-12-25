@@ -11,7 +11,7 @@ test.describe("Orca 风格聊天运行组", () => {
 
   test("完成、中断、继续和错误详情保持统一的运行组结构", async ({ page }) => {
     const groups = page.locator('[data-component="turn-fold"]')
-    await expect(groups).toHaveCount(4)
+    await expect(groups).toHaveCount(8)
     await expect(page.locator('[data-testid="completed"] [data-component="turn-fold-trigger"]')).toContainText(
       "已运行 2 条命令 和 已编辑 1 个文件",
     )
@@ -25,33 +25,44 @@ test.describe("Orca 风格聊天运行组", () => {
     await expect(page.locator('[data-component="error-detail"]')).toBeVisible()
   })
 
-  for (const [action, tone] of [["finish-fold", "done"], ["fail-fold", "error"]] as const) {
-    test(`过程组从执行中切换到 ${tone}，历史摘要保留图标`, async ({ page }) => {
-    const trigger = page.locator('[data-testid="active"] [data-component="turn-fold-trigger"]')
-    const status = trigger.locator('[data-slot="tool-status-icon"]')
-    await expect(trigger).toHaveAttribute("data-working", "true")
-    await expect(status).toHaveAttribute("data-tone", "active")
-    await expect(status).toHaveCSS("position", "relative")
-    const box = await status.boundingBox()
-    expect(box).not.toBeNull()
-    expect(box!.width).toBeCloseTo(16, 0)
-    expect(box!.height).toBeCloseTo(16, 0)
-    expect(box!.x).toBeGreaterThanOrEqual(20)
-    const triggerBox = await trigger.boundingBox()
-    expect(box!.x - triggerBox!.x).toBeLessThan(12)
-    await expect(status.locator('[data-slot="tool-status-active-layer"] [data-slot="icon-svg"]')).toHaveCSS(
-      "animation-play-state",
-      "running",
-    )
+  for (const [action, tone] of [
+    ["finish-fold", "done"],
+    ["fail-fold", "error"],
+  ] as const) {
+    test(`过程组在${tone}状态仍使用统一的中性图标`, async ({ page }) => {
+      const trigger = page.locator('[data-testid="active"] [data-component="turn-fold-trigger"]')
+      const icon = trigger.locator('[data-slot="turn-fold-icon"]')
+      await expect(trigger).toHaveAttribute("data-working", "true")
+      await expect(icon.locator("use")).toHaveAttribute("href", /-process-group$/)
+      await expect(icon).toHaveCSS("color", /.+/)
+      const box = await icon.boundingBox()
+      expect(box).not.toBeNull()
+      expect(box!.width).toBeCloseTo(16, 0)
+      expect(box!.height).toBeCloseTo(16, 0)
+      expect(box!.x).toBeGreaterThanOrEqual(20)
+      const triggerBox = await trigger.boundingBox()
+      expect(box!.x - triggerBox!.x).toBeLessThan(12)
 
-    await page.getByTestId(action).click()
-    await expect(status).toBeVisible()
-    await expect(status).toHaveAttribute("data-tone", tone)
-    await expect(status.locator(`[data-slot="tool-status-${tone}-layer"]`)).toHaveCSS("opacity", "1")
-    await expect(status.locator('[data-slot="tool-status-active-layer"]')).toHaveCSS("opacity", "0")
-    if (tone === "error") await expect(trigger).toHaveAttribute("data-failed", "true")
+      await page.getByTestId(action).click()
+      await expect(icon).toBeVisible()
+      await expect(icon.locator("use")).toHaveAttribute("href", /-process-group$/)
+      if (tone === "error") await expect(trigger).toHaveAttribute("data-failed", "true")
     })
   }
+
+  test("无论组内结果如何，过程组都用统一图标和弱化失败数字", async ({ page }) => {
+    for (const id of ["mixed", "all-failed", "all-succeeded", "active-with-failure"]) {
+      const trigger = page.locator(`[data-testid="${id}"] [data-component="turn-fold-trigger"]`)
+      const icon = trigger.locator('[data-slot="turn-fold-icon"]')
+      await expect(icon.locator("use")).toHaveAttribute("href", /-process-group$/)
+      const failure = trigger.locator('[data-slot="fold-failure"]')
+      if (await failure.count()) {
+        await expect(failure).toHaveCSS("color", await trigger.evaluate((element) => getComputedStyle(element).color))
+        await expect(failure).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+        await expect(failure).toHaveCSS("border-width", "0px")
+      }
+    }
+  })
 
   test("折叠默认收起，展开后显示紧凑明细和左侧引导线", async ({ page }) => {
     const group = page.locator('[data-testid="completed"]')

@@ -1,6 +1,5 @@
 import { createUniqueId, Show, type JSX } from "solid-js"
 import { Icon } from "@novaway/ui/icon"
-import { ToolStatusIcon, type ToolStatusTone } from "@novaway/ui/tool-status-icon"
 
 /**
  * Shared Orca-style process group shell.
@@ -13,7 +12,6 @@ export function TurnFoldView(props: {
   count?: string
   duration?: string
   failure?: string
-  statusTone?: ToolStatusTone
   working?: boolean
   completed?: boolean
   collapseLabel?: string
@@ -23,12 +21,6 @@ export function TurnFoldView(props: {
   const detailID = createUniqueId()
   let trigger!: HTMLButtonElement
   const rows = () => props.children
-  const tone = (): ToolStatusTone => {
-    if (props.statusTone) return props.statusTone
-    if (props.working) return "active"
-    if (props.failure) return "error"
-    return "done"
-  }
 
   return (
     <div data-component="turn-fold" data-open={props.open} data-history={props.completed || undefined} class="w-full">
@@ -44,10 +36,19 @@ export function TurnFoldView(props: {
         data-failed={props.failure ? "true" : undefined}
         onClick={() => props.onToggle?.()}
       >
-        <ToolStatusIcon tone={tone()} />
+        <span
+          data-slot="turn-fold-icon"
+          class="grid size-4 shrink-0 place-items-center text-foreground-subtle"
+          aria-hidden="true"
+        >
+          <Icon name="process-group" size="small" />
+        </span>
         <span class="min-w-0 truncate text-13-regular text-foreground-subtle">{props.label}</span>
         <Show when={props.count}>
-          <span data-slot="fold-count" class="shrink-0 whitespace-nowrap text-12-regular tabular-nums text-foreground-subtle">
+          <span
+            data-slot="fold-count"
+            class="shrink-0 whitespace-nowrap text-12-regular tabular-nums text-foreground-subtle"
+          >
             · {props.count}
           </span>
         </Show>
