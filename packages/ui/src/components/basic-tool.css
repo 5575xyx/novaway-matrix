@@ -102,7 +102,7 @@
     font-family: var(--font-family-sans);
     font-size: var(--font-size-ui-base);
     font-style: normal;
-    font-weight: var(--font-weight-semibold);
+    font-weight: var(--font-weight-medium);
     line-height: var(--line-height-large);
     letter-spacing: var(--letter-spacing-normal);
     color: var(--foreground);
@@ -125,9 +125,9 @@
     white-space: nowrap;
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
-    font-size: var(--font-size-ui-base);
-    font-style: normal;
+    font-size: var(--font-size-ui-sm);
     font-weight: var(--font-weight-regular);
+    font-style: normal;
     line-height: var(--line-height-large);
     letter-spacing: var(--letter-spacing-normal);
     color: var(--foreground);
@@ -171,7 +171,7 @@
     white-space: nowrap;
     font-family: var(--font-family-sans);
     font-variant-numeric: tabular-nums;
-    font-size: var(--font-size-ui-base);
+    font-size: var(--font-size-ui-sm);
     font-style: normal;
     font-weight: var(--font-weight-regular);
     line-height: var(--line-height-large);
@@ -193,7 +193,7 @@
     min-width: 0;
     flex-shrink: 1;
     color: var(--foreground-subtle);
-    font-size: var(--font-size-ui-base);
+    font-size: var(--font-size-ui-sm);
   }
 
   [data-slot="tool-file-chip"] {
@@ -245,17 +245,7 @@
     line-height: var(--line-height-large);
     white-space: nowrap;
 
-    &[data-tone="active"] {
-      color: var(--foreground-subtle);
-    }
-
-    &[data-tone="idle"] {
-      color: var(--foreground-subtlest);
-    }
-
-    &[data-tone="error"] {
-      color: var(--icon-critical-base);
-    }
+    color: var(--foreground-subtle);
   }
 
   [data-slot="tool-status-word"][data-underline="true"] {

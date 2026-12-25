@@ -49,13 +49,14 @@
   }
 
   [data-slot="tool-status-active"] {
+    color: inherit;
     opacity: 0;
     filter: blur(calc(var(--tool-motion-blur, 2px) * 0.45));
     transform: translateY(0.03em);
   }
 
   [data-slot="tool-status-done"] {
-    color: var(--foreground);
+    color: inherit;
     opacity: 1;
     filter: blur(0);
     transform: translateY(0);

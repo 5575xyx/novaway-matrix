@@ -482,10 +482,11 @@
   display: none;
 }
 
-/* 标题收成 12px 常规字重：一行里只有"动作 + 对象"值得占视觉重量。 */
+/* 过程行统一使用紧凑标题字阶；颜色和状态由外层过程行规则控制。 */
 [data-tool-density="compact"] [data-slot="basic-tool-tool-title"] {
   font-size: var(--font-size-ui-sm);
-  font-weight: var(--font-weight-regular);
+  font-weight: var(--font-weight-medium);
+  line-height: calc(var(--font-size-ui-base) * 1.5);
 }
 
 /* ===== 紧凑过程行：行首让给状态图标（✓ / ✗ / 转圈） =====
@@ -627,7 +628,7 @@
    组件自带的那条 3px 青色渐变指示条（::before）在清单里就是"没有图标的绿杠"，让位给状态图标。 */
 [data-tool-density="compact"] [data-component="context-tool-group-trigger"] {
   position: relative;
-  padding-left: 16px !important;
+  padding-left: 22px !important;
 }
 
 [data-tool-density="compact"] [data-component="context-tool-group-trigger"]::before {
@@ -2260,17 +2261,6 @@
 [data-tool-density="compact"] [data-slot="basic-tool-tool-action"],
 [data-tool-density="compact"] [data-slot="message-part-path"] {
   display: none !important;
-}
-
-[data-tool-density="compact"]
-  [data-component="tool-part-wrapper"][data-status="error"]:is(
-    [data-tool="write"],
-    [data-tool="edit"],
-    [data-tool="apply_patch"],
-    [data-tool="bash"]
-  )
-  :is([data-slot="message-part-title-text"], [data-slot="basic-tool-tool-title"]) {
-  color: var(--icon-critical-base) !important;
 }
 
 /* GenericTool 的完整输入/输出仍由 BasicTool 展开后显示。 */
@@ -4317,31 +4307,6 @@ form[data-dock-surface="shell"] {
 [data-component="plan-approval-card"][data-state="approved"],
 [data-component="plan-approval-card"][data-state="continue"] {
   opacity: 0.82;
-}
-
-/* 文件编辑结果的颜色必须优先于过程卡 hover 的通用 foreground 覆盖。
-   标题和 TextShimmer 内层都显式着色，避免鼠标悬停时成功绿被冲掉。 */
-[data-component="tool-part-wrapper"][data-tool="edit"][data-status="done"] [data-slot="message-part-title-text"],
-[data-component="tool-part-wrapper"][data-tool="write"][data-status="done"] [data-slot="message-part-title-text"],
-[data-component="tool-part-wrapper"][data-tool="apply_patch"][data-status="done"] [data-slot="message-part-title-text"],
-[data-component="tool-part-wrapper"][data-tool="edit"][data-status="done"] [data-slot="message-part-title-text"] *,
-[data-component="tool-part-wrapper"][data-tool="write"][data-status="done"] [data-slot="message-part-title-text"] *,
-[data-component="tool-part-wrapper"][data-tool="apply_patch"][data-status="done"]
-  [data-slot="message-part-title-text"]
-  * {
-  color: var(--icon-success-base) !important;
-}
-
-[data-component="tool-part-wrapper"][data-tool="edit"][data-status="error"] [data-slot="message-part-title-text"],
-[data-component="tool-part-wrapper"][data-tool="write"][data-status="error"] [data-slot="message-part-title-text"],
-[data-component="tool-part-wrapper"][data-tool="apply_patch"][data-status="error"]
-  [data-slot="message-part-title-text"],
-[data-component="tool-part-wrapper"][data-tool="edit"][data-status="error"] [data-slot="message-part-title-text"] *,
-[data-component="tool-part-wrapper"][data-tool="write"][data-status="error"] [data-slot="message-part-title-text"] *,
-[data-component="tool-part-wrapper"][data-tool="apply_patch"][data-status="error"]
-  [data-slot="message-part-title-text"]
-  * {
-  color: var(--icon-critical-base) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6694,15 +6659,8 @@ form[data-dock-surface="shell"]:focus-within {
   > [data-slot="fold-step"]::before {
     content: none;
   }
-  [data-component="tool-part-wrapper"][data-status="done"] {
-    &[data-tool="bash"] :is([data-slot="basic-tool-tool-title"], [data-slot="basic-tool-tool-title"] span) {
-      color: var(--foreground-subtle) !important;
-    }
-    &:is([data-tool="edit"], [data-tool="write"], [data-tool="apply_patch"])[data-has-filename="true"] {
-      [data-slot="tool-badge-icon"] {
-        display: inline-grid;
-        color: var(--foreground-subtle) !important;
-      }
+  [data-component="tool-part-wrapper"]:is([data-tool="edit"], [data-tool="write"], [data-tool="apply_patch"]) {
+    &[data-has-filename="true"] {
       [data-slot="message-part-title-area"] {
         flex: 0 1 auto;
       }
@@ -6746,7 +6704,7 @@ form[data-dock-surface="shell"]:focus-within {
     font: 400 12px / 1.6 var(--font-family-mono);
     color: var(--foreground-subtle);
   }
-  [data-component="tool-part-wrapper"][data-status="done"]:is([data-tool="edit"], [data-tool="write"], [data-tool="apply_patch"])
+  [data-component="tool-part-wrapper"]:is([data-tool="edit"], [data-tool="write"], [data-tool="apply_patch"])
     .tool-collapsible > [data-slot="collapsible-trigger"] {
     padding-inline-start: 0;
   }
@@ -6845,5 +6803,55 @@ form[data-dock-surface="shell"]:focus-within {
         padding-block-start: 2px;
       }
     }
+  }
+}
+
+/* Conversation process rows share one neutral type scale. Status tone belongs
+   to the leading icon and the explicit diff/failure counters, never the whole
+   action label. */
+[data-tool-density="compact"]
+  [data-component="tool-part-wrapper"]:not([data-tool="task"]):not([data-tool="question"])
+  :is([data-slot="message-part-title-text"], [data-slot="basic-tool-tool-title"]) {
+  color: var(--foreground) !important;
+  opacity: 0.72;
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-ui-sm);
+  font-style: normal;
+  font-weight: var(--font-weight-medium);
+  line-height: calc(var(--font-size-ui-base) * 1.5);
+  letter-spacing: var(--letter-spacing-normal);
+}
+
+[data-tool-density="compact"]
+  [data-component="tool-part-wrapper"]:not([data-tool="task"]):not([data-tool="question"])
+  .tool-collapsible:not([data-expanded])
+  > [data-slot="collapsible-trigger"] {
+  padding-inline-start: 4px;
+}
+
+/* File-edit rows keep the status glyph in the same 18px leading slot as every
+   other process row. The tool-category badge is redundant once the row already
+   names the action. */
+[data-tool-density="compact"]
+  [data-component="tool-part-wrapper"]:is(
+    [data-tool="edit"],
+    [data-tool="write"],
+    [data-tool="apply_patch"]
+  ) {
+  padding-left: 18px;
+
+  > [data-slot="tool-status-icon"] {
+    display: grid !important;
+    place-items: center;
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 16px;
+    height: 16px;
+    transform: translateY(-50%);
+  }
+
+  [data-slot="tool-badge-icon"] {
+    display: none !important;
   }
 }

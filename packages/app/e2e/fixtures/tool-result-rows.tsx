@@ -86,6 +86,8 @@ const rows = [
     "write-history",
   ),
   part("bash", completed({ input: { command: "echo ok" } })),
+  part("fixture_tool", completed({ input: { description: "检查项目状态" } }), "generic"),
+  part("fixture_running", { status: "running", input: { description: "读取项目配置" }, time: { start: 1 } }),
 ]
 
 function Fixture() {
@@ -102,18 +104,30 @@ function Fixture() {
             <main class="mx-auto max-w-xl p-4" data-tool-density="compact">
               <button onClick={() => theme.setColorScheme("light")}>Light</button>
               <button onClick={() => theme.setColorScheme("dark")}>Dark</button>
-              <div data-component="turn-fold-rows">
-                <For each={rows}>
-                  {(row) => (
-                    <div data-timeline-row="AssistantPart">
-                      <div data-slot="session-turn-assistant-content" data-content-kind="tool" data-testid={row.id}>
-                        <Part part={row} message={message} />
+              <div data-component="turn-fold" data-open="true" data-history>
+                <div data-component="turn-fold-detail" aria-hidden="false">
+                  <div>
+                    <div data-component="turn-fold-rows" data-variant="history" data-tool-density="compact">
+                      <For each={rows}>
+                        {(row) => (
+                          <div data-timeline-row="AssistantPart">
+                            <div
+                              data-slot="session-turn-assistant-content"
+                              data-content-kind="tool"
+                              data-testid={row.id}
+                            >
+                              <Part part={row} message={message} />
+                            </div>
+                          </div>
+                        )}
+                      </For>
+                      <div data-timeline-row="AssistantPart" data-testid="context">
+                        <div data-slot="session-turn-assistant-content" data-content-kind="context">
+                          <ContextToolGroup parts={[part("read", completed({ input: { filePath: "src/main.ts" } }))]} />
+                        </div>
                       </div>
                     </div>
-                  )}
-                </For>
-                <div data-slot="side-pane-assistant" data-testid="context">
-                  <ContextToolGroup parts={[part("read", completed({ input: { filePath: "src/main.ts" } }))]} />
+                  </div>
                 </div>
               </div>
             </main>

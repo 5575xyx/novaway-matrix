@@ -666,7 +666,7 @@ function taskSession(
     .sort((a, b) => (b.time.created ?? 0) - (a.time.created ?? 0))[0]?.id
 }
 
-const CONTEXT_GROUP_TOOLS = new Set(["read", "glob", "grep", "list", "bash", "powershell"])
+const CONTEXT_GROUP_TOOLS = new Set(["read", "glob", "grep", "list"])
 // todowrite 曾在这里被隐藏;现在聊天区按待办清单分组,待办创建/更新的工具卡
 // 是分组锚点(与原型一致),不再隐藏。todoedit 一直都可见。
 const HIDDEN_TOOLS = new Set<string>([])
@@ -1236,10 +1236,7 @@ export function ContextToolGroup(props: { parts: ToolPart[]; busy?: boolean }) {
           data-tone={status().tone}
           class="relative rounded-[10px] px-3 py-2 transition-colors hover:bg-surface-interactive-weak"
         >
-          <span
-            data-slot="context-tool-group-title"
-            class="min-w-0 flex items-center gap-2 text-14-medium text-foreground"
-          >
+          <span data-slot="context-tool-group-title" class="min-w-0 flex items-center gap-2 text-foreground">
             <span data-slot="tool-status-icon" data-tone={status().tone} aria-hidden="true">
               <Icon name={status().icon} size="small" class={status().tone === "active" ? "animate-spin" : undefined} />
             </span>
@@ -2537,9 +2534,7 @@ ToolRegistry.register({
                 <Breathing />
               </span>
             </Show>
-            <span data-component="task-tool-title" style={{ color: tone() ?? "var(--foreground)" }}>
-              {title()}
-            </span>
+            <span data-component="task-tool-title">{title()}</span>
             <Show when={subtitle()}>
               <span data-slot="basic-tool-tool-subtitle">{subtitle()}</span>
             </Show>
@@ -2753,17 +2748,7 @@ ToolRegistry.register({
               </span>
               <div data-slot="message-part-title-area">
                 <div data-slot="message-part-title">
-                  <span
-                    data-slot="message-part-title-text"
-                    style={{
-                      color:
-                        props.status === "error"
-                          ? "var(--icon-critical-base)"
-                          : pending()
-                            ? undefined
-                            : "var(--icon-success-base)",
-                    }}
-                  >
+                  <span data-slot="message-part-title-text">
                     <TextShimmer
                       text={i18n.t(
                         props.status === "error"
@@ -2842,17 +2827,7 @@ ToolRegistry.register({
               </span>
               <div data-slot="message-part-title-area">
                 <div data-slot="message-part-title">
-                  <span
-                    data-slot="message-part-title-text"
-                    style={{
-                      color:
-                        props.status === "error"
-                          ? "var(--icon-critical-base)"
-                          : pending()
-                            ? undefined
-                            : "var(--icon-success-base)",
-                    }}
-                  >
+                  <span data-slot="message-part-title-text">
                     <TextShimmer
                       text={i18n.t(
                         props.status === "error"
