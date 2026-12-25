@@ -112,6 +112,7 @@ packages/app/.tmp-*
 packages/app/public/.tmp-*
 packages/app/src/.tmp-*
 packages/app/e2e/.tmp-*
+packages/app/e2e/tmp-send-timing.spec.ts
 packages/novaway/.tmp-*
 packages/sdk/js/.tmp-*
 packages/ui/.tmp-*
