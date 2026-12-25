@@ -221,10 +221,25 @@ const EXAMPLES = [
  * 「+」菜单里的一行（图标 + 名称 + 一句说明 + 右侧键位/选中态）。
  * 菜单现在有 8 条，不抽出来就是把同一段标记复制八遍。
  */
+const addMenuIconColors = {
+  neutral: "var(--icon-base)",
+  interactive: "var(--icon-interactive-base)",
+  success: "var(--icon-success-base)",
+  warning: "var(--icon-warning-base)",
+  info: "var(--icon-info-base)",
+  sky: "color-mix(in srgb, var(--icon-interactive-base) 62%, var(--icon-success-base))",
+  teal: "color-mix(in srgb, var(--icon-success-base) 58%, var(--icon-interactive-base))",
+  lime: "color-mix(in srgb, var(--icon-success-base) 52%, var(--icon-warning-base))",
+  violet: "color-mix(in srgb, var(--icon-info-base) 58%, var(--icon-interactive-base))",
+  coral: "color-mix(in srgb, var(--icon-warning-base) 62%, var(--icon-critical-base))",
+} as const
+
 function AddMenuItem(props: {
   action?: string
   icon?: IconProps["name"]
   glyph?: string
+  tone?: keyof typeof addMenuIconColors
+  iconColor?: string
   title: string
   description?: string
   hint?: string
@@ -240,7 +255,11 @@ function AddMenuItem(props: {
       data-selected={props.active || undefined}
       onClick={() => props.onSelect()}
     >
-      <span class="grid size-5 shrink-0 place-items-center text-13-medium text-foreground-subtle">
+      <span
+        data-slot="add-menu-icon"
+        class="grid size-5 shrink-0 place-items-center text-13-medium"
+        style={{ color: props.iconColor ?? addMenuIconColors[props.tone ?? "neutral"] }}
+      >
         <Show when={props.glyph} fallback={<Icon name={props.icon ?? "plus-small"} size="small" />}>
           {props.glyph}
         </Show>
@@ -281,6 +300,10 @@ const hiddenSlashCommandIDs = new Set([
   "session.share",
   "session.unshare",
   "terminal.toggle",
+])
+const hiddenWorkbenchCheckCommands = new Set([
+  "office-suite_office-workbench-check",
+  "operations-suite_operations-workbench-check",
 ])
 
 export const PromptInput: Component<PromptInputProps> = (props) => {
@@ -1974,16 +1997,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         }),
       )
 
-    const custom = (globalChat() ? [] : sync.data.command).map((cmd) =>
-      slashCommand({
-        id: "custom." + cmd.name,
-        trigger: cmd.name,
-        title: cmd.name,
-        description: cmd.description,
-        type: "custom",
-        group: cmd.source === "skill" || cmd.source === "mcp" ? cmd.source : undefined,
-      }),
-    )
+    const custom = (globalChat() ? [] : sync.data.command)
+      .filter((cmd) => !hiddenWorkbenchCheckCommands.has(cmd.name))
+      .map((cmd) =>
+        slashCommand({
+          id: "custom." + cmd.name,
+          trigger: cmd.name,
+          title: cmd.name,
+          description: cmd.description,
+          type: "custom",
+          group: cmd.source === "skill" || cmd.source === "mcp" ? cmd.source : undefined,
+        }),
+      )
 
     return [...custom, ...builtin]
   })
@@ -3060,48 +3085,370 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         commandKeybind={command.keybind}
         t={(key) => language.t(key as Parameters<typeof language.t>[0])}
       />
-      <Show when={officeViaCreova() && office.pptTemplateChipVisible()}>
-        <div data-component="prompt-office-ppt-template-bar" class="flex min-w-0 items-center px-1 pb-2">
-          <div
-            role="button"
-            tabIndex={0}
-            data-component="prompt-office-ppt-template-chip"
-            data-action="prompt-office-ppt-template-chip"
-            data-ppt-accent={officePptTemplateAccent(office.pptTemplate())}
-            aria-label={language.t("prompt.pptTemplate.chipLabel" as never)}
-            title={officePptTemplateName(office.pptTemplate())}
-            class="group/ppt flex h-8 min-w-0 max-w-[240px] shrink-0 cursor-pointer items-center gap-1.5 appearance-none rounded-[8px] border px-2.5 text-12-medium transition-colors"
-            style={{
-              color: officePptTemplateAccent(office.pptTemplate()),
-              "border-color": `color-mix(in srgb, ${officePptTemplateAccent(office.pptTemplate())} 34%, var(--border-weak-base))`,
-              "background-color": `color-mix(in srgb, ${officePptTemplateAccent(office.pptTemplate())} 9%, var(--surface-base))`,
-            }}
-            onClick={openPptTemplateGallery}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" && event.key !== " ") return
-              if (event.target !== event.currentTarget) return
-              event.preventDefault()
-              openPptTemplateGallery()
-            }}
-          >
-            <Icon name="layout-bottom" size="small" class="shrink-0" />
-            <span class="max-w-[160px] truncate">{officePptTemplateName(office.pptTemplate())}</span>
-            <span class="relative flex size-4 shrink-0 items-center justify-center">
-              <Icon name="chevron-down" size="small" class="transition-opacity group-hover/ppt:opacity-0" />
-              <button
-                type="button"
-                aria-label={language.t("prompt.pptTemplate.remove" as never)}
-                class="absolute inset-0 flex size-4 items-center justify-center rounded opacity-0 transition-opacity group-hover/ppt:opacity-100 hover:text-critical-base focus-visible:opacity-100 focus-visible:outline-none"
-                onClick={(event) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  office.dismissPptTemplate()
-                }}
-              >
-                <Icon name="close-small" size="small" />
-              </button>
-            </span>
-          </div>
+      <Show
+        when={(officeViaCreova() && office.pptTemplateChipVisible()) || (prompt.goal.state.goalMode && !activeGoal())}
+      >
+        <div data-component="prompt-tool-chip-bar" class="flex min-w-0 flex-wrap items-center gap-2 px-1 pb-2">
+          <Show when={officeViaCreova() && office.pptTemplateChipVisible()}>
+            <div
+              role="button"
+              tabIndex={0}
+              data-component="prompt-office-ppt-template-chip"
+              data-action="prompt-office-ppt-template-chip"
+              data-ppt-accent={officePptTemplateAccent(office.pptTemplate())}
+              aria-label={language.t("prompt.pptTemplate.chipLabel" as never)}
+              title={officePptTemplateName(office.pptTemplate())}
+              class="group/ppt flex h-8 min-w-0 max-w-[240px] shrink-0 cursor-pointer items-center gap-1.5 appearance-none rounded-[8px] border px-2.5 text-12-medium transition-colors"
+              style={{
+                color: officePptTemplateAccent(office.pptTemplate()),
+                "border-color": `color-mix(in srgb, ${officePptTemplateAccent(office.pptTemplate())} 34%, var(--border-weak-base))`,
+                "background-color": `color-mix(in srgb, ${officePptTemplateAccent(office.pptTemplate())} 9%, var(--surface-base))`,
+              }}
+              onClick={openPptTemplateGallery}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" && event.key !== " ") return
+                if (event.target !== event.currentTarget) return
+                event.preventDefault()
+                openPptTemplateGallery()
+              }}
+            >
+              <Icon name="layout-bottom" size="small" class="shrink-0" />
+              <span class="max-w-[160px] truncate">{officePptTemplateName(office.pptTemplate())}</span>
+              <span class="relative flex size-4 shrink-0 items-center justify-center">
+                <Icon name="chevron-down" size="small" class="transition-opacity group-hover/ppt:opacity-0" />
+                <button
+                  type="button"
+                  aria-label={language.t("prompt.pptTemplate.remove" as never)}
+                  class="absolute inset-0 flex size-4 items-center justify-center rounded opacity-0 transition-opacity group-hover/ppt:opacity-100 hover:text-critical-base focus-visible:opacity-100 focus-visible:outline-none"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    office.dismissPptTemplate()
+                  }}
+                >
+                  <Icon name="close-small" size="small" />
+                </button>
+              </span>
+            </div>
+          </Show>
+          <Show when={prompt.goal.state.goalMode && !activeGoal()}>
+            <Popover
+              placement="top-start"
+              gutter={8}
+              class="w-72"
+              open={goalConfigOpen()}
+              onOpenChange={(open) => {
+                setGoalConfigOpen(open)
+                if (!open) {
+                  setGoalBudgetOpen(false)
+                }
+              }}
+              outsideIgnore={() => [goalLongTaskContent, goalIterationContent]}
+              triggerAs="div"
+              triggerProps={
+                {
+                  role: "button",
+                  tabIndex: 0,
+                  "data-action": "prompt-goal-config",
+                  "data-component": "prompt-goal-config-chip",
+                  "aria-label": language.t("prompt.goal.label" as never),
+                  "aria-expanded": goalConfigOpen(),
+                  class:
+                    "group/goal flex h-8 min-w-0 max-w-[240px] shrink-0 cursor-pointer items-center gap-1.5 appearance-none rounded-[8px] border px-2.5 text-12-medium transition-colors hover:opacity-80",
+                  style: {
+                    color: "var(--icon-success-base)",
+                    "border-color": "color-mix(in srgb, var(--icon-success-base) 34%, var(--border-weak-base))",
+                    "background-color": "color-mix(in srgb, var(--icon-success-base) 9%, var(--surface-base))",
+                  },
+                  onKeyDown: (event: KeyboardEvent) => {
+                    if (event.key !== "Enter" && event.key !== " ") return
+                    if (event.target !== event.currentTarget) return
+                    event.preventDefault()
+                    setGoalConfigOpen((open) => !open)
+                  },
+                } as Record<string, unknown>
+              }
+              trigger={
+                <>
+                  <Icon name="target" size="small" class="shrink-0" />
+                  <span class="max-w-[160px] truncate">{language.t("prompt.goal.label" as never)}</span>
+                  <span class="relative flex size-4 shrink-0 items-center justify-center">
+                    <Icon name="chevron-down" size="small" class="transition-opacity group-hover/goal:opacity-0" />
+                    <button
+                      type="button"
+                      aria-label={language.t("prompt.goal.remove" as never)}
+                      class="absolute inset-0 flex size-4 items-center justify-center rounded opacity-0 transition-opacity group-hover/goal:opacity-100 hover:text-critical-base focus-visible:opacity-100 focus-visible:outline-none"
+                      onClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        setGoalConfigOpen(false)
+                        if (activeGoal()) {
+                          void stopGoalMode()
+                        } else {
+                          setStore({
+                            goalText: undefined,
+                            goalStartedAt: undefined,
+                            goalExecution: undefined,
+                          })
+                          prompt.goal.set({ goalMode: false, longTaskEnabled: false })
+                        }
+                      }}
+                    >
+                      <Icon name="close-small" size="small" class="group-hover/goal:text-critical-base" />
+                    </button>
+                  </span>
+                </>
+              }
+            >
+              <div class="flex flex-col gap-1.5 p-2">
+                <div class="px-2 pb-1 text-11-medium text-foreground-subtle">
+                  {language.t("prompt.goal.label" as never)}
+                </div>
+                <HoverCard
+                  placement="right-start"
+                  gutter={8}
+                  openDelay={160}
+                  closeDelay={220}
+                  contentRef={(el) => (goalIterationContent = el)}
+                  trigger={
+                    <button
+                      type="button"
+                      class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
+                        prompt.goal.state.longTaskEnabled
+                          ? "text-foreground-subtle"
+                          : "bg-surface-success-weak text-icon-success-base"
+                      }`}
+                      data-action="prompt-goal-normal"
+                      onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: false })}
+                    >
+                      <Icon name="target" size="small" class="shrink-0 text-icon-success-base" />
+                      <span class="min-w-0 flex-1 text-12-medium">{language.t("prompt.goal.normal" as never)}</span>
+                      <Show when={!prompt.goal.state.longTaskEnabled}>
+                        <Icon name="check" size="small" class="text-icon-success-base" />
+                      </Show>
+                    </button>
+                  }
+                >
+                  <div class="w-56 p-3">
+                    <div class="mb-1 text-12-medium text-foreground">{language.t("prompt.goal.normal" as never)}</div>
+                    <div class="mb-2 text-11-regular text-foreground-subtle">
+                      {language.t("prompt.goal.iterations" as never)}
+                    </div>
+                    <div class="flex flex-col gap-0.5">
+                      <For each={[5, 10, 15, 20, 50, 0]}>
+                        {(value) => (
+                          <button
+                            type="button"
+                            class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover ${
+                              prompt.goal.state.goalMaxIterations === value
+                                ? "bg-surface-success-weak text-icon-success-base"
+                                : "text-foreground"
+                            }`}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              prompt.goal.set("goalMaxIterations", value)
+                            }}
+                          >
+                            <span>
+                              {value === 0
+                                ? language.t("prompt.goal.unlimited" as never)
+                                : `${value} ${language.t("prompt.goal.rounds" as never)}`}
+                            </span>
+                            <Show when={prompt.goal.state.goalMaxIterations === value}>
+                              <Icon name="check-small" size="small" class="size-4 shrink-0" />
+                            </Show>
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </HoverCard>
+                <HoverCard
+                  placement="right-start"
+                  gutter={8}
+                  openDelay={160}
+                  closeDelay={220}
+                  contentRef={(el) => (goalLongTaskContent = el)}
+                  trigger={
+                    <button
+                      type="button"
+                      class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
+                        prompt.goal.state.longTaskEnabled
+                          ? "bg-surface-success-weak text-icon-success-base"
+                          : "text-foreground-subtle"
+                      }`}
+                      data-action="prompt-goal-long-task"
+                      onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: true })}
+                    >
+                      <Icon name="task" size="small" class="shrink-0" />
+                      <span class="min-w-0 flex-1 text-12-medium">{language.t("prompt.goal.longTask" as never)}</span>
+                      <Show when={prompt.goal.state.longTaskEnabled}>
+                        <Icon name="check" size="small" />
+                      </Show>
+                    </button>
+                  }
+                >
+                  <div data-component="prompt-goal-long-task" class="w-72 p-3">
+                    <div class="mb-2 text-12-medium text-foreground">{language.t("prompt.goal.longTask" as never)}</div>
+                    <p class="mb-3 text-11-regular leading-4 text-foreground-subtle">
+                      {language.t("prompt.goal.longTaskDescription" as never)}
+                    </p>
+                    <label class="block">
+                      <span class="mb-1 block text-11-medium text-foreground-subtle">
+                        {language.t("prompt.goal.criteriaLabel" as never)}
+                      </span>
+                      <textarea
+                        class="h-16 w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 text-11-regular text-foreground outline-none focus:border-border-focus"
+                        placeholder={language.t("prompt.goal.criteriaPlaceholder" as never)}
+                        value={prompt.goal.state.longTaskCriteria}
+                        onInput={(event) => prompt.goal.set("longTaskCriteria", event.currentTarget.value)}
+                      />
+                    </label>
+                    <label class="mt-2 block">
+                      <span class="mb-1 block text-11-medium text-foreground-subtle">
+                        {language.t("prompt.goal.budgetLabel" as never)}
+                      </span>
+                      <div class="relative w-full">
+                        <button
+                          ref={(element) => (goalBudgetTrigger = element)}
+                          type="button"
+                          class="flex h-8 w-full items-center justify-between rounded-[7px] border border-border bg-background px-2.5 text-left text-11-regular text-foreground transition-colors hover:border-border-hover hover:bg-hover focus-visible:border-border-focus focus-visible:outline-none"
+                          aria-haspopup="listbox"
+                          aria-expanded={goalBudgetOpen()}
+                          aria-controls="prompt-goal-budget-listbox"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            setGoalBudgetOpen((open) => {
+                              if (!open)
+                                setGoalBudgetIndex(
+                                  Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                )
+                              return !open
+                            })
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              if (!goalBudgetOpen()) return
+                              event.preventDefault()
+                              event.stopPropagation()
+                              setGoalBudgetOpen(false)
+                              requestAnimationFrame(() => goalBudgetTrigger?.focus())
+                              return
+                            }
+                            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              const direction = event.key === "ArrowDown" ? 1 : -1
+                              if (!goalBudgetOpen()) {
+                                setGoalBudgetIndex(
+                                  Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                )
+                                setGoalBudgetOpen(true)
+                                return
+                              }
+                              setGoalBudgetIndex(
+                                (index) => (index + direction + goalBudgetValues.length) % goalBudgetValues.length,
+                              )
+                              return
+                            }
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault()
+                              event.stopPropagation()
+                              if (!goalBudgetOpen()) {
+                                setGoalBudgetIndex(
+                                  Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
+                                )
+                                setGoalBudgetOpen(true)
+                                return
+                              }
+                              const value = goalBudgetValues[goalBudgetIndex()]
+                              if (value === undefined) return
+                              prompt.goal.set("longTaskToolBudget", value)
+                              setGoalBudgetOpen(false)
+                            }
+                          }}
+                        >
+                          <span class="min-w-0 truncate">
+                            {prompt.goal.state.longTaskToolBudget === 0
+                              ? language.t("prompt.goal.budgetAuto" as never)
+                              : language.t("prompt.goal.budgetCalls" as never, {
+                                  count: prompt.goal.state.longTaskToolBudget,
+                                })}
+                          </span>
+                          <Icon name="chevron-down" size="small" class="ml-2 size-4 shrink-0 text-foreground-subtle" />
+                        </button>
+                        <Show when={goalBudgetOpen()}>
+                          <div
+                            id="prompt-goal-budget-listbox"
+                            role="listbox"
+                            aria-label={language.t("prompt.goal.budgetLabel" as never)}
+                            class="absolute left-0 top-[calc(100%+4px)] z-30 w-full overflow-hidden rounded-lg border border-border bg-background p-1 shadow-lg"
+                          >
+                            <For each={goalBudgetValues}>
+                              {(value, index) => (
+                                <button
+                                  type="button"
+                                  role="option"
+                                  tabIndex={goalBudgetIndex() === index() ? 0 : -1}
+                                  aria-selected={prompt.goal.state.longTaskToolBudget === value}
+                                  class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none ${
+                                    prompt.goal.state.longTaskToolBudget === value
+                                      ? "bg-surface-success-weak text-icon-success-base"
+                                      : "text-foreground"
+                                  }`}
+                                  onFocus={() => setGoalBudgetIndex(index())}
+                                  onKeyDown={(event) => {
+                                    if (event.key === "Escape") {
+                                      event.preventDefault()
+                                      setGoalBudgetOpen(false)
+                                      requestAnimationFrame(() => goalBudgetTrigger?.focus())
+                                      return
+                                    }
+                                    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+                                    event.preventDefault()
+                                    const direction = event.key === "ArrowDown" ? 1 : -1
+                                    setGoalBudgetIndex(
+                                      (current) =>
+                                        (current + direction + goalBudgetValues.length) % goalBudgetValues.length,
+                                    )
+                                    requestAnimationFrame(() => {
+                                      const next = document.querySelector<HTMLButtonElement>(
+                                        `#prompt-goal-budget-listbox [role="option"][tabindex="0"]`,
+                                      )
+                                      next?.focus()
+                                    })
+                                  }}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    setGoalBudgetIndex(index())
+                                    prompt.goal.set("longTaskToolBudget", value)
+                                    setGoalBudgetOpen(false)
+                                    requestAnimationFrame(() => goalBudgetTrigger?.focus())
+                                  }}
+                                >
+                                  <span>
+                                    {value === 0
+                                      ? language.t("prompt.goal.budgetAuto" as never)
+                                      : language.t("prompt.goal.budgetCalls" as never, { count: value })}
+                                  </span>
+                                  <Show when={prompt.goal.state.longTaskToolBudget === value}>
+                                    <Icon name="check-small" size="small" class="size-4 shrink-0" />
+                                  </Show>
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
+                      </div>
+                      <span class="mt-1 block text-10-regular text-foreground-subtlest">
+                        {language.t("prompt.goal.budgetHint" as never)}
+                      </span>
+                    </label>
+                  </div>
+                </HoverCard>
+              </div>
+            </Popover>
+          </Show>
         </div>
       </Show>
       <DockShellForm
@@ -4049,339 +4396,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     </Show>
                   </Button>
                 </Tooltip>
-                <Show when={prompt.goal.state.goalMode && !activeGoal()}>
-                  <Popover
-                    placement="top-start"
-                    gutter={8}
-                    class="w-72"
-                    open={goalConfigOpen()}
-                    onOpenChange={(open) => {
-                      setGoalConfigOpen(open)
-                      if (!open) {
-                        setGoalBudgetOpen(false)
-                      }
-                    }}
-                    outsideIgnore={() => [goalLongTaskContent, goalIterationContent]}
-                    triggerAs="div"
-                    triggerProps={
-                      {
-                        role: "button",
-                        tabIndex: 0,
-                        "data-action": "prompt-goal-config",
-                        "aria-label": language.t("prompt.goal.label" as never),
-                        "aria-expanded": goalConfigOpen(),
-                        class:
-                          "group/goal flex h-8 shrink-0 items-center gap-1.5 appearance-none px-2.5 text-12-medium text-icon-success-base transition-opacity hover:opacity-80",
-                        onKeyDown: (event: KeyboardEvent) => {
-                          if (event.key !== "Enter" && event.key !== " ") return
-                          if (event.target !== event.currentTarget) return
-                          event.preventDefault()
-                          setGoalConfigOpen((open) => !open)
-                        },
-                      } as Record<string, unknown>
-                    }
-                    trigger={
-                      <>
-                        <Icon name="target" size="small" class="shrink-0 text-icon-success-base" />
-                        <span>{language.t("prompt.goal.label" as never)}</span>
-                        <span class="relative flex size-4 shrink-0 items-center justify-center">
-                          <Icon
-                            name="chevron-down"
-                            size="small"
-                            class="transition-opacity text-icon-success-base group-hover/goal:opacity-0"
-                          />
-                          <button
-                            type="button"
-                            aria-label={language.t("prompt.goal.remove" as never)}
-                            class="absolute inset-0 flex size-4 items-center justify-center rounded opacity-0 transition-opacity group-hover/goal:opacity-100 hover:text-critical-base focus-visible:opacity-100 focus-visible:outline-none"
-                            onClick={(event) => {
-                              event.preventDefault()
-                              event.stopPropagation()
-                              setGoalConfigOpen(false)
-                              if (activeGoal()) {
-                                void stopGoalMode()
-                              } else {
-                                setStore({
-                                  goalText: undefined,
-                                  goalStartedAt: undefined,
-                                  goalExecution: undefined,
-                                })
-                                prompt.goal.set({ goalMode: false, longTaskEnabled: false })
-                              }
-                            }}
-                          >
-                            <Icon
-                              name="close-small"
-                              size="small"
-                              class="text-icon-success-base group-hover/goal:text-critical-base"
-                            />
-                          </button>
-                        </span>
-                      </>
-                    }
-                  >
-                    <div class="flex flex-col gap-1.5 p-2">
-                      <div class="px-2 pb-1 text-11-medium text-foreground-subtle">
-                        {language.t("prompt.goal.label" as never)}
-                      </div>
-                      <HoverCard
-                        placement="right-start"
-                        gutter={8}
-                        openDelay={160}
-                        closeDelay={220}
-                        contentRef={(el) => (goalIterationContent = el)}
-                        trigger={
-                          <button
-                            type="button"
-                            class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
-                              prompt.goal.state.longTaskEnabled
-                                ? "text-foreground-subtle"
-                                : "bg-surface-success-weak text-icon-success-base"
-                            }`}
-                            data-action="prompt-goal-normal"
-                            onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: false })}
-                          >
-                            <Icon name="target" size="small" class="shrink-0 text-icon-success-base" />
-                            <span class="min-w-0 flex-1 text-12-medium">
-                              {language.t("prompt.goal.normal" as never)}
-                            </span>
-                            <Show when={!prompt.goal.state.longTaskEnabled}>
-                              <Icon name="check" size="small" class="text-icon-success-base" />
-                            </Show>
-                          </button>
-                        }
-                      >
-                        <div class="w-56 p-3">
-                          <div class="mb-1 text-12-medium text-foreground">
-                            {language.t("prompt.goal.normal" as never)}
-                          </div>
-                          <div class="mb-2 text-11-regular text-foreground-subtle">
-                            {language.t("prompt.goal.iterations" as never)}
-                          </div>
-                          <div class="flex flex-col gap-0.5">
-                            <For each={[5, 10, 15, 20, 50, 0]}>
-                              {(value) => (
-                                <button
-                                  type="button"
-                                  class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover ${
-                                    prompt.goal.state.goalMaxIterations === value
-                                      ? "bg-surface-success-weak text-icon-success-base"
-                                      : "text-foreground"
-                                  }`}
-                                  onClick={(event) => {
-                                    event.stopPropagation()
-                                    prompt.goal.set("goalMaxIterations", value)
-                                  }}
-                                >
-                                  <span>
-                                    {value === 0
-                                      ? language.t("prompt.goal.unlimited" as never)
-                                      : `${value} ${language.t("prompt.goal.rounds" as never)}`}
-                                  </span>
-                                  <Show when={prompt.goal.state.goalMaxIterations === value}>
-                                    <Icon name="check-small" size="small" class="size-4 shrink-0" />
-                                  </Show>
-                                </button>
-                              )}
-                            </For>
-                          </div>
-                        </div>
-                      </HoverCard>
-                      <HoverCard
-                        placement="right-start"
-                        gutter={8}
-                        openDelay={160}
-                        closeDelay={220}
-                        contentRef={(el) => (goalLongTaskContent = el)}
-                        trigger={
-                          <button
-                            type="button"
-                            class={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-hover ${
-                              prompt.goal.state.longTaskEnabled
-                                ? "bg-surface-success-weak text-icon-success-base"
-                                : "text-foreground-subtle"
-                            }`}
-                            data-action="prompt-goal-long-task"
-                            onClick={() => prompt.goal.set({ goalMode: true, longTaskEnabled: true })}
-                          >
-                            <Icon name="task" size="small" class="shrink-0" />
-                            <span class="min-w-0 flex-1 text-12-medium">
-                              {language.t("prompt.goal.longTask" as never)}
-                            </span>
-                            <Show when={prompt.goal.state.longTaskEnabled}>
-                              <Icon name="check" size="small" />
-                            </Show>
-                          </button>
-                        }
-                      >
-                        <div data-component="prompt-goal-long-task" class="w-72 p-3">
-                          <div class="mb-2 text-12-medium text-foreground">
-                            {language.t("prompt.goal.longTask" as never)}
-                          </div>
-                          <p class="mb-3 text-11-regular leading-4 text-foreground-subtle">
-                            {language.t("prompt.goal.longTaskDescription" as never)}
-                          </p>
-                          <label class="block">
-                            <span class="mb-1 block text-11-medium text-foreground-subtle">
-                              {language.t("prompt.goal.criteriaLabel" as never)}
-                            </span>
-                            <textarea
-                              class="h-16 w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 text-11-regular text-foreground outline-none focus:border-border-focus"
-                              placeholder={language.t("prompt.goal.criteriaPlaceholder" as never)}
-                              value={prompt.goal.state.longTaskCriteria}
-                              onInput={(event) => prompt.goal.set("longTaskCriteria", event.currentTarget.value)}
-                            />
-                          </label>
-                          <label class="mt-2 block">
-                            <span class="mb-1 block text-11-medium text-foreground-subtle">
-                              {language.t("prompt.goal.budgetLabel" as never)}
-                            </span>
-                            <div class="relative w-full">
-                              <button
-                                ref={(element) => (goalBudgetTrigger = element)}
-                                type="button"
-                                class="flex h-8 w-full items-center justify-between rounded-[7px] border border-border bg-background px-2.5 text-left text-11-regular text-foreground transition-colors hover:border-border-hover hover:bg-hover focus-visible:border-border-focus focus-visible:outline-none"
-                                aria-haspopup="listbox"
-                                aria-expanded={goalBudgetOpen()}
-                                aria-controls="prompt-goal-budget-listbox"
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  setGoalBudgetOpen((open) => {
-                                    if (!open)
-                                      setGoalBudgetIndex(
-                                        Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
-                                      )
-                                    return !open
-                                  })
-                                }}
-                                onKeyDown={(event) => {
-                                  if (event.key === "Escape") {
-                                    if (!goalBudgetOpen()) return
-                                    event.preventDefault()
-                                    event.stopPropagation()
-                                    setGoalBudgetOpen(false)
-                                    requestAnimationFrame(() => goalBudgetTrigger?.focus())
-                                    return
-                                  }
-                                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                                    event.preventDefault()
-                                    event.stopPropagation()
-                                    const direction = event.key === "ArrowDown" ? 1 : -1
-                                    if (!goalBudgetOpen()) {
-                                      setGoalBudgetIndex(
-                                        Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
-                                      )
-                                      setGoalBudgetOpen(true)
-                                      return
-                                    }
-                                    setGoalBudgetIndex(
-                                      (index) =>
-                                        (index + direction + goalBudgetValues.length) % goalBudgetValues.length,
-                                    )
-                                    return
-                                  }
-                                  if (event.key === "Enter" || event.key === " ") {
-                                    event.preventDefault()
-                                    event.stopPropagation()
-                                    if (!goalBudgetOpen()) {
-                                      setGoalBudgetIndex(
-                                        Math.max(0, goalBudgetValues.indexOf(prompt.goal.state.longTaskToolBudget)),
-                                      )
-                                      setGoalBudgetOpen(true)
-                                      return
-                                    }
-                                    const value = goalBudgetValues[goalBudgetIndex()]
-                                    if (value === undefined) return
-                                    prompt.goal.set("longTaskToolBudget", value)
-                                    setGoalBudgetOpen(false)
-                                  }
-                                }}
-                              >
-                                <span class="min-w-0 truncate">
-                                  {prompt.goal.state.longTaskToolBudget === 0
-                                    ? language.t("prompt.goal.budgetAuto" as never)
-                                    : language.t("prompt.goal.budgetCalls" as never, {
-                                        count: prompt.goal.state.longTaskToolBudget,
-                                      })}
-                                </span>
-                                <Icon
-                                  name="chevron-down"
-                                  size="small"
-                                  class="ml-2 size-4 shrink-0 text-foreground-subtle"
-                                />
-                              </button>
-                              <Show when={goalBudgetOpen()}>
-                                <div
-                                  id="prompt-goal-budget-listbox"
-                                  role="listbox"
-                                  aria-label={language.t("prompt.goal.budgetLabel" as never)}
-                                  class="absolute left-0 top-[calc(100%+4px)] z-30 w-full overflow-hidden rounded-lg border border-border bg-background p-1 shadow-lg"
-                                >
-                                  <For each={goalBudgetValues}>
-                                    {(value, index) => (
-                                      <button
-                                        type="button"
-                                        role="option"
-                                        tabIndex={goalBudgetIndex() === index() ? 0 : -1}
-                                        aria-selected={prompt.goal.state.longTaskToolBudget === value}
-                                        class={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-11-regular transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none ${
-                                          prompt.goal.state.longTaskToolBudget === value
-                                            ? "bg-surface-success-weak text-icon-success-base"
-                                            : "text-foreground"
-                                        }`}
-                                        onFocus={() => setGoalBudgetIndex(index())}
-                                        onKeyDown={(event) => {
-                                          if (event.key === "Escape") {
-                                            event.preventDefault()
-                                            setGoalBudgetOpen(false)
-                                            requestAnimationFrame(() => goalBudgetTrigger?.focus())
-                                            return
-                                          }
-                                          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
-                                          event.preventDefault()
-                                          const direction = event.key === "ArrowDown" ? 1 : -1
-                                          setGoalBudgetIndex(
-                                            (current) =>
-                                              (current + direction + goalBudgetValues.length) % goalBudgetValues.length,
-                                          )
-                                          requestAnimationFrame(() => {
-                                            const next = document.querySelector<HTMLButtonElement>(
-                                              `#prompt-goal-budget-listbox [role="option"][tabindex="0"]`,
-                                            )
-                                            next?.focus()
-                                          })
-                                        }}
-                                        onClick={(event) => {
-                                          event.stopPropagation()
-                                          setGoalBudgetIndex(index())
-                                          prompt.goal.set("longTaskToolBudget", value)
-                                          setGoalBudgetOpen(false)
-                                          requestAnimationFrame(() => goalBudgetTrigger?.focus())
-                                        }}
-                                      >
-                                        <span>
-                                          {value === 0
-                                            ? language.t("prompt.goal.budgetAuto" as never)
-                                            : language.t("prompt.goal.budgetCalls" as never, { count: value })}
-                                        </span>
-                                        <Show when={prompt.goal.state.longTaskToolBudget === value}>
-                                          <Icon name="check-small" size="small" class="size-4 shrink-0" />
-                                        </Show>
-                                      </button>
-                                    )}
-                                  </For>
-                                </div>
-                              </Show>
-                            </div>
-                            <span class="mt-1 block text-10-regular text-foreground-subtlest">
-                              {language.t("prompt.goal.budgetHint" as never)}
-                            </span>
-                          </label>
-                        </div>
-                      </HoverCard>
-                    </div>
-                  </Popover>
-                </Show>
                 <Show when={!providersLoading()}>
                   <Show when={store.mode !== "shell"}>
                     <div
@@ -4622,6 +4636,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       <AddMenuItem
                         action="prompt-history"
                         icon="lu-clock"
+                        tone="violet"
                         title={language.t("prompt.drafts.title")}
                         onSelect={() => {
                           closeAddMenu()
@@ -4632,6 +4647,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-office-ppt-template"
                           icon="layout-bottom"
+                          iconColor={officePptTemplateAccent(office.pptTemplate())}
                           title="PPT制作"
                           description={officePptTemplateName(office.pptTemplate())}
                           onSelect={() => {
@@ -4644,6 +4660,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-materials"
                           icon="folder"
+                          tone="sky"
                           title={language.t("sidebar.library.pick")}
                           description={language.t("sidebar.library.pickHint")}
                           onSelect={() => {
@@ -4658,6 +4675,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-attach"
                           icon="link"
+                          tone="teal"
                           title="附件"
                           description="图片、文档或任意文件"
                           hint={command.keybind("file.attach")}
@@ -4679,6 +4697,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             <AddMenuItem
                               action="prompt-open-file"
                               icon="tree-structure"
+                              tone="warning"
                               title="工作区文件"
                               description="在项目里挑一个文件带进这一轮"
                               submenu
@@ -4761,6 +4780,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-at"
                           glyph="@"
+                          tone="info"
                           title="提及"
                           description="引用文件、规则或 AI 员工"
                           onSelect={() => insertTriggerChar("@")}
@@ -4768,6 +4788,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-slash"
                           glyph="/"
+                          tone="coral"
                           title="命令与技能"
                           description="运行命令、技能或 MCP 工具"
                           onSelect={() => insertTriggerChar("/")}
@@ -4777,6 +4798,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-plan-mode"
                           icon="checklist"
+                          tone="lime"
                           title="计划模式"
                           description="只读分析，写操作会被拒绝"
                           active={planModeOn()}
@@ -4788,6 +4810,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-goal-mode"
                           icon="target"
+                          tone="success"
                           title={language.t("prompt.goal.menuTitle" as never)}
                           description={language.t("prompt.goal.menuDescription" as never)}
                           active={prompt.goal.state.goalMode}

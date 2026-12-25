@@ -307,7 +307,7 @@ export const TeamModeSelect: Component<{
         </>
       }
     >
-      <span class="grid size-5 shrink-0 place-items-center">
+      <span data-slot="add-menu-icon" class="grid size-5 shrink-0 place-items-center text-icon-interactive-base">
         <Icon name="lu-users" size="small" />
       </span>
       <span class="min-w-0 flex-1">
@@ -432,7 +432,7 @@ export const TeamModeSelect: Component<{
       <Show when={props.inAddMenu && props.onOpenTeamPage}>
         <div class="mt-1 border-t border-border-weak-base pt-1">
           <button type="button" data-action="team.open" class="add-menu-row" onClick={() => props.onOpenTeamPage?.()}>
-            <span class="grid size-5 shrink-0 place-items-center text-foreground-subtle">
+            <span data-slot="add-menu-icon" class="grid size-5 shrink-0 place-items-center text-icon-interactive-base">
               <Icon name="lu-users" size="small" />
             </span>
             <span class="min-w-0 flex-1">
@@ -507,7 +507,7 @@ export const TeamModeSelect: Component<{
             class="add-menu-panel add-menu-flyout team-mode-menu"
             trigger={<button {...triggerProps}>{triggerContent()}</button>}
           >
-            <div class="flex flex-col">{teamMenuContent()}</div>
+            <div class="team-mode-flyout-body">{teamMenuContent()}</div>
           </HoverCard>
         </Show>
       </div>
