@@ -1300,6 +1300,7 @@ export function SessionSidePanel(props: {
         "border-width": open() ? undefined : "0px",
         "transition-duration": "var(--transition-panel-ms, 320ms)",
         "transition-timing-function": "var(--transition-panel-ease, cubic-bezier(0.22, 1, 0.36, 1))",
+        "--side-pane-drag-width": `${layout.sidePane.maxWidth()}px`,
       }}
       data-component="side-pane-frame"
       data-open={open() ? "true" : "false"}
