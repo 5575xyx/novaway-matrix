@@ -49,6 +49,8 @@ export const SessionTable = sqliteTable(
     }>(),
     permission: text({ mode: "json" }).$type<Permission.Ruleset>(),
     permission_mode: text(),
+    /** 会话级模式：只保留核心编码工具、跳过独立验收与重型编排提示词。默认关。 */
+    fast_mode: integer("fast_mode", { mode: "boolean" }),
     /** Permission mode to restore after leaving plan mode. */
     plan_return_mode: text(),
     /** 团队目录注入模式：off / auto / selected。 */

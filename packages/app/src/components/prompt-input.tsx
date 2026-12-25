@@ -57,6 +57,7 @@ import { IconButton } from "@novaway/ui/icon-button"
 import { Switch } from "@novaway/ui/switch"
 import { PermissionModeSelect } from "@/components/permission-mode-select"
 import { TeamModeSelect } from "@/components/team-mode-select"
+import { SessionModeSelect } from "@/components/session-mode-select"
 import { SessionBackgroundTrigger } from "@/components/session-background-trigger"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { ModelSelectorPopover } from "@/components/dialog-select-model"
@@ -5106,6 +5107,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 </div>
               </div>
             </Popover>
+            <SessionModeSelect sessionID={sessionID()} />
             <div class="flex-1" />
             <Show when={git.snapshot()}>
               {(snapshot) => (

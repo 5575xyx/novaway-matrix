@@ -351,9 +351,6 @@ export const SettingsGeneral: Component = () => {
 
   const globalSync = useGlobalSync()
   const globalSdk = useGlobalSDK()
-  const experimentalConfig = () =>
-    (globalSync.data.config as { experimental?: Record<string, unknown> }).experimental ?? {}
-  const fastModeOn = () => experimentalConfig().fast_mode === true
   const permission = usePermission()
   // 设置页挂在应用级，没有 Session 的 SDKProvider；默认档位直接读全局配置。
   const defaultPermissionMode = createMemo(() => permission.defaultMode())
@@ -595,22 +592,6 @@ export const SettingsGeneral: Component = () => {
             <Switch
               checked={settings.general.showReasoningSummaries()}
               onChange={(checked) => settings.general.setShowReasoningSummaries(checked)}
-            />
-          </div>
-        </SettingsRow>
-
-        <SettingsRow
-          title={language.t("settings.general.row.fastMode.title")}
-          description={language.t("settings.general.row.fastMode.description")}
-        >
-          <div data-action="settings-fast-mode" data-setting-keywords="fast mode 快速模式">
-            <Switch
-              checked={fastModeOn()}
-              onChange={(checked) =>
-                void globalSync
-                  .updateConfig({ experimental: { ...experimentalConfig(), fast_mode: checked } } as never)
-                  .catch(() => undefined)
-              }
             />
           </div>
         </SettingsRow>

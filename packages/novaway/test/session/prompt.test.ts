@@ -1077,13 +1077,14 @@ workflow.instance(
   () =>
     Effect.gen(function* () {
       const instance = yield* TestInstance
-      const server = yield* useServerConfig((url) => ({
-        ...providerCfg(url),
-        experimental: { fast_mode: true },
-      }))
+      const server = yield* useServerConfig(providerCfg)
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
-      const session = yield* sessions.create({ title: "Fast mode", permissionMode: "bypassPermissions" })
+      const session = yield* sessions.create({
+        title: "Fast mode",
+        permissionMode: "bypassPermissions",
+        fastMode: true,
+      })
       const target = path.join(instance.directory, "fast-mode.txt")
       yield* server.llm.tool("write", { filePath: target, content: "fast" })
       yield* server.llm.text("Done.")
@@ -1120,6 +1121,28 @@ workflow.instance(
     }),
   { git: true },
   60_000,
+)
+
+workflow.instance(
+  "fast mode is per-session and inherited by child sessions",
+  () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const fast = yield* sessions.create({ title: "Fast", fastMode: true })
+      const standard = yield* sessions.create({ title: "Standard" })
+      const child = yield* sessions.create({ parentID: fast.id, title: "Child" })
+
+      expect(yield* sessions.fastModeOf(fast.id)).toBe(true)
+      expect(yield* sessions.fastModeOf(standard.id)).toBe(false)
+      expect(yield* sessions.fastModeOf(child.id)).toBe(true)
+
+      yield* sessions.setFastMode({ sessionID: fast.id, enabled: false })
+      expect(yield* sessions.fastModeOf(fast.id)).toBe(false)
+      expect(yield* sessions.fastModeOf(child.id)).toBe(false)
+      expect(yield* sessions.fastModeOf(standard.id)).toBe(false)
+    }),
+  { git: true },
+  30_000,
 )
 
 workflow.instance(

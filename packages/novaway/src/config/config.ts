@@ -390,7 +390,7 @@ export const Info = Schema.Struct({
       }),
       fast_mode: Schema.optional(Schema.Boolean).annotate({
         description:
-          "快速模式：只保留核心编码工具，关闭独立验收与重型编排提示词，适合短任务和对照实验。默认关；开启后不改变会话历史与权限边界。",
+          "已弃用：快速模式改由每个会话在输入框下方单独切换（默认标准模式），这里的全局值仅对没有会话的裸调用生效。",
       }),
       team_orchestration: Schema.optional(Schema.Boolean).annotate({
         description:

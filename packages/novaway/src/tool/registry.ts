@@ -1398,7 +1398,10 @@ export const layer: Layer.Layer<
       // 快速模式只保留完成编码任务所需的核心工具，砍掉编排、Office、
       // 浏览器、数据库、知识库、工作流等长尾能力，减少每轮工具 schema 体积
       // 和模型决策成本。仍然尊重 agent 的 allow/deny 与权限边界。
-      const fastMode = cfg.experimental?.fast_mode === true
+      // 会话有 ID 时以该会话（向上取根）的切换为准；没有会话的裸调用才回退全局配置。
+      const fastMode = input.sessionID
+        ? yield* sessions.fastModeOf(input.sessionID).pipe(Effect.catchCause(() => Effect.succeed(false)))
+        : cfg.experimental?.fast_mode === true
       const fastToolIDs = new Set([
         "bash",
         "powershell",

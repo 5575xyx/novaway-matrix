@@ -11055,6 +11055,7 @@ export class Session3 extends HeyApiClient {
       }
       permission?: PermissionRuleset
       permissionMode?: PermissionMode
+      fastMode?: boolean
       teamMode?: "off" | "auto" | "selected"
       teamIDs?: Array<string>
       workspaceID?: string
@@ -11075,6 +11076,7 @@ export class Session3 extends HeyApiClient {
             { in: "body", key: "model" },
             { in: "body", key: "permission" },
             { in: "body", key: "permissionMode" },
+            { in: "body", key: "fastMode" },
             { in: "body", key: "teamMode" },
             { in: "body", key: "teamIDs" },
             { in: "body", key: "workspaceID" },
@@ -11202,6 +11204,7 @@ export class Session3 extends HeyApiClient {
       title?: string
       permission?: PermissionRuleset
       permissionMode?: PermissionMode
+      fastMode?: boolean
       teamMode?: "off" | "auto" | "selected"
       teamIDs?: Array<string>
       employeeID?: string
@@ -11228,6 +11231,7 @@ export class Session3 extends HeyApiClient {
             { in: "body", key: "title" },
             { in: "body", key: "permission" },
             { in: "body", key: "permissionMode" },
+            { in: "body", key: "fastMode" },
             { in: "body", key: "teamMode" },
             { in: "body", key: "teamIDs" },
             { in: "body", key: "employeeID" },
@@ -11551,6 +11555,7 @@ export class Session3 extends HeyApiClient {
       }
       permission?: PermissionRuleset
       permissionMode?: PermissionMode
+      fastMode?: boolean
       teamMode?: "off" | "auto" | "selected"
       teamIDs?: Array<string>
       workspaceID?: string
@@ -11570,6 +11575,7 @@ export class Session3 extends HeyApiClient {
             { in: "body", key: "model" },
             { in: "body", key: "permission" },
             { in: "body", key: "permissionMode" },
+            { in: "body", key: "fastMode" },
             { in: "body", key: "teamMode" },
             { in: "body", key: "teamIDs" },
             { in: "body", key: "workspaceID" },

@@ -14,7 +14,6 @@ export const FEATURE_ORDER = [
   "teams",
   "team_orchestration",
   "auto_delegate",
-  "fast_mode",
   "plan_approval",
   "async_sources",
 ] as const

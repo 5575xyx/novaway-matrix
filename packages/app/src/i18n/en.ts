@@ -1062,6 +1062,18 @@ export const dict = {
   "team.mode.noSearchResults": "No employees or teams match your search.",
   "team.mode.selectedHint": "Send directly to an employee or team, or let the system choose:",
   "team.mode.autoTag": "auto eligible",
+  "session.mode.label": "Session mode",
+  "session.mode.standard": "Standard mode",
+  "session.mode.standard.description":
+    "Full coding workflow: all tools, automatic verification, and collaboration orchestration (default).",
+  "session.mode.fast": "Fast mode",
+  "session.mode.fast.description":
+    "Core coding tools only; skips automatic verification and heavy orchestration prompts for shorter turns. Best for small tasks and comparisons.",
+  "session.mode.defaultTag": "Default",
+  "session.mode.scopeHint": "Applies only to this session; other sessions keep their own setting.",
+  "session.mode.pending":
+    "Applies only to this session: only the new session created from this draft is affected; other sessions are unaffected.",
+  "session.mode.saveFailed": "Could not save the session mode. Please try again.",
   "team.auto.on": "Auto: on",
   "team.auto.off": "Auto: off",
   "team.auto.hint": "Allow the main agent to pick this team in Auto mode. Every dispatch still needs your approval.",

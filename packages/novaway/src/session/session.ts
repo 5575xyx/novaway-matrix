@@ -137,6 +137,7 @@ export function fromRow(row: SessionRow): Info {
     revert,
     permission: row.permission ?? undefined,
     permissionMode: (row.permission_mode ?? undefined) as Permission.Mode | undefined,
+    fastMode: row.fast_mode ?? undefined,
     teamMode: (row.team_mode ?? undefined) as Info["teamMode"],
     teamIDs: row.team_ids ?? undefined,
     employeeID: row.employee_id ?? undefined,
@@ -178,6 +179,7 @@ export function toRow(info: Info) {
     revert: info.revert ?? null,
     permission: info.permission,
     permission_mode: info.permissionMode ?? null,
+    fast_mode: info.fastMode ?? null,
     team_mode: info.teamMode ?? null,
     team_ids: info.teamIDs ?? null,
     employee_id: info.employeeID ?? null,
@@ -272,6 +274,8 @@ export const Info = Schema.Struct({
   permission: optionalOmitUndefined(Permission.Ruleset),
   /** Session-scoped permission mode; falls back to config when unset. */
   permissionMode: optionalOmitUndefined(Permission.Mode),
+  /** 快速模式：只在当前会话生效，默认标准模式。 */
+  fastMode: optionalOmitUndefined(Schema.Boolean),
   /**
    * 团队目录注入模式（§4.2）：
    * - `off`：用户明确要求主助手直接处理，不注入团队目录；
@@ -314,6 +318,8 @@ export const CreateFields = {
   model: Schema.optional(Model),
   permission: Schema.optional(Permission.Ruleset),
   permissionMode: Schema.optional(Permission.Mode),
+  /** 快速模式：只在当前会话生效，默认标准模式。 */
+  fastMode: Schema.optional(Schema.Boolean),
   /** 建会话时就带上团队选择：新会话的首条消息也能直接派发。 */
   teamMode: Schema.optional(Schema.Literals(["off", "auto", "selected"])),
   teamIDs: Schema.optional(Schema.Array(Schema.String)),
@@ -412,6 +418,7 @@ const UpdatedInfo = Schema.Struct({
   time: Schema.optional(UpdatedTime),
   permission: Schema.optional(Schema.NullOr(Permission.Ruleset)),
   permissionMode: Schema.optional(Schema.NullOr(Permission.Mode)),
+  fastMode: Schema.optional(Schema.NullOr(Schema.Boolean)),
   teamMode: Schema.optional(Schema.NullOr(Schema.Literals(["off", "auto", "selected"]))),
   teamIDs: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   employeeID: Schema.optional(Schema.NullOr(Schema.String)),
@@ -558,6 +565,7 @@ export interface Interface {
       model?: Schema.Schema.Type<typeof Model>
       permission?: Permission.Ruleset
       permissionMode?: Permission.Mode
+      fastMode?: boolean
       teamMode?: Info["teamMode"]
       teamIDs?: readonly string[]
       workspaceID?: WorkspaceID
@@ -577,6 +585,7 @@ export interface Interface {
     agent?: string
     permission?: Permission.Ruleset
     permissionMode?: Permission.Mode
+    fastMode?: boolean
     /** Copy messages strictly before this id (exclusive). */
     before?: MessageID
   }) => Effect.Effect<Info, NotFound>
@@ -611,6 +620,10 @@ export interface Interface {
    * 判定权限/是否需要问人时用它，不要相信创建子会话时拷下来的快照。
    */
   readonly permissionModeOf: (sessionID: SessionID) => Effect.Effect<Permission.Mode | undefined>
+  /** 切换当前会话的快速模式；只影响该会话，默认标准模式。 */
+  readonly setFastMode: (input: { sessionID: SessionID; enabled: boolean }) => Effect.Effect<void>
+  /** 当前会话实际生效的快速模式（子会话向上取到根）。 */
+  readonly fastModeOf: (sessionID: SessionID) => Effect.Effect<boolean>
   /**
    * 设置团队目录注入模式。
    *
@@ -748,6 +761,7 @@ const rawLayer: Layer.Layer<
       path?: string
       permission?: Permission.Ruleset
       permissionMode?: Permission.Mode
+      fastMode?: boolean
       teamMode?: Info["teamMode"]
       teamIDs?: readonly string[]
       employeeID?: string
@@ -773,6 +787,7 @@ const rawLayer: Layer.Layer<
         model: input.model,
         permission: input.permission,
         permissionMode: input.permissionMode,
+        fastMode: input.fastMode,
         teamMode,
         teamIDs,
         employeeID: input.employeeID,
@@ -928,6 +943,7 @@ const rawLayer: Layer.Layer<
         model?: Schema.Schema.Type<typeof Model>
         permission?: Permission.Ruleset
         permissionMode?: Permission.Mode
+        fastMode?: boolean
         teamMode?: Info["teamMode"]
         teamIDs?: readonly string[]
         workspaceID?: WorkspaceID
@@ -948,6 +964,7 @@ const rawLayer: Layer.Layer<
         model: input?.model,
         permission: input?.permission,
         permissionMode: input?.permissionMode,
+        fastMode: input?.fastMode,
         teamMode: input?.teamMode,
         teamIDs: input?.teamIDs,
         workspaceID: input?.workspaceID ?? workspace,
@@ -967,6 +984,7 @@ const rawLayer: Layer.Layer<
       agent?: string
       permission?: Permission.Ruleset
       permissionMode?: Permission.Mode
+      fastMode?: boolean
       before?: MessageID
     }) {
       const ctx = yield* InstanceState.context
@@ -989,6 +1007,9 @@ const rawLayer: Layer.Layer<
         // Forks keep the parent's mode: the whole point is an identical run.
         ...((input.permissionMode ?? original.permissionMode)
           ? { permissionMode: input.permissionMode ?? original.permissionMode }
+          : {}),
+        ...((input.fastMode ?? original.fastMode) !== undefined
+          ? { fastMode: input.fastMode ?? original.fastMode }
           : {}),
       })
       const msgs = yield* messages({ sessionID: input.sessionID })
@@ -1075,6 +1096,32 @@ const rawLayer: Layer.Layer<
         if (current?.permissionMode) mode = current.permissionMode
       }
       return mode
+    })
+
+    /**
+     * 当前会话实际生效的快速模式，属于根会话。
+     *
+     * 子代理/团队运行的会话从根会话继承这一开关：用户在当前对话底部切换
+     * 「标准模式 / 快速模式」后，这一轮派生出的子会话也按同一模式执行，
+     * 不会出现主会话已经省掉验收、子会话却又把重型指令带回来的错位。
+     */
+    const fastModeOf = Effect.fn("Session.fastModeOf")(function* (sessionID: SessionID) {
+      let current: Info | undefined = yield* get(sessionID).pipe(Effect.orElseSucceed(() => undefined))
+      let enabled = current?.fastMode
+      // 防御脏数据里的环：最多向上找 32 层。
+      for (let depth = 0; current?.parentID && depth < 32; depth++) {
+        const parentID: SessionID = current.parentID
+        current = yield* get(parentID).pipe(Effect.orElseSucceed(() => undefined))
+        if (current?.fastMode !== undefined) enabled = current.fastMode
+      }
+      return enabled === true
+    })
+
+    const setFastMode = Effect.fn("Session.setFastMode")(function* (input: { sessionID: SessionID; enabled: boolean }) {
+      yield* patch(input.sessionID, {
+        fastMode: input.enabled,
+        time: { updated: Date.now() },
+      } as Patch)
     })
 
     const setPermission = Effect.fn("Session.setPermission")(function* (input: {
@@ -1304,6 +1351,8 @@ const rawLayer: Layer.Layer<
       setPlanReturnMode,
       planReturnModeOf,
       permissionModeOf,
+      setFastMode,
+      fastModeOf,
       setTeamMode,
       setEmployeeID,
       setDirectory,

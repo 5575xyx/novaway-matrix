@@ -3,7 +3,7 @@
  * 快速模式对照实验汇总：`bun run experiment:fast <records.jsonl>`
  *
  * 输入：每行一条观测 `{ taskID, group, verdict, wallMs?, tokens?, cost? }`，
- * group 为 standard（默认配置）或 fast（experimental.fast_mode=true）。
+ * group 为 standard（默认标准模式）或 fast（该会话切换为快速模式，`fastMode=true`）。
  *
  * 输出：分层表 + **只在 both_pass 里**算的中位数 / P90（fast 相对 standard），
  * 以及每个指标的覆盖率。脚本不写「更快」之类的结论，解释由人负责。

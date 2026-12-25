@@ -1,7 +1,7 @@
 /**
  * 快速模式对照实验的分层与统计。
  *
- * 两组：standard（默认配置）与 fast（experimental.fast_mode=true）。
+ * 两组：standard（默认标准模式）与 fast（该会话切换为快速模式，`fastMode=true`）。
  * 沿用团队实验的三条硬规则：
  * 1. 结果不同就不比耗时与用量，只有 `both_pass` 才进入统计；
  * 2. 任一组 `unknown` 或缺组即 `indeterminate`，缺失指标不补零；

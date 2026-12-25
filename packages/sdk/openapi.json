@@ -26540,6 +26540,9 @@
                   "permissionMode": {
                     "$ref": "#/components/schemas/PermissionMode"
                   },
+                  "fastMode": {
+                    "type": "boolean"
+                  },
                   "teamMode": {
                     "type": "string",
                     "enum": ["off", "auto", "selected"]
@@ -26851,6 +26854,9 @@
                   },
                   "permissionMode": {
                     "$ref": "#/components/schemas/PermissionMode"
+                  },
+                  "fastMode": {
+                    "type": "boolean"
                   },
                   "teamMode": {
                     "type": "string",
@@ -27799,6 +27805,9 @@
                   },
                   "permissionMode": {
                     "$ref": "#/components/schemas/PermissionMode"
+                  },
+                  "fastMode": {
+                    "type": "boolean"
                   },
                   "teamMode": {
                     "type": "string",
@@ -49611,6 +49620,9 @@
           "permissionMode": {
             "$ref": "#/components/schemas/PermissionMode"
           },
+          "fastMode": {
+            "type": "boolean"
+          },
           "teamMode": {
             "type": "string",
             "enum": ["off", "auto", "selected"]
@@ -51849,6 +51861,9 @@
               "verification_agent": {
                 "type": "boolean"
               },
+              "fast_mode": {
+                "type": "boolean"
+              },
               "team_orchestration": {
                 "type": "boolean"
               },
@@ -51904,6 +51919,10 @@
                 "exclusiveMinimum": 0
               },
               "bash_timeout": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "bash_quick_timeout": {
                 "type": "integer",
                 "exclusiveMinimum": 0
               },
@@ -52642,6 +52661,9 @@
           },
           "permissionMode": {
             "$ref": "#/components/schemas/PermissionMode"
+          },
+          "fastMode": {
+            "type": "boolean"
           },
           "teamMode": {
             "type": "string",
@@ -70459,6 +70481,16 @@
                     "anyOf": [
                       {
                         "$ref": "#/components/schemas/PermissionMode"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "fastMode": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
                       },
                       {
                         "type": "null"

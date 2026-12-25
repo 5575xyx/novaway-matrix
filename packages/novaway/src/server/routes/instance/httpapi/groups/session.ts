@@ -84,6 +84,8 @@ export const UpdatePayload = Schema.Struct({
   permission: Schema.optional(Permission.Ruleset),
   /** Session-scoped permission mode; omit to keep, pass nothing to reset is not possible via PATCH. */
   permissionMode: Schema.optional(Permission.Mode),
+  /** 会话级快速模式：只影响当前会话，默认标准模式。 */
+  fastMode: Schema.optional(Schema.Boolean),
   /**
    * 团队目录注入模式；`selected` 必须同时给出 `teamIDs`。
    * 切到 `off` / `auto` 时内核会清空 `teamIDs`，避免切回来时带回已删团队。

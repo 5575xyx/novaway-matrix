@@ -5720,7 +5720,7 @@ ${text}
             session.scope !== "global" &&
             !(readOnlyTurn && !verifying) &&
             (yield* config.get()).experimental?.verification_agent !== false &&
-            (yield* config.get()).experimental?.fast_mode !== true
+            (yield* sessions.fastModeOf(sessionID)) !== true
           ) {
             const verifierAgent = yield* agents.get("verification")
             if (verifierAgent && owner?.info.role === "user" && recorded) {
@@ -6246,6 +6246,7 @@ ${text}
           // A turn may span several model calls. Refresh selection and permissions
           // between steps without changing the turn's working directory mid-flight.
           const current = yield* sessions.get(sessionID).pipe(Effect.orDie)
+          const fastMode = yield* sessions.fastModeOf(sessionID)
           const stepSession = {
             ...session,
             teamMode: current.teamMode,
@@ -6253,6 +6254,7 @@ ${text}
             employeeID: current.employeeID,
             permission: current.permission,
             permissionMode: current.permissionMode,
+            fastMode,
           }
           const tools =
             correction || reportOnly
@@ -6559,7 +6561,7 @@ ${text}
           }
           const [skills, env, instructionParts, modelMsgs, teamContext] = yield* Effect.all(
             [
-              verifying || (yield* config.get()).experimental?.fast_mode === true
+              verifying || (yield* sessions.fastModeOf(sessionID)) === true
                 ? Effect.succeed("")
                 : sys.skills(
                     agent,
@@ -6806,6 +6808,7 @@ ${text}
             sessionID,
             scope: session.scope,
             teamMode: stepSession.teamMode,
+            fastMode: stepSession.fastMode,
             parentSessionID: session.parentID,
             system,
             messages: [
@@ -7467,7 +7470,7 @@ ${text}
           if (
             verifier === "agent" ||
             reviewers.length ||
-            (cfg.experimental?.verification_agent !== false && cfg.experimental?.fast_mode !== true)
+            (cfg.experimental?.verification_agent !== false && (yield* sessions.fastModeOf(input.sessionID)) !== true)
           ) {
             const target = deliveryTarget(
               activeSession.directory,

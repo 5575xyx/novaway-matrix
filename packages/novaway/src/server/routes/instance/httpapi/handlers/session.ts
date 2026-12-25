@@ -322,6 +322,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           mode: ctx.payload.permissionMode,
         })
       }
+      if (ctx.payload.fastMode !== undefined) {
+        yield* session.setFastMode({
+          sessionID: ctx.params.sessionID,
+          enabled: ctx.payload.fastMode,
+        })
+      }
       if (ctx.payload.model !== undefined) {
         // 换模型：内核下一步就用它（见 SessionPrompt.run 的逐步解析）。
         yield* session.setModel({

@@ -915,6 +915,7 @@ export type Session = {
   }
   permission?: PermissionRuleset
   permissionMode?: PermissionMode
+  fastMode?: boolean
   teamMode?: "off" | "auto" | "selected"
   teamIDs?: Array<string>
   employeeID?: string
@@ -1697,6 +1698,7 @@ export type Config = {
     background_subagents?: boolean
     auto_delegate?: boolean
     verification_agent?: boolean
+    fast_mode?: boolean
     team_orchestration?: boolean
     team_concurrency?: number
     team_call_timeout_ms?: number
@@ -1712,6 +1714,7 @@ export type Config = {
     continue_loop_on_deny?: boolean
     mcp_timeout?: number
     bash_timeout?: number
+    bash_quick_timeout?: number
     computer_control?: boolean
     computer_control_composer?: boolean
     mcp_elicitation?: boolean
@@ -1945,6 +1948,7 @@ export type GlobalSession = {
   }
   permission?: PermissionRuleset
   permissionMode?: PermissionMode
+  fastMode?: boolean
   teamMode?: "off" | "auto" | "selected"
   teamIDs?: Array<string>
   employeeID?: string
@@ -4927,6 +4931,7 @@ export type SyncEventSessionUpdated = {
       }
       permission?: PermissionRuleset | null
       permissionMode?: PermissionMode | null
+      fastMode?: boolean | null
       teamMode?: "off" | "auto" | "selected" | null
       teamIDs?: Array<string> | null
       employeeID?: string | null
@@ -15917,6 +15922,7 @@ export type SessionCreateData = {
     }
     permission?: PermissionRuleset
     permissionMode?: PermissionMode
+    fastMode?: boolean
     teamMode?: "off" | "auto" | "selected"
     teamIDs?: Array<string>
     workspaceID?: string
@@ -16051,6 +16057,7 @@ export type SessionUpdateData = {
     title?: string
     permission?: PermissionRuleset
     permissionMode?: PermissionMode
+    fastMode?: boolean
     teamMode?: "off" | "auto" | "selected"
     teamIDs?: Array<string>
     employeeID?: string
@@ -16389,6 +16396,7 @@ export type SessionGlobalCreateData = {
     }
     permission?: PermissionRuleset
     permissionMode?: PermissionMode
+    fastMode?: boolean
     teamMode?: "off" | "auto" | "selected"
     teamIDs?: Array<string>
     workspaceID?: string

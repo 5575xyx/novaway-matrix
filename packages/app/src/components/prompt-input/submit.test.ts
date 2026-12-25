@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import type { ContextItem, Prompt } from "@/context/prompt"
 import { TeamSelection } from "@/context/team-selection"
+import { FastModeSelection } from "@/context/fast-mode-selection"
 
 let createPromptSubmit: typeof import("./submit").createPromptSubmit
 
@@ -268,6 +269,7 @@ beforeEach(() => {
   createdSessions.length = 0
   createInputs.length = 0
   TeamSelection.clearPending("/repo/main")
+  FastModeSelection.clearPending("/repo/main")
   globallyCreated.length = 0
   enabledAutoAccept.length = 0
   optimistic.length = 0
@@ -404,6 +406,34 @@ describe("prompt submit worktree selection", () => {
 
     expect(createInputs).toEqual([{ directory: "/repo/worktree-a", permissionMode: "default", teamMode: "auto" }])
     expect(TeamSelection.pending(directory)).toBeUndefined()
+  })
+
+  test("persists the selected fast mode on a new conversation before sending its first prompt", async () => {
+    FastModeSelection.setPending(directory, true)
+    const submit = createPromptSubmit({
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      permissionMode: () => "default",
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => selected,
+    })
+    const sent = Promise.withResolvers<void>()
+    afterPrompt = sent.resolve
+    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    await sent.promise
+
+    expect(createInputs).toEqual([{ directory: "/repo/worktree-a", permissionMode: "default", fastMode: true }])
+    expect(FastModeSelection.pending(directory)).toBeUndefined()
   })
 
   test("creates the conversation with the selected expert before sending its first prompt", async () => {

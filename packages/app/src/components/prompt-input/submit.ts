@@ -17,6 +17,7 @@ import { type ContextItem, type ImageAttachmentPart, type Prompt, usePrompt } fr
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { TeamSelection } from "@/context/team-selection"
+import { FastModeSelection } from "@/context/fast-mode-selection"
 import { Identifier } from "@/utils/id"
 import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts } from "./build-request-parts"
@@ -485,6 +486,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       // 第一条消息到达前内核就要知道该不该注入团队目录。
       const team = TeamSelection.pending(projectDirectory)
       const pendingEmployeeID = !globalChat && team?.mode === "selected" ? team.employeeID : undefined
+      const fastMode = FastModeSelection.pending(projectDirectory)
       // Keep the directory on the operation itself as well as on the SDK client.
       // The desktop renderer can recreate the client while a project is being
       // promoted or while a sidecar reconnects; relying only on the client-level
@@ -494,6 +496,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       const createInput = {
         directory: sessionDirectory,
         permissionMode: input.permissionMode(),
+        ...(fastMode !== undefined ? { fastMode } : {}),
         ...(team ? { teamMode: team.mode } : {}),
         ...(pendingEmployeeID
           ? { expertID: pendingEmployeeID }
@@ -517,6 +520,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         permission.consumePendingMode(projectDirectory)
         // 团队选择同理：已经落到会话字段上，待定槽位再留着会带到下一次新会话。
         TeamSelection.clearPending(projectDirectory)
+        // 快速模式也已写进会话，清掉待定值，避免下一次新会话继承这一次的选择。
+        FastModeSelection.clearPending(projectDirectory)
         // 刚建出来的会话必然是空的，登记后时间线跳过骨架屏（否则发送第一条消息时
         // 会先闪一下骨架屏再显示时间线）。
         markSessionFresh(created.id)

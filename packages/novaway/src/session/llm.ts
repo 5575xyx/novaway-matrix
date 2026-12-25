@@ -70,6 +70,8 @@ export type StreamInput = {
   scope?: "project" | "global"
   /** 当前会话的团队模式；未设置或 off 时不应向主助手注入自动协作建议。 */
   teamMode?: "off" | "auto" | "selected"
+  /** 当前会话是否开启快速模式；默认标准模式。 */
+  fastMode?: boolean
   parentSessionID?: string
   model: Provider.Model
   agent: Agent.Info
@@ -183,7 +185,7 @@ const live: Layer.Layer<
       log.info("stream", trace)
       // TODO: move this to a proper hook
       const isOpenaiOauth = item.id === "openai" && info?.type === "oauth"
-      const fastMode = cfg.experimental?.fast_mode === true
+      const fastMode = input.fastMode === true
 
       // 并行编排策略：常量文本，放在代理提示词之后，主代理据此判断是否值得协作。
       // 仅主代理生效（subagent / small 调用不注入），减少 token 与误触发。
