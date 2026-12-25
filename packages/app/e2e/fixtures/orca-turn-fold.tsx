@@ -33,11 +33,25 @@ function ProcessRows(props: { rows: string[] }) {
   )
 }
 
-function Fold(props: { label: string; rows: string[]; testID: string }) {
+function Fold(props: {
+  label: string
+  rows: string[]
+  testID: string
+  working?: boolean
+  failure?: string
+  completed?: boolean
+}) {
   const [open, setOpen] = createSignal(false)
   return (
     <section data-testid={props.testID} class="turn-fold-fixture-section">
-      <TurnFoldView label={props.label} open={open()} onToggle={() => setOpen((value) => !value)}>
+      <TurnFoldView
+        label={props.label}
+        open={open()}
+        working={props.working}
+        failure={props.failure}
+        completed={props.completed}
+        onToggle={() => setOpen((value) => !value)}
+      >
         <ProcessRows rows={props.rows} />
       </TurnFoldView>
     </section>
@@ -45,8 +59,28 @@ function Fold(props: { label: string; rows: string[]; testID: string }) {
 }
 
 function Fixture() {
+  const [state, setState] = createSignal<"active" | "done" | "error">("active")
   return (
-    <main data-app-mode="forge" data-component="orca-turn-fold-fixture" class="mx-auto flex w-full max-w-[760px] flex-col gap-2 p-5">
+    <main
+      data-app-mode="forge"
+      data-component="orca-turn-fold-fixture"
+      data-tool-density="compact"
+      class="mx-auto flex w-full max-w-[760px] flex-col gap-2 p-5"
+    >
+      <button type="button" data-testid="finish-fold" onClick={() => setState("done")}>
+        Finish fold
+      </button>
+      <button type="button" data-testid="fail-fold" onClick={() => setState("error")}>
+        Fail fold
+      </button>
+      <Fold
+        testID="active"
+        label={state() === "active" ? "正在运行 1 条命令" : "已运行 1 条命令"}
+        rows={interruptedRows}
+        working={state() === "active"}
+        completed={state() !== "active"}
+        failure={state() === "error" ? "命令返回错误" : undefined}
+      />
       <Fold testID="completed" label="已运行 2 条命令 和 已编辑 1 个文件" rows={completedRows} />
       <div data-component="turn-divider" class="turn-fold-fixture-divider">
         已中断

@@ -118,11 +118,6 @@ export function TeamRunToolComponent(props: {
   const stateLabel = createMemo(() => language.t(teamRunStateLabelKey(state())))
   const approvalLabel = createMemo(() => language.t(teamRunApprovalLabelKey({ state: state(), policy: policy() })))
   const needsAttention = createMemo(() => teamRunNeedsAttention(state()))
-  const toolStatus = createMemo(() => {
-    if (teamRunIsActive(state())) return "running"
-    if (state() === "failed" || state() === "exceeded" || state() === "cancelled") return "error"
-    return "completed"
-  })
   createEffect(() => {
     if (teamRunIsActive(state()) && (teams().length > 0 || assignments().length > 0)) setShowRoster(true)
   })
@@ -213,7 +208,7 @@ export function TeamRunToolComponent(props: {
               ? "orange"
               : "violet",
       }}
-      status={toolStatus()}
+      status={teamRunIsActive(state()) ? "running" : props.status === "error" ? "error" : "completed"}
       statusLabel={stateLabel()}
       statusTooltip={run()?.error ?? run()?.terminalReason}
       showStatus
@@ -259,11 +254,9 @@ export function TeamRunToolComponent(props: {
             data-slot="team-run-state"
             data-state={state()}
           >
-            <Icon
-              name={teamRunIsActive(state()) ? "lu-loader" : state() === "awaiting_approval" ? "lu-clock" : "check"}
-              size="small"
-              class={teamRunIsActive(state()) ? "animate-spin" : undefined}
-            />
+            <Show when={state() === "awaiting_approval"}>
+              <Icon name="lu-clock" size="small" />
+            </Show>
             {stateLabel()}
           </span>
           <span

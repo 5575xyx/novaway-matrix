@@ -462,15 +462,6 @@
   box-shadow: none;
 }
 
-/* 徽标从 24px 色块收成 16px 图标；保留每个工具的色相，扫一眼仍知道在跑什么。 */
-[data-tool-density="compact"] [data-slot="tool-badge-icon"] {
-  width: 16px;
-  height: 16px;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
-}
-
 /* 工具行自己的卡片染底、左侧色条和缩进，在分组里和容器的引导线重复。 */
 [data-tool-density="compact"] [data-component="tool-trigger"][data-badge] {
   background: transparent;
@@ -489,32 +480,22 @@
   line-height: calc(var(--font-size-ui-base) * 1.5);
 }
 
-/* ===== 紧凑过程行：行首让给状态图标（✓ / ✗ / 转圈） =====
- *
- * 图标挂在 tool-part-wrapper 上（见 message-part.tsx 的 toolStatus），
- * 绝对定位在行首留出的 16px 缩进里：自定义 trigger 的渲染器再多也不用逐个改。
- * 默认不显示，只有紧凑密度换它上场，并把工具类型徽标让位 ——
- * 一行里"跑到哪一步了"比"哪类工具"更值得看。
- */
-[data-slot="tool-status-icon"] {
-  display: none;
-}
-
-[data-tool-density="compact"] [data-component="tool-part-wrapper"] {
+/* 工具行在自定义标题外预留状态位，折叠组和组内明细使用行内布局。 */
+[data-component="tool-part-wrapper"] {
   position: relative;
   padding-left: 18px;
-}
 
-[data-tool-density="compact"] [data-slot="tool-status-icon"] {
-  display: grid;
-  place-items: center;
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 16px;
-  height: 16px;
-  transform: translateY(-50%);
-  line-height: 0;
+  > [data-slot="tool-status-icon"] {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  &:has([data-slot="collapsible-trigger"][aria-expanded="true"], [data-component="tool-loaded-file"])
+    > [data-slot="tool-status-icon"] {
+    top: 14px;
+  }
 }
 
 [data-tool-density="compact"] [data-slot="tool-badge-icon"] {
@@ -623,12 +604,8 @@
   background: transparent !important;
 }
 
-/* 上下文聚合卡自己不是 tool-part-wrapper，拿不到上面那条"行首 16px 缩进 +
-   绝对定位状态图标"的规则；这里补齐同一个坑位，图标才和其他过程行对齐。
-   组件自带的那条 3px 青色渐变指示条（::before）在清单里就是"没有图标的绿杠"，让位给状态图标。 */
-[data-tool-density="compact"] [data-component="context-tool-group-trigger"] {
-  position: relative;
-  padding-left: 22px !important;
+[data-tool-density="compact"] [data-slot="context-tool-group-title"] {
+  gap: 6px;
 }
 
 [data-tool-density="compact"] [data-component="context-tool-group-trigger"]::before {
@@ -2323,10 +2300,6 @@
 [data-slot="session-turn-thinking"] [data-slot="icon-svg"] {
   animation: novaway-spin 1s linear infinite;
 }
-/* ===== 执行中指示器:呼吸灯动画 =====
- * session-turn-thinking 和 reasoning-part-indicator 已用 Tailwind 的
- * animate-spin/animate-pulse 类,这里不再重复定义。只给工具行和折叠卡
- * 加 data 属性驱动的动画。 */
 
 @keyframes breathing-pulse {
   0%,
@@ -2338,11 +2311,6 @@
     opacity: 1;
     transform: scale(1.08);
   }
-}
-
-/* 工具执行中(bash/write/edit 等 running 状态)的 badge 图标:呼吸脉冲 */
-[data-component="tool-trigger"][data-running="true"] [data-slot="tool-badge-icon"] [data-slot="icon-svg"] {
-  animation: breathing-pulse 1.5s ease-in-out infinite;
 }
 
 /* 产物类别取文件分类色，不复用 Agent 身份色或状态色。 */
@@ -2866,16 +2834,6 @@
   }
 }
 
-/* ===== 轮次过程执行中(还没折叠时)的图标:呼吸 ===== */
-[data-component="turn-fold-trigger"][data-working="true"] [data-slot="icon-svg"] {
-  animation: breathing-pulse 2s ease-in-out infinite;
-}
-
-/* 运行中的折叠卡用的是 loader:旋转优先于呼吸,别让图标看起来卡住。 */
-[data-component="turn-fold-trigger"][data-working="true"] [data-slot="icon-svg"][class*="animate-spin"] {
-  animation: novaway-spin 1s linear infinite;
-}
-
 /* 思考中的大脑图标加强呼吸(覆盖 Tailwind 的 animate-pulse) */
 [data-slot="reasoning-part-indicator"] [data-slot="icon-svg"][class*="animate-pulse"] {
   animation: breathing-pulse 1.8s ease-in-out infinite;
@@ -2886,8 +2844,7 @@
 :is(body[data-resizing], [data-component="turn-fold-detail"][aria-hidden="true"]) {
   & :is(
     [data-slot="icon-svg"].animate-spin,
-    [data-component="turn-fold-trigger"][data-working="true"] [data-slot="icon-svg"],
-    [data-slot="tool-badge-icon"] [data-slot="icon-svg"],
+    [data-slot="tool-status-active-layer"] [data-slot="icon-svg"],
     [data-slot="reasoning-part-indicator"] [data-slot="icon-svg"],
     [data-slot="session-turn-thinking"] [data-slot="icon-svg"],
     .novaway-breathe-dot,
@@ -2901,8 +2858,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-component="tool-trigger"][data-running="true"] [data-slot="tool-badge-icon"] [data-slot="icon-svg"],
-  [data-component="turn-fold-trigger"][data-working="true"] [data-slot="icon-svg"],
   [data-slot="reasoning-part-indicator"] [data-slot="icon-svg"][class*="animate-pulse"],
   [data-component="task-row"] [data-task-status="running"],
   [data-component="todo-status"][data-status="running"] > span,
@@ -5017,14 +4972,6 @@ form[data-dock-surface="shell"] {
   color: var(--icon-success-base);
 }
 
-[data-tool-density="compact"]
-  [data-component="tool-part-wrapper"]:has([data-slot="collapsible-trigger"][aria-expanded="true"])
-  > [data-slot="tool-status-icon"] {
-  top: 12px;
-}
-[data-component="tool-part-wrapper"][data-status="active"] [data-slot="tool-status-icon"] {
-  color: var(--icon-interactive-base);
-}
 [data-component="tool-part-wrapper"] [data-slot="collapsible-trigger"]:focus-visible {
   outline: 2px solid var(--border-interactive-base);
   outline-offset: -2px;
@@ -5034,10 +4981,6 @@ form[data-dock-surface="shell"] {
   transition:
     background-color 140ms ease,
     color 140ms ease;
-}
-[data-component="tool-part-wrapper"][data-status="active"] > [data-slot="tool-status-icon"] {
-  color: var(--icon-interactive-base);
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--icon-interactive-base) 25%, transparent));
 }
 [data-component="tool-part-wrapper"] [data-component="bash-output"] [data-slot="bash-scroll"] {
   max-height: clamp(120px, 22vh, 240px);
@@ -5114,12 +5057,6 @@ form[data-dock-surface="shell"] {
     padding-inline-start: 7px;
     border-inline-start: 1px solid var(--nw-line);
     line-height: 1.15;
-  }
-  &[aria-expanded="true"] > span:first-child {
-    color: var(--nw-ink);
-  }
-  &[data-failed="true"] > span:first-child {
-    color: var(--icon-critical-base);
   }
 }
 [data-component="turn-fold"] > [data-component="turn-fold-trigger"]:is(:hover, :focus-visible) {
@@ -5245,12 +5182,11 @@ form[data-dock-surface="shell"] {
   width: 100%;
   --rim: color-mix(in srgb, var(--accent-ink) 16%, transparent);
   --wash: color-mix(in srgb, var(--tool-start) 4%, var(--tool-paper));
-  padding-left: 0;
   min-width: 0;
   container-type: inline-size;
 
-  > [data-slot="tool-status-icon"] {
-    display: none;
+  &:has([data-slot="collapsible-trigger"][aria-expanded="true"]) > [data-slot="tool-status-icon"] {
+    top: 22px;
   }
 
   &:not([data-tool="question"]):is([data-status="error"], [data-status="active"]) {
@@ -5340,6 +5276,11 @@ form[data-dock-surface="shell"] {
     svg {
       color: inherit !important;
     }
+  }
+
+  /* 紧凑聊天行把左侧坑位让给统一状态图标，工具类型徽标收起。 */
+  [data-tool-density="compact"] & [data-slot="tool-badge-icon"] {
+    display: none;
   }
 
   &[data-status="done"][data-has-filename="true"] [data-slot="tool-badge-icon"] {
@@ -6781,9 +6722,6 @@ form[data-dock-surface="shell"]:focus-within {
       font-variant-numeric: tabular-nums;
     }
     gap: 5px;
-    > span:first-child {
-      display: none;
-    }
     > span:last-child {
       transform: rotate(-90deg);
       rotate: none;
@@ -6827,31 +6765,4 @@ form[data-dock-surface="shell"]:focus-within {
   .tool-collapsible:not([data-expanded])
   > [data-slot="collapsible-trigger"] {
   padding-inline-start: 4px;
-}
-
-/* File-edit rows keep the status glyph in the same 18px leading slot as every
-   other process row. The tool-category badge is redundant once the row already
-   names the action. */
-[data-tool-density="compact"]
-  [data-component="tool-part-wrapper"]:is(
-    [data-tool="edit"],
-    [data-tool="write"],
-    [data-tool="apply_patch"]
-  ) {
-  padding-left: 18px;
-
-  > [data-slot="tool-status-icon"] {
-    display: grid !important;
-    place-items: center;
-    position: absolute;
-    left: 0;
-    top: 50%;
-    width: 16px;
-    height: 16px;
-    transform: translateY(-50%);
-  }
-
-  [data-slot="tool-badge-icon"] {
-    display: none !important;
-  }
 }

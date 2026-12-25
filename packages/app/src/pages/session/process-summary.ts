@@ -1,6 +1,12 @@
+import type { Part } from "@novaway/sdk/v2"
 import { officeActivity } from "@novaway/ui/util/office-activity"
 
 type Operation = { tool: string; state: { input: Record<string, unknown> } }
+
+export function isProcessFailure(part: Part) {
+  return part.type === "tool" && part.state.status === "error" && !!part.state.error &&
+    !/abort|cancel|interrupt|stop/i.test(part.state.error)
+}
 
 // Summarize the intended actions, never infer success from the command or its output.
 export function processSummary(tools: readonly Operation[], locale: string) {

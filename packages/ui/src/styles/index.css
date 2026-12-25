@@ -57,6 +57,7 @@
 @import "../components/text-shimmer.css" layer(components);
 @import "../components/tool-count-label.css" layer(components);
 @import "../components/tool-count-summary.css" layer(components);
+@import "../components/tool-status-icon.css" layer(components);
 @import "../components/tool-status-title.css" layer(components);
 @import "../components/toast.css" layer(components);
 @import "../components/tooltip.css" layer(components);

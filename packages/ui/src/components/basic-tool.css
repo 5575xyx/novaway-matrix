@@ -257,6 +257,11 @@
   }
 }
 
+/* 聊天工具行已有统一的 ToolStatusIcon，状态词前不再叠第二个指示器。 */
+[data-component="tool-part-wrapper"] [data-slot="basic-tool-tool-status"] > [data-component="breathing-indicator"] {
+  display: none;
+}
+
 /* 失败详情气泡：原文可能是一整段 JSON，给三行上限并可一键复制。 */
 [data-slot="tool-status-tooltip"] {
   display: flex;
@@ -312,19 +317,6 @@
     border-radius: 6px;
     object-fit: cover;
     flex-shrink: 0;
-  }
-
-  [data-component="task-tool-spinner"] {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-
-    /* 呼吸灯的大小由 breathing.css 定义；这里只负责把它染成该 agent 的颜色。 */
-    [data-component="breathing-indicator"] {
-      width: 16px;
-      height: 16px;
-    }
   }
 
   [data-component="task-tool-action"] {

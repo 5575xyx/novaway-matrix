@@ -1,0 +1,71 @@
+[data-slot="tool-status-icon"] {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  line-height: 0;
+
+  > span {
+    grid-area: 1 / 1;
+    display: grid;
+    place-items: center;
+    opacity: 0;
+
+    [data-component="icon"] {
+      color: inherit;
+    }
+  }
+
+  [data-slot="tool-status-active-layer"] {
+    color: var(--icon-interactive-base);
+  }
+
+  [data-slot="tool-status-done-layer"] {
+    color: var(--icon-success-base);
+  }
+
+  [data-slot="tool-status-error-layer"] {
+    color: var(--icon-critical-base);
+  }
+
+  &[data-tone="active"] > [data-slot="tool-status-active-layer"],
+  &[data-tone="done"] > [data-slot="tool-status-done-layer"],
+  &[data-tone="error"] > [data-slot="tool-status-error-layer"] {
+    opacity: 1;
+    transform: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    > span {
+      transform: scale(0.55) rotate(-28deg);
+      transition:
+        opacity 180ms ease-out,
+        transform 320ms var(--ease-out-soft, cubic-bezier(0.22, 1, 0.36, 1));
+    }
+
+    /* 暂停在当前角度再淡出，避免转圈突然跳回起点。 */
+    [data-slot="tool-status-active-layer"] [data-slot="icon-svg"] {
+      animation: tool-status-spin 0.9s linear infinite paused;
+      transform-origin: center;
+    }
+
+    &[data-tone="active"] [data-slot="tool-status-active-layer"] [data-slot="icon-svg"] {
+      animation-play-state: running;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &,
+    > span {
+      transition: none;
+    }
+  }
+}
+
+@keyframes tool-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

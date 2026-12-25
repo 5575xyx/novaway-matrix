@@ -1,4 +1,5 @@
 import { For } from "solid-js"
+import { createStore } from "solid-js/store"
 import { render } from "solid-js/web"
 import type { AssistantMessage, ToolPart } from "@novaway/sdk/v2"
 import { DataProvider, DialogProvider, FileComponentProvider, I18nProvider } from "@novaway/ui/context"
@@ -41,6 +42,9 @@ function part(tool: string, state: ToolPart["state"], id = tool): ToolPart {
 
 const completed = (state: Partial<Extract<ToolPart["state"], { status: "completed" }>> = {}) =>
   ({ status: "completed", input: {}, output: "", title: "", metadata: {}, time, ...state }) as const
+
+const running = (state: Partial<Extract<ToolPart["state"], { status: "running" }>> = {}) =>
+  ({ status: "running", input: {}, time: { start: 1 }, ...state }) as const
 
 const rows = [
   part(
@@ -88,11 +92,32 @@ const rows = [
   part("bash", completed({ input: { command: "echo ok" } })),
   part("fixture_tool", completed({ input: { description: "检查项目状态" } }), "generic"),
   part("fixture_running", { status: "running", input: { description: "读取项目配置" }, time: { start: 1 } }),
+  part("fixture_pending", { status: "pending", input: { description: "等待执行" }, raw: "" }, "pending"),
 ]
 
 function Fixture() {
   const theme = useTheme()
   const language = useLanguage()
+  const [state, setState] = createStore({
+    row: part("bash", running({ input: { command: "bun test" } }), "live"),
+    group: part("read", running({ input: { filePath: "src/main.ts" } }), "group"),
+    search: part("grep", running({ input: { pattern: "test" } }), "search"),
+  })
+  const transitions = {
+    succeed() {
+      setState("row", "state", completed({ input: state.row.state.input }))
+    },
+    fail() {
+      setState("row", "state", { status: "error", input: state.row.state.input, error: "boom", time })
+    },
+    failSearch() {
+      setState("search", "state", { status: "error", input: state.search.state.input, error: "boom", time })
+    },
+    finishGroup() {
+      setState("group", "state", completed({ input: state.group.state.input }))
+      if (state.search.state.status === "running") setState("search", "state", completed({ input: state.search.state.input }))
+    },
+  }
   return (
     <I18nProvider value={{ locale: language.intl, t: language.t }}>
       <DialogProvider>
@@ -104,6 +129,16 @@ function Fixture() {
             <main class="mx-auto max-w-xl p-4" data-tool-density="compact">
               <button onClick={() => theme.setColorScheme("light")}>Light</button>
               <button onClick={() => theme.setColorScheme("dark")}>Dark</button>
+              <button onClick={transitions.succeed}>Succeed</button>
+              <button onClick={transitions.fail}>Fail</button>
+              <button onClick={transitions.failSearch}>Fail search</button>
+              <button onClick={transitions.finishGroup}>Finish group</button>
+              <div data-testid="live" data-slot="session-turn-assistant-content" data-content-kind="tool">
+                <Part part={state.row} message={message} />
+              </div>
+              <div data-testid="live-group" data-slot="session-turn-assistant-content" data-content-kind="context">
+                <ContextToolGroup parts={[state.group, state.search]} />
+              </div>
               <div data-component="turn-fold" data-open="true" data-history>
                 <div data-component="turn-fold-detail" aria-hidden="false">
                   <div>

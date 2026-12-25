@@ -592,28 +592,6 @@
   }
 }
 
-/* Status tone belongs to the leading icon. Titles, subtitles and summaries
-   stay in the same neutral text color in every state so a failure does not
-   compete with the actual response. Diff numbers keep their own tokens. */
-
-/* The shared Icon wrapper has a default color. Pass the result tone through
-   to the SVG so currentColor paints the check/cross, not just its outer span. */
-[data-slot="tool-status-icon"] > [data-component="icon"] {
-  color: inherit;
-}
-
-[data-slot="tool-status-icon"][data-tone="done"] {
-  color: var(--icon-success-base);
-}
-
-[data-slot="tool-status-icon"][data-tone="error"] {
-  color: var(--icon-critical-base);
-}
-
-[data-slot="tool-status-icon"][data-tone="active"] {
-  color: var(--foreground-subtle);
-}
-
 [data-component="edit-content"] {
   border-radius: inherit;
   border-top: 1px solid var(--border);
@@ -797,6 +775,10 @@
   [data-slot="context-tool-group-item"] {
     min-width: 0;
     padding: 0;
+
+    > [data-component="tool-trigger"] {
+      gap: 6px;
+    }
   }
 }
 

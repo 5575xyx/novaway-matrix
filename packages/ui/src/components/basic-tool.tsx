@@ -173,18 +173,6 @@ function scheduleFrameMount(fn: () => void) {
 }
 
 /**
- * 运行中的指示物：一个脉动的小圆点。
- *
- * 之前它内联在标题后面、只靠 `pending()` 控制显隐；现在收敛成状态节点的一部分，
- * 和状态词一起在摘要右侧，语义更清楚（"● 执行中"）。
- */
-function defaultStatusIndicator() {
-  // 统一用「呼吸灯」（见 breathing.css 的 breathing-light）：以前这里是自己写的一段
-  // 缩放动画，节奏和消息区其它进行中指示器不一致，看着像两套动效。
-  return <Breathing class="text-current" />
-}
-
-/**
  * 状态词节点：`● 执行中` / `执行失败`（带虚线下划线 + 悬停详情）。
  *
  * 指示物与状态词包在一个 `inline-flex` 里
@@ -535,9 +523,7 @@ export function BasicTool(props: BasicToolProps) {
           <ToolStatusNode
             text={statusLabelText()}
             tone={statusTone()}
-            // 默认指示物只在运行中出现：给"执行失败"配一个脉动圆点会读成
-            // "还在跑"，和状态词自相矛盾。
-            indicator={props.statusIndicator ?? (pending() ? defaultStatusIndicator() : undefined)}
+            indicator={props.statusIndicator ?? (pending() ? <Breathing class="text-current" /> : undefined)}
             tooltip={props.statusTooltip}
           />
         </div>

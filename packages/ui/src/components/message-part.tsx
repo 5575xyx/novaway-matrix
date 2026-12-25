@@ -60,9 +60,9 @@ import { getDirectory as _getDirectory, getFilename } from "@novaway/core/util/p
 import { checksum } from "@novaway/core/util/encode"
 import { Tooltip } from "./tooltip"
 import { IconButton, MessageAction } from "./icon-button"
-import { Breathing } from "./breathing"
 import { TextShimmer } from "./text-shimmer"
 import { AnimatedCountList } from "./tool-count-summary"
+import { ToolStatusIcon, toolStatusTone } from "./tool-status-icon"
 import { ToolStatusTitle } from "./tool-status-title"
 import { toolActionKey } from "./tool-title"
 import { ToolFileChips } from "./tool-file-chips"
@@ -1214,12 +1214,9 @@ export function ContextToolGroup(props: { parts: ToolPart[]; busy?: boolean }) {
       !!props.busy || props.parts.some((part) => part.state.status === "pending" || part.state.status === "running"),
   )
   const summary = createMemo(() => contextToolSummary(props.parts))
-  // 行首状态与工具行同一套(见 toolStatus)：这张卡不在 tool-part-wrapper 里,
-  // 拿不到那个坑位,紧凑密度下徽标让位后就整行没图标,只能自己补一个。
-  const status = createMemo(() => {
-    if (props.parts.some((part) => part.state.status === "error")) return { tone: "error", icon: "lu-x" } as const
-    if (pending()) return { tone: "active", icon: "lu-loader" } as const
-    return { tone: "done", icon: "lu-check" } as const
+  const tone = createMemo(() => {
+    if (pending()) return "active"
+    return props.parts.some((part) => part.state.status === "error") ? "error" : "done"
   })
 
   return (
@@ -1233,13 +1230,11 @@ export function ContextToolGroup(props: { parts: ToolPart[]; busy?: boolean }) {
       <Collapsible.Trigger>
         <div
           data-component="context-tool-group-trigger"
-          data-tone={status().tone}
+          data-tone={tone()}
           class="relative rounded-[10px] px-3 py-2 transition-colors hover:bg-surface-interactive-weak"
         >
           <span data-slot="context-tool-group-title" class="min-w-0 flex items-center gap-2 text-foreground">
-            <span data-slot="tool-status-icon" data-tone={status().tone} aria-hidden="true">
-              <Icon name={status().icon} size="small" class={status().tone === "active" ? "animate-spin" : undefined} />
-            </span>
+            <ToolStatusIcon tone={tone()} />
             <span
               data-slot="tool-badge-icon"
               class="grid size-7 place-items-center rounded-[8px] text-[var(--tool-category-2)]"
@@ -1300,12 +1295,12 @@ export function ContextToolGroup(props: { parts: ToolPart[]; busy?: boolean }) {
           <Index each={props.parts}>
             {(partAccessor) => {
               const trigger = createMemo(() => contextToolTrigger(partAccessor(), i18n))
-              const running = createMemo(
-                () => partAccessor().state.status === "pending" || partAccessor().state.status === "running",
-              )
+              const status = createMemo(() => toolStatusTone(partAccessor().state.status))
+              const running = () => status() === "active"
               return (
                 <div data-slot="context-tool-group-item">
                   <div data-component="tool-trigger">
+                    <ToolStatusIcon tone={status()} />
                     <div data-slot="basic-tool-tool-trigger-content">
                       <div data-slot="basic-tool-tool-info">
                         <div data-slot="basic-tool-tool-info-structured">
@@ -1744,20 +1739,8 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
   // 图片归属见 ./tool-attachments：截图类工具走轮尾「验证结果」，其余留在本行。
   const attachments = createMemo<ToolAttachment[]>(() => toolImageAttachments(part().tool, part().state))
 
-  /**
-   * 行首状态：完成 / 进行中 / 失败。
-   *
-   * 放在 wrapper 而不是各渲染器里 —— 大部分工具（webfetch、bash、提问卡、MCP）
-   * 传的是自定义 JSX trigger，各自实现的状态词没法统一改；挂在行外壳上，
-   * 每一种工具行都能有同一个坑位，样式层再决定显不显示。
-   */
-  const toolStatus = createMemo(() => {
-    const status = part().state.status
-    if (status === "error") return { tone: "error", icon: "lu-x" } as const
-    if (status === "pending" || status === "running") return { tone: "active", icon: "lu-loader" } as const
-    if (part().tool === "bash") return { tone: "done", icon: "terminal" } as const
-    return { tone: "done", icon: "lu-check" } as const
-  })
+  // 失败时会替换下方的渲染器，状态图标留在外层继续过渡。
+  const tone = createMemo(() => toolStatusTone(part().state.status))
 
   return (
     <Show when={!hideQuestion()}>
@@ -1766,18 +1749,12 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
       <div
         data-component="tool-part-wrapper"
         data-tool={part().tool}
-        data-status={toolStatus().tone}
+        data-status={tone()}
         data-timeline-part-id={part().id}
         data-single-file={singleFilePatch() ? "true" : undefined}
         data-has-filename={hasFilename() ? "true" : undefined}
       >
-        <span data-slot="tool-status-icon" data-tone={toolStatus().tone} aria-hidden="true">
-          <Icon
-            name={toolStatus().icon}
-            size="small"
-            class={toolStatus().tone === "active" ? "animate-spin" : undefined}
-          />
-        </span>
+        <ToolStatusIcon tone={tone()} />
         <Switch>
           <Match when={part().state.status === "error" && (part().state as any).error}>
             {(error) => {
@@ -2485,7 +2462,6 @@ ToolRegistry.register({
       if (typeof capability?.name === "string" && capability.name) return capability.name
       return agent().name ?? i18n.t("ui.tool.agent.default")
     })
-    const tone = createMemo(() => agent().color)
     // 与设置页的 AI 员工头像同源：按 agent id 生成稳定头像。
     const avatar = createMemo(() => {
       const raw = typeof props.input.subagent_type === "string" ? props.input.subagent_type : agent().name
@@ -2500,8 +2476,6 @@ ToolRegistry.register({
       if (props.metadata.background === true) return `${value} (background)`
       return value
     })
-    const running = createMemo(() => props.status === "pending" || props.status === "running")
-
     const href = createMemo(() => sessionLink(childSessionId(), location.pathname, data.sessionHref))
     const clickable = createMemo(() => !!(childSessionId() && (data.navigateToSession || href())))
 
@@ -2528,12 +2502,6 @@ ToolRegistry.register({
         <div data-slot="basic-tool-tool-info-structured">
           <div data-slot="basic-tool-tool-info-main">
             <img data-component="task-tool-avatar" src={avatar()} alt="" draggable={false} />
-            <Show when={running()}>
-              {/* 子代理运行中用统一呼吸灯：和重试提示、工具执行同一个动效语言。 */}
-              <span data-component="task-tool-spinner" style={{ color: tone() ?? "var(--icon-interactive-base)" }}>
-                <Breathing />
-              </span>
-            </Show>
             <span data-component="task-tool-title">{title()}</span>
             <Show when={subtitle()}>
               <span data-slot="basic-tool-tool-subtitle">{subtitle()}</span>
@@ -2742,9 +2710,7 @@ ToolRegistry.register({
           trigger={
             <div data-component="edit-trigger">
               <span data-slot="tool-badge-icon">
-                <Show when={pending()} fallback={<Icon name="lu-square-pen" size="small" />}>
-                  <Icon name="lu-loader" size="small" class="animate-spin" aria-hidden="true" />
-                </Show>
+                <Icon name="lu-square-pen" size="small" />
               </span>
               <div data-slot="message-part-title-area">
                 <div data-slot="message-part-title">
@@ -2821,9 +2787,7 @@ ToolRegistry.register({
           trigger={
             <div data-component="write-trigger">
               <span data-slot="tool-badge-icon">
-                <Show when={pending()} fallback={<Icon name="lu-file-plus" size="small" />}>
-                  <Icon name="lu-loader" size="small" class="animate-spin" aria-hidden="true" />
-                </Show>
+                <Icon name="lu-file-plus" size="small" />
               </span>
               <div data-slot="message-part-title-area">
                 <div data-slot="message-part-title">
@@ -3070,9 +3034,7 @@ ToolRegistry.register({
             trigger={
               <div data-component="edit-trigger">
                 <span data-slot="tool-badge-icon">
-                  <Show when={pending()} fallback={<Icon name="lu-square-pen" size="small" />}>
-                    <Icon name="lu-loader" size="small" class="animate-spin" aria-hidden="true" />
-                  </Show>
+                  <Icon name="lu-square-pen" size="small" />
                 </span>
                 <div data-slot="message-part-title-area">
                   <div data-slot="message-part-title">

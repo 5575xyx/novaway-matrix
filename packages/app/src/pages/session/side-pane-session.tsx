@@ -21,7 +21,7 @@ import { useSettings } from "@/context/settings"
 import { usePermission } from "@/context/permission"
 import { base64Encode } from "@novaway/core/util/encode"
 import type { AssistantMessage, Part, UserMessage } from "@novaway/sdk/v2"
-import { processCount, processSummary } from "./process-summary"
+import { isProcessFailure, processCount, processSummary } from "./process-summary"
 import { TurnFoldView } from "./turn-fold-view"
 import { workingActivity } from "./working-status"
 import { useWorkingPhrase } from "./use-working-phrase"
@@ -129,6 +129,10 @@ function SidePaneAssistantTurn(props: {
   )
 
   const settings = useSettings()
+  const failure = (items: SidePaneEntry[]) => {
+    const count = items.filter((entry) => isProcessFailure(entry.part)).length
+    return count ? language.t("session.turn.fold.failed", { count }) : undefined
+  }
   const processLabel = (block: SidePaneBlock, index: number) => {
     const tools = block.entries.flatMap(({ part }) => (part.type === "tool" ? [part] : []))
     const count = tools.length || block.entries.length
@@ -209,6 +213,7 @@ function SidePaneAssistantTurn(props: {
             <TurnFoldView
               label={heading()?.label ?? ""}
               count={heading()?.count}
+              failure={failure(block.entries)}
               open={open()}
               working={active()}
               onToggle={() => setTouched((current) => ({ ...current, [key()]: !open() }))}
@@ -231,6 +236,7 @@ function SidePaneAssistantTurn(props: {
               <TurnFoldView
                 completed
                 label={history.label}
+                failure={failure(entries())}
                 open={open()}
                 onToggle={() => setTouched((current) => ({ ...current, [history.key]: !open() }))}
               >

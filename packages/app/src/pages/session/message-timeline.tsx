@@ -93,7 +93,7 @@ import { approveTurn, isTurnApproved, undoTurnApproval } from "@/pages/session/m
 import { previewCandidatesForTurn } from "./message-timeline.artifacts"
 import { isBareFileName, matchUniqueFileName } from "./output-file-path"
 import type { createSavedTurns } from "./conversation-search"
-import { processCount, processSummary } from "./process-summary"
+import { isProcessFailure, processCount, processSummary } from "./process-summary"
 import { TurnFoldView } from "./turn-fold-view"
 import { normalizePathForCompare, PREVIEW_CARD_VISIBLE_LIMIT, projectCitationText } from "./preview-card-extract"
 import { usePreview } from "@/context/preview"
@@ -3284,7 +3284,7 @@ export function MessageTimeline(props: {
    * commands, edited files, and failures, while the detailed rows stay below.
    * IDs are de-duplicated because todo sections can also contain the source rows.
    */
-  const summarizeTurnTools = (rows: TimelineRow.TimelineRow[]): TurnToolSummary => {
+  const summarizeTurnTools = (rows: TimelineRow.TimelineRow[], history = false): TurnToolSummary => {
     const seen = new Set<string>()
     const editedFiles = new Set<string>()
     const summary: TurnToolSummary = {
@@ -3303,6 +3303,9 @@ export function MessageTimeline(props: {
             const part = getMsgPart(ref.messageID, ref.partID)
             if (!part || part.type !== "tool" || seen.has(part.id)) continue
             seen.add(part.id)
+            if (isProcessFailure(part)) summary.failed += 1
+            // History headers only show elapsed time and failures.
+            if (history) continue
             summary.tools.push(part)
             summary.calls += 1
             const kind: TurnToolKind = /search|grep|lookup|discover|query/i.test(part.tool)
@@ -3336,13 +3339,6 @@ export function MessageTimeline(props: {
               }
               summary.edited = editedFiles.size
             }
-            if (
-              part.state.status === "error" &&
-              Boolean(part.state.error) &&
-              !/abort|cancel|interrupt|stop/i.test(String(part.state.error))
-            ) {
-              summary.failed += 1
-            }
           }
           continue
         }
@@ -3362,7 +3358,7 @@ export function MessageTimeline(props: {
   function TimelineTurnFold(props: { row: Accessor<TimelineRowByTag<"TurnFold">> }) {
     const foldKey = createMemo(() => TimelineRow.key(props.row()))
     const completed = () => props.row().completedTurn
-    const toolSummary = createMemo(() => summarizeTurnTools(completed() ? [] : props.row().rows))
+    const toolSummary = createMemo(() => summarizeTurnTools(props.row().rows, completed()))
     const open = createMemo(() => {
       if (turnFoldTouched[foldKey()]) return turnFoldOpen[foldKey()] ?? false
       // Failed calls update the badge without expanding the group or moving the reading position.
@@ -3481,7 +3477,6 @@ export function MessageTimeline(props: {
     return (
       <TurnFoldView
         label={label()}
-        icon={toolSummary().edited ? "edit-small-2" : toolSummary().commands ? "terminal" : "lu-wrench"}
         count={countLabel()}
         completed={completed()}
         collapseLabel={completed() ? language.t("session.turn.fold.collapse") : undefined}
