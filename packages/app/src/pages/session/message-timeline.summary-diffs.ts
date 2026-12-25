@@ -22,7 +22,12 @@ export function scopeSummaryDiffs(
   }
   return (id: string, diffs: SnapshotFileDiff[] | undefined) => {
     const paths = written.get(owners.get(id) ?? id)
-    return uniqueSummaryDiffs(diffs).filter((diff) => paths?.has(snapshotPathKey(diff.file, directory)))
+    const scoped = uniqueSummaryDiffs(diffs)
+    // Older histories and snapshot-only fixtures have no tool parts to prove
+    // who wrote a file. Keep their recorded diff instead of hiding the whole
+    // turn's change card and review panel.
+    if (!paths?.size) return scoped
+    return scoped.filter((diff) => paths.has(snapshotPathKey(diff.file, directory)))
   }
 }
 
