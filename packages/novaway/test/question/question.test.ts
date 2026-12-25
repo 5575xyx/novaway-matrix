@@ -30,12 +30,12 @@ const replyEffect = Effect.fn("QuestionTest.reply")(function* (input: {
   answers: ReadonlyArray<Question.Answer>
 }) {
   const question = yield* Question.Service
-  yield* question.reply(input)
+  return yield* question.reply(input)
 })
 
 const rejectEffect = Effect.fn("QuestionTest.reject")(function* (id: QuestionID) {
   const question = yield* Question.Service
-  yield* question.reject(id)
+  return yield* question.reject(id)
 })
 
 afterEach(async () => {
@@ -184,11 +184,15 @@ it.instance(
 )
 
 it.instance(
-  "reply - does nothing for unknown requestID",
+  "reply - returns false for unknown requestID",
   () =>
-    replyEffect({
-      requestID: QuestionID.make("que_unknown"),
-      answers: [["Option 1"]],
+    Effect.gen(function* () {
+      expect(
+        yield* replyEffect({
+          requestID: QuestionID.make("que_unknown"),
+          answers: [["Option 1"]],
+        }),
+      ).toBe(false)
     }),
   { git: true },
 )
@@ -253,9 +257,14 @@ it.instance(
   { git: true },
 )
 
-it.instance("reject - does nothing for unknown requestID", () => rejectEffect(QuestionID.make("que_unknown")), {
-  git: true,
-})
+it.instance(
+  "reject - returns false for unknown requestID",
+  () =>
+    Effect.gen(function* () {
+      expect(yield* rejectEffect(QuestionID.make("que_unknown"))).toBe(false)
+    }),
+  { git: true },
+)
 
 // multiple questions tests
 

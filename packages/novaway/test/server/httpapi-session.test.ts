@@ -1,8 +1,10 @@
 import { afterEach, describe, expect } from "bun:test"
 import { mkdir, stat } from "node:fs/promises"
 import path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Exit, Fiber, Layer } from "effect"
 import { Flag } from "@novaway/core/flag/flag"
+import { AppRuntime } from "../../src/effect/app-runtime"
+import { Question } from "../../src/question"
 import { registerAdapter } from "../../src/control-plane/adapters"
 import type { WorkspaceAdapter } from "../../src/control-plane/types"
 import { Workspace } from "../../src/control-plane/workspace"
@@ -375,6 +377,84 @@ describe("session HttpApi", () => {
           name: "NotFoundError",
           data: { message: `Message not found: ${missingMessage}` },
         })
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "routes question replies and rejects for private workspace-free conversations",
+    () =>
+      Effect.gen(function* () {
+        const created = yield* json<Session.Info>(yield* request(SessionPaths.globalCreate, { method: "POST" }))
+        expect(created.projectID).toBe(ProjectID.chat)
+        expect(created.directory).toContain(path.join("global-chat", "sessions"))
+
+        const privateInstance = yield* Effect.promise(() =>
+          AppRuntime.runPromise(InstanceStore.Service.use((store) => store.load({ directory: created.directory }))),
+        )
+        const ask = (title: string) =>
+          AppRuntime.runFork(
+            Question.Service.use((service) =>
+              service.ask({
+                sessionID: created.id,
+                questions: [
+                  {
+                    question: title,
+                    header: title,
+                    options: [{ label: "Yes", description: "Confirm" }],
+                  },
+                ],
+              }),
+            ).pipe(Effect.provideService(InstanceRef, privateInstance)),
+          )
+        const listPending = () =>
+          Effect.promise(() =>
+            AppRuntime.runPromise(
+              Question.Service.use((service) => service.list()).pipe(
+                Effect.provideService(InstanceRef, privateInstance),
+              ),
+            ),
+          )
+
+        const first = ask("First question")
+        const firstPending = yield* pollWithTimeout(
+          listPending().pipe(Effect.map((items) => items[0])),
+          "Question was not pending in the private workspace-free instance",
+        )
+        const wrongReply = yield* request(`/question/${firstPending.id}/reply`, {
+          method: "POST",
+          headers: { "x-novaway-directory": "global-chat", "content-type": "application/json" },
+          body: JSON.stringify({ answers: [["Yes"]] }),
+        })
+        expect(wrongReply.status).toBe(404)
+
+        const replied = yield* request(
+          `/question/${firstPending.id}/reply?directory=${encodeURIComponent(created.directory)}`,
+          {
+            method: "POST",
+            headers: { "x-novaway-directory": "global-chat", "content-type": "application/json" },
+            body: JSON.stringify({ answers: [["Yes"]] }),
+          },
+        )
+        expect(replied.status).toBe(200)
+        expect(yield* Effect.promise(() => AppRuntime.runPromise(Fiber.join(first)))).toEqual([["Yes"]])
+
+        const second = ask("Second question")
+        const secondPending = yield* pollWithTimeout(
+          listPending().pipe(Effect.map((items) => items.find((item) => item.id !== firstPending.id))),
+          "Second question was not pending in the private workspace-free instance",
+        )
+        const rejected = yield* request(
+          `/question/${secondPending.id}/reject?directory=${encodeURIComponent(created.directory)}`,
+          {
+            method: "POST",
+            headers: { "x-novaway-directory": "global-chat" },
+          },
+        )
+        expect(rejected.status).toBe(200)
+        const exit = yield* Effect.promise(() => AppRuntime.runPromiseExit(Fiber.join(second)))
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(yield* listPending()).toHaveLength(0)
       }),
     { git: true, config: { formatter: false, lsp: false } },
   )

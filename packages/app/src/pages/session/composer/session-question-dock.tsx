@@ -8,6 +8,7 @@ import { showToast } from "@novaway/ui/toast"
 import type { QuestionAnswer, QuestionRequest } from "@novaway/sdk/v2"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 
@@ -65,6 +66,12 @@ export const SessionQuestionDock: Component<{
 }> = (props) => {
   const sdk = useSDK()
   const language = useLanguage()
+  const sync = useSync()
+
+  const directory = () => {
+    const owner = sync.session.get(props.request.sessionID)
+    return owner?.scope === "project" && owner?.projectID === "global-chat" ? owner.directory : undefined
+  }
 
   const questions = createMemo(() => props.request.questions)
   const total = createMemo(() => questions().length)
@@ -210,26 +217,39 @@ export const SessionQuestionDock: Component<{
 
   const replyMutation = useMutation(() => ({
     mutationFn: (answers: QuestionAnswer[]) =>
-      sdk.client.question.reply({ requestID: props.request.id, answers }, { throwOnError: true }),
+      sdk.client.question.reply(
+        { requestID: props.request.id, answers, ...(directory() ? { directory: directory() } : {}) },
+        { throwOnError: true },
+      ),
     onMutate: () => {
       props.onSubmit()
     },
     onSuccess: (_, answers) => {
       replied = true
       cache.delete(props.request.id)
+      sync.set("question", props.request.sessionID, (questions = []) =>
+        questions.filter((item) => item.id !== props.request.id),
+      )
       props.onAnswered?.(answers)
     },
     onError: fail,
   }))
 
   const rejectMutation = useMutation(() => ({
-    mutationFn: () => sdk.client.question.reject({ requestID: props.request.id }, { throwOnError: true }),
+    mutationFn: () =>
+      sdk.client.question.reject(
+        { requestID: props.request.id, ...(directory() ? { directory: directory() } : {}) },
+        { throwOnError: true },
+      ),
     onMutate: () => {
       props.onSubmit()
     },
     onSuccess: () => {
       replied = true
       cache.delete(props.request.id)
+      sync.set("question", props.request.sessionID, (questions = []) =>
+        questions.filter((item) => item.id !== props.request.id),
+      )
     },
     onError: fail,
   }))

@@ -112,8 +112,8 @@ export interface Interface {
     questions: ReadonlyArray<Info>
     tool?: Tool
   }) => Effect.Effect<ReadonlyArray<Answer>, RejectedError>
-  readonly reply: (input: { requestID: QuestionID; answers: ReadonlyArray<Answer> }) => Effect.Effect<void>
-  readonly reject: (requestID: QuestionID) => Effect.Effect<void>
+  readonly reply: (input: { requestID: QuestionID; answers: ReadonlyArray<Answer> }) => Effect.Effect<boolean>
+  readonly reject: (requestID: QuestionID) => Effect.Effect<boolean>
   readonly list: () => Effect.Effect<ReadonlyArray<Request>>
 }
 
@@ -177,7 +177,7 @@ export const layer = Layer.effect(
       const existing = pending.get(input.requestID)
       if (!existing) {
         log.warn("reply for unknown request", { requestID: input.requestID })
-        return
+        return false
       }
       pending.delete(input.requestID)
       log.info("replied", { requestID: input.requestID, answers: input.answers })
@@ -187,6 +187,7 @@ export const layer = Layer.effect(
         answers: input.answers.map((a) => [...a]),
       })
       yield* Deferred.succeed(existing.deferred, input.answers)
+      return true
     })
 
     const reject = Effect.fn("Question.reject")(function* (requestID: QuestionID) {
@@ -194,7 +195,7 @@ export const layer = Layer.effect(
       const existing = pending.get(requestID)
       if (!existing) {
         log.warn("reject for unknown request", { requestID })
-        return
+        return false
       }
       pending.delete(requestID)
       log.info("rejected", { requestID })
@@ -203,6 +204,7 @@ export const layer = Layer.effect(
         requestID: existing.info.id,
       })
       yield* Deferred.fail(existing.deferred, new RejectedError())
+      return true
     })
 
     const list = Effect.fn("Question.list")(function* () {
