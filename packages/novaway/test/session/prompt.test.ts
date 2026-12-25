@@ -1136,6 +1136,10 @@ workflow.instance(
       expect(yield* sessions.fastModeOf(standard.id)).toBe(false)
       expect(yield* sessions.fastModeOf(child.id)).toBe(true)
 
+      // 子会话自身 fastMode 为空，但分叉必须沿用实际生效的父模式。
+      const forked = yield* sessions.fork({ sessionID: child.id, title: "Fork" })
+      expect(yield* sessions.fastModeOf(forked.id)).toBe(true)
+
       yield* sessions.setFastMode({ sessionID: fast.id, enabled: false })
       expect(yield* sessions.fastModeOf(fast.id)).toBe(false)
       expect(yield* sessions.fastModeOf(child.id)).toBe(false)

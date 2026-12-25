@@ -991,6 +991,9 @@ const rawLayer: Layer.Layer<
       const original = yield* get(input.sessionID)
       const title = input.title ?? getForkedTitle(original.title)
       const directory = input.directory ?? ctx.directory
+      // 子会话可能没有自己的 fast_mode，只通过 parentID 继承根会话的开关。
+      // 分叉要沿用这个实际生效的模式，否则独立分叉会退回到标准模式。
+      const fastMode = input.fastMode ?? (yield* fastModeOf(original.id))
       const session = yield* createNext({
         directory,
         path: sessionPath(ctx.worktree, directory),
@@ -1008,8 +1011,8 @@ const rawLayer: Layer.Layer<
         ...((input.permissionMode ?? original.permissionMode)
           ? { permissionMode: input.permissionMode ?? original.permissionMode }
           : {}),
-        ...((input.fastMode ?? original.fastMode) !== undefined
-          ? { fastMode: input.fastMode ?? original.fastMode }
+        ...(input.fastMode !== undefined || fastMode
+          ? { fastMode }
           : {}),
       })
       const msgs = yield* messages({ sessionID: input.sessionID })
