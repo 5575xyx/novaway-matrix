@@ -24,6 +24,7 @@ import {
   teamRunPolicy,
   teamRunPolicyLabelKey,
   teamRunStateLabelKey,
+  teamRunStatus,
 } from "./team-run-tool.logic"
 
 type TeamRunDetail = {
@@ -208,7 +209,7 @@ export function TeamRunToolComponent(props: {
               ? "orange"
               : "violet",
       }}
-      status={teamRunIsActive(state()) ? "running" : props.status === "error" ? "error" : "completed"}
+      status={teamRunStatus(state(), props.status)}
       statusLabel={stateLabel()}
       statusTooltip={run()?.error ?? run()?.terminalReason}
       showStatus

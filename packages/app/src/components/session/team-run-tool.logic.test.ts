@@ -18,6 +18,7 @@ import {
   teamRunPolicyLabelKey,
   teamRunPhaseLabelKey,
   teamRunStateLabelKey,
+  teamRunStatus,
 } from "./team-run-tool.logic"
 
 describe("team run chat summary", () => {
@@ -40,6 +41,20 @@ describe("team run chat summary", () => {
     expect(teamRunDisplayState({ run: { state: "paused" }, metadataState: "running" })).toBe("paused")
     expect(teamRunDisplayState({ run: { state: "blocked" }, metadataState: "running" })).toBe("blocked")
     expect(teamRunDisplayState({ run: { state: "partial" }, toolStatus: "completed" })).toBe("partial")
+  })
+
+  test("marks a failed or abandoned team run as an error instead of completed", () => {
+    expect(teamRunStatus("queued", "pending")).toBe("running")
+    expect(teamRunStatus("planning", undefined)).toBe("running")
+    expect(teamRunStatus("running", "running")).toBe("running")
+    for (const state of ["failed", "exceeded", "cancelled"]) {
+      expect(teamRunStatus(state, "completed")).toBe("error")
+    }
+    expect(teamRunStatus("done", "completed")).toBe("completed")
+    expect(teamRunStatus("partial", "completed")).toBe("completed")
+    expect(teamRunStatus("awaiting_approval", "completed")).toBe("completed")
+    expect(teamRunStatus("unknown", "completed")).toBe("completed")
+    expect(teamRunStatus("unknown", "error")).toBe("error")
   })
 
   test("maps internal team phases and assignment statuses to localized labels", () => {

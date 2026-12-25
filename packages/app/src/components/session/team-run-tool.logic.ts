@@ -194,6 +194,19 @@ export function teamRunIsWaitingForUser(value: unknown) {
   return state === "awaiting_approval" || state === "needs_review"
 }
 
+/**
+ * 行内状态图标。团队运行一旦落到终态失败（failed/exceeded/cancelled），
+ * 不能只靠徽标变红而让主状态还画成完成的绿勾；没有权威 run 快照时才回退
+ * 到工具调用本身的 status。
+ */
+export function teamRunStatus(state: unknown, toolStatus: string | undefined) {
+  const normalized = normalizeTeamRunState(state)
+  if (teamRunIsActive(normalized)) return "running"
+  if (["failed", "exceeded", "cancelled"].includes(normalized)) return "error"
+  if (normalized !== "unknown") return "completed"
+  return toolStatus === "error" ? "error" : "completed"
+}
+
 /** States that should stay visible because they are incomplete or need user attention. */
 export function teamRunNeedsAttention(value: unknown) {
   return ["awaiting_approval", "needs_review", "paused", "blocked", "partial", "failed", "exceeded"].includes(
