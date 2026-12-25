@@ -11,6 +11,7 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
+import { isStaleQuestionError } from "./session-question-errors"
 
 const cache = new Map<string, { tab: number; answers: QuestionAnswer[]; custom: string[]; customOn: boolean[] }>()
 
@@ -211,6 +212,16 @@ export const SessionQuestionDock: Component<{
   })
 
   const fail = (err: unknown) => {
+    // 另一个客户端已经回答过这个问题，服务端返回 404。本地同步里的过期项不
+    // 再代表真实待处理请求，清掉它才能解除输入框的阻塞，而不是每次刷新都
+    // 重试一个永远不存在的回答。
+    if (isStaleQuestionError(err)) {
+      cache.delete(props.request.id)
+      sync.set("question", props.request.sessionID, (questions = []) =>
+        questions.filter((item) => item.id !== props.request.id),
+      )
+      return
+    }
     const message = err instanceof Error ? err.message : String(err)
     showToast({ title: language.t("common.requestFailed"), description: message })
   }
