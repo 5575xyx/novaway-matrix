@@ -413,7 +413,7 @@ dialog[data-nested-dialog] {
   margin-bottom: 8px;
 }
 [data-component="marketplace-hero"] h1 {
-  font-size: clamp(21px, 3cqw, 26px);
+  font-size: clamp(21px, 3cqw, 28px);
   line-height: 1.22;
   text-wrap: balance;
 }
@@ -2077,6 +2077,10 @@ html:is([data-density="compact"], [data-density="comfortable"])
   display: grid;
   gap: 12px;
   min-width: 0;
+}
+[data-component="draft-extras"][data-dirty="true"] > * {
+  visibility: hidden;
+  pointer-events: none;
 }
 [data-slot="shortcut-icon"] {
   flex: none;

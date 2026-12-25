@@ -435,9 +435,13 @@ export function NewSessionView(props: NewSessionViewProps) {
                 <PromptInputLoading fading={prompt.ready()()} />
               </Show>
             </div>
-            <div data-component="draft-extras">
+            <div data-component="draft-extras" data-dirty={prompt.dirty() ? "true" : undefined}>
               <Show when={!isOffice()}>
-                <div class="flex min-w-0 items-center justify-center gap-1">
+                <div
+                  class="flex min-w-0 items-center justify-center gap-1"
+                  inert={prompt.dirty()}
+                  aria-hidden={prompt.dirty()}
+                >
                   <div data-component="draft-shortcuts" class="flex flex-wrap justify-center gap-2">
                     <For each={shortcuts()}>
                       {(action) => (
@@ -468,8 +472,13 @@ export function NewSessionView(props: NewSessionViewProps) {
                   </button>
                 </div>
               </Show>
-              <Show when={settings.appearance.showRecent() && recent().length > 0 && !prompt.dirty()}>
-                <section data-component="draft-recent" aria-label={language.t("sidebar.project.recentSessions")}>
+              <Show when={settings.appearance.showRecent() && recent().length > 0}>
+                <section
+                  data-component="draft-recent"
+                  aria-label={language.t("sidebar.project.recentSessions")}
+                  inert={prompt.dirty()}
+                  aria-hidden={prompt.dirty()}
+                >
                   <h2>{language.t("sidebar.project.recentSessions")}</h2>
                   <div>
                     <For each={recent()}>
