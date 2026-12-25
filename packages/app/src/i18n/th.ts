@@ -674,6 +674,9 @@ export const dict = {
   "settings.general.row.followup.option.steer": "นำทาง",
   "settings.general.row.reasoningSummaries.title": "แสดงสรุปการใช้เหตุผล",
   "settings.general.row.reasoningSummaries.description": "แสดงสรุปการใช้เหตุผลของโมเดลในไทม์ไลน์",
+  "settings.general.row.fastMode.title": "โหมดเร็ว",
+  "settings.general.row.fastMode.description":
+    "เก็บเฉพาะเครื่องมือเขียนโค้ดหลัก ข้ามการตรวจสอบอัตโนมัติและพรอมต์เวิร์กโฟลว์ขนาดใหญ่ เหมาะกับงานสั้นและการทดลองเปรียบเทียบ",
   "settings.general.row.shellToolPartsExpanded.title": "ขยายส่วนเครื่องมือ shell",
   "settings.general.row.shellToolPartsExpanded.description": "แสดงส่วนเครื่องมือ shell แบบขยายตามค่าเริ่มต้นในไทม์ไลน์",
   "settings.general.row.editToolPartsExpanded.title": "ขยายส่วนเครื่องมือ edit",

@@ -65,6 +65,7 @@ export const KernelCapabilitiesCard: Component<{
   const deferOn = () => experimental().defer_loading !== false
   const backgroundOn = () => experimental().background_subagents !== false
   const autoDelegateOn = () => experimental().auto_delegate !== false
+  const fastModeOn = () => experimental().fast_mode === true
   const budget = () => {
     const value = Number(experimental().tool_result_budget_chars)
     return Number.isFinite(value) && value > 0 ? value : 60_000
@@ -174,6 +175,15 @@ export const KernelCapabilitiesCard: Component<{
                     hideLabel
                   >
                     {language.t("settings.kernel.feature.auto_delegate")}
+                  </Switch>
+                </Show>
+                <Show when={feature.id === "fast_mode"}>
+                  <Switch
+                    checked={fastModeOn()}
+                    onChange={(value) => void save({ fast_mode: value })}
+                    hideLabel
+                  >
+                    {language.t("settings.kernel.feature.fast_mode")}
                   </Switch>
                 </Show>
                 <Show when={feature.id === "tool_result_budget"}>

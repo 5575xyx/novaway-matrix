@@ -680,6 +680,9 @@ export const dict = {
   "settings.general.row.followup.option.steer": "Usmjeri",
   "settings.general.row.reasoningSummaries.title": "Prikaži sažetke rasuđivanja",
   "settings.general.row.reasoningSummaries.description": "Prikaži sažetke rasuđivanja modela na vremenskoj traci",
+  "settings.general.row.fastMode.title": "Brzi režim",
+  "settings.general.row.fastMode.description":
+    "Zadrži samo osnovne alate za kodiranje, preskoči automatsku verifikaciju i teške upute; pogodno za kratke zadatke i poređenje.",
 
   "settings.general.row.shellToolPartsExpanded.title": "Proširi dijelove shell alata",
   "settings.general.row.shellToolPartsExpanded.description":

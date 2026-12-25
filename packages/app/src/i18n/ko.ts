@@ -610,6 +610,9 @@ export const dict = {
   "settings.general.row.followup.option.steer": "조종",
   "settings.general.row.reasoningSummaries.title": "추론 요약 표시",
   "settings.general.row.reasoningSummaries.description": "타임라인에 모델 추론 요약 표시",
+  "settings.general.row.fastMode.title": "빠른 모드",
+  "settings.general.row.fastMode.description":
+    "핵심 코딩 도구만 유지하고 자동 검증과 무거운 워크플로 프롬프트를 건너뜁니다. 짧은 작업과 비교 실험에 적합합니다.",
   "settings.general.row.shellToolPartsExpanded.title": "shell 도구 파트 펼치기",
   "settings.general.row.shellToolPartsExpanded.description":
     "타임라인에서 기본적으로 shell 도구 파트를 펼친 상태로 표시합니다",

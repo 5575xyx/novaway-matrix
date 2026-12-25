@@ -616,6 +616,9 @@ export const dict = {
   "settings.general.row.followup.option.steer": "Orientar",
   "settings.general.row.reasoningSummaries.title": "Mostrar resumos de raciocínio",
   "settings.general.row.reasoningSummaries.description": "Exibir resumos de raciocínio do modelo na linha do tempo",
+  "settings.general.row.fastMode.title": "Modo rápido",
+  "settings.general.row.fastMode.description":
+    "Mantém apenas as ferramentas essenciais de programação e ignora a verificação automática e prompts pesados; ideal para tarefas curtas e comparações.",
   "settings.general.row.shellToolPartsExpanded.title": "Expandir partes da ferramenta shell",
   "settings.general.row.shellToolPartsExpanded.description":
     "Mostrar partes da ferramenta shell expandidas por padrão na linha do tempo",

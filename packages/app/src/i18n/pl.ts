@@ -614,6 +614,9 @@ export const dict = {
   "settings.general.row.followup.option.steer": "Sterowanie",
   "settings.general.row.reasoningSummaries.title": "Pokaż podsumowania wnioskowania",
   "settings.general.row.reasoningSummaries.description": "Wyświetlaj podsumowania wnioskowania modelu na osi czasu",
+  "settings.general.row.fastMode.title": "Tryb szybki",
+  "settings.general.row.fastMode.description":
+    "Zachowaj tylko podstawowe narzędzia kodowania, pomiń automatyczną weryfikację i ciężkie prompty przepływu pracy; najlepszy do krótkich zadań i porównań.",
   "settings.general.row.shellToolPartsExpanded.title": "Rozwijaj elementy narzędzia shell",
   "settings.general.row.shellToolPartsExpanded.description":
     "Domyślnie pokazuj rozwinięte elementy narzędzia shell na osi czasu",

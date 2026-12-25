@@ -4783,6 +4783,9 @@ ${text}
       let structured: unknown
       let step = 0
       let autoCompactions = 0
+      // 连续无效工具调用是跨 step 累计的：单步只有一次模型请求，模型每次只发
+      // 一个无效调用时，processor 里的单步计数永远到不了上限。
+      let invalidToolStreak = 0
       let lengthContinuations = 0
       let stopHookBlocks = 0
       let nakedQuestionBlocks = 0
@@ -5716,7 +5719,8 @@ ${text}
           if (
             session.scope !== "global" &&
             !(readOnlyTurn && !verifying) &&
-            (yield* config.get()).experimental?.verification_agent !== false
+            (yield* config.get()).experimental?.verification_agent !== false &&
+            (yield* config.get()).experimental?.fast_mode !== true
           ) {
             const verifierAgent = yield* agents.get("verification")
             if (verifierAgent && owner?.info.role === "user" && recorded) {
@@ -6555,7 +6559,7 @@ ${text}
           }
           const [skills, env, instructionParts, modelMsgs, teamContext] = yield* Effect.all(
             [
-              verifying
+              verifying || (yield* config.get()).experimental?.fast_mode === true
                 ? Effect.succeed("")
                 : sys.skills(
                     agent,
@@ -6861,6 +6865,25 @@ ${text}
               agentName: agent.name,
             }).pipe(Effect.ignore)
             return "break" as const
+          }
+          {
+            const toolParts = MessageV2.parts(handle.message.id).filter(
+              (part): part is MessageV2.ToolPart =>
+                part.type === "tool" &&
+                (part.state.status === "completed" || part.state.status === "error"),
+            )
+            invalidToolStreak = toolParts.reduce(
+              (streak, part) => (part.tool === "invalid" ? streak + 1 : 0),
+              invalidToolStreak,
+            )
+            if (invalidToolStreak >= 3) {
+              yield* blockDelivery(
+                workflowTurnID,
+                handle.message,
+                "连续 3 次工具调用无效，任务已停止。请检查请求和工具参数，再重新发起或继续。",
+              )
+              return "break" as const
+            }
           }
           if (result.result === "compact") {
             yield* compaction.create({
@@ -7441,7 +7464,11 @@ ${text}
             [requestText, budgetOwner.title, budgetOwner.description, ...criteria.map((item) => item.text)].join("\n"),
           )
           let verdict: Schema.Schema.Type<typeof GoalJudgeResult> | null = null
-          if (verifier === "agent" || reviewers.length || cfg.experimental?.verification_agent !== false) {
+          if (
+            verifier === "agent" ||
+            reviewers.length ||
+            (cfg.experimental?.verification_agent !== false && cfg.experimental?.fast_mode !== true)
+          ) {
             const target = deliveryTarget(
               activeSession.directory,
               history.separateEdits,

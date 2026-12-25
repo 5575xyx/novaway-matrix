@@ -1395,6 +1395,26 @@ export const layer: Layer.Layer<
         )
       const allow = input.agent.tools?.length ? new Set(input.agent.tools) : undefined
       const deny = new Set(input.agent.disallowedTools ?? [])
+      // 快速模式只保留完成编码任务所需的核心工具，砍掉编排、Office、
+      // 浏览器、数据库、知识库、工作流等长尾能力，减少每轮工具 schema 体积
+      // 和模型决策成本。仍然尊重 agent 的 allow/deny 与权限边界。
+      const fastMode = cfg.experimental?.fast_mode === true
+      const fastToolIDs = new Set([
+        "bash",
+        "powershell",
+        "read",
+        "glob",
+        "grep",
+        "edit",
+        "write",
+        "apply_patch",
+        "todowrite",
+        "todoedit",
+        "question",
+        // 会话模式控制：plan 模式下唯一出口，砍掉会让模型卡在计划模式里。
+        "plan_enter",
+        "plan_exit",
+      ])
       // 浏览器控制（含 PDF 打印）在设置页/扩展页可以整体关掉，开关落点是 config.browser.enabled。
       // 关掉后工具直接不出现在列表里，模型也就不会去 shell 里想办法。
       const browserEnabled = cfg.browser?.enabled !== false
@@ -1417,6 +1437,7 @@ export const layer: Layer.Layer<
         !disabled.has("tool_search")
       const activated = deferEnabled && input.sessionID ? new Set(yield* activation.list(input.sessionID)) : undefined
       const filtered = allTools.filter((tool) => {
+        if (fastMode && !fastToolIDs.has(tool.id)) return false
         if (tool.id === TaskTool.id && !allowTask) return false
         if (allow && !allow.has("*") && !allow.has(tool.id)) return false
         if (deny.has(tool.id)) return false

@@ -388,6 +388,10 @@ export const Info = Schema.Struct({
         description:
           "非平凡改动（3 处以上编辑、后端/API、依赖或 CI）在报告完成前，强制由独立的只读 verification 子代理验收，并注入 VERDICT 契约。默认开；false 可关闭整个验收门禁与提示词。",
       }),
+      fast_mode: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "快速模式：只保留核心编码工具，关闭独立验收与重型编排提示词，适合短任务和对照实验。默认关；开启后不改变会话历史与权限边界。",
+      }),
       team_orchestration: Schema.optional(Schema.Boolean).annotate({
         description:
           "团队编排总控（与上面的 teams 特性含义不同：那个表示团队工具是否加载）。关闭后 team_run 不再注入、团队选择器隐藏、运行不可被启动；已建的计划与历史保留，已在跑的运行不会被停掉。默认开。",

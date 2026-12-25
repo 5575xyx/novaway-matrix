@@ -675,6 +675,9 @@ export const dict = {
   "settings.general.row.followup.option.steer": "Styr",
   "settings.general.row.reasoningSummaries.title": "Vis tænkeoversigter",
   "settings.general.row.reasoningSummaries.description": "Vis model tænkeoversigter i tidslinjen",
+  "settings.general.row.fastMode.title": "Hurtig tilstand",
+  "settings.general.row.fastMode.description":
+    "Behold kun centrale kodningsværktøjer, spring automatisk verifikation og tunge workflow-prompter over; bedst til korte opgaver og sammenligning.",
 
   "settings.general.row.shellToolPartsExpanded.title": "Udvid shell-værktøjsdele",
   "settings.general.row.shellToolPartsExpanded.description": "Vis shell-værktøjsdele udvidet som standard i tidslinjen",

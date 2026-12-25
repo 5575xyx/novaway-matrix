@@ -1056,10 +1056,67 @@ workflow.instance(
         msg.parts.filter((part): part is MessageV2.ToolPart => part.type === "tool" && part.tool === "invalid"),
       )
 
-      expect(calls).toBe(1)
-      expect(hits).toHaveLength(1)
+      expect(calls).toBe(3)
+      expect(hits).toHaveLength(3)
       expect(invalid).toHaveLength(3)
-      expect(invalid.every((part) => part.state.status === "completed")).toBe(true)
+      expect(invalid.map((part) => part.state.status)).toEqual(["completed", "completed", "completed"])
+
+      // `invalid` is an internal repair target and must never be advertised as a
+      // callable tool to the model.
+      const advertised = ((hits[0]!.body as Record<string, unknown>).tools as Record<string, unknown>[]).map(
+        (entry) => (entry.function as { name?: string } | undefined)?.name ?? (entry as { name?: string }).name,
+      )
+      expect(advertised).not.toContain("invalid")
+    }),
+  { git: true },
+  60_000,
+)
+
+workflow.instance(
+  "fast mode trims tool catalog, heavy directives, and automatic verification",
+  () =>
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const server = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        experimental: { fast_mode: true },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Fast mode", permissionMode: "bypassPermissions" })
+      const target = path.join(instance.directory, "fast-mode.txt")
+      yield* server.llm.tool("write", { filePath: target, content: "fast" })
+      yield* server.llm.text("Done.")
+      yield* user(session.id, "Write a small file")
+      yield* prompt.loop({ sessionID: session.id })
+
+      const hits = yield* server.llm.hits
+      expect(hits).toHaveLength(2)
+      const first = hits[0]!.body as Record<string, unknown>
+      const second = hits[1]!.body as Record<string, unknown>
+      const names = (Array.isArray(first.tools) ? first.tools : []).map(
+        (entry: Record<string, any>) => entry.function?.name ?? entry.name,
+      )
+      expect(names).toContain("read")
+      expect(names).toContain("write")
+      expect(names).toContain("question")
+      expect(names).toContain("plan_exit")
+      expect(names).not.toContain("invalid")
+      expect(names).not.toContain("browser_navigate")
+      expect(names).not.toContain("task")
+      expect(names).not.toContain("office_document_create")
+
+      const system = JSON.stringify(first.messages)
+      expect(system).not.toContain("<verification>")
+      expect(system).not.toContain("<document-review>")
+      expect(system).not.toContain("powersnexus_grill-me")
+      expect(system).toContain("<novaway-fast-policy>")
+
+      const children = yield* sessions.children(session.id)
+      expect(children.some((child) => child.agent === "verification")).toBe(false)
+      const secondText = JSON.stringify(second.messages)
+      expect(secondText).not.toContain("spawn the verification subagent")
+      expect(yield* Effect.promise(() => Bun.file(target).text())).toBe("fast")
     }),
   { git: true },
   60_000,

@@ -681,6 +681,9 @@ export const dict = {
   "settings.general.row.followup.option.steer": "Направлять",
   "settings.general.row.reasoningSummaries.title": "Показывать сводки рассуждений",
   "settings.general.row.reasoningSummaries.description": "Отображать сводки рассуждений модели в ленте",
+  "settings.general.row.fastMode.title": "Быстрый режим",
+  "settings.general.row.fastMode.description":
+    "Оставить только основные инструменты для кода, пропустить автоматическую проверку и тяжёлые рабочие промпты; подходит для коротких задач и сравнений.",
 
   "settings.general.row.shellToolPartsExpanded.title": "Разворачивать элементы инструмента shell",
   "settings.general.row.shellToolPartsExpanded.description":

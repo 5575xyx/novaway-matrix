@@ -92,6 +92,7 @@ export const kernelHandlers = HttpApiBuilder.group(InstanceHttpApi, "kernel", (h
             // 团队编排总控（§13.1）：与上面的 teams 不是一回事 —— 那个表示团队工具是否加载。
             { id: "team_orchestration", enabled: TeamSwitch.enabled(feature) },
             { id: "auto_delegate", enabled: feature.auto_delegate !== false },
+            { id: "fast_mode", enabled: feature.fast_mode === true },
             { id: "plan_approval", enabled: true },
             {
               id: "async_sources",

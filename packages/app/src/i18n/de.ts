@@ -630,6 +630,9 @@ export const dict = {
   "settings.general.row.reasoningSummaries.title": "Reasoning-Zusammenfassungen anzeigen",
   "settings.general.row.reasoningSummaries.description":
     "Zusammenfassungen des Modell-Reasonings in der Timeline anzeigen",
+  "settings.general.row.fastMode.title": "Schnellmodus",
+  "settings.general.row.fastMode.description":
+    "Nur zentrale Coding-Tools behalten, automatische Verifikation und schwere Workflow-Prompts überspringen; ideal für kurze Aufgaben und A/B-Vergleiche.",
   "settings.general.row.shellToolPartsExpanded.title": "Shell-Tool-Abschnitte ausklappen",
   "settings.general.row.shellToolPartsExpanded.description":
     "Shell-Tool-Abschnitte standardmäßig in der Timeline ausgeklappt anzeigen",

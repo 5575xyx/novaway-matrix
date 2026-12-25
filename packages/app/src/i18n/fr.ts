@@ -623,6 +623,9 @@ export const dict = {
   "settings.general.row.reasoningSummaries.title": "Afficher les résumés de raisonnement",
   "settings.general.row.reasoningSummaries.description":
     "Afficher les résumés de raisonnement du modèle dans la chronologie",
+  "settings.general.row.fastMode.title": "Mode rapide",
+  "settings.general.row.fastMode.description":
+    "Conserver uniquement les outils de codage essentiels, ignorer la vérification automatique et les longs prompts de workflow ; idéal pour les tâches courtes et les comparaisons.",
   "settings.general.row.shellToolPartsExpanded.title": "Développer les parties de l'outil shell",
   "settings.general.row.shellToolPartsExpanded.description":
     "Afficher les parties de l'outil shell développées par défaut dans la chronologie",

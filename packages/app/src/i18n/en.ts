@@ -52,6 +52,7 @@ export const dict = {
   "settings.kernel.feature.teams": "Multi-agent teams",
   "settings.kernel.feature.team_orchestration": "Team orchestration",
   "settings.kernel.feature.auto_delegate": "Auto parallel delegation",
+  "settings.kernel.feature.fast_mode": "Fast mode",
   "settings.kernel.feature.plan_approval": "Plan approval",
   "settings.kernel.feature.async_sources": "Async event sources",
   "settings.kernel.roles": "{{count}} agent roles",
@@ -74,6 +75,8 @@ export const dict = {
     "When off, team_run is no longer injected, the composer selector hides and runs cannot be started. Plans and history are kept, and running runs are not stopped.",
   "settings.kernel.feature.auto_delegate.description":
     "The lead agent may split independent work and run several subagents in parallel without being asked.",
+  "settings.kernel.feature.fast_mode.description":
+    "Keeps only core coding tools, skips automatic verification and heavy workflow prompts, and avoids extra review passes. Best for short tasks and A/B comparison.",
   "settings.kernel.feature.plan_approval.description":
     "In plan mode the plan must be approved by you (or the lead agent) before the session switches back to build and edits files.",
   "settings.kernel.feature.async_sources.description":
@@ -4311,6 +4314,9 @@ export const dict = {
   "settings.general.row.showDatabase.description": "Show the database entry in the left icon rail",
   "settings.general.row.reasoningSummaries.title": "Show reasoning summaries",
   "settings.general.row.reasoningSummaries.description": "Display model reasoning summaries in the timeline",
+  "settings.general.row.fastMode.title": "Fast mode",
+  "settings.general.row.fastMode.description":
+    "Keep only core coding tools and skip automatic verification and heavy workflow prompts. Best for short tasks and A/B comparison.",
   "settings.general.row.shellToolPartsExpanded.title": "Expand shell tool parts",
   "settings.general.row.shellToolPartsExpanded.description":
     "Show shell tool parts expanded by default in the timeline",

@@ -692,6 +692,9 @@ export const dict = {
   "settings.general.row.followup.option.steer": "Yönlendir",
   "settings.general.row.reasoningSummaries.title": "Akıl yürütme özetlerini göster",
   "settings.general.row.reasoningSummaries.description": "Zaman çizelgesinde model akıl yürütme özetlerini görüntüle",
+  "settings.general.row.fastMode.title": "Hızlı mod",
+  "settings.general.row.fastMode.description":
+    "Yalnızca temel kodlama araçlarını tutar, otomatik doğrulamayı ve ağır iş akışı istemlerini atlar; kısa görevler ve karşılaştırma için uygundur.",
   "settings.general.row.shellToolPartsExpanded.title": "Kabuk araç bileşenlerini genişlet",
   "settings.general.row.shellToolPartsExpanded.description":
     "Zaman çizelgesinde kabuk araç bileşenlerini varsayılan olarak genişletilmiş göster",

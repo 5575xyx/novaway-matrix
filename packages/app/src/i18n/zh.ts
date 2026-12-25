@@ -56,6 +56,7 @@ export const dict = {
   "settings.kernel.feature.teams": "多代理团队",
   "settings.kernel.feature.team_orchestration": "团队编排总控",
   "settings.kernel.feature.auto_delegate": "自动并行编排",
+  "settings.kernel.feature.fast_mode": "快速模式",
   "settings.kernel.feature.plan_approval": "计划审批",
   "settings.kernel.feature.async_sources": "异步事件源",
   "settings.kernel.roles": "{{count}} 个可选角色",
@@ -77,6 +78,8 @@ export const dict = {
     "关闭后 team_run 不再注入、输入框选择器隐藏、运行不能被启动；已建的计划与历史保留，已在跑的运行不会被停掉。",
   "settings.kernel.feature.auto_delegate.description":
     "主代理可以自己把互不依赖的工作拆开，并行派给多个子代理，不需要你逐条点名。",
+  "settings.kernel.feature.fast_mode.description":
+    "只保留核心编码工具，跳过自动验收与重编排提示词，减少额外评审轮次；适合短任务和做对照实验。",
   "settings.kernel.feature.plan_approval.description":
     "计划模式下的计划必须先经你（或主代理）批准，才会切回 build 开始改文件。",
   "settings.kernel.feature.async_sources.description":
@@ -3930,6 +3933,9 @@ export const dict = {
   "settings.general.row.showDatabase.description": "在左侧图标条显示数据库入口",
   "settings.general.row.reasoningSummaries.title": "显示推理摘要",
   "settings.general.row.reasoningSummaries.description": "在时间线中显示模型推理摘要",
+  "settings.general.row.fastMode.title": "快速模式",
+  "settings.general.row.fastMode.description":
+    "只保留核心编码工具，跳过自动验收与重编排提示词；适合短任务和做对照实验。",
   "settings.general.row.shellToolPartsExpanded.title": "展开 shell 工具部分",
   "settings.general.row.shellToolPartsExpanded.description": "默认在时间线中展开 shell 工具部分",
   "settings.general.row.editToolPartsExpanded.title": "展开编辑工具部分",
