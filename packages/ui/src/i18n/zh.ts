@@ -156,6 +156,7 @@ export const dict = {
   "ui.tool.status.running": "执行中",
   "ui.tool.status.completed": "已完成",
   "ui.tool.status.failed": "执行失败",
+  "ui.tool.status.partial": "部分完成",
   "ui.tool.expandDetails": "展开工具详情",
   "ui.tool.collapseDetails": "收起工具详情",
   "ui.tool.copyError": "复制错误信息",

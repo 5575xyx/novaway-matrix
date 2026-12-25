@@ -95,6 +95,7 @@ import { isBareFileName, matchUniqueFileName } from "./output-file-path"
 import type { createSavedTurns } from "./conversation-search"
 import { isProcessFailure, processCount, processSummary } from "./process-summary"
 import { TurnFoldView } from "./turn-fold-view"
+import { toolStatusGroupTone } from "@novaway/ui/tool-status-icon"
 import { normalizePathForCompare, PREVIEW_CARD_VISIBLE_LIMIT, projectCitationText } from "./preview-card-extract"
 import { usePreview } from "@/context/preview"
 import { useDevServers } from "@/context/dev-server"
@@ -3272,6 +3273,7 @@ export function MessageTimeline(props: {
   type TurnToolKind = "search" | "fetch" | "read" | "command" | "edit" | "other"
   type TurnToolSummary = {
     tools: ToolPart[]
+    statuses: ToolPart["state"]["status"][]
     calls: number
     kinds: Record<TurnToolKind, number>
     commands: number
@@ -3289,6 +3291,7 @@ export function MessageTimeline(props: {
     const editedFiles = new Set<string>()
     const summary: TurnToolSummary = {
       tools: [],
+      statuses: [],
       calls: 0,
       kinds: { search: 0, fetch: 0, read: 0, command: 0, edit: 0, other: 0 },
       commands: 0,
@@ -3304,6 +3307,7 @@ export function MessageTimeline(props: {
             if (!part || part.type !== "tool" || seen.has(part.id)) continue
             seen.add(part.id)
             if (isProcessFailure(part)) summary.failed += 1
+            summary.statuses.push(part.state.status)
             // History headers only show elapsed time and failures.
             if (history) continue
             summary.tools.push(part)
@@ -3393,6 +3397,7 @@ export function MessageTimeline(props: {
       const count = toolSummary().failed
       return count ? language.t("session.turn.fold.failed", { count }) : undefined
     })
+    const statusTone = createMemo(() => toolStatusGroupTone(toolSummary().statuses, stillWorking()))
     const intent = createMemo(() => processSummary(toolSummary().tools, language.locale()))
     const countLabel = createMemo(() => {
       const summary = toolSummary()
@@ -3482,6 +3487,7 @@ export function MessageTimeline(props: {
         collapseLabel={completed() ? language.t("session.turn.fold.collapse") : undefined}
         duration={completed() ? undefined : duration()}
         failure={failure()}
+        statusTone={statusTone()}
         open={open()}
         working={stillWorking()}
         onToggle={toggle}

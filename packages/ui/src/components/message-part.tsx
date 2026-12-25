@@ -62,7 +62,7 @@ import { Tooltip } from "./tooltip"
 import { IconButton, MessageAction } from "./icon-button"
 import { TextShimmer } from "./text-shimmer"
 import { AnimatedCountList } from "./tool-count-summary"
-import { ToolStatusIcon, toolStatusTone } from "./tool-status-icon"
+import { ToolStatusIcon, toolStatusGroupTone, toolStatusTone } from "./tool-status-icon"
 import { ToolStatusTitle } from "./tool-status-title"
 import { toolActionKey } from "./tool-title"
 import { ToolFileChips } from "./tool-file-chips"
@@ -1214,10 +1214,12 @@ export function ContextToolGroup(props: { parts: ToolPart[]; busy?: boolean }) {
       !!props.busy || props.parts.some((part) => part.state.status === "pending" || part.state.status === "running"),
   )
   const summary = createMemo(() => contextToolSummary(props.parts))
-  const tone = createMemo(() => {
-    if (pending()) return "active"
-    return props.parts.some((part) => part.state.status === "error") ? "error" : "done"
-  })
+  const tone = createMemo(() =>
+    toolStatusGroupTone(
+      props.parts.map((part) => part.state.status),
+      pending(),
+    ),
+  )
 
   return (
     <Collapsible

@@ -160,6 +160,7 @@ export const dict: Record<string, string> = {
   "ui.tool.status.running": "Running",
   "ui.tool.status.completed": "Completed",
   "ui.tool.status.failed": "Failed",
+  "ui.tool.status.partial": "Partially completed",
   "ui.tool.expandDetails": "Expand tool details",
   "ui.tool.collapseDetails": "Collapse tool details",
   "ui.tool.copyError": "Copy error",

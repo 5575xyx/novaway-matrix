@@ -13,6 +13,7 @@ export function TurnFoldView(props: {
   count?: string
   duration?: string
   failure?: string
+  statusTone?: ToolStatusTone
   working?: boolean
   completed?: boolean
   collapseLabel?: string
@@ -23,6 +24,7 @@ export function TurnFoldView(props: {
   let trigger!: HTMLButtonElement
   const rows = () => props.children
   const tone = (): ToolStatusTone => {
+    if (props.statusTone) return props.statusTone
     if (props.working) return "active"
     if (props.failure) return "error"
     return "done"

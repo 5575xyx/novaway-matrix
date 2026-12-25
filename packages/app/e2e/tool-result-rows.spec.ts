@@ -9,20 +9,21 @@ const states = {
   success: { tone: "done", href: /-lu-check$/ },
   critical: { tone: "error", href: /-lu-x$/ },
   interactive: { tone: "active", href: /-lu-loader$/ },
+  mixed: { tone: "mixed", href: /-lu-circle$/, color: "warning" },
 }
 
 async function expectStatus(row: Locator, tone: keyof typeof states) {
   const icon = row.locator(statusIcon)
   const state = states[tone]
   const layer = icon.locator(`[data-slot="tool-status-${state.tone}-layer"]`)
-  const themedColor = await row.evaluate((element, tone) => {
+  const themedColor = await row.evaluate((element, color) => {
     const sample = document.createElement("span")
-    sample.style.color = `var(--icon-${tone}-base)`
+    sample.style.color = `var(--icon-${color}-base)`
     element.append(sample)
-    const color = getComputedStyle(sample).color
+    const resolvedColor = getComputedStyle(sample).color
     sample.remove()
-    return color
-  }, tone)
+    return resolvedColor
+  }, state.color ?? tone)
   await expect(icon).toBeVisible()
   await expect(icon).toHaveAttribute("data-tone", state.tone)
   await expect(layer.locator("use")).toHaveAttribute("href", state.href)
@@ -202,7 +203,7 @@ test("上下文组保留正在运行的状态，结束后汇总明细中的失�
   await expectStatus(summary, "interactive")
   await page.getByRole("button", { name: "Finish group" }).click()
   await expectStatus(items.first(), "success")
-  await expectStatus(summary, "critical")
+  await expectStatus(summary, "mixed")
 })
 
 test("工具失败时的状态图层切换与减少动态效果", async ({ page }) => {

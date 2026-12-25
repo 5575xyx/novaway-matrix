@@ -30,9 +30,14 @@
     color: var(--icon-critical-base);
   }
 
+  [data-slot="tool-status-mixed-layer"] {
+    color: var(--icon-warning-base);
+  }
+
   &[data-tone="active"] > [data-slot="tool-status-active-layer"],
   &[data-tone="done"] > [data-slot="tool-status-done-layer"],
-  &[data-tone="error"] > [data-slot="tool-status-error-layer"] {
+  &[data-tone="error"] > [data-slot="tool-status-error-layer"],
+  &[data-tone="mixed"] > [data-slot="tool-status-mixed-layer"] {
     opacity: 1;
     transform: none;
   }
