@@ -419,7 +419,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const targetSessionID = currentSessionID()
     const currentSession = input.info()
     if (targetSessionID && currentSession?.id !== targetSessionID) return
-    if (targetSessionID && !(await TeamSelection.waitForSessionUpdate(projectDirectory, targetSessionID))) return
+    if (targetSessionID) {
+      // 会话上的模式档位和快速模式都要先落到会话，否则这一轮可能仍按旧配置执行。
+      if (!(await TeamSelection.waitForSessionUpdate(projectDirectory, targetSessionID))) return
+      if (!(await FastModeSelection.waitForSessionUpdate(projectDirectory, targetSessionID))) return
+    }
 
     const transformResult = input.transformPrompt?.(rawPrompt)
     const transformed = transformResult instanceof Promise ? await transformResult : (transformResult ?? rawPrompt)

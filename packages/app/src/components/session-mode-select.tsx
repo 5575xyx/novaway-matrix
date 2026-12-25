@@ -77,17 +77,21 @@ export const SessionModeSelect: Component<{
     const sessionID = props.sessionID
     const directory = sdk.directory
     setOptimistic({ sessionID, value: enabled })
-    void sdk.client.session
+    const update = sdk.client.session
       .update({ directory, sessionID, fastMode: enabled })
       .then((result) => {
         if (result.error) throw result.error
         if (result.data === undefined) throw new Error("Session update returned no data")
+        return true
       })
-      .catch(() => {
-        if (optimistic.sessionID !== sessionID || optimistic.value !== enabled) return
-        setOptimistic({ sessionID: undefined, value: undefined })
-        showToast({ title: language.t("session.mode.saveFailed"), variant: "error" })
-      })
+      .catch(() => false)
+    FastModeSelection.trackSessionUpdate(directory, sessionID, update)
+    void update.then((succeeded) => {
+      if (succeeded) return
+      if (optimistic.sessionID !== sessionID || optimistic.value !== enabled) return
+      setOptimistic({ sessionID: undefined, value: undefined })
+      showToast({ title: language.t("session.mode.saveFailed"), variant: "error" })
+    })
   }
 
   const label = () => language.t(current() === "fast" ? "session.mode.fast" : "session.mode.standard")

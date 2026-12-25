@@ -9,6 +9,8 @@ import { createStore, produce } from "solid-js/store"
  * 后立刻清掉，避免这一次的选择被带到下一次新会话。
  */
 const [store, setStore] = createStore<{ pending: Record<string, boolean> }>({ pending: {} })
+const sessionUpdates = new Map<string, Promise<boolean>>()
+const sessionKey = (directory: string, sessionID: string) => `${directory}\0${sessionID}`
 
 export const FastModeSelection = {
   pending(directory: string): boolean | undefined {
@@ -25,5 +27,24 @@ export const FastModeSelection = {
         delete draft[directory]
       }),
     )
+  },
+  trackSessionUpdate(directory: string, sessionID: string, update: Promise<boolean>) {
+    const key = sessionKey(directory, sessionID)
+    const tracked = update.catch(() => false)
+    sessionUpdates.set(key, tracked)
+    void tracked.then((succeeded) => {
+      if (succeeded && sessionUpdates.get(key) === tracked) sessionUpdates.delete(key)
+    })
+    return tracked
+  },
+  async waitForSessionUpdate(directory: string, sessionID: string) {
+    const key = sessionKey(directory, sessionID)
+    while (sessionUpdates.has(key)) {
+      const update = sessionUpdates.get(key)!
+      const succeeded = await update
+      if (sessionUpdates.get(key) !== update) continue
+      return succeeded
+    }
+    return true
   },
 }

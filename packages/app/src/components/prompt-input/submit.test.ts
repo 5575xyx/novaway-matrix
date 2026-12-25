@@ -24,6 +24,7 @@ const storedSessions: Record<string, Array<{ id: string; title?: string }>> = {}
 const promoted: Array<{ directory: string; sessionID: string }> = []
 const sentShell: string[] = []
 const prompted: Array<{ sessionID: string; goalExecution?: unknown }> = []
+const submittedSession: string[] = []
 const createdWorktrees: string[] = []
 const syncedDirectories: string[] = []
 
@@ -96,6 +97,7 @@ const clientFor = (directory: string) => {
       prompt: async () => ({ data: undefined }),
       promptAsync: async (input: { sessionID: string; goalExecution?: unknown }) => {
         prompted.push(input)
+        submittedSession.push(input.sessionID)
         await afterPrompt?.()
         return { data: undefined }
       },
@@ -556,6 +558,41 @@ describe("prompt submit worktree selection", () => {
 
     expect(prompted).toHaveLength(1)
     expect(prompted[0]?.sessionID).toBe("session-team-mode")
+  })
+
+  test("waits for the selected fast mode to persist before sending a follow-up", async () => {
+    params = { id: "session-fast-mode" }
+    const update = Promise.withResolvers<boolean>()
+    FastModeSelection.trackSessionUpdate(directory, "session-fast-mode", update.promise)
+    const submit = createPromptSubmit({
+      info: () => ({ id: "session-fast-mode" }),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      permissionMode: () => "default",
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+    })
+
+    const sent = Promise.withResolvers<void>()
+    afterPrompt = sent.resolve
+    const submission = submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    // waitForWorktree 是异步的，发送在下一个微任务里才开始；等一拍再断言未放行。
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(prompted).toHaveLength(0)
+    update.resolve(true)
+    await submission
+    await sent.promise
+
+    expect(prompted).toHaveLength(1)
+    expect(prompted[0]?.sessionID).toBe("session-fast-mode")
   })
 
   test("includes the selected variant on optimistic prompts", async () => {
