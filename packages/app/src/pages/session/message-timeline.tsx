@@ -1599,15 +1599,30 @@ export function MessageTimeline(props: {
   const recentRows = new Map<string, number>()
   const recentRowLimit = 160
   let recentRowSequence = 0
+  const [scrollTrail, setScrollTrail] = createSignal<string[]>([], { equals: sameKeys })
+  let scrollTrailDirty = false
+  const flushScrollTrail = () => {
+    if (!scrollTrailDirty) return
+    scrollTrailDirty = false
+    setScrollTrail([...recentRows.keys()])
+  }
+  const markScrollTrailDirty = () => {
+    if (scrollTrailDirty) return
+    scrollTrailDirty = true
+    queueMicrotask(flushScrollTrail)
+  }
   const rememberRow = (key: string, touch = true) => {
     if (!touch && recentRows.has(key)) return
     recentRows.delete(key)
     recentRows.set(key, ++recentRowSequence)
+    markScrollTrailDirty()
     if (recentRows.size <= recentRowLimit) return
     const oldest = recentRows.keys().next().value
-    if (oldest !== undefined) recentRows.delete(oldest)
+    if (oldest !== undefined) {
+      recentRows.delete(oldest)
+      markScrollTrailDirty()
+    }
   }
-  const [scrollTrail, setScrollTrail] = createSignal<string[]>([], { equals: sameKeys })
   const liveRows = createMemo(() => {
     const id = activeMessageID()
     const keys = timelineRowKeys()
@@ -1625,18 +1640,28 @@ export function MessageTimeline(props: {
     }
     return retained.length ? retained : undefined
   })
-  const keepMounted = createMemo(() => {
-    const live = liveRows()
-    const trail = scrollTrail()
-    if (!trail.length) return live
-    const positions = rowIndex().positions
-    const indexes = [...(live ?? [])]
-    for (const key of trail) {
-      const index = positions.get(key)
-      if (index !== undefined) indexes.push(index)
-    }
-    return indexes
-  })
+  const keepMounted = createMemo<number[] | undefined>(
+    () => {
+      const live = liveRows()
+      const trail = scrollTrail()
+      if (!trail.length) return live
+      const positions = rowIndex().positions
+      const indexes = new Set<number>(live ?? [])
+      for (const key of trail) {
+        const index = positions.get(key)
+        if (index !== undefined) indexes.add(index)
+      }
+      return [...indexes].sort((a, b) => a - b)
+    },
+    undefined,
+    {
+      equals: (a, b) => {
+        if (a === b) return true
+        if (!a || !b) return false
+        return a.length === b.length && a.every((value, index) => value === b[index])
+      },
+    },
+  )
   createEffect(on(timelineRowKeys, scheduleMeasuredBottomAnchor, { defer: true }))
 
   createEffect(() => {
@@ -2041,7 +2066,6 @@ export function MessageTimeline(props: {
   const retainScrollRows = () => {
     if (!virtualizer || virtualFallback()) return
     for (const key of mountedRows) rememberRow(key, false)
-    setScrollTrail([...recentRows.keys()])
   }
 
   const handleListWheel = (root: HTMLDivElement, event: WheelEvent) => {
@@ -2136,6 +2160,7 @@ export function MessageTimeline(props: {
   const releaseScrollRows = () => {
     retentionTimer = undefined
     recentRows.clear()
+    scrollTrailDirty = false
     setScrollTrail([])
   }
   const finishReading = () => {
@@ -2154,6 +2179,7 @@ export function MessageTimeline(props: {
   createEffect(
     on(sessionKey, () => {
       recentRows.clear()
+      scrollTrailDirty = false
       setScrollTrail([])
       setReadingHistory(false)
       onCleanup(() => {
