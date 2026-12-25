@@ -1414,13 +1414,26 @@ test("Electron streaming scroll soak with a concurrent code task", async ({ base
       if (!raw) continue
       const events = (JSON.parse(raw) as { traceEvents?: { name: string; dur?: number; ph: string; args?: { data?: { url?: string; functionName?: string } } }[] }).traceEvents ?? []
       const totals = new Map<string, number>()
+      const byFunction = new Map<string, number>()
       for (const event of events) {
         if (event.ph !== "X" || !event.dur) continue
         const name = event.args?.data?.functionName ?? event.name
+        if (event.name === "FunctionCall") {
+          const data = event.args?.data as
+            | { functionName?: string; url?: string; lineNumber?: number; columnNumber?: number }
+            | undefined
+          const key = `${data?.functionName ?? "(anonymous)"} ${data?.url ?? ""}:${data?.lineNumber}:${data?.columnNumber}`
+          byFunction.set(key, (byFunction.get(key) ?? 0) + event.dur / 1000)
+        }
         if (!/FunctionCall|EvaluateScript|V8.Execute|UpdateLayoutTree|Layout|RecalculateStyles|GC|v8/i.test(name)) continue
         totals.set(name, (totals.get(name) ?? 0) + event.dur / 1000)
       }
       console.info("electron-trace", index, JSON.stringify([...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20)))
+      console.info(
+        "electron-trace-functions",
+        index,
+        JSON.stringify([...byFunction.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20)),
+      )
     }
     const updates = await Promise.all(windows.map((w) => w.stream.evaluate((stop) => stop())))
     await expect(page.getByText("update-" + (updates[0] - 1)).first()).toBeAttached()

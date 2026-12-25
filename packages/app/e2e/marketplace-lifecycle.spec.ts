@@ -29,7 +29,13 @@ test.beforeEach(async ({ page }) => {
     const url = new URL(route.request().url())
     if (url.port === (process.env.PLAYWRIGHT_PORT ?? "3210")) return route.fallback()
     const path = url.pathname
-    const project = { id: "market-test", worktree: directory, time: { created: 0, updated: 0 }, sandboxes: [] }
+    const project = {
+      id: "market-test",
+      worktree: directory,
+      vcs: "git",
+      time: { created: 0, updated: 0 },
+      sandboxes: [],
+    }
     if (path === "/global/config" && route.request().method() === "PATCH")
       Object.assign(config, route.request().postDataJSON())
     const responses: Record<string, unknown> = {
@@ -2509,7 +2515,7 @@ report.save('reports/${"monthly-report-".repeat(7)}final.pptx')"`
   for (const fold of [folds.first(), folds.last()]) await expect(fold).toHaveAttribute("aria-expanded", "false")
   await expect(page.getByText("构建已通过，接下来检查测试结果。", { exact: true })).toBeVisible()
   await page.screenshot({ path: test.info().outputPath("collapsed.png"), animations: "disabled" })
-  await folds.first().press("Enter")
+  await folds.first().click()
   await expect(folds.first()).toHaveAttribute("aria-expanded", "true")
   await expect(folds.last()).toHaveAttribute("aria-expanded", "false")
   const commands = page.locator('[data-slot="fold-command"]')
