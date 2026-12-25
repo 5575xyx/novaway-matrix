@@ -565,27 +565,32 @@ test("员工/团队选择器：从输入框工具栏打开并选择员工", asyn
   await expect(selector).toBeVisible({ timeout: 30_000 })
   await selectMenuItem(page, selector)
 
-  const menu = page.locator('[data-component="dropdown-menu-content"]')
+  // 加号菜单里的团队选择是独立挂载的悬停浮层，而不是父级下拉菜单。
+  const menu = page.locator('[data-component="hover-card-content"].team-mode-menu')
   const search = menu.getByRole("textbox", { name: /搜索员工或团队|Search employees or teams/ })
   const lens = menu.locator('label [data-slot="icon-svg"]')
   await expect(lens).toHaveCSS("width", "16px")
   await expect(lens).toHaveCSS("height", "16px")
   await expect(menu.locator('[data-selected="true"] .team-mode-check')).toBeVisible()
-  const team = menu.getByRole("menuitem", { name: /研究团队/ })
+  const team = menu.locator("button.add-menu-row", { hasText: "研究团队" })
   await expect(team).not.toBeInViewport()
   await team.scrollIntoViewIfNeeded()
   await expect(team).toBeInViewport()
   await expect(search).toBeInViewport()
   await search.click()
-  const searchTop = await search.evaluate((input) => input.getBoundingClientRect().top)
   await search.fill("不存在的执行者")
   await expect(menu.getByRole("status")).toContainText(/没有匹配的员工或团队|No employees or teams match/)
   await search.fill("研究")
-  await expect(menu.getByRole("menuitem", { name: /研究员工/ })).toBeVisible()
+  // 加号浮层里的选择项是普通按钮，不使用 ARIA menuitem 角色。
+  const employee = menu.locator("button.add-menu-row", { hasText: "研究员工" })
+  await expect(employee).toBeVisible()
   await expect(team).toBeVisible()
-  await expect.poll(() => search.evaluate((input) => input.getBoundingClientRect().top)).toBeCloseTo(searchTop, 0)
-  await menu.getByRole("menuitem", { name: /研究员工/ }).click()
-  await expect(menu).toBeHidden()
+  // 悬停浮层随筛选结果重新定位，搜索框本身必须一直在原地可用，才不至于打断输入。
+  await expect(search).toBeVisible()
+  await expect(search).toBeFocused()
+  await employee.click()
+  // 子菜单是悬停浮层，选中只改会话上的选择，不会连带关掉父级加号菜单。
+  await expect(menu.locator('[data-selected="true"]')).toContainText("研究员工")
   await ensureMenu(page)
   await expect(selector.locator('[data-slot="team-mode-label"]')).toHaveText("研究员工")
 
@@ -598,7 +603,7 @@ test("员工/团队选择器：从输入框工具栏打开并选择员工", asyn
   await expect(menu.locator('[data-selected="true"]')).toContainText("研究员工")
   await expect(team).toBeInViewport()
   await team.click()
-  await expect(menu).toBeHidden()
+  await expect(menu.locator('[data-selected="true"]')).toContainText("研究团队")
   await ensureMenu(page)
   await expect(selector.locator('[data-slot="team-mode-label"]')).toHaveText("研究团队")
 })
@@ -622,18 +627,19 @@ test("员工/团队选择器：没有可用执行者时仍可切回仅主助手"
   const selector = page.locator('[data-action="prompt-team-mode"]')
   await expect(selector).toBeVisible({ timeout: 60_000 })
   await selectMenuItem(page, selector)
-  const menu = page.locator('[data-component="dropdown-menu-content"]')
+  const menu = page.locator('[data-component="hover-card-content"].team-mode-menu')
   await expect(menu.getByRole("status")).toContainText(/暂时没有可用员工或团队|No employees or teams are available/)
-  const off = menu.getByRole("menuitem", { name: /主助手直接处理|Main assistant handles it/ })
+  const off = menu.locator("button.add-menu-row", { hasText: /主助手直接处理|Main assistant handles it/ })
   await expect(off).toBeVisible()
   await expect(async () => {
     if (!(await off.isVisible())) await selectMenuItem(page, selector)
     await off.click({ timeout: 2000 })
   }).toPass({ timeout: 30000 })
-  await expect(menu).toBeHidden()
+  // 选中后浮层标出当前选择；子菜单是悬停受控浮层，不会连带关闭父级加号菜单。
+  await expect(menu.locator('[data-selected="true"]')).toContainText(/主助手直接处理|Main assistant handles it/)
   await ensureMenu(page)
-  // With an empty catalog the selector disappears when delegation is off.
-  await expect(selector).toHaveCount(0)
+  // 空目录时入口不消失：总控开启、加号菜单里的协作子菜单始终可再进，便于用户切回委托团队。
+  await expect(selector).toBeVisible()
 })
 test("员工/团队总控关闭时：输入区不显示协作入口", async ({ page }) => {
   await page.route("**/expert-center/teams*", async (route) => {

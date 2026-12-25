@@ -992,6 +992,8 @@ export const dict = {
   "team.mode.expert": "指定员工",
   "team.mode.menuTitle": "员工或团队",
   "team.mode.menuDescription": "默认由主助手判断，必要时再调用员工或团队协作",
+  "team.mode.more": "更多员工与团队",
+  "team.mode.moreDescription": "打开员工与团队管理页面",
   "team.mode.experts": "员工",
   "team.mode.teams": "团队",
   "team.mode.saveFailed": "协作方式保存失败，请重试。",

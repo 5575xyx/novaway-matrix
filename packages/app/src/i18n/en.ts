@@ -1041,6 +1041,8 @@ export const dict = {
   "team.mode.expert": "Specific employee",
   "team.mode.menuTitle": "Employee or team",
   "team.mode.menuDescription": "The main assistant decides when employee or team collaboration is needed",
+  "team.mode.more": "More employees and teams",
+  "team.mode.moreDescription": "Open employee and team management",
   "team.mode.experts": "Employees",
   "team.mode.teams": "Teams",
   "team.mode.saveFailed": "Could not save collaboration settings. Please try again.",

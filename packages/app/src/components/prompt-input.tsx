@@ -58,6 +58,12 @@ import { Switch } from "@novaway/ui/switch"
 import { PermissionModeSelect } from "@/components/permission-mode-select"
 import { TeamModeSelect } from "@/components/team-mode-select"
 import { SessionModeSelect } from "@/components/session-mode-select"
+import {
+  closePromptAddSubmenu,
+  openPromptAddSubmenu,
+  TEAM_PAGE_COMMAND,
+  type PromptAddSubmenu,
+} from "./prompt-input/add-menu.logic"
 import { SessionBackgroundTrigger } from "@/components/session-background-trigger"
 import { useDialog } from "@novaway/ui/context/dialog"
 import { ModelSelectorPopover } from "@/components/dialog-select-model"
@@ -1382,13 +1388,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    * popover-content 的 overflow:hidden 裁剪；父级 Popover 需要把这些节点当作内容区，
    * 否则点浮层里的搜索框/文件时会先被 outside 判定关掉。
    */
-  const [addSubmenu, setAddSubmenu] = createSignal<"workspace" | null>(null)
+  const [addSubmenu, setAddSubmenu] = createSignal<PromptAddSubmenu | null>(null)
   const flyouts: { workspace?: HTMLElement; teamMode?: HTMLElement } = {}
-  const openSubmenu = (name: "workspace") => {
-    setAddSubmenu(name)
+  const openSubmenu = (name: PromptAddSubmenu) => {
+    setAddSubmenu(openPromptAddSubmenu(name))
   }
-  const closeSubmenu = (name: "workspace") => {
-    setAddSubmenu((current) => (current === name ? null : current))
+  const closeSubmenu = (name: PromptAddSubmenu) => {
+    setAddSubmenu((current) => closePromptAddSubmenu(current, name))
   }
 
   const [workspaceQuery, setWorkspaceQuery] = createSignal("")
@@ -4435,7 +4441,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                               </Show>
                               <span class="min-w-0 truncate">
                                 {modelsCtx.autoMode()
-                                  ? "Auto"
+                                  ? language.t("workbench.auto")
                                   : (local.model.current()?.name ?? language.t("dialog.model.select.title"))}
                               </span>
                               <Icon name="chevron-down" size="small" class="shrink-0" />
@@ -4487,7 +4493,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             </Show>
                             <span class="min-w-0 truncate">
                               {modelsCtx.autoMode()
-                                ? "Auto"
+                                ? language.t("workbench.auto")
                                 : (local.model.current()?.name ?? language.t("dialog.model.select.title"))}
                             </span>
                             <Icon name="chevron-down" size="small" class="shrink-0" />
@@ -4794,6 +4800,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           <TeamModeSelect
                             sessionID={sessionID()}
                             inAddMenu
+                            addMenuOpen={addSubmenu() === "team"}
+                            onAddMenuOpenChange={(open) => (open ? openSubmenu("team") : closeSubmenu("team"))}
+                            onOpenTeamPage={() => {
+                              closeAddMenu()
+                              command.trigger(TEAM_PAGE_COMMAND)
+                            }}
                             contentRef={(element) => (flyouts.teamMode = element)}
                           />
                         </Show>

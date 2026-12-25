@@ -3321,7 +3321,7 @@
   }
 }
 
-[data-component="dropdown-menu-content"].team-mode-menu {
+:is([data-component="dropdown-menu-content"], [data-component="hover-card-content"]).team-mode-menu {
   width: min(320px, calc(100vw - 16px));
   overflow: hidden;
 

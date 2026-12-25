@@ -47,7 +47,9 @@ export function SideChatComposer(props: { tab: SidePaneSessionTab }) {
   let textareaRef: HTMLTextAreaElement | undefined
 
   const modelLabel = () =>
-    models.autoMode() ? "Auto" : (local.model.current()?.name ?? language.t("dialog.model.select.title"))
+    models.autoMode()
+      ? language.t("workbench.auto")
+      : (local.model.current()?.name ?? language.t("dialog.model.select.title"))
   // 模型图标/名字颜色：主输入框同一套解析（聚合网关按模型名认厂商）。
   const currentModel = () => local.model.current()
   const iconId = () =>
