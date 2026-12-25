@@ -145,8 +145,8 @@ catalogs:
       specifier: 3.0.1
       version: 3.0.1
     virtua:
-      specifier: 0.49.1
-      version: 0.49.1
+      specifier: 0.55.0
+      version: 0.55.0
     vite:
       specifier: 7.1.4
       version: 7.1.4
@@ -410,7 +410,7 @@ importers:
         version: 4.1.11
       virtua:
         specifier: "catalog:"
-        version: 0.49.1(react-dom@19.3.1(react@18.2.0))(react@18.2.0)(solid-js@1.9.10(patch_hash=cbc2d52ca97f05648189d345d194f5a8aff7add36eeed262d6d3a0d43b5a87c9))
+        version: 0.55.0(react-dom@19.3.1(react@18.2.0))(react@18.2.0)(solid-js@1.9.10(patch_hash=cbc2d52ca97f05648189d345d194f5a8aff7add36eeed262d6d3a0d43b5a87c9))
       xlsx:
         specifier: 0.18.5
         version: 0.18.5
@@ -1893,7 +1893,7 @@ importers:
         version: 7.1.2
       virtua:
         specifier: "catalog:"
-        version: 0.49.1(react-dom@19.3.1(react@18.2.0))(react@18.2.0)(solid-js@1.9.10(patch_hash=cbc2d52ca97f05648189d345d194f5a8aff7add36eeed262d6d3a0d43b5a87c9))
+        version: 0.55.0(react-dom@19.3.1(react@18.2.0))(react@18.2.0)(solid-js@1.9.10(patch_hash=cbc2d52ca97f05648189d345d194f5a8aff7add36eeed262d6d3a0d43b5a87c9))
     devDependencies:
       "@tailwindcss/vite":
         specifier: "catalog:"
@@ -16186,16 +16186,22 @@ packages:
     resolution:
       { integrity: sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q== }
 
-  virtua@0.49.1:
+  virtua@0.55.0:
     resolution:
-      { integrity: sha512-6f79msqg3jzNFdqJiS0FSzhRN1EHlDhR7EvW7emp6z5qQ22VdsReiDHflkpMEMhoAyUuYr69nwT0aagiM7NrUg== }
+      { integrity: sha512-w79kvcw7PwXFmo+MSENbgy3XL61OfStJm7FPtJwZey1EsK0F0gDXmgGHvblS/iebDcg+K5J1ddlUGJ5dXGo4lA== }
     peerDependencies:
+      "@angular/common": ">=20.0.0"
+      "@angular/core": ">=20.0.0"
       react: ">=16.14.0"
       react-dom: ">=16.14.0"
       solid-js: ">=1.0"
       svelte: ">=5.0"
       vue: ">=3.2"
     peerDependenciesMeta:
+      "@angular/common":
+        optional: true
+      "@angular/core":
+        optional: true
       react:
         optional: true
       react-dom:
@@ -30899,7 +30905,7 @@ snapshots:
       "@types/unist": 3.0.3
       vfile-message: 4.0.3
 
-  virtua@0.49.1(react-dom@19.3.1(react@18.2.0))(react@18.2.0)(solid-js@1.9.10(patch_hash=cbc2d52ca97f05648189d345d194f5a8aff7add36eeed262d6d3a0d43b5a87c9)):
+  virtua@0.55.0(react-dom@19.3.1(react@18.2.0))(react@18.2.0)(solid-js@1.9.10(patch_hash=cbc2d52ca97f05648189d345d194f5a8aff7add36eeed262d6d3a0d43b5a87c9)):
     optionalDependencies:
       react: 18.2.0
       react-dom: 19.3.1(react@18.2.0)
