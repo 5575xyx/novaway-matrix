@@ -282,6 +282,16 @@ test("slash categories open submenus without inserting a command until selection
         { name: "review", source: "command" },
         { name: "pdf-tools", source: "skill", description: "Read PDF files" },
         { name: "slides", source: "skill", description: "Create a presentation" },
+        {
+          name: "operations-suite_operations-workbench-check",
+          source: "skill",
+          description: "Check the installed Operations Workbench Agent and Skills.",
+        },
+        {
+          name: "office-suite_office-workbench-check",
+          source: "skill",
+          description: "Check the installed Office Workbench tools and scripts.",
+        },
         { name: "docs.lookup", source: "mcp", description: "Search documentation" },
         { name: "translate", source: "command", description: "Translate text" },
       ].map((item) => ({ ...item, template: "", hints: [] })),
@@ -303,6 +313,8 @@ test("slash categories open submenus without inserting a command until selection
   await row("category.skill").click()
   await expect(editor).toHaveText("/")
   await expect(row("custom.pdf-tools")).toContainText("Read PDF files")
+  await expect(row("custom.operations-suite_operations-workbench-check")).toHaveCount(0)
+  await expect(row("custom.office-suite_office-workbench-check")).toHaveCount(0)
   await expect(menu.locator("[data-slash-id]")).toHaveCount(2)
   await menu.screenshot({ path: testInfo.outputPath("slash-skills.png") })
   await menu.locator('[data-slash-group="mcp"]').click()
@@ -517,6 +529,8 @@ test("目标模式：可以从加号菜单开启并显示配置入口", async ({
 
   const config = page.locator('[data-action="prompt-goal-config"]')
   await expect(config).toBeVisible()
+  await expect(page.locator('[data-component="prompt-tool-chip-bar"] [data-action="prompt-goal-config"]')).toBeVisible()
+  await expect(config.locator("xpath=ancestor::form")).toHaveCount(0)
   const configColor = (await config.evaluate((element) => getComputedStyle(element).color)).match(/\d+/g)!.map(Number)
   expect(configColor[1]).toBeGreaterThan(configColor[0])
   expect(configColor[1]).toBeGreaterThan(configColor[2])
@@ -524,6 +538,17 @@ test("目标模式：可以从加号菜单开启并显示配置入口", async ({
 
   await page.getByRole("button", { name: /移除目标模式|Remove goal mode/ }).click()
   await expect(page.locator('[data-action="prompt-goal-config"]')).toBeHidden()
+})
+
+test("加号菜单：不同功能使用对应的图标色", async ({ page }) => {
+  await openGoalMenu(page)
+  const icons = page.locator(".add-menu-panel").first().locator('[data-slot="add-menu-icon"]')
+  await expect(icons.first()).toBeVisible()
+  const colors = await icons.evaluateAll((elements) =>
+    elements.map((element) => getComputedStyle(element).color).filter((color) => color !== "rgba(0, 0, 0, 0)"),
+  )
+  expect(colors.length).toBeGreaterThanOrEqual(8)
+  expect(new Set(colors).size).toBe(colors.length)
 })
 
 test("员工/团队选择器：从输入框工具栏打开并选择员工", async ({ page }) => {
@@ -563,10 +588,12 @@ test("员工/团队选择器：从输入框工具栏打开并选择员工", asyn
   await openGoalMenu(page)
   const selector = page.locator('[data-action="prompt-team-mode"]')
   await expect(selector).toBeVisible({ timeout: 30_000 })
-  await selectMenuItem(page, selector)
+  await selector.hover()
 
-  // 加号菜单里的团队选择是独立挂载的悬停浮层，而不是父级下拉菜单。
   const menu = page.locator('[data-component="hover-card-content"].team-mode-menu')
+  await expect(menu).toBeVisible()
+  const more = menu.locator('[data-action="team.open"]')
+  await expect(more).toBeInViewport()
   const search = menu.getByRole("textbox", { name: /搜索员工或团队|Search employees or teams/ })
   const lens = menu.locator('label [data-slot="icon-svg"]')
   await expect(lens).toHaveCSS("width", "16px")
@@ -606,6 +633,10 @@ test("员工/团队选择器：从输入框工具栏打开并选择员工", asyn
   await expect(menu.locator('[data-selected="true"]')).toContainText("研究团队")
   await ensureMenu(page)
   await expect(selector.locator('[data-slot="team-mode-label"]')).toHaveText("研究团队")
+  await selector.hover()
+  await expect(more).toBeInViewport()
+  await more.click()
+  await expect(page.locator('[data-workbench="teams"]')).toBeVisible()
 })
 
 test("员工/团队选择器：没有可用执行者时仍可切回仅主助手", async ({ page }) => {
@@ -1278,7 +1309,9 @@ test.describe("办公首页模板与示例图标", () => {
     await expect(prompt).toContainText("生成供法务复核的 Word 对照稿。")
     await expect(picker).toBeVisible()
     await expect(page.getByText("更多办公示例", { exact: true })).toHaveCount(0)
-    await expect(page.locator('[data-component="draft-shortcuts"]')).toBeVisible()
+    // office 模式下通用文本快捷（draft-shortcuts）按设计隐藏，改由办公首页卡片承载入口；
+    // 选中一个场景后，其他场景卡片仍保留，方便误点时改选。
+    await expect(picker.getByRole("button", { name: /多份资料归纳/ })).toBeVisible()
     await picker.getByRole("button", { name: /明细对账/ }).click()
     await expect(prompt).toContainText("在 Excel 中输出明细、差异和汇总。")
     await page.getByRole("button", { name: "演示模板", exact: true }).click()

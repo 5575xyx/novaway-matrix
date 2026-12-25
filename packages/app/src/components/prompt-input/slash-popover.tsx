@@ -60,7 +60,7 @@ const slashIcons: Record<string, IconProps["name"]> = {
   "session.undo": "lu-undo-2",
   "session.redo": "lu-redo",
   "session.revertTo": "arrow-undo-down",
-  "session.compact": "lu-minimize",
+  "session.compact": "compress",
   "session.fork": "fork",
   "preview.toggle": "browser",
   "custom.init": "lu-file-plus",
@@ -85,7 +85,7 @@ const slashCopy: Record<string, { title: string; description: string }> = {
   "session.undo": { title: "撤销", description: "撤销上一条消息" },
   "session.redo": { title: "重做", description: "恢复上一条撤销的消息" },
   "session.revertTo": { title: "回滚到某一轮", description: "选择一条消息并回到它之前的状态" },
-  "session.compact": { title: "精简任务", description: "总结任务以减少上下文，可补充摘要重点" },
+  "session.compact": { title: "压缩", description: "压缩会话上下文，可补充摘要重点" },
   "session.fork": { title: "从消息分叉", description: "从之前的消息创建新任务" },
   "preview.toggle": { title: "切换浏览器预览", description: "打开浏览器预览面板" },
   "custom.init": { title: "初始化项目说明", description: "根据项目内容生成 AGENTS.md" },
@@ -105,7 +105,7 @@ export function slashCommand(command: SlashCommand): SlashCommand {
   return { ...command, ...slashCopy[command.id] }
 }
 
-function slashIcon(command: SlashItem): IconProps["name"] {
+export function slashIcon(command: SlashItem): IconProps["name"] {
   if (command.group) return groups[command.group].icon
   return slashIcons[command.id] ?? "console"
 }
