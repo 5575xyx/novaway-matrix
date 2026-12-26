@@ -14,13 +14,13 @@ const MODES: readonly {
   value: SessionMode
   titleKey: "session.mode.standard" | "session.mode.fast"
   descriptionKey: "session.mode.standard.description" | "session.mode.fast.description"
-  icon: "lu-check" | "lu-zap"
+  icon: "layers" | "lu-zap"
 }[] = [
   {
     value: "standard",
     titleKey: "session.mode.standard",
     descriptionKey: "session.mode.standard.description",
-    icon: "lu-check",
+    icon: "layers",
   },
   {
     value: "fast",
@@ -108,7 +108,11 @@ export const SessionModeSelect: Component<{
           aria-label={`${language.t("session.mode.label")}: ${label()}`}
           title={`${label()} · ${scopeHint()}`}
         >
-          <Icon name="lu-zap" size="small" class={`shrink-0 ${fast() ? "text-icon-interactive-base" : ""}`} />
+          <Icon
+            name={fast() ? "lu-zap" : "layers"}
+            size="small"
+            class={`shrink-0 ${fast() ? "text-icon-interactive-base" : ""}`}
+          />
           <span
             data-slot="session-mode-label"
             class={`truncate ${fast() ? "text-foreground" : ""}`}
