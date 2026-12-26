@@ -15,6 +15,7 @@ import {
   teamModeDefault,
 } from "@/components/team-mode-select.logic"
 import { shouldShowTeamModeAddMenu } from "./prompt-input/add-menu.logic"
+import { promptMenuIconColors } from "./prompt-input/icon-colors"
 
 type SelectableExpertView = ExpertCardView & { autoEligible?: boolean }
 
@@ -307,8 +308,8 @@ export const TeamModeSelect: Component<{
         </>
       }
     >
-      <span data-slot="add-menu-icon" class="grid size-5 shrink-0 place-items-center text-icon-interactive-base">
-        <Icon name="lu-users" size="small" />
+      <span data-slot="add-menu-icon" class="grid size-5 shrink-0 place-items-center">
+        <Icon name="lu-users" size="small" style={{ color: promptMenuIconColors.blue }} />
       </span>
       <span class="min-w-0 flex-1">
         <span class="block text-13-medium text-foreground">{language.t("team.run.tool.title")}</span>
@@ -432,8 +433,8 @@ export const TeamModeSelect: Component<{
       <Show when={props.inAddMenu && props.onOpenTeamPage}>
         <div class="mt-1 border-t border-border-weak-base pt-1">
           <button type="button" data-action="team.open" class="add-menu-row" onClick={() => props.onOpenTeamPage?.()}>
-            <span data-slot="add-menu-icon" class="grid size-5 shrink-0 place-items-center text-icon-interactive-base">
-              <Icon name="lu-users" size="small" />
+            <span data-slot="add-menu-icon" class="grid size-5 shrink-0 place-items-center">
+              <Icon name="lu-users" size="small" style={{ color: promptMenuIconColors.blue }} />
             </span>
             <span class="min-w-0 flex-1">
               <span class="block text-13-medium text-foreground">{language.t("team.mode.more")}</span>

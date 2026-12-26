@@ -72,6 +72,7 @@ import { useProviders } from "@/hooks/use-providers"
 import { useCommand } from "@/context/command"
 import { Persist, persisted } from "@/utils/persist"
 import { usePermission } from "@/context/permission"
+import { PLAN_MODE_ICON } from "@/context/permission-risk"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useModels } from "@/context/models"
@@ -121,6 +122,7 @@ import { extensionEnabled } from "@/components/extension-config"
 import { useQueries } from "@tanstack/solid-query"
 import { agentDisplayName } from "@/utils/agent"
 import { pathKey } from "@/utils/path-key"
+import { promptMenuIconColors, type PromptMenuIconTone } from "./prompt-input/icon-colors"
 import { useOfficeAgent } from "@/pages/session/office-agent-context"
 import { officePptTemplateAccent } from "@/pages/session/office-ppt-template-colors"
 import { officePptTemplateName } from "@/pages/session/office-ppt-template-names"
@@ -221,24 +223,11 @@ const EXAMPLES = [
  * 「+」菜单里的一行（图标 + 名称 + 一句说明 + 右侧键位/选中态）。
  * 菜单现在有 8 条，不抽出来就是把同一段标记复制八遍。
  */
-const addMenuIconColors = {
-  neutral: "var(--icon-base)",
-  interactive: "var(--icon-interactive-base)",
-  success: "var(--icon-success-base)",
-  warning: "var(--icon-warning-base)",
-  info: "var(--icon-info-base)",
-  sky: "color-mix(in srgb, var(--icon-interactive-base) 62%, var(--icon-success-base))",
-  teal: "color-mix(in srgb, var(--icon-success-base) 58%, var(--icon-interactive-base))",
-  lime: "color-mix(in srgb, var(--icon-success-base) 52%, var(--icon-warning-base))",
-  violet: "color-mix(in srgb, var(--icon-info-base) 58%, var(--icon-interactive-base))",
-  coral: "color-mix(in srgb, var(--icon-warning-base) 62%, var(--icon-critical-base))",
-} as const
-
 function AddMenuItem(props: {
   action?: string
   icon?: IconProps["name"]
   glyph?: string
-  tone?: keyof typeof addMenuIconColors
+  tone?: PromptMenuIconTone
   iconColor?: string
   title: string
   description?: string
@@ -247,6 +236,8 @@ function AddMenuItem(props: {
   submenu?: boolean
   onSelect: () => void
 }) {
+  const iconColor = () => props.iconColor ?? promptMenuIconColors[props.tone ?? "indigo"]
+
   return (
     <button
       type="button"
@@ -258,9 +249,12 @@ function AddMenuItem(props: {
       <span
         data-slot="add-menu-icon"
         class="grid size-5 shrink-0 place-items-center text-13-medium"
-        style={{ color: props.iconColor ?? addMenuIconColors[props.tone ?? "neutral"] }}
+        style={{ color: iconColor() }}
       >
-        <Show when={props.glyph} fallback={<Icon name={props.icon ?? "plus-small"} size="small" />}>
+        <Show
+          when={props.glyph}
+          fallback={<Icon name={props.icon ?? "plus-small"} size="small" style={{ color: iconColor() }} />}
+        >
           {props.glyph}
         </Show>
       </span>
@@ -4660,7 +4654,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-materials"
                           icon="folder"
-                          tone="sky"
+                          tone="cyan"
                           title={language.t("sidebar.library.pick")}
                           description={language.t("sidebar.library.pickHint")}
                           onSelect={() => {
@@ -4697,7 +4691,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             <AddMenuItem
                               action="prompt-open-file"
                               icon="tree-structure"
-                              tone="warning"
+                              tone="amber"
                               title="工作区文件"
                               description="在项目里挑一个文件带进这一轮"
                               submenu
@@ -4780,7 +4774,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-at"
                           glyph="@"
-                          tone="info"
+                          tone="pink"
                           title="提及"
                           description="引用文件、规则或 AI 员工"
                           onSelect={() => insertTriggerChar("@")}
@@ -4797,8 +4791,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       <AddMenuGroup label="这一轮怎么跑">
                         <AddMenuItem
                           action="prompt-plan-mode"
-                          icon="checklist"
-                          tone="lime"
+                          {...PLAN_MODE_ICON}
                           title="计划模式"
                           description="只读分析，写操作会被拒绝"
                           active={planModeOn()}
@@ -4810,7 +4803,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <AddMenuItem
                           action="prompt-goal-mode"
                           icon="target"
-                          tone="success"
+                          tone="green"
                           title={language.t("prompt.goal.menuTitle" as never)}
                           description={language.t("prompt.goal.menuDescription" as never)}
                           active={prompt.goal.state.goalMode}

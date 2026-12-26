@@ -4,6 +4,7 @@ import { FileIcon } from "@novaway/ui/file-icon"
 import { Icon, type IconProps } from "@novaway/ui/icon"
 import { getDirectory, getFilename } from "@novaway/core/util/path"
 import { agentAvatarSrc } from "@/utils/agent-avatar"
+import { promptMenuIconColors, type PromptMenuIconTone } from "./icon-colors"
 
 export type AtOption =
   | { type: "category"; category: "rule" | "agent"; display: string; description: string }
@@ -22,8 +23,8 @@ export interface SlashCommand {
 }
 
 const groups = {
-  skill: { title: "技能", icon: "brain" },
-  mcp: { title: "MCP", icon: "mcp" },
+  skill: { title: "技能", icon: "brain", tone: "magenta" },
+  mcp: { title: "MCP", icon: "mcp", tone: "red" },
 } as const
 const slashGroups = ["skill", "mcp"] as const
 
@@ -75,6 +76,28 @@ const slashIcons: Record<string, IconProps["name"]> = {
   "custom.translate": "globe",
 }
 
+const slashTones: Partial<Record<string, PromptMenuIconTone>> = {
+  "workspace.toggle": "pink",
+  "prompt.goal": "green",
+  "session.new": "blue",
+  "session.undo": "amber",
+  "session.redo": "copper",
+  "session.revertTo": "violet",
+  "session.compact": "coral",
+  "session.fork": "lime",
+  "preview.toggle": "cyan",
+  "custom.init": "teal",
+  "custom.review": "indigo",
+  "custom.ai-deps": "cyan",
+  "custom.changelog": "indigo",
+  "custom.commit": "green",
+  "custom.issues": "amber",
+  "custom.learn": "violet",
+  "custom.rmslop": "coral",
+  "custom.spellcheck": "red",
+  "custom.translate": "lime",
+}
+
 const slashCopy: Record<string, { title: string; description: string }> = {
   "workspace.toggle": { title: "切换工作区", description: "显示或隐藏项目工作区" },
   "prompt.goal": {
@@ -108,6 +131,18 @@ export function slashCommand(command: SlashCommand): SlashCommand {
 export function slashIcon(command: SlashItem): IconProps["name"] {
   if (command.group) return groups[command.group].icon
   return slashIcons[command.id] ?? "console"
+}
+
+const pluginColors = Object.values(promptMenuIconColors)
+
+export function slashIconColor(command: SlashItem): string {
+  if (command.type === "category") return promptMenuIconColors[groups[command.group].tone]
+  const tone = slashTones[command.id]
+  if (tone) return promptMenuIconColors[tone]
+  // Plugin commands retain their color when the list is filtered or reordered.
+  let hash = 0
+  for (const char of command.id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return pluginColors[hash % pluginColors.length] ?? promptMenuIconColors.blue
 }
 
 type PromptPopoverProps = {
@@ -289,7 +324,7 @@ export const PromptPopover: Component<PromptPopoverProps> = (props) => {
                           classList={{ "bg-hover": props.slashScope?.group === category.group }}
                           onClick={() => props.onSlashSelect(category)}
                         >
-                          <Icon name={slashIcon(category)} size="small" />
+                          <Icon name={slashIcon(category)} size="small" style={{ color: slashIconColor(category) }} />
                           {category.title}
                           <span class="ml-auto text-12-regular text-foreground-subtle">{category.items.length}</span>
                         </button>
@@ -340,8 +375,14 @@ export const PromptPopover: Component<PromptPopoverProps> = (props) => {
                               onClick={() => props.onSlashSelect(cmd)}
                               onMouseEnter={() => props.setSlashActive(cmd.id)}
                             >
-                              <span class="size-8 rounded-lg bg-surface flex items-center justify-center shrink-0">
-                                <Icon name={slashIcon(cmd)} size="small" class="text-icon-interactive-base" />
+                              <span
+                                class="size-8 rounded-lg flex items-center justify-center shrink-0"
+                                style={{
+                                  "--command-color": slashIconColor(cmd),
+                                  background: "color-mix(in srgb, var(--command-color) 10%, transparent)",
+                                }}
+                              >
+                                <Icon name={slashIcon(cmd)} size="small" style={{ color: "var(--command-color)" }} />
                               </span>
                               <span class="flex flex-col min-w-0 flex-1">
                                 <span class="text-14-medium text-foreground truncate">{name}</span>

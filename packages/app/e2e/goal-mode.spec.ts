@@ -540,15 +540,87 @@ test("目标模式：可以从加号菜单开启并显示配置入口", async ({
   await expect(page.locator('[data-action="prompt-goal-config"]')).toBeHidden()
 })
 
-test("加号菜单：不同功能使用对应的图标色", async ({ page }) => {
-  await openGoalMenu(page)
-  const icons = page.locator(".add-menu-panel").first().locator('[data-slot="add-menu-icon"]')
-  await expect(icons.first()).toBeVisible()
-  const colors = await icons.evaluateAll((elements) =>
-    elements.map((element) => getComputedStyle(element).color).filter((color) => color !== "rgba(0, 0, 0, 0)"),
-  )
-  expect(colors.length).toBeGreaterThanOrEqual(8)
-  expect(new Set(colors).size).toBe(colors.length)
+test.describe("加号菜单和斜杠菜单", () => {
+  test.use({ locale: "zh-CN", viewport: { width: 1440, height: 1080 } })
+
+  for (const scheme of ["light", "dark"] as const) {
+    test(`不同功能使用对应的图标色 (${scheme})`, async ({ page }, testInfo) => {
+      const server = "http://127.0.0.1:" + (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")
+      const headers = { "x-novaway-directory": directory }
+      const session = await page.request.post(server + "/session", { headers, data: { title: "Menu colors" } })
+      expect(session.ok()).toBeTruthy()
+      const chat = await session.json()
+      const message = await page.request.post(`${server}/session/${chat.id}/message`, {
+        headers,
+        data: { noReply: true, parts: [{ type: "text", text: "Menu colors" }] },
+      })
+      expect(message.ok()).toBeTruthy()
+      await page.addInitScript((mode) => localStorage.setItem("novaway-color-scheme", mode), scheme)
+      await openGoalMenu(page, chat.id)
+      const menu = page.locator(".add-menu-panel").first()
+      await expect(menu).toHaveCSS("color-scheme", scheme)
+      const icons = menu.locator('[data-slot="add-menu-icon"]')
+      await expect(icons.first()).toBeVisible()
+      const colors = await icons.evaluateAll((elements) =>
+        elements
+          .map((element) => getComputedStyle(element.querySelector('[data-slot="icon-svg"]') ?? element).color)
+          .filter((color) => color !== "rgba(0, 0, 0, 0)"),
+      )
+      expect(colors.length).toBeGreaterThanOrEqual(8)
+      expect(new Set(colors).size).toBe(colors.length)
+      const bulb = 'svg:has(use[href="#NovaWay-icon-lu-lightbulb"])'
+      const plan = menu.locator('[data-action="prompt-plan-mode"]').locator(bulb)
+      await expect(plan).toBeVisible()
+      const gold = await plan.evaluate((icon) => getComputedStyle(icon).color)
+      await menu.screenshot({ path: testInfo.outputPath("add-menu-colors.png") })
+
+      await page.keyboard.press("Escape")
+      const trigger = page.locator('[data-action="prompt-permission-mode"]')
+      await trigger.click()
+      const permissions = page.locator('[data-component="dropdown-menu-content"]')
+      const planItem = permissions.getByRole("menuitem", { name: /计划模式/ })
+      await expect(planItem.locator(bulb)).toHaveCSS("color", gold)
+      await permissions.screenshot({ path: testInfo.outputPath("permission-menu.png") })
+      await planItem.click()
+      await expect(trigger.locator(bulb)).toHaveCSS("color", gold)
+      const editor = page.locator('[data-component="prompt-input"]')
+      await editor.click()
+      const commandsLoaded = page
+        .waitForResponse((response) => response.url().includes("/command?"), { timeout: 30_000 })
+        .catch(() => undefined)
+      await editor.pressSequentially("/")
+      // Command catalog is fetched asynchronously; when it lands after the slash menu opened, the
+      // sync refresh can drop the flyout. Wait for the catalog, then re-enter the trigger so the
+      // menu renders from the loaded list.
+      await commandsLoaded
+      await editor.press("Backspace")
+      await editor.pressSequentially("/")
+      const slashMenu = page.locator('[data-component="slash-menu"]')
+      const commands = [
+        "prompt.goal",
+        "session.new",
+        "session.undo",
+        "session.revertTo",
+        "session.compact",
+        "session.fork",
+        "preview.toggle",
+      ]
+      const selector = commands.map((id) => `[data-slash-id="${id}"] [data-slot="icon-svg"]`).join(",")
+      const slashIcons = slashMenu.locator(selector)
+      await expect(slashIcons).toHaveCount(commands.length)
+      await expect
+        .poll(() => slashIcons.evaluateAll((icons) => new Set(icons.map((icon) => getComputedStyle(icon).color)).size))
+        .toBe(commands.length)
+      await slashMenu.locator('[role="group"]').evaluate((list) => {
+        list.scrollTop = list.scrollHeight
+      })
+      await expect(slashMenu.locator('[data-slash-id="preview.toggle"]')).toBeInViewport()
+      await expect(slashMenu).toBeVisible()
+      const popoverBox = await slashMenu.locator("xpath=..").boundingBox()
+      if (!popoverBox) throw new Error("slash menu popover has no layout box")
+      await page.screenshot({ path: testInfo.outputPath("slash-colors.png"), clip: popoverBox })
+    })
+  }
 })
 
 test("员工/团队选择器：从输入框工具栏打开并选择员工", async ({ page }) => {
