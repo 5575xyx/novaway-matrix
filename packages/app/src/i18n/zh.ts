@@ -2485,6 +2485,10 @@ export const dict = {
 
   "session.permission.scope": "本次请求",
   "session.permission.alwaysScope": "“始终允许”的适用范围",
+  "session.permission.externalTitle": "允许访问工作区外的文件或目录吗？",
+  "session.permission.externalHint": "“始终允许”对授权范围内的后续访问也生效。",
+  "session.permission.target": "访问目标",
+  "session.permission.accessScope": "授权范围",
   "notification.permission.title": "需要权限",
   "notification.permission.description": "{{sessionTitle}}（{{projectName}}）需要权限",
   "notification.question.title": "需要你回复",

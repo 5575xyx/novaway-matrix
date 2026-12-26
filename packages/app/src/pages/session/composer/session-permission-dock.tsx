@@ -11,18 +11,33 @@ export function SessionPermissionDock(props: {
   onDecide: (response: "once" | "always" | "reject") => void
 }) {
   const language = useLanguage()
+  const external = () => props.request.permission === "external_directory"
 
   const scopes = createMemo(() => {
     const request = props.request
     const always = request.always ?? []
     const distinct = always.length !== request.patterns.length || always.some((item, i) => item !== request.patterns[i])
-    return [
-      { label: language.t("session.permission.scope"), patterns: request.patterns },
-      { label: language.t("session.permission.alwaysScope"), patterns: distinct ? always : [] },
-    ].filter((scope) => scope.patterns.length > 0)
+    // The actual target can be a single file even when the permission covers its whole directory.
+    const target = request.metadata?.filepath
+    const showTarget = external() && typeof target === "string" && target && !request.patterns.includes(target)
+    const scopes = [
+      { label: language.t("session.permission.target"), patterns: showTarget ? [target] : [], icon: "target" },
+      {
+        label: language.t(external() && !distinct ? "session.permission.accessScope" : "session.permission.scope"),
+        patterns: request.patterns,
+        icon: "folder",
+      },
+      {
+        label: language.t("session.permission.alwaysScope"),
+        patterns: distinct ? always : [],
+        icon: "folder",
+      },
+    ] as const
+    return scopes.filter((scope) => scope.patterns.length > 0)
   })
 
   const toolDescription = () => {
+    if (external()) return props.request.always?.length ? language.t("session.permission.externalHint") : ""
     const key = `settings.permissions.tool.${props.request.permission}.description`
     const value = language.t(key as Parameters<typeof language.t>[0])
     if (value === key) return ""
@@ -34,50 +49,53 @@ export function SessionPermissionDock(props: {
       kind="permission"
       header={
         <div data-slot="permission-row" data-variant="header">
-          <span data-slot="permission-icon">
-            <Icon name="warning" size="normal" />
+          <span data-slot="permission-icon" aria-hidden="true">
+            <Icon name="lu-lock" size="small" />
           </span>
-          <div data-slot="permission-header-title">
-            {language.t("notification.permission.title")}
-            <code>{props.request.permission}</code>
+          <div>
+            <div data-slot="permission-header-title">
+              <Show when={!external()} fallback={language.t("session.permission.externalTitle")}>
+                {language.t("notification.permission.title")}
+                <code dir="auto">{props.request.permission}</code>
+              </Show>
+            </div>
+            <Show when={toolDescription()}>{(hint) => <div data-slot="permission-hint">{hint()}</div>}</Show>
           </div>
         </div>
       }
       footer={
-        <>
-          <div data-slot="permission-footer-actions" aria-busy={props.responding}>
-            <Button variant="ghost" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
-              {language.t("ui.permission.deny")}
+        <div data-slot="permission-footer-actions" aria-busy={props.responding}>
+          <Button variant="ghost" icon="lu-x" onClick={() => props.onDecide("reject")} disabled={props.responding}>
+            {language.t("ui.permission.deny")}
+          </Button>
+          <Show when={props.request.always?.length}>
+            <Button
+              variant="secondary"
+              icon="shield"
+              onClick={() => props.onDecide("always")}
+              disabled={props.responding}
+            >
+              {language.t("ui.permission.allowAlways")}
             </Button>
-            <Show when={props.request.always?.length}>
-              <Button
-                variant="secondary"
-                size="normal"
-                onClick={() => props.onDecide("always")}
-                disabled={props.responding}
-              >
-                {language.t("ui.permission.allowAlways")}
-              </Button>
-            </Show>
-            <Button variant="primary" size="normal" onClick={() => props.onDecide("once")} disabled={props.responding}>
-              {language.t("ui.permission.allowOnce")}
-            </Button>
-          </div>
-        </>
+          </Show>
+          <Button variant="primary" icon="lu-check" onClick={() => props.onDecide("once")} disabled={props.responding}>
+            {language.t("ui.permission.allowOnce")}
+          </Button>
+        </div>
       }
     >
-      <Show when={toolDescription()}>
-        <div data-slot="permission-row">
-          <span data-slot="permission-spacer" aria-hidden="true" />
-          <div data-slot="permission-hint">{toolDescription()}</div>
-        </div>
-      </Show>
-
       <For each={scopes()}>
         {(scope) => (
-          <div data-slot="permission-patterns" role="group" aria-label={scope.label}>
-            <span>{scope.label}</span>
-            <For each={scope.patterns}>{(pattern) => <code dir="auto">{pattern}</code>}</For>
+          <div data-slot="permission-patterns" data-external={external()} role="group" aria-label={scope.label}>
+            <span>
+              <Show when={external()}>
+                <Icon name={scope.icon} size="small" />
+              </Show>
+              {scope.label}
+            </span>
+            <div>
+              <For each={scope.patterns}>{(pattern) => <code dir="auto">{pattern}</code>}</For>
+            </div>
           </div>
         )}
       </For>

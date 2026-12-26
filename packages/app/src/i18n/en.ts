@@ -2593,6 +2593,10 @@ export const dict = {
 
   "session.permission.scope": "This request",
   "session.permission.alwaysScope": "Scope of “Allow always”",
+  "session.permission.externalTitle": "Allow access outside the workspace?",
+  "session.permission.externalHint": "“Allow always” also permits future access within the scope shown below.",
+  "session.permission.target": "Target",
+  "session.permission.accessScope": "Access scope",
   "notification.permission.title": "Permission required",
   "notification.permission.description": "{{sessionTitle}} in {{projectName}} needs permission",
   "notification.question.title": "Your response is needed",

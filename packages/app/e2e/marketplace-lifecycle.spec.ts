@@ -1541,6 +1541,47 @@ async function prepareDock(page: import("@playwright/test").Page, id: string, op
   )
 }
 
+test("rail appearance stays open across a slow pointer crossing and commits clicked preferences", async ({ page }) => {
+  await prepareDock(page, "ses_appearance")
+  await page.goto(`/${workspaceSlug()}/session`, { waitUntil: "commit" })
+  const menu = page.locator('[data-action="rail-menu-trigger"]')
+  const appearance = page.locator('[data-action="rail-appearance-trigger"]')
+  const dark = page.locator('[data-quick-scheme="dark"]')
+  const jade = page.locator('[data-quick-theme="osaka-jade"]')
+  const root = page.locator("html")
+  await menu.click()
+  await appearance.hover()
+  await expect(dark).toBeVisible()
+
+  // A diagonal move towards the top row crosses the neighboring Settings item.
+  await page.clock.install()
+  await page.locator('[data-action="rail-menu-open-settings"]').hover()
+  await page.clock.fastForward(500)
+  await expect(dark).toBeVisible({ timeout: 1500 })
+  await appearance.click()
+  await expect(dark).toBeVisible()
+  await dark.hover()
+  await expect(root).toHaveAttribute("data-color-scheme", "light")
+  await dark.click()
+  await expect(root).toHaveAttribute("data-color-scheme", "dark")
+  await expect(dark).toHaveAttribute("aria-pressed", "true")
+  await jade.click()
+  await expect(root).toHaveAttribute("data-theme", "osaka-jade")
+  await expect(jade).toHaveAttribute("aria-pressed", "true")
+  await page.keyboard.press("Escape")
+  await expect(appearance).toBeHidden()
+  await expect(jade).toBeHidden()
+  await page.reload({ waitUntil: "commit" })
+  await expect(root).toHaveAttribute("data-color-scheme", "dark")
+  await expect(root).toHaveAttribute("data-theme", "osaka-jade")
+  await menu.click()
+  await appearance.hover()
+  await expect(jade).toBeVisible()
+  await page.mouse.click(900, 120)
+  await expect(appearance).toBeHidden()
+  await expect(jade).toBeHidden()
+})
+
 test("editor expands and recovers unsent versions without losing attachments", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
   await prepareDock(page, "ses_versions")
@@ -2018,6 +2059,70 @@ test("recent sessions hide while drafting and reopen the correct session", async
   await page.goBack()
   await expect(recent).toHaveAttribute("data-resume", "true")
   await expect(recent).toContainText("Continue working")
+})
+
+test.describe("external directory approval dock", () => {
+  test.use({ locale: "zh-CN" })
+
+  for (const mode of ["default", "acceptEdits"] as const) {
+    test(`shows the actual access scope in ${mode} mode`, async ({ page }) => {
+      const id = "ses_external_fixture"
+      await prepareDock(page, id)
+      const multi = mode === "acceptEdits"
+      const scheme = multi ? "dark" : "light"
+      await page.addInitScript((value) => localStorage.setItem("novaway-color-scheme", value), scheme)
+      await page.route(
+        (url) => url.pathname === "/config",
+        (route) => route.fulfill({ json: { permission_mode: mode } }),
+      )
+      const filepath = "D:\\设计资料\\季度报告\\销售分析.xlsx"
+      const patterns = multi
+        ? Array.from({ length: 15 }, (_, i) => `D:/共享资料/${"archive/".repeat(10)}项目${i}/*`)
+        : ["D:/设计资料/季度报告/*"]
+      const request = {
+        sessionID: id,
+        id: "per_external",
+        permission: "external_directory",
+        metadata: multi ? {} : { filepath },
+        patterns,
+        always: patterns,
+      }
+      await page.route(
+        (url) => url.pathname === "/permission",
+        (route) => route.fulfill({ json: [request] }),
+      )
+      const replies: string[] = []
+      await page.route(
+        (url) => url.pathname === `/session/${id}/permissions/${request.id}`,
+        (route) => {
+          replies.push(route.request().postDataJSON().response)
+          return route.fulfill({ json: true })
+        },
+      )
+      await page.goto(`/${workspaceSlug()}/session/${id}`, { waitUntil: "commit" })
+      const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+      await expect(dock).toContainText("允许访问工作区外")
+      await expect(dock).not.toContainText("external_directory")
+      await expect(dock.getByRole("group", { name: "授权范围" }).locator("code")).toHaveText(patterns)
+      if (!multi) await expect(dock.getByRole("group", { name: "访问目标" })).toContainText(filepath)
+      const content = dock.locator('[data-slot="permission-content"]')
+      for (const width of [1360, 390, 340]) {
+        await page.setViewportSize({ width, height: 800 })
+        await expect(dock.getByRole("button", { name: "拒绝" })).toBeInViewport({ ratio: 1 })
+        await expect(dock.getByRole("button", { name: "始终允许" })).toBeInViewport({ ratio: 1 })
+        await expect(dock.getByRole("button", { name: "允许一次" })).toBeInViewport({ ratio: 1 })
+        expect(await content.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+        await dock.screenshot({ path: test.info().outputPath(`external-${width}.png`), animations: "disabled" })
+      }
+      if (multi) {
+        await content.locator("code").last().scrollIntoViewIfNeeded()
+        await expect(content.locator("code").last()).toBeInViewport()
+      }
+      expect(replies).toEqual([])
+      await dock.getByRole("button", { name: multi ? "拒绝" : "始终允许" }).click()
+      await expect.poll(() => replies).toEqual([multi ? "reject" : "always"])
+    })
+  }
 })
 
 test("approval dock separates the requested path from the persistent scope and recovers from a denied response", async ({

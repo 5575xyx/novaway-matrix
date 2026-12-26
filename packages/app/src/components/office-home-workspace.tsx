@@ -271,7 +271,12 @@ export function OfficeHomeWorkspace(props: {
                 class="flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-12-medium transition-colors hover:bg-hover"
                 aria-label={language.t("permission.mode.label")}
               >
-                <Icon name={permissionMode().icon} size="small" class="shrink-0 text-foreground-subtle" />
+                <Icon
+                  name={permissionMode().icon}
+                  size="small"
+                  class="shrink-0 text-foreground-subtle"
+                  style={{ color: permissionMode().iconColor }}
+                />
                 <span class="shrink-0 text-foreground">{language.t(permissionMode().titleKey as never)}</span>
                 <Icon name="chevron-down" size="small" class="shrink-0 text-foreground-subtle" />
               </DropdownMenu.Trigger>
@@ -281,7 +286,12 @@ export function OfficeHomeWorkspace(props: {
                     {(item) => (
                       <DropdownMenu.Item onSelect={() => permission.setDefaultMode(undefined, item.value)}>
                         <div class="flex w-full items-start gap-2.5">
-                          <Icon name={item.icon} size="small" class="mt-0.5 shrink-0 text-foreground-subtle" />
+                          <Icon
+                            name={item.icon}
+                            size="small"
+                            class="mt-0.5 shrink-0 text-foreground-subtle"
+                            style={{ color: item.iconColor }}
+                          />
                           <div class="flex min-w-0 flex-1 flex-col">
                             <span class="text-13-medium text-foreground">{language.t(item.titleKey as never)}</span>
                             <span class="text-11-regular leading-4 text-foreground-subtle">

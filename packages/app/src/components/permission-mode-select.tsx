@@ -133,7 +133,12 @@ export const PermissionModeSelect: Component<{
           class="flex h-7 items-center gap-1.5 rounded-[8px] px-2 text-12-medium transition-colors hover:bg-hover"
           aria-label={language.t("permission.mode.label")}
         >
-          <Icon name={mode().icon} size="small" class={`shrink-0 ${TONE_ICON[mode().tone]}`} />
+          <Icon
+            name={mode().icon}
+            size="small"
+            class={`shrink-0 ${TONE_ICON[mode().tone]}`}
+            style={{ color: mode().iconColor }}
+          />
           <span
             data-slot="permission-mode-label"
             class={`shrink-0 ${TONE_TEXT[mode().tone]}`}
@@ -149,7 +154,12 @@ export const PermissionModeSelect: Component<{
               <>
                 <DropdownMenu.Item onSelect={() => choose(item.value)}>
                   <div class="flex w-full items-start gap-2.5">
-                    <Icon name={item.icon} size="small" class={`mt-0.5 shrink-0 ${TONE_ICON[item.tone]}`} />
+                    <Icon
+                      name={item.icon}
+                      size="small"
+                      class={`mt-0.5 shrink-0 ${TONE_ICON[item.tone]}`}
+                      style={{ color: item.iconColor }}
+                    />
                     <div class="flex min-w-0 flex-1 flex-col">
                       <span class="flex items-center gap-1.5 text-13-medium text-foreground">
                         {language.t(item.titleKey as never)}

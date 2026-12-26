@@ -22,11 +22,14 @@ export type SessionPermissionMode = "default" | "acceptEdits" | "plan" | "bypass
 /** 档位的视觉色调：越靠后越"放行"，颜色也越需要让人多看一眼。 */
 export type PermissionTone = "neutral" | "interactive" | "info" | "warning" | "critical"
 
+export const PLAN_MODE_ICON = { icon: "lu-lightbulb", iconColor: "light-dark(#ce9100, #ffdc62)" } as const
+
 export const PERMISSION_MODES: Array<{
   value: SessionPermissionMode
   titleKey: string
   descriptionKey: string
-  icon: "shield" | "autopilot" | "checklist" | "warning" | "brain" | "robot"
+  icon: "shield" | "autopilot" | "lu-lightbulb" | "warning" | "brain" | "robot"
+  iconColor?: string
   tone: PermissionTone
 }> = [
   // 只读单独排在最前：它不是一个"松紧程度"，而是把闸门换成另一种语义 ——
@@ -35,7 +38,7 @@ export const PERMISSION_MODES: Array<{
     value: "plan",
     titleKey: "permission.mode.plan",
     descriptionKey: "permission.mode.plan.description",
-    icon: "checklist",
+    ...PLAN_MODE_ICON,
     tone: "info",
   },
   {
