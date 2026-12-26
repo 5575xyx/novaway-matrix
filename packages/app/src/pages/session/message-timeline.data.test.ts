@@ -183,6 +183,76 @@ describe("Timeline.constructMessageRows", () => {
       rows.findIndex((row) => row._tag === "AssistantPart"),
     )
   })
+
+  const compactionUser = { ...user, id: "msg_compact" } as UserMessage
+  const compactionPart = {
+    id: "prt_compact",
+    type: "compaction",
+    auto: false,
+    sessionID: "ses_test",
+    messageID: "msg_compact",
+  } as Part
+  const summaryAssistant = (overrides: Partial<AssistantMessage> = {}) =>
+    ({
+      ...assistant,
+      id: "msg_summary",
+      parentID: "msg_compact",
+      mode: "compaction",
+      agent: "compaction",
+      summary: true,
+      ...overrides,
+    }) as AssistantMessage
+
+  const compactionRows = (input: {
+    assistant?: AssistantMessage[]
+    status?: "idle" | "busy"
+    isActive?: boolean
+    auto?: boolean
+  } = {}) =>
+    Timeline.constructMessageRows(
+      compactionUser,
+      (messageID) =>
+        messageID === "msg_compact" ? [{ ...compactionPart, auto: input.auto ?? false } as Part] : [],
+      input.assistant ?? [],
+      0,
+      true,
+      input.status ?? "busy",
+      input.isActive ?? true,
+    )
+
+  test("keeps compaction running until its summary actually finishes", () => {
+    const rows = compactionRows({ assistant: [summaryAssistant()] })
+    const compaction = rows.find((row) => row._tag === "Compaction") as TimelineRowByTag<"Compaction"> | undefined
+    expect(compaction?.status).toBe("running")
+    expect(compaction?.auto).toBe(false)
+    expect(rows.some((row) => row._tag === "TurnDivider")).toBe(false)
+    // 进行中只保留一条压缩提示,不再叠加通用工作指示。
+    expect(rows.some((row) => row._tag === "Thinking")).toBe(false)
+  })
+
+  test("shows the compacted notice only after a successful summary message", () => {
+    const failed = summaryAssistant({
+      finish: "error",
+      error: { name: "UnknownError", data: { message: "fail" } },
+    })
+    expect(
+      compactionRows({ assistant: [failed] }).some((row) => row._tag === "Compaction" && row.status === "done"),
+    ).toBe(false)
+
+    const rows = compactionRows({ assistant: [summaryAssistant({ finish: "stop" })], status: "idle", isActive: false })
+    expect(rows.find((row) => row._tag === "Compaction")).toMatchObject({ status: "done", auto: false })
+    expect(rows.some((row) => row._tag === "TurnDivider")).toBe(false)
+  })
+
+  test("distinguishes automatic compaction", () => {
+    const rows = compactionRows({
+      auto: true,
+      assistant: [summaryAssistant({ finish: "stop" })],
+      status: "idle",
+      isActive: false,
+    })
+    expect(rows.find((row) => row._tag === "Compaction")).toMatchObject({ status: "done", auto: true })
+  })
 })
 
 // ===== TurnFold.fold =====

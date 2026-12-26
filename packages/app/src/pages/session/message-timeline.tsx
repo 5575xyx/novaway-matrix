@@ -125,6 +125,7 @@ import { turnOwners, type EvidenceImage, type PreviewTarget } from "./message-ti
 import { useBuiltinIcon } from "@/components/provider-avatar"
 import { MessageCommentCard } from "./message-comment-card"
 import { canRenderOfficeArtifact, extractOfficeArtifact, visibleOfficeMessage } from "./office-artifact"
+import { promptMenuIconColors } from "@/components/prompt-input/icon-colors"
 
 const OfficeArtifactActions = lazy(() =>
   import("./office-artifact-actions").then((module) => ({ default: module.OfficeArtifactActions })),
@@ -426,6 +427,106 @@ function TimelineThinkingRow(props: {
       </Show>
       <Show when={!props.showReasoningSummaries}>
         <span class="min-w-0 truncate text-foreground-subtlest">{props.reasoningHeading}</span>
+      </Show>
+    </div>
+  )
+}
+
+function CompactionGlyph(props: { animated: boolean }) {
+  if (!props.animated) {
+    return <Icon name="compress" size="small" style={{ color: "var(--compaction-accent)" }} />
+  }
+
+  return (
+    <div
+      data-component="icon"
+      data-size="small"
+      data-slot="session-compaction-icon"
+      style={{ color: "var(--compaction-accent)" }}
+    >
+      <svg data-slot="icon-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path
+          d="M3.5 3.5H16.5M3.5 16.5H16.5"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <g data-slot="compaction-arrow-top">
+          <path
+            d="M10 5.5V8M7.75 6.25L10 8.5L12.25 6.25"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </g>
+        <g data-slot="compaction-arrow-bottom">
+          <path
+            d="M10 14.5V12M7.75 13.75L10 11.5L12.25 13.75"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </g>
+      </svg>
+    </div>
+  )
+}
+
+function TimelineCompactionRow(props: {
+  status: "running" | "done"
+  auto: boolean
+  startedAt?: number
+  now?: Accessor<number>
+}) {
+  const language = useLanguage()
+  const mountedAt = Date.now()
+  const elapsed = createMemo(() => {
+    if (props.status !== "running") return ""
+    const start = props.startedAt ?? mountedAt
+    const seconds = Math.max(0, Math.floor(((props.now?.() ?? Date.now()) - start) / 1000))
+    return seconds < 60
+      ? language.t("session.turn.fold.durationSec", { seconds })
+      : language.t("session.turn.fold.durationMinSec", {
+          minutes: Math.floor(seconds / 60),
+          seconds: seconds % 60,
+        })
+  })
+  const label = () => {
+    if (props.status === "running") return language.t("session.compaction.running")
+    return language.t(props.auto ? "session.compaction.doneAuto" : "session.compaction.done")
+  }
+
+  return (
+    <div
+      data-slot="session-turn-compaction"
+      data-status={props.status}
+      data-auto={props.auto ? "true" : undefined}
+      class="flex items-center gap-2 px-1.5 py-1.5"
+    >
+      <span
+        class="grid size-4 shrink-0 place-items-center rounded-[5px]"
+        style={{
+          "--compaction-accent": promptMenuIconColors.coral,
+          background: "color-mix(in srgb, var(--compaction-accent) 12%, transparent)",
+        }}
+        aria-hidden="true"
+      >
+        <CompactionGlyph animated={props.status === "running"} />
+      </span>
+      <span
+        class="min-w-0 truncate text-13-regular"
+        classList={{
+          "text-foreground-subtle": props.status === "done",
+          "text-foreground": props.status === "running",
+        }}
+      >
+        {label()}
+      </span>
+      <Show when={props.status === "running"}>
+        <span data-slot="activity-elapsed">{elapsed()}</span>
       </Show>
     </div>
   )
@@ -2808,12 +2909,23 @@ export function MessageTimeline(props: {
           <TimelineRowFrame row={turnDividerRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <div data-slot="session-turn-compaction">
-                <MessageDivider
-                  label={language.t(
-                    turnDividerRow().label === "compaction" ? "ui.messagePart.compaction" : "ui.message.interrupted",
-                  )}
-                />
+                <MessageDivider label={language.t("ui.message.interrupted")} />
               </div>
+            </div>
+          </TimelineRowFrame>
+        )
+      }
+      case "Compaction": {
+        const compactionRow = row as Accessor<TimelineRowByTag<"Compaction">>
+        return (
+          <TimelineRowFrame row={compactionRow}>
+            <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
+              <TimelineCompactionRow
+                status={compactionRow().status}
+                auto={compactionRow().auto}
+                startedAt={compactionRow().startedAt}
+                now={now}
+              />
             </div>
           </TimelineRowFrame>
         )

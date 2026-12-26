@@ -5565,6 +5565,44 @@ form[data-dock-surface="shell"] {
   }
 }
 
+@keyframes session-compaction-arrow-top {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(1.25px);
+  }
+}
+
+@keyframes session-compaction-arrow-bottom {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.25px);
+  }
+}
+
+[data-slot="session-compaction-icon"] {
+  [data-slot="compaction-arrow-top"] {
+    animation: session-compaction-arrow-top 1.1s ease-in-out infinite;
+  }
+  [data-slot="compaction-arrow-bottom"] {
+    animation: session-compaction-arrow-bottom 1.1s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="session-compaction-icon"] {
+    [data-slot="compaction-arrow-top"],
+    [data-slot="compaction-arrow-bottom"] {
+      animation: none;
+    }
+  }
+}
+
 [data-component="todo-grouped-item"] {
   [data-slot="todo-item-title"] {
     overflow-wrap: anywhere;

@@ -55,7 +55,13 @@ export type TimelineRowMap = {
   }
   TurnDivider: {
     userMessageID: string
-    label: "compaction" | "interrupted"
+    label: "interrupted"
+  }
+  Compaction: {
+    userMessageID: string
+    status: "running" | "done"
+    auto: boolean
+    startedAt?: number
   }
   AssistantPart: {
     userMessageID: string
@@ -136,7 +142,13 @@ export namespace TimelineRow {
   }> {}
   export class TurnDivider extends Data.TaggedClass("TurnDivider")<{
     userMessageID: string
-    label: "compaction" | "interrupted"
+    label: "interrupted"
+  }> {}
+  export class Compaction extends Data.TaggedClass("Compaction")<{
+    userMessageID: string
+    status: "running" | "done"
+    auto: boolean
+    startedAt?: number
   }> {}
   export class AssistantPart extends Data.TaggedClass("AssistantPart")<{
     userMessageID: string
@@ -247,6 +259,7 @@ export namespace TimelineRow {
     | CommentStrip
     | UserMessage
     | TurnDivider
+    | Compaction
     | AssistantPart
     | Thinking
     | DiffSummary
@@ -269,6 +282,8 @@ export namespace TimelineRow {
         return `user-message:${row.userMessageID}`
       case "TurnDivider":
         return `turn-divider:${row.userMessageID}:${row.label}`
+      case "Compaction":
+        return `compaction:${row.userMessageID}`
       case "AssistantPart":
         return `assistant-part:${row.userMessageID}:${row.group.key}`
       case "Thinking":
@@ -314,6 +329,10 @@ function sameStableTimelineRow(a: TimelineRow.TimelineRow, b: TimelineRow.Timeli
       return a.anchor === (b as typeof a).anchor && a.previousUserMessage === (b as typeof a).previousUserMessage
     case "TurnDivider":
       return a.label === (b as typeof a).label
+    case "Compaction": {
+      const next = b as typeof a
+      return a.status === next.status && a.auto === next.auto && a.startedAt === next.startedAt
+    }
     case "AssistantPart": {
       const next = b as typeof a
       return (
@@ -366,7 +385,14 @@ export namespace Timeline {
         return isQuoteTextPart(part) || (!part.synthetic && !part.ignored && part.text.trim().length > 0)
       return part.type === "file" || part.type === "agent"
     })
-    const compaction = userParts.some((p) => p.type === "compaction")
+    const compactionPart = userParts.find(
+      (part): part is Extract<Part, { type: "compaction" }> => part.type === "compaction",
+    )
+    const compaction = !!compactionPart
+    const compactionDone = assistantMessages.some(
+      (message) => message.summary === true && !!message.finish && !message.error,
+    )
+    const compactionRunning = compaction && !compactionDone && isActive && status === "busy"
     const interruptedMessageIndex = assistantMessages.findIndex((m) => m.error?.name === "MessageAbortedError")
     const interrupted = interruptedMessageIndex !== -1
     // 只看**最后一次尝试**的报错：续跑之后前面的失败尝试属于过程，不该再挂一张错误卡
@@ -418,11 +444,13 @@ export namespace Timeline {
       )
     }
 
-    if (compaction) {
+    if (compactionPart && (compactionDone || compactionRunning)) {
       rows.push(
-        new TimelineRow.TurnDivider({
+        new TimelineRow.Compaction({
           userMessageID: userMessage.id,
-          label: "compaction",
+          status: compactionDone ? "done" : "running",
+          auto: compactionPart.auto,
+          startedAt: userMessage.time?.created,
         }),
       )
     }
@@ -430,7 +458,7 @@ export namespace Timeline {
     // 运行中的轮次始终在顶部挂一条工作指示:还没有过程行可折时,由它单独显示进度
     // ("正在执行中 · X 秒");一旦有工具行折进容器,这一行的标题和起始时间会被提升到
     // 容器里(TurnFold.active),进度改由容器头部计时,避免同一屏出现两个计时。
-    if (isActive && status === "busy" && !error) {
+    if (isActive && status === "busy" && !error && !compactionRunning) {
       const turnParts = assistantMessages.flatMap((message) => getMessageParts(message.id))
       const heading = turnParts
         .map((part) => (part.type === "reasoning" && part.text ? reasoningHeading(part.text) : undefined))
@@ -1272,7 +1300,12 @@ export namespace TodoGrouping {
         }
         continue
       }
-      if (row._tag === "UserMessage" || row._tag === "TurnDivider" || row._tag === "CommentStrip") {
+      if (
+        row._tag === "UserMessage" ||
+        row._tag === "TurnDivider" ||
+        row._tag === "Compaction" ||
+        row._tag === "CommentStrip"
+      ) {
         // 结构性行不进区间:断开当前区间,保持原有流式语义。
         flush()
         out.push(row)
