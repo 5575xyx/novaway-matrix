@@ -291,9 +291,9 @@ export function createPlatform(): Platform {
       window.api.relaunch()
     },
 
-    notify: async (title, description, href) => {
+    notify: async (title, description, href, metadata) => {
       const focused = await window.api.getWindowFocused().catch(() => document.hasFocus())
-      window.api.showNotification(title, description, href, !focused)
+      window.api.showNotification(title, description, href, !focused, metadata)
     },
 
     fetch: (input, init) => {

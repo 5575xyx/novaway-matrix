@@ -934,7 +934,9 @@ export default function Layout(props: ParentProps) {
             void playSoundById(settings.sounds.permissions())
           }
           if (settings.notifications.permissions()) {
-            void platform.notify(title, description, href)
+            void platform.notify(title, description, href, {
+              actionLabel: language.t("notification.action.goToSession"),
+            })
           }
         }
 
@@ -943,6 +945,9 @@ export default function Layout(props: ParentProps) {
             void platform.notify(title, description, href, {
               sessionID: e.details.properties.sessionID,
               requestID: e.details.properties.id,
+              context: language.t("notification.question.description", { sessionTitle, projectName }),
+              detail: questionDetails,
+              actionLabel: language.t("notification.action.goToSession"),
             })
           }
         }

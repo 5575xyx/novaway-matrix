@@ -360,7 +360,9 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
 
         const href = `/${base64Encode(directory)}/session/${sessionID}`
         if (settings.notifications.agent()) {
-          void platform.notify(title, session.title ?? sessionID, href)
+          void platform.notify(title, session.title ?? sessionID, href, {
+            actionLabel: language.t("notification.action.goToSession"),
+          })
         }
         sendFeishuNotification(
           title,
@@ -412,7 +414,9 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
           (typeof error === "string" ? error : language.t("notification.session.error.fallbackDescription"))
         const href = sessionID ? `/${base64Encode(directory)}/session/${sessionID}` : `/${base64Encode(directory)}`
         if (settings.notifications.errors()) {
-          void platform.notify(language.t("notification.session.error.title"), description, href)
+          void platform.notify(language.t("notification.session.error.title"), description, href, {
+            actionLabel: language.t("notification.action.goToSession"),
+          })
         }
         sendFeishuNotification(
           language.t("notification.session.error.title"),
@@ -482,10 +486,18 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
       const title = language.t(`notification.teamRun.${input.state}.title` as never)
       const description = language.t("notification.teamRun.description", { goal: input.goal } as never)
       if (input.state === "failed") {
-        if (settings.notifications.errors()) void platform.notify(title, description, href)
+        if (settings.notifications.errors()) {
+          void platform.notify(title, description, href, {
+            actionLabel: language.t("notification.action.goToSession"),
+          })
+        }
         return
       }
-      if (settings.notifications.agent()) void platform.notify(title, description, href)
+      if (settings.notifications.agent()) {
+        void platform.notify(title, description, href, {
+          actionLabel: language.t("notification.action.goToSession"),
+        })
+      }
     }
 
     /**
@@ -625,7 +637,11 @@ export const { use: useNotification, provider: NotificationProvider } = createSi
           append({ directory, session, time: Date.now(), viewed, type: "plan-approval", requestID, metadata: { plan } })
           if (!viewed) {
             const href = `/${base64Encode(directory)}/session/${session}`
-            if (settings.notifications.agent()) void platform.notify("计划等待审阅", plan || session, href)
+            if (settings.notifications.agent()) {
+              void platform.notify("计划等待审阅", plan || session, href, {
+                actionLabel: language.t("notification.action.goToSession"),
+              })
+            }
           }
         },
         markViewed(session: string) {

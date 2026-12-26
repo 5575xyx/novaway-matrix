@@ -211,7 +211,7 @@ export default defineConfig({
       // 不同的目录（例如 app 下留了一份旧拷贝），ThemeProvider / context 就会各建
       // 一个 Solid context 实例，运行时报 "Theme context must be used within a context provider"。
       // dedupe 强制这些包统一从 renderer root（即 packages/desktop）解析。
-      dedupe: ["@novaway/core", "@novaway/sdk", "@novaway/ui"],
+      dedupe: ["solid-js", "solid-js/web", "@novaway/core", "@novaway/sdk", "@novaway/ui"],
     },
     define: {
       "import.meta.env.VITE_NOVAWAY_CHANNEL": JSON.stringify(channel),

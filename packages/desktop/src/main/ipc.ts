@@ -5,13 +5,16 @@ import { restorePlatformWebviewCookies } from "./platform/webview-cookies"
 import { createResourceReportCache } from "./resource-report-cache"
 import { writeLocalFileAtomically, writeLocalFileBase64Atomically } from "./conditional-file-write"
 import { execFile } from "node:child_process"
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import os from "node:os"
+import { pathToFileURL } from "node:url"
 import {
   BrowserWindow,
   Notification,
   app,
+  nativeImage,
   powerSaveBlocker,
   clipboard,
   dialog,
@@ -46,6 +49,7 @@ import type {
   ResourceLocation,
   ResourceLocationId,
   ResourceReport,
+  NotificationPresentation,
 } from "../preload/types"
 import { getStore } from "./store"
 import {
@@ -91,6 +95,7 @@ import { cleanManagedResources } from "./cleanup-old-files"
 import { createPortReader } from "./listening-ports"
 import { getLogger } from "./logging"
 import { writeInstallerTheme } from "./installer-theme"
+import { buildWindowsToastXml } from "./windows-toast"
 import {
   androidEmulatorCancelSdkInstall,
   androidEmulatorCommand,
@@ -985,18 +990,63 @@ export function registerIpcHandlers(deps: Deps) {
     return { buffer, width: size.width, height: size.height }
   })
 
+  const notificationIconUrl = () => {
+    const source = currentAppIconPath()
+    if (path.extname(source).toLowerCase() === ".png") return pathToFileURL(source).href
+    try {
+      const directory = path.join(app.getPath("userData"), "notifications")
+      const target = path.join(directory, "toast-icon.png")
+      if (!existsSync(target) || statSync(target).mtimeMs < statSync(source).mtimeMs) {
+        const image = nativeImage.createFromPath(source)
+        if (image.isEmpty()) return pathToFileURL(source).href
+        mkdirSync(directory, { recursive: true })
+        writeFileSync(target, image.resize({ width: 128, height: 128, quality: "best" }).toPNG())
+      }
+      return pathToFileURL(target).href
+    } catch (error) {
+      console.warn("[notification] could not prepare the toast icon", error)
+      return pathToFileURL(source).href
+    }
+  }
+
   ipcMain.on(
     "show-notification",
-    (_event: IpcMainEvent, title: string, body?: string, href?: string, showSystem = true) => {
+    (
+      _event: IpcMainEvent,
+      title: string,
+      body?: string,
+      href?: string,
+      showSystem = true,
+      presentation?: NotificationPresentation,
+    ) => {
       if (showSystem && Notification.isSupported()) {
         // 空白 toast 排查日志:记录每一次系统通知的入参,便于对照 Windows 通知库里的 payload
-        getLogger().info("[notification] show", { title, bodyLength: body?.length ?? 0, showSystem })
-        const systemNotification = new Notification({ title, body, icon: currentAppIconPath() })
+        getLogger().info("[notification] show", {
+          title,
+          bodyLength: body?.length ?? 0,
+          rich: Boolean(presentation?.detail),
+          showSystem,
+        })
+        const systemNotification = new Notification(
+          process.platform === "win32"
+            ? {
+                toastXml: buildWindowsToastXml({
+                  title,
+                  body,
+                  presentation,
+                  iconUrl: notificationIconUrl(),
+                }),
+              }
+            : { title, body, icon: currentAppIconPath() },
+        )
         const release = () => activeNotifications.delete(systemNotification)
         activeNotifications.add(systemNotification)
         systemNotification.once("close", release)
         systemNotification.once("failed", release)
-        systemNotification.on("click", () => {
+        let opened = false
+        const openSession = () => {
+          if (opened) return
+          opened = true
           const main = mainWindowRef
           if (main && !main.isDestroyed()) {
             if (main.isMinimized()) main.restore()
@@ -1005,7 +1055,9 @@ export function registerIpcHandlers(deps: Deps) {
           }
           sendWindowEvent(main, "notification-click", href)
           release()
-        })
+        }
+        systemNotification.on("click", openSession)
+        systemNotification.on("action", openSession)
         try {
           systemNotification.show()
         } catch (error) {

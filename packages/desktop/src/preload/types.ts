@@ -1,5 +1,11 @@
 export type StoreOperation = [key: string] | [key: string, value: string | null]
 
+export type NotificationPresentation = {
+  context?: string
+  detail?: string
+  actionLabel?: string
+}
+
 export type InitStep =
   | { phase: "server_waiting"; stage?: "starting" | "runtime" | "database" | "http" }
   | { phase: "sqlite_waiting"; progress?: number }
@@ -538,7 +544,13 @@ export type ElectronAPI = {
   getFileIcon: (path: string) => Promise<string | null>
   openInEditor: (editorId: string, path: string, kind: "file" | "directory") => Promise<boolean>
   readClipboardImage: () => Promise<{ buffer: ArrayBuffer; width: number; height: number } | null>
-  showNotification: (title: string, body?: string, href?: string, showSystem?: boolean) => void
+  showNotification: (
+    title: string,
+    body?: string,
+    href?: string,
+    showSystem?: boolean,
+    presentation?: NotificationPresentation,
+  ) => void
   getWindowFocused: () => Promise<boolean>
   setWindowFocus: () => Promise<void>
   showWindow: () => Promise<void>

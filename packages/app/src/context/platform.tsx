@@ -8,7 +8,13 @@ type OpenDirectoryPickerOptions = { title?: string; multiple?: boolean }
 type OpenFilePickerOptions = { title?: string; multiple?: boolean; accept?: string[]; extensions?: string[] }
 type SaveFilePickerOptions = { title?: string; defaultPath?: string; data?: Uint8Array }
 type UpdateInfo = { updateAvailable: boolean; version?: string; downloaded?: boolean; failed?: boolean }
-export type NotificationMetadata = { sessionID?: string; requestID?: string }
+export type NotificationMetadata = {
+  sessionID?: string
+  requestID?: string
+  context?: string
+  detail?: string
+  actionLabel?: string
+}
 export type InstalledEditor = { id: string; name: string; icon?: string }
 /** 能打开 Office 文档的本机应用（Word/Excel/PPT/WPS）；icon 是真实应用图标的 dataURL。 */
 export type OfficeApp = { id: string; name: string; extensions: string[]; icon?: string }

@@ -23,7 +23,7 @@ import {
   storagePointer,
 } from "./storage-migration"
 import { APP_IDS, CHANNEL, UPDATER_ENABLED } from "./constants"
-import { applyAppearance, appDisplayName, currentAppIcon, onAppearanceChange } from "./appearance"
+import { applyAppearance, appDisplayName, currentAppIcon, currentAppIconPath, onAppearanceChange } from "./appearance"
 import { checkQuarantine, DEFENDER_URIS, exclusionCommand } from "./defender-repair"
 import {
   registerIpcHandlers,
@@ -35,6 +35,7 @@ import {
   setMainWindow,
 } from "./ipc"
 import { initLogging } from "./logging"
+import { syncWindowsNotificationIdentity } from "./windows-notification-identity"
 import { parseMarkdown } from "./markdown"
 import { createMenu } from "./menu"
 import {
@@ -608,7 +609,11 @@ const main = Effect.gen(function* () {
   // request at startup breaks the normal sidecar transport on Electron/Windows.
   // 应用自定义外观（图标/名称）：启动时套用一次，之后每次变更刷新托盘与窗口。
   applyAppearance()
-  onAppearanceChange(() => refreshTray())
+  syncWindowsNotificationIdentity(appId, appDisplayName(), currentAppIconPath())
+  onAppearanceChange(() => {
+    refreshTray()
+    syncWindowsNotificationIdentity(appId, appDisplayName(), currentAppIconPath())
+  })
   createTray()
   setupAutoUpdater()
   // Defender 误杀自检:exe/关键 DLL 被隔离后进程仍能活着,但下次启动就找不到了。

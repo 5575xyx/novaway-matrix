@@ -227,8 +227,8 @@ const api: ElectronAPI = {
   getFileIcon: (path) => ipcRenderer.invoke("get-file-icon", path),
   openInEditor: (editorId, path, kind) => ipcRenderer.invoke("open-in-editor", editorId, path, kind),
   readClipboardImage: () => ipcRenderer.invoke("read-clipboard-image"),
-  showNotification: (title, body, href, showSystem) =>
-    ipcRenderer.send("show-notification", title, body, href, showSystem),
+  showNotification: (title, body, href, showSystem, presentation) =>
+    ipcRenderer.send("show-notification", title, body, href, showSystem, presentation),
   getWindowFocused: () => ipcRenderer.invoke("get-window-focused"),
   setWindowFocus: () => ipcRenderer.invoke("set-window-focus"),
   showWindow: () => ipcRenderer.invoke("show-window"),
