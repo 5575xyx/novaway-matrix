@@ -2845,7 +2845,12 @@ export default function Page(props: { embedded?: boolean; reviewTurn?: (messageI
     on(
       () => params.id,
       (id) => {
-        if (!id) requestAnimationFrame(() => inputRef?.focus())
+        if (id) return
+        requestAnimationFrame(() => {
+          // The rail menu can already be open when the lazy session page finishes loading.
+          if (document.querySelector('[data-component="popover-content"][data-expanded] [data-prevent-autofocus]')) return
+          inputRef?.focus()
+        })
       },
     ),
   )

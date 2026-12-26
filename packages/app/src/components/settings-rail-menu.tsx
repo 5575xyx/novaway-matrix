@@ -1,4 +1,4 @@
-import { Show, Suspense, createSignal, lazy, onCleanup, type Component } from "solid-js"
+import { Show, Suspense, lazy, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Icon } from "@novaway/ui/icon"
 import { Popover } from "@novaway/ui/popover"
@@ -15,23 +15,10 @@ const SettingsRailAppearance = lazy(() =>
  */
 export const SettingsRailMenu: Component<{ onOpenSettings: () => void; settingsOpen?: boolean }> = (props) => {
   const language = useLanguage()
-  const [appearanceRequested, setAppearanceRequested] = createSignal(false)
   const [state, setState] = createStore({ open: false, appearance: false })
-  // 从「外观」移到右侧子面板要跨过一条间隙：离开时延迟关闭，
-  // 进入子面板（或回到「外观」）时取消，避免浮层闪退。
-  let closeTimer: number | undefined
   let appearanceEl: HTMLDivElement | undefined
 
-  const openAppearance = () => {
-    window.clearTimeout(closeTimer)
-    setAppearanceRequested(true)
-    setState("appearance", true)
-  }
-  const scheduleCloseAppearance = () => {
-    window.clearTimeout(closeTimer)
-    closeTimer = window.setTimeout(() => setState("appearance", false), 150)
-  }
-  onCleanup(() => window.clearTimeout(closeTimer))
+  const openAppearance = () => setState("appearance", true)
 
   return (
     <Popover
@@ -65,12 +52,11 @@ export const SettingsRailMenu: Component<{ onOpenSettings: () => void; settingsO
         </>
       }
     >
-      <div class="flex flex-col gap-0.5 p-1">
+      <div class="flex flex-col gap-0.5 p-1" data-prevent-autofocus>
         <button
           type="button"
           data-action="rail-menu-open-settings"
           class="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-12-regular text-foreground transition-colors hover:bg-hover"
-          onMouseEnter={scheduleCloseAppearance}
           onClick={() => {
             setState({ open: false, appearance: false })
             props.onOpenSettings()
@@ -84,22 +70,21 @@ export const SettingsRailMenu: Component<{ onOpenSettings: () => void; settingsO
           gutter={6}
           style={{ width: "264px", padding: 0 }}
           open={state.appearance}
-          onOpenChange={(open) => setState("appearance", open)}
+          // 悬停后点击触发器也会触发 toggle。子面板只负责打开，由外层统一处理关闭。
+          onOpenChange={(open) => {
+            if (open) openAppearance()
+          }}
           onOpenAutoFocus={(event) => event.preventDefault()}
           triggerAs="button"
           triggerProps={
             {
               type: "button",
               "data-action": "rail-appearance-trigger",
-              "aria-expanded": state.appearance,
               class:
                 "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-12-regular text-foreground transition-colors hover:bg-hover",
               classList: { "bg-hover": state.appearance },
               onMouseEnter: openAppearance,
               onFocus: openAppearance,
-              onMouseLeave: scheduleCloseAppearance,
-              // 悬停已展开时再点一下不该把面板收起来，点击只负责打开。
-              onClick: openAppearance,
             } as Record<string, unknown>
           }
           trigger={
@@ -112,29 +97,19 @@ export const SettingsRailMenu: Component<{ onOpenSettings: () => void; settingsO
             </>
           }
         >
-          <Show when={appearanceRequested()}>
-            <Suspense
-              fallback={
-                <div
-                  ref={(element) => (appearanceEl = element)}
-                  data-action="rail-appearance-panel"
-                  class="flex h-64 items-center justify-center text-12-regular text-foreground-subtle"
-                  onMouseEnter={openAppearance}
-                  onMouseLeave={scheduleCloseAppearance}
-                >
-                  {language.t("common.loading")}
-                </div>
-              }
-            >
-              <SettingsRailAppearance
-                bindRef={(element) => {
-                  appearanceEl = element
-                }}
-                onMouseEnter={openAppearance}
-                onMouseLeave={scheduleCloseAppearance}
-              />
-            </Suspense>
-          </Show>
+          <div ref={appearanceEl} data-action="rail-appearance-panel" data-prevent-autofocus>
+            <Show when={state.appearance}>
+              <Suspense
+                fallback={
+                  <div class="flex h-64 items-center justify-center text-12-regular text-foreground-subtle">
+                    {language.t("common.loading")}
+                  </div>
+                }
+              >
+                <SettingsRailAppearance />
+              </Suspense>
+            </Show>
+          </div>
         </Popover>
       </div>
     </Popover>

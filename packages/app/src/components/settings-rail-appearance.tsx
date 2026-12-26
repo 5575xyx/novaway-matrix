@@ -1,4 +1,4 @@
-import { For, Show, createResource, type JSX } from "solid-js"
+import { For, Show, createResource } from "solid-js"
 import { useTheme, type ColorScheme } from "@novaway/ui/theme/context"
 import { useLanguage } from "@/context/language"
 import { MAX_CONTENT_WIDTH, MIN_CONTENT_WIDTH, serifStack, useSettings } from "@/context/settings"
@@ -17,11 +17,7 @@ const fontStyleOptions: { value: FontStyleValue; label: string }[] = [
   { value: "lishu", label: "隶书" },
 ]
 
-export function SettingsRailAppearance(props: {
-  bindRef: (element: HTMLDivElement | undefined) => void
-  onMouseEnter: JSX.EventHandlerUnion<HTMLDivElement, MouseEvent>
-  onMouseLeave: JSX.EventHandlerUnion<HTMLDivElement, MouseEvent>
-}) {
+export function SettingsRailAppearance() {
   const theme = useTheme()
   const language = useLanguage()
   const settings = useSettings()
@@ -52,13 +48,7 @@ export function SettingsRailAppearance(props: {
   const sectionLabel = (text: string) => <div class="px-2 pt-2 pb-1 text-11-regular text-foreground-subtle">{text}</div>
 
   return (
-    <div
-      ref={props.bindRef}
-      data-action="rail-appearance-panel"
-      class="pb-2"
-      onMouseEnter={props.onMouseEnter}
-      onMouseLeave={props.onMouseLeave}
-    >
+    <div class="pb-2">
       {sectionLabel("明暗模式")}
       <div class="flex gap-1 px-2">
         <For each={schemeOptions}>
@@ -105,6 +95,7 @@ export function SettingsRailAppearance(props: {
             <button
               type="button"
               data-quick-font-style={option.value}
+              aria-pressed={settings.appearance.fontStyle() === option.value}
               class="rounded-md border border-border bg-background px-2 py-1 text-12-regular text-foreground transition-colors hover:border-border-hover hover:bg-hover"
               classList={{
                 "border-interactive-base/60 bg-surface-interactive-weak":
