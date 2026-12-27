@@ -3,7 +3,7 @@ import { ContextMenu } from "@novaway/ui/context-menu"
 import { writeClipboard } from "@novaway/ui/util/clipboard"
 import { showToast } from "@novaway/ui/toast"
 import { IconButton } from "@novaway/ui/icon-button"
-import { Spinner } from "@novaway/ui/spinner"
+import { Splash } from "@novaway/ui/logo"
 import { Tooltip } from "@novaway/ui/tooltip"
 import { createSignal, onCleanup, on, createEffect, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -360,7 +360,16 @@ ${url()}
                 data-slot="preview-loading"
                 class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel/92 backdrop-blur-[1px] transition-opacity duration-200"
               >
-                <Spinner class="size-6 text-interactive-base" />
+                <div class="relative grid size-14 place-items-center" aria-hidden="true">
+                  <Splash class="size-9 animate-pulse opacity-80" />
+                  <div
+                    class="absolute inset-0 rounded-full border-2 animate-spin"
+                    style={{
+                      "border-color": "color-mix(in srgb, var(--icon-interactive-base) 24%, transparent)",
+                      "border-top-color": "var(--icon-interactive-base)",
+                    }}
+                  />
+                </div>
                 <div class="text-12-regular text-foreground-subtle">{language.t("preview.loading")}</div>
                 <div class="max-w-[80%] truncate text-11-regular text-foreground-subtlest">{url()}</div>
                 <Show when={slowHint()}>
